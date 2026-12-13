@@ -62,6 +62,7 @@ workflows:
     cp .github/aw/actions-lock.json "$work/.github/aw/"
     cd "$work"
     git init --quiet --template= --initial-branch=acme
+    # By default, gh-aw runs actionlint in Docker. Use the actionlint on PATH, as acme compile does.
     GH_AW_TRUST_LOCAL_SCANNERS=true gh aw compile --no-check-update --strict --action-mode action --action-tag v1.4.8 --actionlint
     cp .github/workflows/*.lock.yml "$root/.github/workflows/"
 
