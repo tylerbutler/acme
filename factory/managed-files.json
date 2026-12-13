@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "acme_version": "0.4.0",
+  "acme_version": "0.5.0",
   "entries": [
     {
       "module": "issue-forms",
