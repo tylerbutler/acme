@@ -1710,7 +1710,7 @@ fn copy_assets(root: &Path) {
 
 fn temporary_root() -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    std::env::temp_dir().join(format!(
+    std::env::temp_dir().canonicalize().unwrap().join(format!(
         "acme-doctor-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
