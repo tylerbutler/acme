@@ -219,6 +219,31 @@ Copilot from the issue, then remove and reapply `ready-for-agent`. Reopening
 the old PR or rerunning the workflow does not clear the existing assignment.
 Approval failures must be resolved before retrying; do not bypass the gate.
 
+To remove Copilot, use the GraphQL API. Copilot is the bot `copilot-swe-agent`.
+`gh issue edit --remove-assignee Copilot` and the REST assignees API report
+success but do not remove it. First, get the issue ID and the bot ID:
+
+```sh
+gh api graphql -F number=ISSUE_NUMBER -f query='query($number: Int!) {
+  repository(owner: "tylerbutler", name: "acme") {
+    issue(number: $number) {
+      id
+      assignedActors(first: 20) { nodes { ... on Bot { id login } ... on User { login } } }
+    }
+  }
+}'
+```
+
+Then remove the bot. The output must not list `copilot-swe-agent`:
+
+```sh
+gh api graphql -f issue=ISSUE_ID -f bot=BOT_ID -f query='mutation($issue: ID!, $bot: ID!) {
+  removeAssigneesFromAssignable(input: {assignableId: $issue, assigneeIds: [$bot]}) {
+    assignable { ... on Issue { assignedActors(first: 20) { nodes { ... on Bot { login } ... on User { login } } } } }
+  }
+}'
+```
+
 When scope needs a split, keep the parent as an unapproved tracker and create
 bounded child issues with their own goal, acceptance scenarios, non-goals and
 approved spec links. Only the owner may apply `ready-for-agent` to each child
