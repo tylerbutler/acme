@@ -126,8 +126,10 @@ approves a merge.
    No workflow runs. The spec check, variable gates and the 5000-credit cap of
    Build-cloud do not apply. The owner must confirm that the spec is merged.
 
-Agents must not assign Copilot or any other builder. A builder must not treat
-its own assignment as approval for other issues.
+Agents must not assign Copilot or any other builder. The only exception is the
+Build-cloud controller: after the owner applies `ready-for-agent`, it assigns
+Copilot to the triggering issue. A builder must not treat its own assignment as
+approval for other issues.
 
 ## Writing issues
 
