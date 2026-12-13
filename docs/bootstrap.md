@@ -254,6 +254,41 @@ runs still need separate owner approval. Historical acceptance results and
 exceptions remain unchanged. Sample projects test installation and portability,
 not factory value.
 
+#### PR review pilot: first checkpoint
+
+On 2026-12-13, the owner reviewed the first three pilot PRs. All three used the
+label route: `ready-for-agent`, Build-cloud and Copilot.
+
+| Issue/PR | Change | Owner minutes | Clarification rounds | Missed criteria | Result | Observation |
+| --- | --- | --- | --- | --- | --- | --- |
+| #142/#143 | Production fix: macOS `TMPDIR` | 10 | 0 | 0 | Accepted | [#143](https://github.com/tylerbutler/acme/pull/143#issuecomment-7681734581) |
+| #144/#147 | gh-aw `v1.4.8` compiler upgrade | 10 | 0 | 0 | Accepted | [#147](https://github.com/tylerbutler/acme/pull/147#issuecomment-7681734805) |
+| #149/#152 | Documentation | 2 | 0 | 0 | Accepted | [#152](https://github.com/tylerbutler/acme/pull/152#issuecomment-7682088786) |
+
+**Decision: keep** the manual practice. Example: in #147, the handoff put the
+blocking permission decision first and marked the affected scenario as blocked,
+not met.
+
+**Savings: inconclusive.** No comparable direct-assignment PR has measured owner
+minutes, so there is no baseline. Do not claim time savings from this checkpoint.
+
+Limits of this evidence:
+
+- For #143 and #147, an assistant in the owner's session did most of the
+  verification: compiler proofs, the permission comparison and macOS runs.
+  Owner minutes do not include that work.
+- The three changes differ in size and risk. They are not comparable to each
+  other.
+- No handoff linked a run or gave the exact command for its claims, although
+  `AGENTS.md` requires this. This is builder compliance, not a wording problem,
+  so the practice is not revised.
+- The first Build-cloud run for #149 did not assign Copilot because of an
+  `AGENTS.md` conflict (#150, fixed in #151). This is factory friction, not
+  review time.
+
+Next: record owner minutes for the next comparable direct-assignment PR without
+the handoff, to give a baseline. The CLI stays unchanged.
+
 ### Verified M0 loop
 
 The owner-approved live build loop passed on 2026-10-26:
