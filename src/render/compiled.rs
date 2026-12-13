@@ -14,8 +14,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const RECORD: &str = "compiled-workflows.json";
-const COMPILER: &str = "v0.93.5";
-const ACTION_SHA: &str = "de9d416cac8ccea1a2d582cb07c4b7db96946792";
+const COMPILER: &str = "v1.4.8";
+const ACTION_SHA: &str = "77d9990c6365a3aec005be071518ac236abafce5";
 const ACTIONLINT_MINIMUM: (u32, u32, u32) = (1, 7, 12);
 // Preserve the reviewed version comments and manifest.
 // Resolve the tag only from the fixed local cache.
@@ -30,14 +30,16 @@ const OPTIONS: &[&str] = &[
 const LINT_OPTIONS: &[&str] = &[
     "-shellcheck=",
     "-pyflakes=",
-    // Limit compatibility exceptions to the pinned compiler's concurrency and job context.
+    // Limit compatibility exceptions to the pinned compiler's concurrency, cache policy, and job context.
     "-ignore",
     r#"^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$"#,
     "-ignore",
-    r#"^property "workflow_ref" is not defined in object type \{check_run_id: number; .*; status: string\}$"#,
+    r#"^property "workflow_(ref|sha)" is not defined in object type \{check_run_id: number; .*; status: string\}$"#,
+    "-ignore",
+    r#"^unexpected key "cache-mode" for "job" section\. expected one of "#,
 ];
 const CACHE_PATH: &str = ".github/aw/actions-lock.json";
-// Reviewed v0.93.5 actions. Never let a user cache select or resolve these refs.
+// Reviewed v1.4.8 actions. Never let a user cache select or resolve these refs.
 const PINS: &[(&str, &str, &str)] = &[
     (
         "actions/checkout",
@@ -56,8 +58,8 @@ const PINS: &[(&str, &str, &str)] = &[
     ),
     (
         "actions/setup-node",
-        "v7.1.0",
-        "949feb2413d6458794dcd2491c4babbbce0c15c1",
+        "v7.2.0",
+        "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
     ),
     (
         "actions/upload-artifact",

@@ -40,12 +40,12 @@
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.lock.yml",
-      "sha256": "f5e077f7d838da90938957bcfa505d3b742de7b71b237adcee23e8078bfc61e1"
+      "sha256": "8f5f5f6f2731c8a19de00f3280d3e23e397e35038de032e9fe8b9e07a3b70751"
     },
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.md",
-      "sha256": "ba4a118e9a3a08728dc8f330da5444c600db307ed7ba125ba1603805af7c7237"
+      "sha256": "2df7cc62e88f781d1fe53172a1e68e80382c6c6a864549fa5fa9bf880d09f851"
     },
     {
       "module": "ci",
@@ -55,12 +55,12 @@
     {
       "module": "intake",
       "path": ".github/workflows/intake.lock.yml",
-      "sha256": "393dbe7fc0a05cc81e8a67b58b1cf11b52f7b7c26bc16511d6d1a740b7b6ad59"
+      "sha256": "d7a6f2b81b8b5921aa13bacd9b780aed26c95869d4619b8c87aadcafb69e6bc4"
     },
     {
       "module": "intake",
       "path": ".github/workflows/intake.md",
-      "sha256": "bf7d16d655a10730da0e07cb87cfcb6f1f8e319a3af63fd995aea5c268a5b457"
+      "sha256": "382e114095f64e0e00072bce27895191093c6eb2a95c4d5969d6662743796dfc"
     },
     {
       "module": "build_cloud",

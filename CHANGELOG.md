@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+### Features
+
+- Prepare version 0.5.0 with gh-aw `v1.4.8` as the only supported workflow
+  compiler and recompile the Intake and Build-cloud locks. This does not
+  change the live acme version pin or adopt the release.
+
 ### Bug Fixes
 
 - Prepare version 0.4.0 with scoped actionlint compatibility for valid generated

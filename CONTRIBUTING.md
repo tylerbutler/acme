@@ -26,7 +26,7 @@ just check
 Rust and Python tests. These ordinary local checks do not require a PAT,
 repository secrets, or Copilot access.
 
-GitHub CLI with the gh-aw extension pinned to `v0.93.5` and actionlint are
+GitHub CLI with the gh-aw extension pinned to `v1.4.8` and actionlint are
 needed only to recompile agent workflows with `just workflows`, not for
 `just check`. See [Recompile workflow fixtures](docs/bootstrap.md#recompile-workflow-fixtures)
 for the existing setup commands.

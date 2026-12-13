@@ -48,10 +48,23 @@ check: fmt-check lint check-configs check-schema test
 
 ci: check
 
-# Requires github/gh-aw pinned to v0.93.5.
+# Requires github/gh-aw pinned to v1.4.8.
 workflows:
-    test "$(gh aw version)" = "gh aw version v0.93.5"
-    gh aw compile --no-check-update --actionlint
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test "$(gh aw version)" = "gh aw version v1.4.8"
+    root="$PWD"
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    # Exclude ambient repository metadata from the compiler inputs.
+    mkdir -p "$work/.github/workflows" "$work/.github/aw"
+    cp .github/workflows/*.md "$work/.github/workflows/"
+    cp .github/aw/actions-lock.json "$work/.github/aw/"
+    cd "$work"
+    git init --quiet --template= --initial-branch=acme
+    # By default, gh-aw runs actionlint in Docker. Use the actionlint on PATH, as acme compile does.
+    GH_AW_TRUST_LOCAL_SCANNERS=true gh aw compile --no-check-update --strict --action-mode action --action-tag v1.4.8 --actionlint
+    cp .github/workflows/*.lock.yml "$root/.github/workflows/"
 
 # Requires local pinned compiler and runtime paths; does not run a workflow.
 prove-assignment:
@@ -61,7 +74,7 @@ prove-assignment:
 prove-event-gates:
     ACME_EVENT_GATE_PROOF=1 python3 -m unittest discover -s tests -p test_workflow_events.py -v
 
-# Requires installed gh-aw v0.93.5 and actionlint; does not run workflow jobs.
+# Requires installed gh-aw v1.4.8 and actionlint; does not run workflow jobs.
 prove-compilation:
     cargo test --locked --test compiled_compiler -- --ignored
 
