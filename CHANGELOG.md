@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+## [0.5.0] - 2026-12-13
+
 ### Features
 
 - Prepare version 0.5.0 with gh-aw `v1.4.8` as the only supported workflow
@@ -14,6 +16,11 @@ All notable changes to this project will be documented in this file.
 
 - Compile workflows with the default macOS temporary directory, including
   temporary paths with symlinked ancestors.
+
+## [0.4.0] - 2026-10-30
+
+### Bug Fixes
+
 - Prepare version 0.4.0 with scoped actionlint compatibility for valid generated
   `concurrency.queue` and `job.workflow_ref` syntax, while preserving unrelated
   lint failures.
