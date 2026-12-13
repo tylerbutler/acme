@@ -133,6 +133,42 @@ approval for other issues.
 
 ## Writing issues
 
+### Issue roles
+
+Use exactly one role label for each classified issue:
+
+- `tracking` coordinates related issues, milestones or prerequisites. Link
+  child tasks and use a checklist when useful. Do not assign a builder or
+  apply `ready-for-agent` to the tracker itself.
+- `task` defines one bounded work item, including bug fixes, implementation,
+  documentation or planning. A task may still need a spec or prerequisites.
+  Human-only work stays human-only.
+
+Role and status are separate. A blocked task is still a task; a tracker with
+a merged spec is still a tracker. Preserve the meanings of `needs-spec`,
+`blocked`, `in-progress`, `needs-human-review`, `bug`, `idea` and
+`ready-for-agent`. Neither role grants build approval, confirms spec coverage
+or proves that prerequisites are complete. Tracker approval never transfers
+to its children.
+
+An issue with neither role label is unclassified, not implicitly assignable.
+Both roles mean conflicting classification. An author or maintainer must resolve
+the conflict; do not infer a role from a title or silently choose one.
+Parent/sub-issue links do not set the role: a tracker can have no children,
+and a task needs no parent.
+
+An author or maintainer can explicitly change a role. Preserve relevant links
+and history, remove the old role and apply the new one. Do not change readiness
+or assignment as a side effect. API, `gh` and blank-editor authors must select
+the role explicitly.
+
+This is an authoring convention, not a machine-enforced assignment gate.
+Build-cloud and direct owner assignment remain unchanged. The `tracking`
+label does not mechanically prevent assignment through either route. Intake
+does not infer, apply or correct role labels.
+
+### Issue content
+
 Keep issues short. Standing rules in this file always apply; do not repeat them.
 
 - Goal: one to three sentences.

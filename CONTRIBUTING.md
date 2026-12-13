@@ -37,8 +37,8 @@ Use Conventional Commits. `commit-types.json` defines the supported types.
 After changing it, run `just generate-configs`. Do not edit generated
 `cliff.toml` or `.commitlintrc.json` directly.
 
-The factory files are hand-built golden fixtures during bootstrap. Change
-`factory/factory.toml` and the matching fixtures together. No renderer exists yet.
+Keep reviewed factory fixtures and their bundled module assets consistent.
+Review rendered output before adoption.
 Do not enable an agent workflow or create a secret as part of an unrelated PR.
 
 Only the repository owner may approve a build. The owner can add
@@ -50,3 +50,58 @@ variable gates. Either route approves a build, not a merge. See
 Keep issues short: a brief goal, three to five acceptance scenarios and
 issue-specific non-goals. Do not repeat the standing rules in `AGENTS.md`.
 See [Writing issues](AGENTS.md#writing-issues).
+
+## Issue roles
+
+Use **Tracking issue** to coordinate several tasks or prerequisites. Use
+**Bug**, **Idea** or **Spec request** for one bounded task. The forms select
+`tracking` or `task` without changing build approval. Existing `[bug]`, `[idea]`
+and `[spec]` title prefixes describe categories, not roles; do not add a role
+prefix to titles.
+
+For example, a preset rollout that links validation and integration tasks is
+`tracking`. Each bounded validation or integration issue is `task`, even while
+`blocked`. A human-only planning or provisioning step can also be a `task`;
+the label does not authorize an agent to do it.
+
+When using the API, `gh` or a blank editor, select one role explicitly:
+
+```sh
+gh issue create --repo OWNER/REPO --label tracking --title "Coordinate the rollout" --body-file tracker.txt
+gh issue create --repo OWNER/REPO --label task --title "Document the upgrade" --body-file task.txt
+```
+
+The body files must contain the applicable goal, checks, links and non-goals.
+Use these issue-list filters:
+
+- Trackers: `is:issue is:open label:tracking`
+- Tasks: `is:issue is:open label:task`
+
+An issue without either label is unclassified. Both labels indicate a conflict
+for an author or maintainer to resolve, not permission to choose automatically.
+For explicit role changes, preserve links and history, remove the old role and
+add the new one without changing status labels or assignment. See the
+[role contract](AGENTS.md#issue-roles) for the approval boundaries.
+
+### Role-asset rollout
+
+Publishing these fixtures does not provision GitHub labels or backfill issues.
+Both operations need separate owner approval under
+[spec 0016](docs/specs/0016-issue-role-labels.md). Review the finite backfill plan
+in #122 or its implementation PR against current open issue bodies before
+execution. Recheck state, body, labels and assignments; stop on changed inputs
+or conflicting roles. Skip issues that have closed or already have the approved
+role. Change only role labels, and verify all other fields remain unchanged.
+
+The changed fixtures also leave `factory/managed-files.json` unchanged. The
+old hashes deliberately cause sync to reject the changed owned files until
+the owner reviews adoption. Do not edit hashes to bypass that conflict.
+For an approved rollout, preserve the reviewed diff and verify the previous
+bytes against the record in an isolated checkout. Restore only those verified
+previous bytes, then let the matching new binary update the owned files and
+adopt the exact tracking-form bytes through normal sync. Review every output
+and the generated record; require a clean second sync and `sync --check`.
+Stop on any unexpected difference. Follow the
+[owner-only adoption guidance](docs/bootstrap.md#owner-only-stage0-adoption)
+for release pins and read-only doctor evidence. Do not change live files or
+metadata merely to make an implementation check pass.

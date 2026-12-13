@@ -1441,6 +1441,50 @@ fn duplicate_managed_rulesets_fail_and_unrelated_rulesets_are_ignored() {
 }
 
 #[test]
+fn role_labels_are_checked_for_missing_color_and_description_drift() {
+    let config =
+        FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("fixture config");
+    for (name, check_id, color, description) in [
+        (
+            "tracking",
+            "github.label.tracking",
+            "5319E7",
+            "Coordinates work; not an agent build task",
+        ),
+        (
+            "task",
+            "github.label.task",
+            "C5DEF5",
+            "One work item; not build approval",
+        ),
+    ] {
+        for drift in ["none", "missing", "color", "description"] {
+            let mut github = FakeGitHub::matching();
+            let labels = github.responses.get_mut(LABELS).unwrap()[0]
+                .as_array_mut()
+                .unwrap();
+            labels.retain(|label| label["name"] != name);
+            if drift != "missing" {
+                labels.push(json!({
+                    "name": name,
+                    "color": if drift == "color" { "000000" } else { color },
+                    "description": if drift == "description" { "changed" } else { description }
+                }));
+            }
+            let before = github.responses.clone();
+            let report = run_doctor(&config, Path::new(ROOT), &github);
+            let check = report
+                .checks
+                .iter()
+                .find(|check| check.id == check_id)
+                .unwrap();
+            assert_eq!(check.passed, drift == "none", "{name} {drift}\n{report}");
+            assert_eq!(github.responses, before);
+        }
+    }
+}
+
+#[test]
 fn missing_or_duplicate_managed_labels_fail() {
     let config =
         FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("fixture config");
@@ -1547,6 +1591,38 @@ fn remove_labels_dependency(config: &mut FactoryConfig) {
 
 fn change_merge_implementation(config: &mut FactoryConfig) {
     "auto".clone_into(&mut config.modules.merge.implementation);
+}
+
+#[test]
+fn tracking_form_requires_goal_completion_and_non_goals_without_rewrites() {
+    let config =
+        FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("fixture config");
+    let root = temporary_root();
+    copy_assets(&root);
+    let path = root.join(".github/ISSUE_TEMPLATE/tracking.yml");
+    let reviewed = include_str!("../.github/ISSUE_TEMPLATE/tracking.yml");
+    for field in [None, Some("goal"), Some("completion"), Some("non-goals")] {
+        let contents = field.map_or_else(
+            || reviewed.to_owned(),
+            |field| {
+                let (before, after) = reviewed.split_once(&format!("    id: {field}\n")).unwrap();
+                format!(
+                    "{before}    id: {field}\n{}",
+                    after.replacen("required: true", "required: false", 1)
+                )
+            },
+        );
+        fs::write(&path, &contents).unwrap();
+        let report = run_doctor(&config, &root, &FakeGitHub::matching());
+        let check = report
+            .checks
+            .iter()
+            .find(|check| check.id == "local.issue-form.tracking")
+            .expect("tracking field check");
+        assert_eq!(check.passed, field.is_none(), "{field:?}\n{report}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

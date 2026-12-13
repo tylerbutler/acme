@@ -1,7 +1,7 @@
 name: Idea
-description: Propose a change before writing a spec.
+description: Propose one change before writing a spec. Use Tracking issue to coordinate multiple tasks.
 title: "[idea] "
-labels: [idea, needs-spec]
+labels: [idea, needs-spec, task]
 body:
   - type: textarea
     id: goal

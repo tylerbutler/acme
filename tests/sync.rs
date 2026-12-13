@@ -13,6 +13,7 @@ const FACTORY: &str = include_str!("../factory/factory.toml");
 const RECORD: &str = "factory/managed-files.json";
 const CI: &str = ".github/workflows/ci.yml";
 const LABELS: &str = ".github/labels.yml";
+const TRACKING: &str = ".github/ISSUE_TEMPLATE/tracking.yml";
 
 struct Workspace(PathBuf, compiled_fixture::ReviewFixture);
 
@@ -156,12 +157,12 @@ fn sync_creates_sorted_hashed_inventory_and_second_sync_is_a_noop() {
     assert_eq!(record["format_version"], 1);
     assert_eq!(record["acme_version"], env!("CARGO_PKG_VERSION"));
     let all_entries = record["entries"].as_array().unwrap();
-    assert_eq!(all_entries.len(), 13);
+    assert_eq!(all_entries.len(), 14);
     let entries: Vec<_> = all_entries
         .iter()
         .filter(|entry| !matches!(entry["module"].as_str(), Some("intake" | "build_cloud")))
         .collect();
-    assert_eq!(entries.len(), 8);
+    assert_eq!(entries.len(), 9);
     let paths: Vec<_> = entries
         .iter()
         .map(|entry| entry["path"].as_str().unwrap())
@@ -303,6 +304,152 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
 }
 
 #[test]
+fn tracking_adoption_requires_exact_bytes_before_any_writes() {
+    let expected = include_bytes!("../.github/ISSUE_TEMPLATE/tracking.yml");
+    for matches in [true, false] {
+        let workspace = Workspace::new();
+        let path = workspace.0.join(TRACKING);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut bytes = expected.to_vec();
+        if !matches {
+            bytes.push(b'\n');
+        }
+        fs::write(&path, &bytes).unwrap();
+        let before = tree(&workspace.0);
+        let check = workspace.run(&["sync", "--check"]);
+        fails(&check, if matches { "drift" } else { "unowned" });
+        assert_eq!(tree(&workspace.0), before);
+        if matches {
+            workspace.sync();
+            assert_eq!(fs::read(path).unwrap(), expected);
+            assert!(
+                workspace.record()["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry["path"] == TRACKING && entry["module"] == "issue-forms")
+            );
+            succeeds(&workspace.run(&["sync", "--check"]));
+        } else {
+            fails(&workspace.run(&["sync"]), "unowned");
+            assert_eq!(tree(&workspace.0), before);
+        }
+    }
+}
+
+#[test]
+fn previous_owned_forms_update_only_when_recorded_bytes_are_unchanged() {
+    let forms = [
+        (
+            ".github/ISSUE_TEMPLATE/bug.yml",
+            include_str!("../.github/ISSUE_TEMPLATE/bug.yml"),
+            "Report one bug with a reproducible case. Use Tracking issue to coordinate multiple tasks.",
+            "Report incorrect behavior with a reproducible case.",
+        ),
+        (
+            ".github/ISSUE_TEMPLATE/idea.yml",
+            include_str!("../.github/ISSUE_TEMPLATE/idea.yml"),
+            "Propose one change before writing a spec. Use Tracking issue to coordinate multiple tasks.",
+            "Propose a change before writing a spec.",
+        ),
+        (
+            ".github/ISSUE_TEMPLATE/spec-request.yml",
+            include_str!("../.github/ISSUE_TEMPLATE/spec-request.yml"),
+            "Define one task for a human-approved spec. Use Tracking issue to coordinate multiple tasks.",
+            "Define a bounded task for a human-approved spec.",
+        ),
+    ];
+    for modified in [false, true] {
+        let workspace = Workspace::new();
+        workspace.sync();
+        let mut record = workspace.record();
+        record["acme_version"] = "0.0.1".into();
+        record["entries"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|entry| entry["path"] != TRACKING);
+        for (path, current, new_description, old_description) in forms {
+            let previous = current
+                .replace(new_description, old_description)
+                .replace(", task]", "]");
+            assert_ne!(previous, current);
+            fs::write(workspace.0.join(path), &previous).unwrap();
+            let entry = record["entries"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|entry| entry["path"] == path)
+                .unwrap();
+            entry["sha256"] = format!("{:x}", Sha256::digest(previous.as_bytes())).into();
+        }
+        workspace.write_record(&record);
+        if modified {
+            fs::write(workspace.0.join(forms[2].0), "human edit").unwrap();
+        }
+        let before = tree(&workspace.0);
+        let check = workspace.run(&["sync", "--check"]);
+        fails(&check, if modified { "modified owned" } else { "drift" });
+        assert_eq!(tree(&workspace.0), before);
+        if modified {
+            fails(&workspace.run(&["sync"]), "modified owned");
+            assert_eq!(tree(&workspace.0), before);
+        } else {
+            let stdout = String::from_utf8_lossy(&check.stdout);
+            for (path, _, _, _) in forms {
+                assert!(stdout.contains(&format!("update {path}")), "{stdout}");
+            }
+            assert!(!stdout.contains(&format!("create {TRACKING}")));
+            workspace.sync();
+            for (path, current, _, _) in forms {
+                assert_eq!(
+                    fs::read(workspace.0.join(path)).unwrap(),
+                    current.as_bytes()
+                );
+            }
+            succeeds(&workspace.run(&["sync", "--check"]));
+        }
+    }
+}
+
+#[test]
+fn tracking_removal_requires_ownership_and_unmodified_bytes() {
+    for (owned, modified) in [(true, false), (true, true), (false, false)] {
+        let workspace = Workspace::new();
+        workspace.sync();
+        let custom = workspace.0.join(".github/ISSUE_TEMPLATE/custom.yml");
+        fs::write(&custom, "custom form").unwrap();
+        if !owned {
+            let mut record = workspace.record();
+            record["entries"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|entry| entry["path"] != TRACKING);
+            workspace.write_record(&record);
+        }
+        if modified {
+            fs::write(workspace.0.join(TRACKING), "human edit").unwrap();
+        }
+        workspace.change(disable_intake);
+        workspace.change(|config| {
+            config["modules"]["ci"]["step_names"][0] = "Changed step".into();
+        });
+        let before = tree(&workspace.0);
+        let check = workspace.run(&["sync", "--check"]);
+        fails(&check, if modified { "modified owned" } else { "drift" });
+        assert_eq!(tree(&workspace.0), before);
+        if modified {
+            fails(&workspace.run(&["sync"]), "modified owned");
+            assert_eq!(tree(&workspace.0), before);
+        } else {
+            workspace.sync();
+            assert_eq!(workspace.0.join(TRACKING).exists(), !owned);
+            assert_eq!(fs::read_to_string(custom).unwrap(), "custom form");
+            succeeds(&workspace.run(&["sync", "--check"]));
+        }
+    }
+}
+
+#[test]
 fn matching_hand_built_files_are_adopted_but_check_does_not_adopt() {
     let workspace = Workspace::new();
     let config = acme::FactoryConfig::load(workspace.0.join("factory/factory.toml")).unwrap();
@@ -390,6 +537,7 @@ fn disabling_intake_removes_only_recorded_outputs_and_keeps_directories() {
     workspace.sync();
     assert!(!workspace.0.join(LABELS).exists());
     assert!(!workspace.0.join(".github/ISSUE_TEMPLATE/bug.yml").exists());
+    assert!(!workspace.0.join(TRACKING).exists());
     assert!(workspace.0.join(".github/ISSUE_TEMPLATE").is_dir());
     assert_eq!(fs::read_to_string(unrelated).unwrap(), "keep");
     assert_eq!(
