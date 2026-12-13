@@ -371,6 +371,7 @@ fn handoff_rejects_symlinked_and_nonregular_inputs_and_checkout_targets() {
     let workspace = Workspace::new();
     let review = reviewed_inputs(&workspace);
     let config = workspace.config();
+    let socket = workspace.0.join("socket");
     symlink(&review, workspace.0.join("review-link")).unwrap();
     rejects_handoff(&config, &workspace, &workspace.0.join("review-link"));
     let outputs = validate_compiled_inputs(&config, &workspace.0, &review).unwrap();
@@ -390,7 +391,8 @@ fn handoff_rejects_symlinked_and_nonregular_inputs_and_checkout_targets() {
             rejects_handoff(&config, &workspace, &review);
             fs::remove_file(&input).unwrap();
         }
-        let listener = UnixListener::bind(&input).unwrap();
+        let listener = UnixListener::bind(&socket).unwrap();
+        fs::rename(&socket, &input).unwrap();
         rejects_handoff(&config, &workspace, &review);
         drop(listener);
         fs::remove_file(&input).unwrap();
@@ -416,7 +418,8 @@ fn handoff_rejects_symlinked_and_nonregular_inputs_and_checkout_targets() {
             rejects_sync(&config, &workspace, &review);
             fs::remove_file(&target).unwrap();
         }
-        let listener = UnixListener::bind(&target).unwrap();
+        let listener = UnixListener::bind(&socket).unwrap();
+        fs::rename(&socket, &target).unwrap();
         rejects_sync(&config, &workspace, &review);
         drop(listener);
         fs::remove_file(&target).unwrap();
@@ -693,7 +696,7 @@ struct Workspace(PathBuf);
 impl Workspace {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
+        let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "acme-compiled-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -795,6 +798,74 @@ fn isolated_compilation_is_repeatable_and_returns_owned_validated_bytes() {
     );
     assert!(!workspace.0.join(".github").exists());
     assert!(!workspace.0.join("factory").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_temporary_root_preserves_compiled_bytes_and_record() {
+    let workspace = Workspace::new();
+    succeeds(&compile_fixture(&workspace, "seed", ""));
+    let external = Workspace::new();
+    let temporary = external.0.join("temporary");
+    fs::create_dir(&temporary).unwrap();
+    let alias = workspace.0.join("temporary-link");
+    std::os::unix::fs::symlink(&external.0, &alias).unwrap();
+    for (root, output) in [
+        (temporary.clone(), "resolved"),
+        (alias.join("temporary"), "linked-ancestor"),
+        (alias, "linked-root"),
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_acme"))
+            .current_dir(&workspace.0)
+            .env("PATH", workspace.0.join("bin"))
+            .env("TMPDIR", root)
+            .args(["compile", "--config", "factory.toml", "--output", output])
+            .output()
+            .unwrap();
+        succeeds(&result);
+        assert_eq!(
+            snapshot(&workspace.0.join(output)),
+            snapshot(&workspace.0.join("seed"))
+        );
+        validate_compiled_inputs(&workspace.config(), &workspace.0, &workspace.0.join(output))
+            .unwrap();
+        assert_eq!(fs::read_dir(&temporary).unwrap().count(), 0);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resolved_temporary_root_must_not_overlap_repository_or_destination() {
+    let workspace = Workspace::new();
+    succeeds(&compile_fixture(&workspace, "seed", ""));
+    let external = Workspace::new();
+    let destination = external.0.join("review");
+    for name in ["temporary", "review"] {
+        let temporary = if name == "temporary" {
+            workspace.0.join(name)
+        } else {
+            destination.clone()
+        };
+        fs::create_dir(&temporary).unwrap();
+        let alias = external.0.join(format!("{name}-link"));
+        std::os::unix::fs::symlink(&temporary, &alias).unwrap();
+        let before = snapshot(&workspace.0);
+        let external_before = snapshot(&external.0);
+        let result = Command::new(env!("CARGO_BIN_EXE_acme"))
+            .current_dir(&workspace.0)
+            .env("PATH", workspace.0.join("bin"))
+            .env("TMPDIR", alias)
+            .args(["compile", "--config", "factory.toml", "--output"])
+            .arg(&destination)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("temporary directory must be outside")
+        );
+        assert_eq!(snapshot(&workspace.0), before);
+        assert_eq!(snapshot(&external.0), external_before);
+    }
 }
 
 #[cfg(unix)]
@@ -1060,17 +1131,21 @@ fn temporary_parent_must_not_be_inside_any_git_checkout() {
         }
         let temporary = external.0.join("temporary");
         fs::create_dir(&temporary).unwrap();
+        let alias = workspace.0.join(format!("temporary-{marker}"));
+        std::os::unix::fs::symlink(&external.0, &alias).unwrap();
         fs::write(external.0.join(".gitattributes"), "human-owned\n").unwrap();
-        let result = Command::new(env!("CARGO_BIN_EXE_acme"))
-            .current_dir(&workspace.0)
-            .env("PATH", workspace.0.join("bin"))
-            .env("HOME", &workspace.0)
-            .env("TMPDIR", &temporary)
-            .args(["compile", "--config", "factory.toml", "--output", "review"])
-            .output()
-            .unwrap();
-        assert!(!result.status.success());
-        assert!(String::from_utf8_lossy(&result.stderr).contains("Git checkout"));
+        for root in [&temporary, &alias.join("temporary")] {
+            let result = Command::new(env!("CARGO_BIN_EXE_acme"))
+                .current_dir(&workspace.0)
+                .env("PATH", workspace.0.join("bin"))
+                .env("HOME", &workspace.0)
+                .env("TMPDIR", root)
+                .args(["compile", "--config", "factory.toml", "--output", "review"])
+                .output()
+                .unwrap();
+            assert!(!result.status.success());
+            assert!(String::from_utf8_lossy(&result.stderr).contains("Git checkout"));
+        }
         assert_eq!(fs::read_dir(&temporary).unwrap().count(), 0);
         assert_eq!(
             fs::read(external.0.join(".gitattributes")).unwrap(),
@@ -1148,6 +1223,14 @@ fn unsafe_or_nonempty_destinations_are_rejected_before_tools() {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&workspace.0, workspace.0.join("link")).unwrap();
+        assert!(
+            compile_agent_workflows(
+                &workspace.config(),
+                &workspace.0.join("link"),
+                &workspace.0.join("output")
+            )
+            .is_err()
+        );
         assert!(
             compile_agent_workflows(
                 &workspace.config(),
