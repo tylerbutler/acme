@@ -418,8 +418,6 @@ budgets unchanged. Do not use bootstrap mode or a fictitious pin. Do not run
    shasum -a 256 target/release/acme
    ```
 
-   On macOS, use `TMPDIR=/private/tmp just check` if the default temporary path
-   has symlink components. Record the environment override with the results.
    Preserve the binary outside `target/`, together with its revision, package
    version, toolchain and SHA-256. Do not rebuild it from an unmerged adoption
    branch and call it the released binary.
@@ -452,17 +450,17 @@ budgets unchanged. Do not use bootstrap mode or a fictitious pin. Do not run
    With the approved config, compile and render into separate new directories:
 
    ```sh
-   review=$(mktemp -d)
-   preview=$(mktemp -d)
+   review=$(cd "$(mktemp -d)" && pwd -P)
+   preview=$(cd "$(mktemp -d)" && pwd -P)
    "$acme_binary" compile --config factory/factory.toml --output "$review"
    "$acme_binary" render --config factory/factory.toml \
      --compiled-inputs "$review" --output "$preview"
    ```
 
-   Use canonical directory paths without symlink components. On macOS,
-   set `TMPDIR=/private/tmp` before these commands if needed. Keep temporary
-   compilation outside Git checkouts. Compilation does not run inference or
-   workflow jobs.
+   Use canonical directory paths without symlink components, as above.
+   Compilation resolves the system temporary path; no `TMPDIR` override is
+   needed on macOS. Keep temporary compilation outside Git checkouts.
+   Compilation does not run inference or workflow jobs.
 3. Compare every rendered file with its matching checkout path using raw bytes.
    Require all 13 files to match: the 8 M2 files listed in stage0 adoption,
    both workflow Markdown files, both compiled locks and

@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+- Compile workflows with the default macOS temporary directory, including
+  temporary paths with symlinked ancestors.
 - Prepare version 0.4.0 with scoped actionlint compatibility for valid generated
   `concurrency.queue` and `job.workflow_ref` syntax, while preserving unrelated
   lint failures.

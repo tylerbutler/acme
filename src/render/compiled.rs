@@ -613,7 +613,7 @@ struct Workspace(PathBuf);
 impl Workspace {
     fn new(repository: &Path, destination: &Path) -> Result<Self, CompileError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let temporary = safe_absolute(&std::env::temp_dir())?;
+        let temporary = std::env::temp_dir().canonicalize().map_err(io_error)?;
         let repository = safe_absolute(repository)?;
         if temporary.starts_with(&repository) || temporary.starts_with(destination) {
             return Err(error(
