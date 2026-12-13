@@ -96,6 +96,25 @@ Use GitHub's draft status, not a `[WIP]` title prefix, to mark unfinished work.
 L3 is the only enabled autonomy level: a human reviews and merges.
 Do not approve, merge or enable auto-merge.
 
+### Manual PR review pilot
+
+For pilot issues only, follow [spec 0017](docs/specs/0017-pr-review-handoff.md).
+Before editing, map each acceptance scenario in the approved issue to a check,
+artifact or manual observation. Flag checks that are unavailable or need owner
+approval before relying on them. The builder owns this mapping; do not ask the
+owner for a second spec or checklist.
+
+At handoff, fix routine failures within scope and complete the PR-template
+paragraph for the current revision. Put unresolved owner decisions first.
+For each scenario, state the claim, evidence and gap. Link the specific run or
+artifact, or give the command, scope and observed result. Label inference as
+inference. A test's existence, a skipped check or green aggregate CI does not
+prove an untested scenario. If a decisive check cannot run, explain what remains
+unknown, why it matters and what decision or check is needed. If evidence predates
+a relevant change or no longer covers the current revision, refresh it or mark
+the claim unverified before handoff. Ordinary comparison PRs keep their usual
+format. The summary does not approve a merge.
+
 ## Build routes
 
 The owner can start a build in two ways. Both are owner approval; neither
