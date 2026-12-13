@@ -309,6 +309,22 @@ fn supported_config_values_are_rendered_not_silently_ignored() {
 }
 
 #[test]
+fn agent_sources_require_the_single_supported_compiler_version() {
+    let workspace = Workspace::new();
+    let mut config = config();
+    config.toolchain.gh_aw.version = "v1.4.8".to_owned();
+    assert!(workspace.plan(&config).is_ok());
+    for version in ["v0.93.5", "v1.4.7", "v1.4.9", "1.4.8", "latest"] {
+        config.toolchain.gh_aw.version = version.to_owned();
+        let error = workspace.plan(&config).unwrap_err().to_string();
+        assert!(
+            error.contains("toolchain.gh_aw.version = v1.4.8"),
+            "{version}: {error}"
+        );
+    }
+}
+
+#[test]
 fn unsupported_inputs_and_injection_fail_explicitly() {
     let workspace = Workspace::new();
     let changes: &[fn(&mut FactoryConfig)] = &[

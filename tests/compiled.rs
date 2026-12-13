@@ -966,7 +966,7 @@ fn missing_wrong_or_failed_tools_are_explicit_and_never_publish() {
     );
     let result = run_cli(&workspace, "output", &bin);
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("v0.93.5"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("v1.4.8"));
     assert!(compile_fixture(&workspace, "good", "").status.success());
     for version in ["v1.7.11", "unknown", "v1.7.12-beta", ""] {
         executable(

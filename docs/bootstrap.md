@@ -86,7 +86,7 @@ Threat detection keeps its separate compiler-default credit limit.
 Install the pinned compiler and actionlint, then run:
 
 ```sh
-gh extension install github/gh-aw --pin v0.93.5
+gh extension install github/gh-aw --pin v1.4.8
 just workflows
 ```
 
@@ -446,7 +446,7 @@ budgets unchanged. Do not use bootstrap mode or a fictitious pin. Do not run
    `toolchain.acme.target_version` in `factory/factory.toml`, from `"0.1.0"`
    to `"0.4.0"`. Keep `bootstrap = false` and all other config values unchanged.
    The package version, real release tag and installed binary must match.
-2. Install gh-aw `v0.93.5`, native actionlint `1.7.12` or later, and Git `2.28`
+2. Install gh-aw `v1.4.8`, native actionlint `1.7.12` or later, and Git `2.28`
    or later if missing.
    Tool installation is an explicit prerequisite, not part of compilation.
    With the approved config, compile and render into separate new directories:

@@ -12,11 +12,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from test_assignment_handoff import ACTION_SHA
-
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests/fixtures/workflow-events.json"
-RUNTIME_SHA256 = "0eaedb459714f6434459e36e0b35c2818268a7992903ef0e48b74d6381a7d4f8"
+ACTION_SHA = "77d9990c6365a3aec005be071518ac236abafce5"
+RUNTIME_SHA256 = "dd3b4b9118ff0d8cf31c296c772f85ec700d3e28e18836e0508fdeea466a491e"
 SPEC = importlib.util.spec_from_file_location(
     "event_approval", ROOT / "scripts/check-build-approval.py"
 )
@@ -260,6 +259,7 @@ class CompiledEventFixtures(WorkflowEventFixture, unittest.TestCase):
             }
             if name == "build-cloud":
                 expected["approval"] = ["activation"]
+                expected["detection"].append("approval")
             for job, dependencies in expected.items():
                 with self.subTest(workflow=name, job=job):
                     self.assertEqual(needs(block(lock, job, 2)), dependencies)
@@ -304,14 +304,17 @@ class CompiledEventFixtures(WorkflowEventFixture, unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn("\npermissions: {}\n", lock)
                 self.assertEqual(
-                    block(block(lock, "agent", 2), "permissions", 4),
+                    re.sub(r" # [^\n]*", "", block(block(lock, "agent", 2), "permissions", 4)),
                     "      contents: read\n      issues: read\n"
                     + ("      pull-requests: read\n" if name == "intake" else ""),
                 )
                 expected = "      issues: write\n"
                 if name == "intake":
                     expected += "      pull-requests: write\n"
-                self.assertEqual(block(block(lock, "safe_outputs", 2), "permissions", 4), expected)
+                self.assertEqual(
+                    re.sub(r" # [^\n]*", "", block(block(lock, "safe_outputs", 2), "permissions", 4)),
+                    expected,
+                )
 
     def test_intake_prompt_contract_fixtures_without_inference(self):
         # These checks verify prompt requirements, not model compliance.
@@ -446,7 +449,7 @@ class PinnedWorkflowEventProof(WorkflowEventFixture, unittest.TestCase):
         lock = self.locks[name]
         self.assertIn(f"github/gh-aw-actions/setup@{ACTION_SHA}", lock)
         metadata = json.loads(lock.splitlines()[0].split(": ", 1)[1])
-        self.assertEqual(metadata["compiler_version"], "v0.93.5")
+        self.assertEqual(metadata["compiler_version"], "v1.4.8")
         membership = block(lock, "pre_activation", 2)
         safe = block(lock, "safe_outputs", 2)
 

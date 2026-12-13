@@ -11,7 +11,7 @@ bootstrap = false
 target_version = "0.4.0"
 
 [toolchain.gh_aw]
-version = "v0.93.5"
+version = "v1.4.8"
 
 [budget]
 enforce_monthly = false

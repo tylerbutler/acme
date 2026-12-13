@@ -88,7 +88,7 @@ pub fn compile_fixture(
     }
     let config = FactoryConfig::load(repository.join(config_path)).unwrap();
     let mut arguments =
-        "compile --no-check-update --strict --action-mode action --action-tag v0.93.5".to_owned();
+        "compile --no-check-update --strict --action-mode action --action-tag v1.4.8".to_owned();
     if config.modules.build_cloud.enabled {
         arguments.push_str(" .github/workflows/build-cloud.md");
     }
@@ -101,7 +101,7 @@ pub fn compile_fixture(
         &format!(
             "#!/bin/sh\n\
              case \"$1\" in\n\
-             version) printf 'gh aw version v0.93.5\\n'; exit 0;;\n\
+             version) printf 'gh aw version v1.4.8\\n'; exit 0;;\n\
              compile)\n\
              test \"$#\" -eq {count} || exit 85\n\
              test \"$*\" = '{arguments}' || exit 85\n\

@@ -6,11 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-const COMPILER_VERSION: &str = "v0.93.5";
-// gh-aw v0.93.5 threat_detection_helpers.go and copilot_engine_execution.go.
-// An explicit expression avoids controller inheritance and retains the auto fallback.
+const COMPILER_VERSION: &str = "v1.4.8";
+// gh-aw v1.4.8 threat_detection_helpers.go and copilot_engine_execution.go.
+// Keep detection independent from the controller model.
 const DETECTION_SELECTION: &str =
     "${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'detection' }}";
+// Preserve the pre-upgrade fallback when no detection model is set.
+const DETECTION_FALLBACK_ENV: &str = "    engine:\n      id: copilot\n      env:\n        GH_AW_MODEL_FALLBACK: ${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'auto' }}\n";
 
 /// Source bytes and future ownership only, not a compiled-input or checkout plan.
 #[derive(Debug, Eq, PartialEq)]
@@ -368,9 +370,12 @@ fn render_workflow(
     if let Some(model) = detection_selection {
         replace(
             &mut source,
-            "safe-outputs:\n",
-            &format!("safe-outputs:\n  threat-detection:\n    model: {model}\n"),
+            "  threat-detection:\n",
+            &format!("  threat-detection:\n    model: {model}\n"),
         )?;
+    }
+    if detection.is_some() {
+        replace(&mut source, DETECTION_FALLBACK_ENV, "")?;
     }
     Ok(source.into_bytes())
 }

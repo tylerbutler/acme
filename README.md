@@ -81,7 +81,7 @@ ACME_GH_AW_ACTIONS=/absolute/path/to/gh-aw-actions just prove-event-gates
 ```
 
 Supply a local copy of `github/gh-aw-actions` at
-`de9d416cac8ccea1a2d582cb07c4b7db96946792` (gh-aw `v0.93.5`).
+`77d9990c6365a3aec005be071518ac236abafce5` (gh-aw `v1.4.8`).
 The proof verifies hashes of its JavaScript and JSON runtime files and requires
 Node.js. It does not download tools, use credentials, run inference or make
 remote writes. It reads the reviewed compiled Intake and Build-cloud locks,
@@ -270,7 +270,7 @@ planning, dependency checks, authored prerequisites and version checks described
 above. The output must be a new or empty directory. Compilation does not change
 checkout files or `factory/managed-files.json`. It does not install tools, fetch
 imports, run configured commands, run workflow jobs or require credentials.
-Install gh-aw `v0.93.5`, native `actionlint` version `1.7.12` or later, and
+Install gh-aw `v1.4.8`, native `actionlint` version `1.7.12` or later, and
 Git `2.28` or later. Acme finds `gh-aw` on `PATH` or in the standard gh extension
 directory. It does not invoke `gh aw` to discover or install a missing extension.
 
@@ -300,16 +300,22 @@ only fixed settings and the local tool search path restored. Ambient model,
 compiler, Git and credential settings do not select generated workflow behavior.
 The temporary directory must be outside Git checkouts and the review directory.
 Acme fixes the compiler options to `--no-check-update --strict --action-mode action
---action-tag v0.93.5` and supplies bundled action pins. It runs local actionlint
+--action-tag v1.4.8` and supplies bundled action pins. It runs local actionlint
 separately with `-shellcheck= -pyflakes=`. It does not use gh-aw's `--validate`
 or scanner-installation paths.
 
-Acme adds two scoped compatibility patterns for actionlint's missing support
-for generated `concurrency.queue` and `job.workflow_ref`. The pinned
-[gh-aw compiler also handles these known gaps](https://github.com/github/gh-aw/blob/v0.93.5/pkg/cli/lint_command.go#L19-L37).
+Acme adds scoped compatibility patterns for actionlint's missing support
+for generated `concurrency.queue`, job-level `cache-mode`, `job.workflow_ref`
+and `job.workflow_sha`. The pinned
+[gh-aw compiler also handles these known gaps](https://github.com/github/gh-aw/blob/v1.4.8/pkg/cli/lint_command.go).
 Other unknown concurrency keys, job properties and `workflow_ref` properties in
 other contexts still fail validation. The record binds these validator options;
 they are not caller-configurable. Failed tools report both stdout and stderr.
+
+Bundled workflows explicitly disable gh-aw's model routing to preserve the
+controller selection used before the compiler upgrade. They also retain the
+detector's `auto` fallback with `threat-detection.engine.env.GH_AW_MODEL_FALLBACK`.
+An explicit detection-model override does not use this fallback.
 
 For enabled workflows, compilation initializes an empty private Git repository
 with templates disabled and a fixed initial branch. Git metadata stays outside

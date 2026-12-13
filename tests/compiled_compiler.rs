@@ -104,6 +104,8 @@ fn assert_compiled_models(
             environment_values(lock, "agent", "COPILOT_MODEL"),
             [controller]
         );
+        assert!(environment_values(lock, "agent", "GH_AW_MODEL_ROUTING").is_empty());
+        assert!(environment_values(lock, "activation", "GH_AW_MODEL_ROUTING").is_empty());
         assert_eq!(
             environment_values(lock, "detection", "COPILOT_MODEL"),
             [detection]
@@ -131,7 +133,7 @@ fn assert_compiled_models(
 }
 
 #[test]
-#[ignore = "requires installed gh-aw v0.93.5 and actionlint; run just prove-compilation"]
+#[ignore = "requires installed gh-aw v1.4.8 and actionlint; run just prove-compilation"]
 fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
     for (controller, detection, expected_controller, expected_detection, expected_fallback) in [
         (
@@ -222,7 +224,7 @@ fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
 }
 
 #[test]
-#[ignore = "requires installed gh-aw v0.93.5 and actionlint; run just prove-compilation"]
+#[ignore = "requires installed gh-aw v1.4.8 and actionlint; run just prove-compilation"]
 fn pinned_validator_compatibility_preserves_unrelated_errors() {
     let repository = Workspace::new();
     let mut config = FactoryConfig::from_toml(include_str!("../factory/factory.toml")).unwrap();
@@ -238,22 +240,38 @@ fn pinned_validator_compatibility_preserves_unrelated_errors() {
         .map(|option| option.as_str().unwrap())
         .collect();
     let workflow = repository.0.join("validation.yml");
-    for (queue_key, expression, expected_error) in [
-        ("queue", "job.workflow_ref", None),
+    for (queue_key, cache_key, expression, expected_error) in [
+        ("queue", "cache-mode", "job.workflow_ref", None),
+        ("queue", "cache-mode", "job.workflow_sha", None),
         (
             "queuee",
+            "cache-mode",
             "job.workflow_ref",
             Some("unexpected key \"queuee\""),
         ),
         (
             "queue",
+            "cache-modee",
+            "job.workflow_ref",
+            Some("unexpected key \"cache-modee\""),
+        ),
+        (
+            "queue",
+            "cache-mode",
             "job.workflow_reff",
             Some("property \"workflow_reff\" is not defined"),
         ),
         (
             "queue",
+            "cache-mode",
             "runner.workflow_ref",
             Some("property \"workflow_ref\" is not defined"),
+        ),
+        (
+            "queue",
+            "cache-mode",
+            "runner.workflow_sha",
+            Some("property \"workflow_sha\" is not defined"),
         ),
     ] {
         fs::write(
@@ -267,6 +285,7 @@ concurrency:
 jobs:
   example:
     runs-on: ubuntu-latest
+    {cache_key}: read
     steps:
       - run: echo ok
         env:

@@ -74,7 +74,7 @@ verify token scopes, enforce path-author policy or model separation, or repair
 local drift. Do not pass `--fix` in an implementation run or CI. Live repairs
 require separate owner approval and authenticated repository-administration access.
 
-`just workflows` needs gh-aw v0.93.5 and actionlint.
+`just workflows` needs gh-aw v1.4.8 and actionlint.
 It compiles workflows; it does not run an agent.
 `just bootstrap-github` changes remote settings and needs owner approval.
 Do not run provisioning as part of normal development.
