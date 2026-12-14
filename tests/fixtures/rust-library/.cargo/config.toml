@@ -1,0 +1,14 @@
+[alias]
+b = "build"
+c = "check"
+t = "test"
+r = "run"
+d = "doc"
+
+[build]
+jobs = -1
+
+[net]
+retry = 2
+
+[target.x86_64-unknown-linux-gnu]

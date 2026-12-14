@@ -321,11 +321,21 @@ pub struct BuildCloudModuleConfig {
 #[serde(deny_unknown_fields)]
 pub struct CiModuleConfig {
     pub enabled: bool,
+    #[serde(default)]
+    pub management: CiManagement,
     pub gate: String,
     pub required_checks: Vec<String>,
     pub commands: Vec<String>,
     pub step_names: Vec<String>,
     pub provides: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CiManagement {
+    #[default]
+    Generated,
+    Existing,
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]

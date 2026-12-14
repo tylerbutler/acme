@@ -1,0 +1,17 @@
+[package]
+name = "library-fixture"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+
+[features]
+default = []
+demo = []
+
+[[example]]
+name = "demo"
+required-features = ["demo"]
+
+[[bench]]
+name = "measure"
+harness = false

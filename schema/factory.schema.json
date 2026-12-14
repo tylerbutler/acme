@@ -256,6 +256,13 @@
       },
       "additionalProperties": false
     },
+    "CiManagement": {
+      "type": "string",
+      "enum": [
+        "generated",
+        "existing"
+      ]
+    },
     "CiModuleConfig": {
       "type": "object",
       "required": [
@@ -278,6 +285,14 @@
         },
         "gate": {
           "type": "string"
+        },
+        "management": {
+          "default": "generated",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CiManagement"
+            }
+          ]
         },
         "provides": {
           "type": "array",

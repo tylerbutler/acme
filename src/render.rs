@@ -14,10 +14,10 @@ pub use compiled::{
     validate_compiled_inputs,
 };
 pub use output::{RenderError, render_to_directory, render_to_directory_with_compiled_inputs};
-pub(crate) use sync::read_regular;
 pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
 };
+pub(crate) use sync::{check_directories, read_regular};
 
 struct BytePlan {
     acme_version: &'static str,
@@ -121,7 +121,7 @@ pub struct CiStep {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub struct RenderPlanError(String);
+pub struct RenderPlanError(pub(crate) String);
 
 impl fmt::Display for RenderPlanError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -237,7 +237,7 @@ fn module_enabled(
     Ok(enabled)
 }
 
-fn validate_config(config: &FactoryConfig) -> Result<(), RenderPlanError> {
+pub(crate) fn validate_config(config: &FactoryConfig) -> Result<(), RenderPlanError> {
     let acme = &config.toolchain.acme;
     if !acme.bootstrap && acme.target_version != env!("CARGO_PKG_VERSION") {
         return Err(RenderPlanError(format!(
@@ -248,60 +248,9 @@ fn validate_config(config: &FactoryConfig) -> Result<(), RenderPlanError> {
             env!("CARGO_PKG_VERSION"),
         )));
     }
-    if config.profile != "cli" || config.languages != ["rust"] {
+    if crate::presets::select(config)? != crate::presets::Preset::RustCli {
         return Err(RenderPlanError(
             "unsupported render preset: require profile cli and languages [rust]".to_owned(),
-        ));
-    }
-    for (name, enabled) in [
-        ("review", config.modules.review.enabled),
-        ("holdout", config.modules.holdout.enabled),
-        ("build_local", config.modules.build_local.enabled),
-        ("release", config.modules.release.enabled),
-        ("ops", config.modules.ops.enabled),
-    ] {
-        if enabled {
-            return Err(RenderPlanError(format!(
-                "unsupported enabled module {name}"
-            )));
-        }
-    }
-    let ci = &config.modules.ci;
-    if ci.enabled
-        && (ci.gate != "required-status-check"
-            || ci.required_checks.len() != 1
-            || ci.required_checks[0].trim().is_empty()
-            || ci.commands.is_empty()
-            || ci.commands.len() != ci.step_names.len()
-            || ci
-                .commands
-                .iter()
-                .chain(&ci.step_names)
-                .any(|value| value.trim().is_empty()))
-    {
-        return Err(RenderPlanError(
-            "unsupported CI gate or inputs: use required-status-check, one required check, and one nonempty step name per command".to_owned(),
-        ));
-    }
-    let merge = &config.modules.merge;
-    if merge.enabled
-        && (ci.required_checks.is_empty()
-            || ci
-                .required_checks
-                .iter()
-                .any(|check| check.trim().is_empty()))
-    {
-        return Err(RenderPlanError(
-            "required-CI merge gate needs nonempty required check names".to_owned(),
-        ));
-    }
-    if merge.enabled
-        && (merge.implementation != "human"
-            || merge.gate != "required-ci-and-resolved-threads"
-            || merge.auto_merge)
-    {
-        return Err(RenderPlanError(
-            "unsupported merge gate: require human merge, required CI and resolved threads; auto_merge must be false".to_owned(),
         ));
     }
     Ok(())

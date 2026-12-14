@@ -121,6 +121,21 @@ pub fn run_doctor_with_compiled_inputs(
     compiled_inputs: Option<&Path>,
 ) -> DoctorReport {
     let mut report = DoctorReport { checks: Vec::new() };
+    if config.profile == "library"
+        || config.modules.ci.management == crate::config::CiManagement::Existing
+    {
+        if let Err(error) = crate::render::validate_config(config) {
+            push(
+                &mut report,
+                "local.preset",
+                false,
+                "supported public command preset",
+                error.to_string(),
+                "Library command support is deferred; use an approved supported CLI configuration.",
+            );
+            return report;
+        }
+    }
     check_local(config, root, &mut report);
     agents::check_local(config, root, compiled_inputs, &mut report);
     let Some((owner, repository)) = split_repository(&config.repository) else {

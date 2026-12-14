@@ -30,6 +30,40 @@ const DETECTION_FALLBACK: &str =
     "${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'auto' }}";
 type ConfigMutation = fn(&mut FactoryConfig);
 
+#[test]
+fn doctor_does_not_enable_library_or_existing_ci_support() {
+    struct NoGitHub;
+    impl GitHubTransport for NoGitHub {
+        fn get(&self, _: &str) -> Result<Vec<Value>, GitHubError> {
+            panic!("unsupported library config must fail before GitHub reads");
+        }
+    }
+    for (profile, mode) in [
+        ("cli", acme::config::CiManagement::Existing),
+        ("library", acme::config::CiManagement::Existing),
+        ("library", acme::config::CiManagement::Generated),
+    ] {
+        let mut config = agent_config();
+        config.profile = profile.into();
+        config.modules.ci.management = mode;
+        config.modules.ci.commands.clear();
+        config.modules.ci.step_names.clear();
+        config.modules.intake.enabled = false;
+        config.modules.build_cloud.enabled = false;
+        let report = run_doctor(&config, Path::new(ROOT), &NoGitHub);
+        assert!(!report.is_success());
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.id == "local.preset" && !check.passed)
+        );
+        let report = run_doctor_fix(&config, Path::new(ROOT), &NoGitHub, None);
+        assert!(!report.is_success());
+        assert!(!check(&report, "repair.plan").passed);
+    }
+}
+
 #[path = "support/compiled_fixture.rs"]
 mod compiled_fixture;
 

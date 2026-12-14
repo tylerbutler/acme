@@ -67,6 +67,17 @@ pub fn run_doctor_fix_with_compiled_inputs(
         responses: RefCell::new(BTreeMap::new()),
     };
     report = run_doctor_with_compiled_inputs(config, root, &snapshot, compiled_inputs);
+    if report
+        .checks
+        .iter()
+        .any(|check| check.id == "local.preset" && !check.passed)
+    {
+        plan_failure(
+            &mut report,
+            "The configured preset is not supported by public commands.",
+        );
+        return report;
+    }
     let repairs = match build_plan(config, &snapshot, &report) {
         Ok(repairs) => repairs,
         Err(message) => {
