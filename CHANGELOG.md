@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+## [0.6.0] - 2026-12-13
+
 ### Features
 
 - Add `tracking` and `task` issue roles, a tracking form, and matching managed
