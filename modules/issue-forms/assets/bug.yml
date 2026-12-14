@@ -1,7 +1,7 @@
 name: Bug
-description: Report incorrect behavior with a reproducible case.
+description: Report one bug with a reproducible case. Use Tracking issue to coordinate multiple tasks.
 title: "[bug] "
-labels: [bug, needs-spec]
+labels: [bug, needs-spec, task]
 body:
   - type: textarea
     id: goal

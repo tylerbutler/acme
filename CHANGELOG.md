@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+### Features
+
+- Add `tracking` and `task` issue roles, a tracking form, and matching managed
+  labels and task forms. Role labels do not grant build approval.
+
 ## [0.5.0] - 2026-12-13
 
 ### Features

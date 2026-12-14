@@ -90,6 +90,10 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
             include_bytes!("../.github/ISSUE_TEMPLATE/spec-request.yml").as_slice(),
         ),
         (
+            ".github/ISSUE_TEMPLATE/tracking.yml",
+            include_bytes!("../.github/ISSUE_TEMPLATE/tracking.yml").as_slice(),
+        ),
+        (
             ".github/ISSUE_TEMPLATE/config.yml",
             include_bytes!("../.github/ISSUE_TEMPLATE/config.yml").as_slice(),
         ),
