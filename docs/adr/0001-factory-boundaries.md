@@ -2,6 +2,11 @@
 
 Status: accepted for bootstrap.
 
+The bootstrap decisions and status below are historical.
+[Proposed ADR 0002](0002-modular-factory-composition.md) extends composition
+direction without replacing the deterministic-engine, approval or safe-ownership
+boundaries. It supplies no runtime support or implementation approval.
+
 ## Decision
 
 Use a Rust binary for deterministic configuration and rendering. It never calls

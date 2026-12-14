@@ -13,14 +13,15 @@ validated module inventory paths in the current repository. `init` prepares a
 local change set from approved config for a supported Rust CLI project.
 Automatic dispatch is paused.
 
-**Next iteration:** Try a [manual PR review pilot](docs/specs/0017-pr-review-handoff.md)
-on acme's own approved changes. Can the owner tell what a PR demonstrates,
-and what still needs a decision, with less review work? The pilot starts
-with a PR-template paragraph and a builder instruction, not a CLI feature.
-Rust CLI remains the only supported preset.
-[Preset implementation](docs/specs/0013-builtin-factory-presets.md) is paused.
-Only the [Rust-library contract revision](docs/specs/0014-rust-library-preset.md)
-has resumed for design review; existing-CI library support is not implemented.
+**Delivery direction:** Complete the bounded library slices, preserve existing
+CI when onboarding tiny-update-check, then scope existing-CLI compatibility
+and trellis onboarding. Follow the [readiness sequence](docs/specs/0001-bootstrap.md#project-readiness-sequence)
+and keep the [manual review pilot](docs/specs/0017-pr-review-handoff.md) on normal
+approved work. Rust CLI remains the only supported preset; library runtime
+support awaits the merged implementation and a supporting release.
+[Proposed ADR 0002](docs/adr/0002-modular-factory-composition.md) separates
+capabilities, implementations, asset ownership and evidence. It introduces no
+new config or runtime behavior; other presets and deferred automation stay off.
 
 ## Development
 
