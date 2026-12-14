@@ -1,11 +1,11 @@
 {
   "format_version": 1,
-  "acme_version": "0.5.0",
+  "acme_version": "0.6.0",
   "entries": [
     {
       "module": "issue-forms",
       "path": ".github/ISSUE_TEMPLATE/bug.yml",
-      "sha256": "921787bba69edc54e3173d578b2b02683c800e3750680ce50f16cecc24f1871a"
+      "sha256": "847b91eb50f04c128ed18a48b946f4af47e04121c5ad9ec44089f915d5a0bb85"
     },
     {
       "module": "issue-forms",
@@ -15,12 +15,17 @@
     {
       "module": "issue-forms",
       "path": ".github/ISSUE_TEMPLATE/idea.yml",
-      "sha256": "f5df2e1bb0224a020feb41d426fe12a476c4d20bcaaff6b354bfdb631361e747"
+      "sha256": "fe847aaf234e2d725e826237362357c5e2f149c7c1cdff88ee948eaed90e6cf1"
     },
     {
       "module": "issue-forms",
       "path": ".github/ISSUE_TEMPLATE/spec-request.yml",
-      "sha256": "06b13732820754c072328416db9eb1521f7ccb93bd135b93cad826b3f87643bd"
+      "sha256": "501e41d7add369c06bf04ccf1d47bb30bdbd31f99df29eccd9b67fe1fbf03173"
+    },
+    {
+      "module": "issue-forms",
+      "path": ".github/ISSUE_TEMPLATE/tracking.yml",
+      "sha256": "7a813c03383f578bd8cf212d497de7bf24236657a55a732043101a1f7c30ab2a"
     },
     {
       "module": "ci",
@@ -30,7 +35,7 @@
     {
       "module": "labels",
       "path": ".github/labels.yml",
-      "sha256": "6f2d5255202f530d8a31045a8d7f54d68c058ec312e3cf4f70e9618aade8d8c4"
+      "sha256": "b56e484bf1fd03b00368371d829035bc706df67534647740128634708b4df622"
     },
     {
       "module": "ruleset",
