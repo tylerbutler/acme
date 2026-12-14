@@ -58,6 +58,32 @@ within that scope. Multiple actors may have distinct responsibilities; their
 presence does not authorize competing dispatch, CI-repair or release loops.
 Selecting a provider may satisfy dependency planning without proving a result.
 
+### Separate release intent from execution
+
+Design release-intent/change tracking and release execution/publication as
+separate composable capabilities, with independent module implementations.
+The intended workflow is:
+
+1. Record release intent and changes with either Changie or Trellis. Tool
+   selection remains undecided.
+2. Open a release PR that collects the release changes.
+3. A human merges that release PR to trigger release execution/publication.
+
+Keep implementation choice, asset ownership and evidence separate for both
+capabilities. Selecting an intent tool grants acme no ownership of its authored
+files or the release workflow. A merged release PR establishes the handoff,
+not successful publication; a consuming gate needs publication evidence tied
+to the relevant revision or artifacts.
+
+Tool-specific change formats, release-PR preparation and merge-trigger mechanics
+remain undecided. Later bounded contracts must define supported combinations,
+exact owned assets and evidence. Do not assume either tool implements the whole
+flow or that acme supports these runtime combinations.
+
+This design intent approves no release automation. It remains separate from
+the [#117](https://github.com/tylerbutler/acme/issues/117) runtime and existing-CLI
+compatibility work and adds no prerequisite for 0.7.0.
+
 ### Make deliberate selection distinct from absence
 
 The following are conceptual distinctions, not new schema fields or enum values:
