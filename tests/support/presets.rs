@@ -13,7 +13,14 @@ fn config(profile: &str, mode: CiManagement) -> FactoryConfig {
     config.profile = profile.into();
     config.modules.ci.management = mode;
     if profile == "library" {
-        config.modules.ci.commands = LIBRARY_COMMANDS.map(str::to_owned).into();
+        config.modules.ci.commands = [
+            "cargo fmt --all -- --check",
+            "cargo clippy --locked --all-targets --all-features -- -D warnings",
+            "cargo test --locked --all-features",
+            "cargo doc --locked --no-deps --all-features",
+        ]
+        .map(str::to_owned)
+        .into();
         config.modules.ci.step_names = ["Fmt", "Clippy", "Tests", "Docs"].map(str::to_owned).into();
     }
     if mode == CiManagement::Existing {
