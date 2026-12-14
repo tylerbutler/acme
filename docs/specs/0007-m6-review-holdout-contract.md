@@ -1,15 +1,23 @@
 # M6: independent review and isolated holdout
 
-**Status: proposed milestone plan; integration choices remain open.**
+**Status: deferred research/design proposal; no implementation or activation approval.**
 
 ## Goal and basis
 
 Stop a seeded bad PR that passes normal CI through an independent review or
-private holdout gate. Follow the [roadmap](0001-bootstrap.md#next-milestones)
-and [factory boundaries](../adr/0001-factory-boundaries.md). This plan does not
-enable either module or create a private repository.
+private holdout gate. Follow the
+[merged roadmap](https://github.com/tylerbutler/acme/blob/main/docs/specs/0001-bootstrap.md#next-milestones)
+and [factory boundaries](https://github.com/tylerbutler/acme/blob/main/docs/adr/0001-factory-boundaries.md).
+This proposal preserves the intended trust boundaries while leaving integration
+choices open. It does not enable modules or create a private repository.
 
-## Required outcomes
+M5 is [accepted](https://github.com/tylerbutler/acme/issues/33), including the
+[owner's waiver](https://github.com/tylerbutler/acme/issues/95) of dedicated
+staged/live acceptance. A waiver is not passing evidence for those tests.
+M5 acceptance does not resolve M6's open questions or authorize implementation.
+Basic project onboarding does not depend on M6 review or private holdout.
+
+## Required outcomes for any later implementation
 
 - Render optional review/holdout modules with typed config, doctor checks,
   declared capabilities, owned outputs and explicit required status names.
@@ -38,7 +46,28 @@ enable either module or create a private repository.
   unknown provenance, unavailable scenarios or evaluation errors fail the
   required gate instead of becoming a green fallback.
 
-## Acceptance scenarios
+## Unresolved research and design
+
+Resolve these questions with supported interfaces and an owner-reviewed trust
+model before proposing implementation slices:
+
+| Question | Required evidence or decision |
+| --- | --- |
+| Actual builder/reviewer identity | Establish what runtime model evidence Copilot exposes for both actors; configured IDs, aliases and `auto` do not establish separation. If identity cannot be verified, keep the independence claim blocked. |
+| API and status support | Verify review, dispatch and status interfaces for the selected account/platform, including exact-head binding, permissions and stale-result invalidation. Do not invent an API from a desired workflow. |
+| Runner and credential isolation | Select trusted scenario retrieval and untrusted execution boundaries, credential scope, network/cache/artifact policy and private repository access. Do not run PR code alongside private-suite credentials. |
+| Result authentication | Select who can publish a verdict and how the consumer authenticates head/artifact identity, holdout version and evaluator result. A hash or status name alone does not authenticate its producer. |
+
+Also approve required status names, blocking-finding policy, thresholds, retry
+limits and ownership of the author/path policy gate. Prompts and CODEOWNERS
+alone do not enforce those restrictions. Record unsupported capabilities and
+missing evidence; do not turn them into successful checks or promises of API
+support. This proposal selects no provider, runner or private resource.
+
+## Future acceptance scenarios
+
+These are requirements for a later approved implementation and rollout,
+not evidence that M6 works:
 
 1. Synthetic public fixtures show a CI-green defective PR blocked by review
    and a controlled holdout failure. A corrected head passes the appropriate
@@ -53,14 +82,19 @@ enable either module or create a private repository.
    pass without disclosing cases. Both gates remain off until that rollout is
    approved; this planning PR supplies no live-run permission.
 
-## Dependencies and required decisions
+## Dependencies and next scope
 
-Depend on M5's agent-module, credential and workflow adoption contract.
-Before build slices, verify supported model-identity evidence and Copilot/API
-behavior; approve the holdout trust model, runner/isolation design, repository
-owner/visibility, credential scope, result-authentication channel, status names
-and threshold policy. Decide ownership of the author/path policy gate.
-Record unsupported capabilities explicitly and keep the affected gate blocked.
+Retain the accepted
+[M5 module and compiled-input contract](https://github.com/tylerbutler/acme/blob/main/docs/specs/0006-m5-agent-modules-contract.md),
+including explicit compilation, reviewed source/lock ownership and separate
+activation consent. M5 itself is no longer an unfinished prerequisite.
+
+M6 remains deferred on unresolved research, trust decisions and owner priority.
+A later bounded design must select an implementable integration and its
+evidence before separate build approval. Merge of this proposal would preserve
+direction only. It would not approve implementation, private provisioning,
+paid tests or activation, and it would not block the core onboarding journey
+described in the [M8 draft proposal](https://github.com/tylerbutler/acme/pull/37).
 
 ## Non-goals and approval
 
@@ -69,7 +103,7 @@ creation, local workers or release/ops activation in this planning change.
 Do not expand the existing continuous-operation approval to these stages.
 
 The milestone tracker is not a builder task. Keep it blocked, unassigned and
-without `ready-for-agent`; research/design can precede upstream implementation.
+without `ready-for-agent`; its block concerns M6 decisions, not unfinished M5.
 Create bounded implementation issues only after decisions and prerequisites
 are accepted. All operational rollout and private provisioning need separate
 owner consent and all code changes need human merge.
