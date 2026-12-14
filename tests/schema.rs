@@ -103,6 +103,31 @@ fn ci_step_names_are_required_strings_in_rust_and_schema() {
 }
 
 #[test]
+fn ci_management_is_optional_and_typed_in_rust_and_schema() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    for (mode, valid) in [
+        (toml::Value::String("generated".into()), true),
+        (toml::Value::String("existing".into()), true),
+        (toml::Value::String("external".into()), false),
+        (toml::Value::Boolean(false), false),
+    ] {
+        let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
+        raw["modules"]["ci"]
+            .as_table_mut()
+            .unwrap()
+            .insert("management".into(), mode);
+        let input = toml::to_string(&raw).unwrap();
+        assert_schema_and_rust_agree(&schema, &input);
+        assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid);
+    }
+    let explicit = FACTORY.replace("[modules.ci]", "[modules.ci]\nmanagement = \"generated\"");
+    assert_eq!(
+        FactoryConfig::from_toml(FACTORY).unwrap(),
+        FactoryConfig::from_toml(&explicit).unwrap()
+    );
+}
+
+#[test]
 fn optional_agent_models_are_safe_identifiers_in_rust_and_schema() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     for engine in ["intake", "build_cloud"] {

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const RECORD: &str = "factory/managed-files.json";
 
 #[derive(Debug)]
-pub struct SyncError(pub(super) String);
+pub struct SyncError(pub(crate) String);
 
 impl fmt::Display for SyncError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -375,7 +375,7 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn check_directories(path: &Path) -> Result<(), SyncError> {
+pub fn check_directories(path: &Path) -> Result<(), SyncError> {
     for ancestor in path.ancestors() {
         match fs::symlink_metadata(ancestor) {
             Ok(metadata) if metadata.is_symlink() => {

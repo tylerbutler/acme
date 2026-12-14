@@ -69,6 +69,39 @@ fn bootstrap_keeps_treating_the_pin_as_a_build_target() {
 }
 
 #[test]
+fn explicit_generated_management_preserves_the_cli_plan() {
+    let omitted = config();
+    let explicit = FACTORY.replace("[modules.ci]", "[modules.ci]\nmanagement = \"generated\"");
+    let mut explicit = FactoryConfig::from_toml(&explicit).unwrap();
+    explicit.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
+    assert_eq!(
+        build_render_plan(&omitted).unwrap(),
+        build_render_plan(&explicit).unwrap()
+    );
+}
+
+#[test]
+fn public_planning_does_not_enable_library_commands() {
+    let mut input = config();
+    input.profile = "library".into();
+    input.modules.ci.management = acme::config::CiManagement::Existing;
+    input.modules.ci.commands.clear();
+    input.modules.ci.step_names.clear();
+    assert!(
+        build_render_plan(&input)
+            .unwrap_err()
+            .to_string()
+            .contains("unsupported render preset")
+    );
+    input.profile = "cli".into();
+    assert!(
+        build_render_plan(&input)
+            .unwrap_err()
+            .to_string()
+            .contains("existing CI requires")
+    );
+}
+#[test]
 fn plan_is_stable_and_orders_modules_paths_and_template_inputs() {
     let config = config();
     let plan = build_render_plan(&config).unwrap();

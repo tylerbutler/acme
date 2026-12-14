@@ -8,6 +8,29 @@ const CONFIG: &str = "factory/factory.toml";
 const RECORD: &str = "factory/managed-files.json";
 const CI: &str = ".github/workflows/ci.yml";
 
+#[test]
+fn library_commands_remain_disabled_without_writing_outputs() {
+    let workspace = Workspace::new();
+    workspace.change(|config| {
+        config["profile"] = "library".into();
+        config["modules"]["ci"]
+            .as_table_mut()
+            .unwrap()
+            .insert("management".into(), "existing".into());
+        config["modules"]["ci"]["commands"] = toml::Value::Array(Vec::new());
+        config["modules"]["ci"]["step_names"] = toml::Value::Array(Vec::new());
+    });
+    for arguments in [
+        vec!["render", "--output", "rendered"],
+        vec!["sync"],
+        vec!["sync", "--check"],
+        vec!["compile", "--output", "compiled"],
+        vec!["init"],
+    ] {
+        workspace.rejects(&arguments, "unsupported render preset");
+    }
+}
+
 struct Workspace(PathBuf);
 
 impl Workspace {

@@ -40,15 +40,17 @@ come later; parsing a manifest does not prove its gate is implemented.
 
 ## Acceptance scenarios
 
-### Proposed Rust-library extension
+### Rust-library config extension
 
-[Spec 0014](0014-rust-library-preset.md) proposes optional
+[Spec 0014](0014-rust-library-preset.md) defines optional
 `modules.ci.management = "generated" | "existing"` with omitted values retaining
 generated CI. Keep schema version 0 and unknown-field rejection. The existing
 CI fields stay required; existing mode requires empty command/name lists and
 nonempty required-check contexts. Rust/schema validation must agree on field
 types, enum values and omission; shared command validation checks mode/preset
-combinations. This pending revision changes no runtime or approved fixture.
+combinations. Slice A (#116) adds typed parsing, schema support and internal
+validation only. Public library commands remain deferred to #117. The approved
+factory fixture and generated-CI defaults are unchanged.
 
 ### Original M1 acceptance
 
