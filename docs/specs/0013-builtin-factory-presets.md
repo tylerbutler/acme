@@ -1,12 +1,12 @@
 # Built-in factory presets
 
-**Status: Rust-library design revision only; implementation remains paused.**
-The owner resumed [spec 0014](0014-rust-library-preset.md) and dependent contracts
-under #113 to support authored CI and toolchains. Merge the revised design,
-then obtain separate sequential build approvals for #116 and #117. Other
-presets and automatic dispatch remain paused. The
-[PR review pilot](0017-pr-review-handoff.md) continues; its completion does not
-approve expansion.
+**Status: bounded Rust-library delivery; other presets remain paused.**
+[Spec 0014](0014-rust-library-preset.md) merged in #161. #116 is active within
+its approved scope; #117 still needs #116 merged and separate approval.
+[Proposed ADR 0002](../adr/0002-modular-factory-composition.md) describes built-in
+composition and presets as defaults, not a new schema or broader build approval.
+Automatic dispatch stays paused. The [PR review pilot](0017-pr-review-handoff.md)
+continues alongside the [project-readiness sequence](0001-bootstrap.md#project-readiness-sequence).
 
 ## Goal
 
@@ -25,6 +25,12 @@ Use built-in presets first. New presets ship with acme and its versioned
 templates, checks and fixtures. This keeps compatibility and review within
 the existing release boundary.
 
+Presets propose defaults for a supported project; they do not require a complete
+pipeline or overwrite approved config. Keep capability, implementation, asset
+ownership and evidence separate as proposed in ADR 0002. Human responsibilities
+need no dummy automation module; existing automation is not a manual step.
+Specific supported selections and checks still need implementation contracts.
+
 Versioned external packs would let users add project types without an acme
 release, but need distribution, pinning, compatibility and trust rules.
 Defer that public contract until concrete use cases show what it must expose.
@@ -41,8 +47,8 @@ Keep these responsibilities shared:
 - Common GitHub assets and settings checks where their behavior is unchanged.
 
 Each built-in preset supplies project prerequisites, language or framework
-setup, selected CI ownership and supported command validation. Spec 0014
-proposes existing-CI mode with required-check configuration and no CI asset
+setup, selected CI ownership and supported command validation. Merged spec 0014
+defines existing-CI mode with required-check configuration and no CI asset
 ownership, while retaining generated-CI defaults. Doctor checks selected
 assets and repository settings; a matching context does not verify authored
 workflow semantics or actual executed results.
@@ -60,13 +66,16 @@ broader project support does not authorize arbitrary shell execution.
 
 ## Delivery sequence
 
-The current authorization covers the Rust-library design revision only. After
-its review and merge, implement #116 and then #117 only with separate approvals.
-A supporting release and target onboarding follow as separate reviewed work;
-neither is part of the design revision. For broader expansion, use the sequence below and the
-[self-use value review](0001-bootstrap.md#factory-value-and-portability).
-The Rust library and TypeScript contracts describe how those presets would
-work, not a reason to build them now.
+Complete the approved #116 slice, then obtain separate approval for #117 after
+#116 merges. Keep both acceptance contracts unchanged by this architecture
+proposal. A supporting release and tiny-update-check onboarding follow as
+separate reviewed work, retaining existing CI/tooling. Then scope existing-CLI
+compatibility and trellis onboarding separately, as the
+[readiness sequence](0001-bootstrap.md#project-readiness-sequence) describes.
+
+The table below retains the broader preset direction, not a mandate to finish
+all presets before using the factory. The TypeScript contract and later
+language/framework work remain deferred. Their designs supply no build approval.
 
 Preset fixtures and second-project runs test portability; they do not replace
 self-use evidence or prove reduced development effort. This changes the
@@ -77,14 +86,14 @@ remains paused.
 | --- | --- | --- |
 | Baseline | Rust CLI | Existing output and behavior stay compatible |
 | 1 | [Rust library](0014-rust-library-preset.md) | Project purpose can change without changing language |
-| 2 | [TypeScript library](0015-typescript-library-preset.md) | Shared factory behavior works outside Cargo |
-| 3 | Gleam library | Another toolchain fits the established boundary |
-| 4 | Astro website | Framework-specific checks fit a non-library project |
+| Deferred | [TypeScript library](0015-typescript-library-preset.md) | Shared factory behavior works outside Cargo |
+| Deferred | Gleam library | Another toolchain fits the established boundary |
+| Deferred | Astro website | Framework-specific checks fit a non-library project |
 
-Use the first two new presets to test the boundary before committing to a
-general extension interface. TypeScript library is the required early
-non-Rust example; do not call the architecture general based only on Rust
-CLI and library fixtures.
+Rust CLI/library fixtures alone do not prove non-Rust support. Retain the
+TypeScript slice as a future non-Rust qualification without making it a
+prerequisite for the two real Rust projects. A modular direction does not
+justify a universal extension interface or arbitrary provider support.
 
 Before each slice, merge a bounded implementation contract and obtain owner
 approval for its issue. Each contract must select the supported project

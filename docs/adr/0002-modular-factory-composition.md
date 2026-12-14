@@ -1,0 +1,155 @@
+# ADR 0002: modular factory composition
+
+Status: proposed; pending owner review and merge. No implementation approval.
+
+## Context
+
+Repositories need different parts of a software factory. Bug intake, review
+and release may use acme automation, an existing tool or a human process.
+A preset should provide a useful starting point without requiring a complete
+automated pipeline or overwriting approved choices.
+
+[ADR 0001](0001-factory-boundaries.md) keeps the engine deterministic, agents
+replaceable, approvals human-controlled and file ownership exact. Existing
+[module manifests](../../modules/ci/module.toml) declare `needs`, `provides`
+and `gate`; the [catalog](../../src/catalog.rs) binds built-in modules to
+specific assets. Extend those concepts through bounded contracts rather than
+creating a second module architecture.
+
+The [Rust-library contract](../specs/0014-rust-library-preset.md), revised in
+[#161](https://github.com/tylerbutler/acme/pull/161), separates existing CI
+from ownership of generated CI. This proposal generalizes the design direction,
+not the current schema or supported runtime combinations.
+
+## Options considered
+
+| Option | Benefit | Cost or limitation |
+| --- | --- | --- |
+| Optional automation-only modules | Small asset catalog with simple enable/disable choices | Cannot express a deliberate human or existing-tool responsibility without confusing absence with completion or adding dummy modules |
+| Capabilities with selectable implementations | Separates desired outcomes from actors, assets and evidence; reuses existing manifests | Each supported combination still needs a precise implementation and evidence contract |
+| Declarative versioned packs | Could distribute reviewed assets outside the binary | Needs distribution, pinning, trust, compatibility, ownership and upgrade contracts before use |
+| Executable plugins | Could implement arbitrary tools and providers | Adds code execution, credentials, lifecycle and a broad public API; unjustified by current onboarding needs |
+
+Propose built-in capability/implementation composition first. Do not implement
+packs or executable plugins. Revisit external extensions only after concrete
+approved projects need independently distributed implementations or assets
+that built-in releases and existing/manual choices cannot serve. Document that
+need and the trust/version/ownership boundary before choosing an extension API.
+
+## Proposed decision
+
+### Separate four concerns
+
+| Concern | Question | Example |
+| --- | --- | --- |
+| Capability or outcome | What responsibility does the repository need? | Bug intake, code review, release publication |
+| Implementation or actor | Who or what performs it? | A human, a supported acme module, existing cargo-dist |
+| Asset ownership or management | Which exact files may acme create, update or remove? | Selected module paths; no ownership of an authored release workflow |
+| Observable evidence | What can a consumer establish about a particular result? | A supported result bound to the relevant revision or artifact |
+
+Existing external automation is not manual work. A cargo-dist workflow can
+automate release while acme owns none of its files. A human review step needs
+no dummy automation module or generated workflow. An installed module may own
+assets without proving that it ran or met an assurance requirement.
+
+Reuse `needs`/`provides`/`gate`, built-in module selection and exact inventories.
+Keep one accountable owner per responsibility and reject ambiguous providers
+within that scope. Multiple actors may have distinct responsibilities; their
+presence does not authorize competing dispatch, CI-repair or release loops.
+Selecting a provider may satisfy dependency planning without proving a result.
+
+### Make deliberate selection distinct from absence
+
+The following are conceptual distinctions, not new schema fields or enum values:
+
+- An optional capability with no selected consumer may be omitted. Do not
+  demand extra config just to record that unused capability.
+- If a consumer requires a capability, absence or unmanaged/unknown state
+  must not silently mean a successful human step. Resolve the missing provider
+  or report the unsupported obligation.
+- A deliberate human choice identifies a responsibility without installing
+  automation. It does not assert that a person performed the work.
+- A deliberate existing-tool choice identifies external automation without
+  granting acme ownership or asserting that its latest result passed.
+- Selecting an acme implementation chooses only its supported behavior and
+  inventory. Generation, successful execution and sufficient evidence remain
+  separate claims.
+
+Presets supply defaults for supported project shapes and choices. Apply them
+when proposing initial config, not as permission to rewrite approved config,
+enable an entire pipeline or infer ownership. An explicit config change still
+needs the normal compatibility, conflict and approval checks.
+
+### Require evidence appropriate to each consuming gate
+
+A declared human/external provider does not by itself satisfy a downstream
+gate. The relevant implementation contract must define observable results or,
+where the gate permits it, an explicit authorized human acknowledgment tied
+to the relevant revision/artifact and scope. A generic checkbox, configured
+model ID, file hash or provider name is not proof of an executed outcome.
+Acknowledgment cannot substitute for stronger assurance that a gate requires.
+
+Unsupported or unobservable assurance stays unknown. If a required gate needs
+that assurance, it cannot pass from missing, stale or unauthenticated evidence.
+Optional unselected capabilities do not create new failures or obligations.
+Define actor authority, freshness, head/artifact binding, authentication and
+allowed acknowledgment in the bounded contract before claiming enforcement.
+This ADR introduces no acknowledgment command, ledger or general executor.
+
+Doctor must distinguish selected/configured providers and supported settings
+checks from observations of execution or assurance. In particular, spec 0014's
+existing-CI doctor checks may pass for matching assets/settings while authored
+workflow semantics, MSRV/feature coverage and run outcomes remain unverified.
+This proposal does not add a new gate or broaden that doctor's claims.
+
+### Preserve ownership and approval boundaries
+
+Keep deterministic rendering, safe paths, regular-file checks, exact inventories,
+recorded hashes, conflict preflight and no-write check mode. Do not automatically
+adopt, delete or relinquish authored or recorded CI files when selecting an
+implementation. Use an explicit owner-reviewed ownership handoff; preserve
+spec 0014's generated-to-existing rejection and existing-to-generated conflicts.
+Other supported module removals retain their existing safe ownership rules.
+
+Selection, config approval and successful rendering authorize no implicit
+workflow activation, remote writes, secret provisioning, paid runs or merge.
+The CLI never calls an LLM. Keep existing human build/merge approvals and
+separate operational consent.
+
+## Delivery and compatibility
+
+This design-only proposal changes no config schema, parser, module manifest
+format, evidence adapter, runtime command or published support claim.
+[#116](https://github.com/tylerbutler/acme/issues/116) is active against the
+merged spec 0014; its approved scope stays unchanged.
+[#117](https://github.com/tylerbutler/acme/issues/117) retains its existing
+acceptance contract and separate sequential approval. Neither needs to become
+a generic composition framework. Current CLI defaults and golden bytes stay
+under their existing compatibility contract.
+
+Use the [project-readiness sequence](../specs/0001-bootstrap.md#project-readiness-sequence)
+to test utility: complete library support, onboard tiny-update-check preserving
+CI, scope existing-CLI compatibility separately, then onboard trellis and collect
+useful routine-change evidence. Selecting those goals grants no additional
+build or target-operation approval.
+
+M6 independent review/holdout remains a
+[deferred proposal](https://github.com/tylerbutler/acme/pull/36); M7 remains
+[independent optional tracks](https://github.com/tylerbutler/acme/pull/40).
+The [M8 draft](https://github.com/tylerbutler/acme/pull/37) separates core
+onboarding from advanced qualification. Their whole milestones do not block
+core onboarding, and their draft status is not implementation approval.
+
+## Consequences and later contract decisions
+
+The factory can preserve a useful existing workflow or a human responsibility
+without pretending that acme owns or verifies it. The cost is explicit limits:
+some selected implementations will have unavailable assurance, and required
+gates must retain that uncertainty instead of a green fallback.
+
+Later bounded contracts must select concrete supported combinations, config
+representation, compatibility rules, evidence interfaces and acknowledgment
+policies, plus ownership-transition and failure checks. Do not infer universal
+manual/external support from this ADR or choose those technical details during
+the active library slice. A material conflict with that slice needs owner review
+before its scope changes.

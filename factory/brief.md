@@ -1,9 +1,10 @@
 # Project brief
 
-Acme is a software factory for GitHub repositories. Its next job is to help
-the owner of acme itself decide whether a PR meets its approved issue without
-having to reconstruct the builder's work. The existing Rust CLI configures
-the factory; the next iteration need not change the binary.
+Acme is a software factory for GitHub repositories. Help maintainers compose
+the factory capabilities they need while preserving useful project tooling
+and human responsibilities. The Rust CLI configures supported assets; broader
+composition remains a [proposed architecture decision](../docs/adr/0002-modular-factory-composition.md),
+not current runtime support.
 
 The binary reads approved TOML and performs deterministic work. It never calls
 an LLM. An agent skill conducts the interview and drafts config. Durable assets
@@ -24,26 +25,29 @@ with live safe outputs and both variable gates on. Qualifying events can use
 paid inference. Only the owner can approve a build, with the ready label or
 by direct Copilot assignment; human merge is still required.
 
-Do not implement the CLI or a second template repository in M0. Defer holdout,
-build-local, automated review, release and ops. Build schema, doctor, then the
-renderer. The renderer must reproduce the hand-built factory with zero diff.
+The M0 scope deferred the CLI, a second template, holdout, local builds,
+automated review, release and ops. Its sequence was schema, doctor, then a
+renderer that reproduces the hand-built factory with zero diff.
 
-## Current priority
+## Current delivery direction
 
-Start with a [manual PR review pilot](../docs/specs/0017-pr-review-handoff.md).
+Follow the [project-readiness sequence](../docs/specs/0001-bootstrap.md#project-readiness-sequence):
+complete the bounded Rust-library slices (#116 then #117), onboard
+tiny-update-check with its authored CI/toolchain intact, scope existing-CLI
+compatibility separately, and then onboard trellis. Collect evidence from useful
+routine changes rather than treating more installed modules as success.
+Each implementation, release and target operation retains its own approval.
+
+Continue the [manual PR review pilot](../docs/specs/0017-pr-review-handoff.md).
 The builder uses the approved issue's acceptance scenarios to plan checks,
 then shows the owner what those checks established and what remains unknown.
 Use ordinary approved work and the existing acceptance record to find out
 whether this saves owner review time without hiding missed criteria.
 
-Maintain the installed CLI and workflows. Pause
-[preset implementation](../docs/specs/0013-builtin-factory-presets.md); keep
-automatic dispatch and M6–M8 deferred. The pilot is human review, not the
-automated Review stage. If a template paragraph and builder instruction
-are enough, keep them without adding software.
-
-The owner resumed only the [Rust-library design revision](../docs/specs/0014-rust-library-preset.md)
-under #113 to preserve an existing project's CI while managing factory assets.
-Implementation requires the revised design merged and separate approvals for
-#116 followed by #117. Other presets, release and target onboarding are outside
-this design approval.
+Maintain the installed CLI and approved workflows. The
+[library contract](../docs/specs/0014-rust-library-preset.md) merged in #161;
+#116 is active within its approved scope and #117 still needs #116 merged and
+separate approval. Keep other presets and automatic dispatch paused.
+M6 review/holdout stays deferred; M7 workers, automated provenance and ops are
+independent optional tracks. Their whole milestones do not block core
+onboarding. The pilot is human review, not activation of the automated stage.
