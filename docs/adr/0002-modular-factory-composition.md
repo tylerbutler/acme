@@ -58,6 +58,67 @@ within that scope. Multiple actors may have distinct responsibilities; their
 presence does not authorize competing dispatch, CI-repair or release loops.
 Selecting a provider may satisfy dependency planning without proving a result.
 
+### Capability and boundary map
+
+This map describes responsibilities, not an ordered pipeline or a module
+registry. One conceptual capability need not match one current manifest.
+The [asset catalog](../../src/catalog.rs),
+[agent catalog](../../src/agent_catalog.rs) and
+[readiness sequence](../specs/0001-bootstrap.md#project-readiness-sequence)
+bound the current support column. Intended roles add no runtime support or
+delivery prerequisites.
+
+| Capability | Responsibility and scope boundary | Neighboring capabilities | Conceptual observable handoff | Current support or practice |
+| --- | --- | --- | --- | --- |
+| Factory configuration | Propose and apply approved factory config; report supported drift. Configuration does not activate stages or approve their work. | Selected capabilities below | Human-approved config, planned or managed assets, and scoped drift findings | Interview guidance and bounded init/render/sync/doctor; no generic composition resolver |
+| Intake | Clarify and classify work; do not approve a build or assign a builder. | Specification and build authorization; Operations | Issue with goal, acceptance scenarios and non-goals, plus unresolved questions | M5 Intake with labels and issue-form assets |
+| Specification and build authorization | Define scope and acceptance; the owner authorizes one build. Build approval is not merge approval. | Intake; Implementation; Review | Bounded spec and issue with owner build authorization | Human spec and owner ready label or direct assignment |
+| Implementation | Produce scoped changes and acceptance evidence; do not approve the build or merge. Assignment hands work to a builder; it is not implementation evidence. | Specification and build authorization; CI; Review; Release intent | Draft code-change PR with claims, results and gaps | Build-cloud assignment and external Copilot builder; local workers deferred |
+| CI | Run selected checks for a revision; do not infer untested acceptance or human approval from green status. | Implementation; Review; Code-change merge | Check results tied to the tested revision and scope | Generated CI and required checks; existing-CI support has a bounded library contract |
+| Review | Assess changes and acceptance evidence; request rework or inform the human merge decision. Review does not merge. | Specification and build authorization; Implementation; CI; Holdout; Code-change merge; Release intent | Revision-specific findings, acceptance evidence and unresolved decisions | Human review and spec 0017 pilot; automated review deferred |
+| Holdout | Assess selected scenarios with independent, isolated evidence; keep private cases outside builder access. Do not substitute ordinary CI for this assurance. | Implementation; Review | Scenario results tied to the tested revision, with isolation and evidence gaps explicit | M6 deferred proposal; not a core-onboarding gate |
+| Code-change merge | A human accepts and merges the code-change PR under required checks and thread resolution. This merge does not itself publish a release. | CI; Review; Release intent | Merged code-change revision available for release selection | Human merge with ruleset assets |
+| Release intent | Track intended changes and collect a release PR; do not publish. A human merges this release PR as the publication handoff, distinct from code-change merge. | Implementation; Code-change merge; Review; Release execution | Release changes collected in a release PR, followed by its human merge | Proposed module role; Changie or Trellis alternatives remain undecided |
+| Release execution | Execute and publish the selected release after release-PR merge; do not choose release contents or merge the PR. | Release intent; Provenance; Operations | Publication result and released artifacts tied to the relevant revision | Owner-operated releases today; modular merge-triggered execution remains proposed |
+| Provenance | Associate results and artifacts with their revision and production context; do not infer review independence or successful publication from identity alone. | Implementation; CI; Review; Release execution | Revision/artifact associations with their supporting records | Manual release records; automated provenance is an optional M7 track |
+| Operations | Observe operational outcomes and report follow-up work; observation grants no implicit repair or deployment authority. | Release execution; Intake | Scoped observation or incident with release context, available to intake | Optional M7 direction; ops automation remains off |
+
+Maintainers select the responsibilities they need and use supported human,
+existing-tool or acme implementations. Optional unselected capabilities need
+not form a complete automated chain. The owner retains config and build
+approval; humans retain merge authority for code-change and release PRs.
+
+The handoffs identify observations to define as integrations are implemented.
+Selecting a provider proves neither completion nor sufficient evidence for a
+consuming gate. Precise input/output and evidence contracts remain later bounded
+implementation work.
+
+### Separate release intent from execution
+
+Design release-intent/change tracking and release execution/publication as
+separate composable capabilities, with independent module implementations.
+The intended workflow is:
+
+1. Record release intent and changes with either Changie or Trellis. Tool
+   selection remains undecided.
+2. Open a release PR that collects the release changes.
+3. A human merges that release PR to trigger release execution/publication.
+
+Keep implementation choice, asset ownership and evidence separate for both
+capabilities. Selecting an intent tool grants acme no ownership of its authored
+files or the release workflow. A merged release PR establishes the handoff,
+not successful publication; a consuming gate needs publication evidence tied
+to the relevant revision or artifacts.
+
+Tool-specific change formats, release-PR preparation and merge-trigger mechanics
+remain undecided. Later bounded contracts must define supported combinations,
+exact owned assets and evidence. Do not assume either tool implements the whole
+flow or that acme supports these runtime combinations.
+
+This design intent approves no release automation. It remains separate from
+the [#117](https://github.com/tylerbutler/acme/issues/117) runtime and existing-CLI
+compatibility work and adds no prerequisite for 0.7.0.
+
 ### Make deliberate selection distinct from absence
 
 The following are conceptual distinctions, not new schema fields or enum values:
