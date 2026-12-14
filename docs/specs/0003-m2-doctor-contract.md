@@ -74,6 +74,19 @@ implementation of the Rust command.
 
 ## Acceptance scenarios
 
+### Proposed Rust-library extension
+
+Under pending [spec 0014](0014-rust-library-preset.md), doctor checks selected
+assets against root-aware library plans. Existing-CI mode owns no CI assets.
+Doctor checks required ruleset contexts and common repository settings, but
+reports authored CI semantics, action pins, toolchain/feature/MSRV coverage and
+run results as unverified. A matching check name is no execution evidence.
+Do not inspect authored workflow content or require a successful run in that
+mode. Required API failures and settings drift still fail. Keep CLI fixtures,
+read-only defaults and the existing repair boundary; this extends no repairs.
+
+### Original M2 acceptance
+
 1. All four modules load through M1 manifests. Their declared assets reproduce
    the reviewed file inventory, including CI's local composite action.
 2. Doctor passes against a matching local tree and fake GitHub state. Each

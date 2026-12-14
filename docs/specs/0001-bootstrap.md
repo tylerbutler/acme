@@ -58,8 +58,10 @@ The table preserves the M1–M5 deliverables and their original exit checks.
 See the [bootstrap record](../bootstrap.md) for results and exceptions:
 the owner [accepted M5 without dedicated staged/live runs](https://github.com/tylerbutler/acme/issues/95).
 The next iteration is the [manual PR review pilot](0017-pr-review-handoff.md)
-on acme itself. Preset expansion, automatic dispatch and M6–M8 are not
-prerequisites for it and remain paused or deferred.
+on acme itself. Preset implementation, automatic dispatch and M6–M8 are not
+prerequisites for it and remain paused or deferred. Only the
+[Rust-library contract revision](0014-rust-library-preset.md) and dependent
+design guidance have resumed under #113; this grants no implementation approval.
 
 | Milestone | Deliverable | Exit check |
 | --- | --- | --- |
@@ -69,7 +71,7 @@ prerequisites for it and remain paused or deferred.
 | M4 | Thin template, interview skill and deterministic init | Brief to merged init PR on a sample project |
 | M5 | Rendered intake and build-cloud | No manual workflow drift; staged then live |
 | Next: PR review pilot | Builder links each acceptance claim to evidence or identifies the gap | Owner compares review effort and missed criteria, then keeps, revises or stops the practice |
-| Preset expansion (paused) | Built-in Rust library, TypeScript library, Gleam library and Astro website presets | Per-preset fixtures and safe sync if the owner resumes this work |
+| Preset expansion (implementation paused) | Rust-library design revision only; other preset work stays paused | Revised design merged, then separate sequential approvals for #116 and #117 |
 | M6 | Review and isolated holdout | Block a seeded bad PR that passes CI |
 | M7 | Local builds, provenance, release and ops | Independent tasks through gated merges |
 | M8 | Second project from template | No hand edits to rendered files |
@@ -92,7 +94,8 @@ do not claim measured savings.
 The [owner's self-use review](https://github.com/tylerbutler/acme/issues/113#issuecomment-6538120618)
 found useful deliveries and rework, but no comparable owner-time baseline.
 The pilot addresses that gap. Its outcome does not restart the preset roadmap
-or reopen completed milestone checks.
+or reopen completed milestone checks. The separate Rust-library design-only
+authorization above does not resume the other presets or dispatch.
 
 For future implementation issues, name the observed manual step or failure
 the work removes in the goal, then verify that improvement in an acceptance

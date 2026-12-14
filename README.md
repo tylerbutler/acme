@@ -18,7 +18,9 @@ on acme's own approved changes. Can the owner tell what a PR demonstrates,
 and what still needs a decision, with less review work? The pilot starts
 with a PR-template paragraph and a builder instruction, not a CLI feature.
 Rust CLI remains the only supported preset.
-[Preset expansion](docs/specs/0013-builtin-factory-presets.md) is paused.
+[Preset implementation](docs/specs/0013-builtin-factory-presets.md) is paused.
+Only the [Rust-library contract revision](docs/specs/0014-rust-library-preset.md)
+has resumed for design review; existing-CI library support is not implemented.
 
 ## Development
 

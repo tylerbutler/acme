@@ -37,7 +37,13 @@ Use ordinary approved work and the existing acceptance record to find out
 whether this saves owner review time without hiding missed criteria.
 
 Maintain the installed CLI and workflows. Pause
-[preset expansion](../docs/specs/0013-builtin-factory-presets.md); keep
+[preset implementation](../docs/specs/0013-builtin-factory-presets.md); keep
 automatic dispatch and M6–M8 deferred. The pilot is human review, not the
 automated Review stage. If a template paragraph and builder instruction
 are enough, keep them without adding software.
+
+The owner resumed only the [Rust-library design revision](../docs/specs/0014-rust-library-preset.md)
+under #113 to preserve an existing project's CI while managing factory assets.
+Implementation requires the revised design merged and separate approvals for
+#116 followed by #117. Other presets, release and target onboarding are outside
+this design approval.
