@@ -86,7 +86,7 @@ approval. Preserve the existing M1–M5 results and exceptions above.
 | --- | --- | --- |
 | 1. Existing-library support | Complete #116 under merged [spec 0014](0014-rust-library-preset.md), then #117 with its own approval | Supported root-aware commands, deterministic selected inventory and unchanged CLI defaults; publish/install a matching release before adoption |
 | 2. tiny-update-check onboarding | Existing Rust library; preserve authored CI/toolchain and manage only selected factory assets | Reviewed config and exact contexts/settings, no implicit CI ownership adoption, clean repeat sync/check and explicit upgrade/conflict evidence |
-| 3. Existing-CLI compatibility | Separately scope gaps shown by trellis, without broadening #116/#117 | Merged bounded contract and separately approved implementation for any missing support; no validation bypass or target-source workaround |
+| 3. Existing-CLI compatibility | Separately scope gaps shown by trellis under proposed [spec 0018](0018-existing-rust-cli-compatibility.md), without broadening #116/#117 | Merged bounded contract and separately approved implementation building on merged #117 (#164); no validation bypass or target-source workaround |
 | 4. trellis onboarding | Existing Rust CLI for Gleam workspaces, not a Gleam implementation or Cargo workspace | Preserve its existing tooling and release automation; qualify only supported choices with a matching binary and approved target change |
 | 5. Useful routine changes | Normal approved work on onboarded projects and acme | Link outcomes, owner interventions and missed criteria; separate portability from measured factory value |
 

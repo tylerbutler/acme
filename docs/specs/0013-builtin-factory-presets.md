@@ -69,8 +69,10 @@ broader project support does not authorize arbitrary shell execution.
 Complete the approved #116 slice, then obtain separate approval for #117 after
 #116 merges. Keep both acceptance contracts unchanged by this architecture
 proposal. A supporting release and tiny-update-check onboarding follow as
-separate reviewed work, retaining existing CI/tooling. Then scope existing-CLI
-compatibility and trellis onboarding separately, as the
+separate reviewed work, retaining existing CI/tooling. Existing-CLI
+compatibility is proposed separately in
+[spec 0018](0018-existing-rust-cli-compatibility.md) for trellis onboarding
+building on merged #117 (#164), as the
 [readiness sequence](0001-bootstrap.md#project-readiness-sequence) describes.
 
 The table below retains the broader preset direction, not a mandate to finish
