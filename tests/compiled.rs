@@ -1242,3 +1242,76 @@ fn unsafe_or_nonempty_destinations_are_rejected_before_tools() {
         );
     }
 }
+
+#[cfg(unix)]
+fn copy_dir(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let target = destination.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn library_compile_enforces_prerequisites_before_tools_and_supports_both_ci_modes() {
+    for management in ["generated", "existing"] {
+        let workspace = Workspace::new();
+        let mut config = workspace.config();
+        config.profile = "library".to_owned();
+        if management == "generated" {
+            config.modules.ci.management = acme::config::CiManagement::Generated;
+            config.modules.ci.required_checks = vec!["CI".to_owned()];
+            config.modules.ci.commands = vec![
+                "cargo fmt --all -- --check".to_owned(),
+                "cargo clippy --locked --all-targets --all-features -- -D warnings".to_owned(),
+                "cargo test --locked --all-features".to_owned(),
+                "cargo doc --locked --no-deps --all-features".to_owned(),
+            ];
+            config.modules.ci.step_names = vec![
+                "Formatting".to_owned(),
+                "Clippy".to_owned(),
+                "Tests".to_owned(),
+                "Docs".to_owned(),
+            ];
+        } else {
+            config.modules.ci.management = acme::config::CiManagement::Existing;
+            config.modules.ci.required_checks =
+                vec!["CI / test".to_owned(), "CI / msrv".to_owned()];
+            config.modules.ci.commands.clear();
+            config.modules.ci.step_names.clear();
+        }
+        workspace.write_config(&config);
+
+        // Missing library files fail before executing the fake compiler or creating output.
+        let blocked = compile_fixture(&workspace, "blocked-output", "exit 123");
+        assert!(!blocked.status.success());
+        assert!(
+            String::from_utf8_lossy(&blocked.stderr).contains("Cargo.toml"),
+            "{management}: {}",
+            String::from_utf8_lossy(&blocked.stderr)
+        );
+        assert!(!workspace.0.join("blocked-output").exists());
+
+        copy_dir(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-library"),
+            &workspace.0,
+        );
+        succeeds(&compile_fixture(&workspace, "review", ""));
+        let review = workspace.0.join("review");
+        let validated = validate_compiled_inputs(&config, &workspace.0, &review).unwrap();
+        assert_eq!(validated.outputs.len(), 5);
+
+        // Failed prerequisites invalidate compiled-input validation too.
+        fs::write(workspace.0.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let error = validate_compiled_inputs(&config, &workspace.0, &review)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("binary"), "{management}: {error}");
+    }
+}
