@@ -23,17 +23,23 @@ the old record; sync does not promise rollback or protection against concurrent
 checkout writers. Live adoption needs separate owner approval. Outside bootstrap
 mode, render and sync require a concrete version pin that matches the binary
 before writes. `init` prepares a local change set from approved config for a
-supported Rust CLI project. It rejects configured projects and directs them to
-sync. It does not activate agent stages or perform remote operations.
-Explicit `doctor --fix` repairs
-supported remote drift after plan validation and then runs fresh checks.
+supported Rust CLI or Rust library project. It rejects configured projects and
+directs them to sync. It does not activate agent stages or perform remote
+operations. `render`, `sync`, `compile` and read-only `doctor` support the Rust
+library preset (`profile = "library"`, `languages = ["rust"]`) in both
+`generated` and `existing` CI modes per
+[spec 0014](docs/specs/0014-rust-library-preset.md). Switching a library from
+`generated` to `existing` CI requires a manual handoff. In `existing` CI mode,
+`doctor` reports explicit `UNVERIFIED` checks instead of claiming authored CI
+verification. Explicit `doctor --fix` repairs supported remote drift for CLI
+configs after plan validation and then runs fresh checks; it rejects Rust
+library and `existing` CI configs before contacting GitHub.
 Follow the [project-readiness sequence](docs/specs/0001-bootstrap.md#project-readiness-sequence)
 alongside the [manual review pilot](docs/specs/0017-pr-review-handoff.md).
-The library contract merged in #161; approved #116 is active, and #117 still
-needs #116 merged and separate approval. Keep those scopes unchanged.
-[ADR 0002](docs/adr/0002-modular-factory-composition.md) is proposed composition
-direction, not implementation approval. Other presets stay paused; existing-CLI
-compatibility and target onboarding need separate scope/approval.
+The library contract merged in #161, slice A (#116) merged in #163, and
+[ADR 0002](docs/adr/0002-modular-factory-composition.md) merged in #162. Other
+presets stay paused; existing-CLI compatibility and target onboarding need
+separate scope/approval.
 Automatic dispatch (specs 0010 and
 0011) stays paused; do not extend the coordinator, claims or claim store unless
 the owner reprioritizes dispatch. The `src/` dispatch modules stay unused.

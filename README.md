@@ -10,18 +10,19 @@ in the config. It requires an authenticated `gh` CLI. `render` writes the
 deterministic inventory to a new or empty directory. Enabled agent modules need
 an explicit, validated compiled review directory. `sync` updates only
 validated module inventory paths in the current repository. `init` prepares a
-local change set from approved config for a supported Rust CLI project.
-Automatic dispatch is paused.
+local change set from approved config for a supported Rust CLI or Rust library
+project. Automatic dispatch is paused.
 
-**Delivery direction:** Complete the bounded library slices, preserve existing
-CI when onboarding tiny-update-check, then scope existing-CLI compatibility
-and trellis onboarding. Follow the [readiness sequence](docs/specs/0001-bootstrap.md#project-readiness-sequence)
+**Delivery direction:** Rust CLI and Rust library presets are integrated in the
+CLI (`generated` and `existing` CI modes for Rust libraries; `doctor --fix`
+remains CLI-only). Preserve existing CI when onboarding `tiny-update-check`
+under a supporting release, then scope existing-CLI compatibility and `trellis`
+onboarding. Follow the [readiness sequence](docs/specs/0001-bootstrap.md#project-readiness-sequence)
 and keep the [manual review pilot](docs/specs/0017-pr-review-handoff.md) on normal
-approved work. Rust CLI remains the only supported preset; library runtime
-support awaits the merged implementation and a supporting release.
-[Proposed ADR 0002](docs/adr/0002-modular-factory-composition.md) separates
-capabilities, implementations, asset ownership and evidence. It introduces no
-new config or runtime behavior; other presets and deferred automation stay off.
+approved work.
+[ADR 0002](docs/adr/0002-modular-factory-composition.md) separates
+capabilities, implementations, asset ownership and evidence; other presets and
+deferred automation stay off.
 
 ## Development
 
@@ -129,13 +130,14 @@ Without `--config`, init reads `factory/factory.toml`. With a separate approved
 file, it copies the exact config bytes to `factory/factory.toml`. An existing
 config must match; init never replaces a different config.
 
-Init requires the CLI/Rust preset, L3 autonomy, a non-bootstrap acme pin that
-matches the running binary, and supported local project inputs. Agent stages,
-workflow/assignment flags and automatic dispatch must remain off. Init uses M1
-validation and the M3 render plan and ownership checks. It rejects missing
-prerequisites, unsupported dependencies, conflicting outputs, symlinks and
-non-regular targets before writes. It preserves the brief, authored instructions,
-specs and project source. An enabled Spec stage must use `implementation = "human"`.
+Init requires a supported Rust CLI or Rust library preset, L3 autonomy, a
+non-bootstrap acme pin that matches the running binary, and supported local
+project inputs. Agent stages, workflow/assignment flags and automatic dispatch
+must remain off. Init uses M1 validation and the M3 render plan and ownership
+checks. It rejects missing prerequisites, unsupported dependencies, conflicting
+outputs, symlinks and non-regular targets before writes. It preserves the brief,
+authored instructions, specs and project source. An enabled Spec stage must use
+`implementation = "human"`.
 
 The initial preset supports a single-package Cargo project with local Rust
 source targets, not a workspace. Custom `.cargo` config overrides are unsupported.
@@ -173,6 +175,47 @@ Review untracked files too. Do not stage unrelated authored files.
 Init does not execute configured CI commands, call an LLM, read secret values,
 contact GitHub, provision settings, activate agent workflows, create a branch or
 PR, or start paid work. Repository administration needs separate owner approval.
+
+### Rust library preset
+
+The Rust library preset (`profile = "library"`, `languages = ["rust"]`) works
+across `init`, `render`, `sync`, `compile` and read-only `doctor` under
+[spec 0014](docs/specs/0014-rust-library-preset.md). It supports single-package
+Rust 2024 libraries with a library target (`src/lib.rs` or `[lib]`), no Cargo
+workspace, no binary targets (`src/main.rs`, `src/bin/`, or `[[bin]]`), no
+custom `.cargo/config.toml` or `.cargo/config`, and a valid `Cargo.lock` when
+locked commands are used.
+
+`modules.ci.management` selects how CI is owned for library configs (`"existing"`
+is rejected for CLI configs):
+
+- `"generated"` (default): requires a concrete `rust-toolchain.toml` channel
+  with `rustfmt` and `clippy` components, exact `required_checks = ["CI"]`, and
+  the four library commands (`cargo fmt --all -- --check`,
+  `cargo clippy --locked --all-targets --all-features -- -D warnings`,
+  `cargo test --locked --all-features`,
+  `cargo doc --locked --no-deps --all-features`). Renders
+  `.github/workflows/ci.yml` and `.github/actions/setup-rust/action.yml` using
+  the repository's pinned toolchain.
+- `"existing"`: requires one or more non-empty `required_checks` and empty
+  `commands` and `step_names`. Omits `.github/workflows/ci.yml` and
+  `.github/actions/setup-rust/action.yml` from managed outputs, preserves any
+  authored CI files untouched, and emits the configured required check contexts
+  into `.github/rulesets/main.json`.
+
+Switching a synced library from `generated` to `existing` CI is a manual
+handoff: `sync` and `sync --check` fail before writing if generated CI outputs
+are still recorded in `factory/managed-files.json`. Switching from `existing`
+to `generated` fails on conflicting authored CI files without overwriting them.
+
+Read-only `acme doctor` checks local library prerequisites, planned module
+assets, enabled M5 compiled agent inputs, and remote GitHub settings (including
+all configured `required_checks` contexts in the `main` ruleset). In `existing`
+CI mode, doctor does not inspect authored CI files and reports explicit
+`UNVERIFIED` entries for workflow structure and CI execution evidence.
+`acme doctor --fix` rejects library and existing-CI configs before making any
+GitHub API calls. Workspaces, hybrid crates, source conversion, release
+automation, and other language presets remain out of scope.
 
 ### Local sync
 
