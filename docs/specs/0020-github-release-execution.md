@@ -225,9 +225,13 @@ binaries or substitute a fresh build for an already uploaded asset.
 
 ## Publication, failures and retries
 
-Serialize executions with one repository-scoped concurrency group and
-`cancel-in-progress: false`. Recheck remote state after acquiring it. This
-serializes the module's runs, not human or other-tool writers.
+Serialize publication jobs with one repository-scoped concurrency group and
+`cancel-in-progress: false`. Enter it only after release-candidate validation;
+ordinary code-PR merges must not compete for it. Recheck remote state after
+acquiring it. GitHub may replace pending jobs and does not guarantee FIFO
+execution. Report cancellation without claiming publication; use the original
+run's authorized rerun path for recovery. This mechanism does not serialize
+human or other-tool writers or introduce a release queue.
 
 Only after all required builds, native smoke checks and local asset validation
 succeed may the writer create the absent tag at exactly `M`, then create a
@@ -387,7 +391,8 @@ workflow policy in tests.
    publishers block adoption; removal preserves authored files and remote
    releases. Selection alone leaves both execution gates off and provisions
    no credentials. Existing disabled configs retain their prior behavior.
-4. **Failure and retry.** Inject failure after tag creation, draft creation,
+4. **Failure and retry.** Cover pending-job cancellation and inject failure
+   after tag creation, draft creation,
    evidence upload, an archive upload and final publish, including lost
    responses. Reconcile matching state, reuse exact captured bytes and add
    only missing assets. A verified published retry writes nothing. Different
