@@ -573,3 +573,239 @@ fn copied_binary_renders_with_explicit_config_without_checkout_or_tools() {
     succeeds(&output);
     assert_eq!(tree(&workspace.0.join("output")), golden_tree());
 }
+
+fn copy_dir_all(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let target = destination.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir_all(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn library_config(mode: &str) -> toml::Value {
+    let mut config = config();
+    config["profile"] = "library".into();
+    config["toolchain"]["acme"]["bootstrap"] = false.into();
+    config["modules"]["intake"]["enabled"] = false.into();
+    config["modules"]["spec"]["enabled"] = false.into();
+    config["modules"]["build_cloud"]["enabled"] = false.into();
+    config["modules"]["ci"]
+        .as_table_mut()
+        .unwrap()
+        .insert("management".to_owned(), mode.into());
+    if mode == "existing" {
+        config["modules"]["ci"]["required_checks"] = vec!["CI", "MSRV"].into();
+        config["modules"]["ci"]["commands"] = Vec::<String>::new().into();
+        config["modules"]["ci"]["step_names"] = Vec::<String>::new().into();
+    } else {
+        config["modules"]["ci"]["required_checks"] = vec!["CI"].into();
+        config["modules"]["ci"]["commands"] = vec![
+            "cargo fmt --all -- --check",
+            "cargo clippy --locked --all-targets --all-features -- -D warnings",
+            "cargo test --locked --all-features",
+            "cargo doc --locked --no-deps --all-features",
+        ]
+        .into();
+        config["modules"]["ci"]["step_names"] =
+            vec!["Check formatting", "Run clippy", "Run tests", "Build docs"].into();
+    }
+    config
+}
+
+fn library_workspace(mode: &str) -> Workspace {
+    let workspace = Workspace::new();
+    copy_dir_all(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-library"),
+        &workspace.0,
+    );
+    fs::write(
+        workspace.0.join("factory/factory.toml"),
+        toml::to_string(&library_config(mode)).unwrap(),
+    )
+    .unwrap();
+    workspace
+}
+
+#[test]
+fn library_generated_render_uses_authored_toolchain_and_preserves_component_order() {
+    let workspace = library_workspace("generated");
+    fs::write(
+        workspace.0.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.89\"\ncomponents = [\"clippy\", \"rustfmt\", \"llvm-tools-preview\"]\nprofile = \"minimal\"\n",
+    )
+    .unwrap();
+    let destination = workspace.0.join("rendered");
+    let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&workspace.0)
+        .args(["render", "--output"])
+        .arg(&destination)
+        .output()
+        .unwrap();
+    succeeds(&output);
+    let actual = tree(&destination);
+    assert_eq!(
+        actual.keys().cloned().collect::<Vec<_>>(),
+        vec![".github/actions/setup-rust/action.yml", RULESET, CI,]
+    );
+    assert_eq!(
+        actual[".github/actions/setup-rust/action.yml"],
+        include_bytes!("../.github/actions/setup-rust/action.yml")
+    );
+    let workflow = std::str::from_utf8(&actual[CI]).unwrap();
+    assert!(
+        workflow.contains("          toolchain: \"1.89\"\n"),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains("          components: clippy,rustfmt,llvm-tools-preview\n"),
+        "{workflow}"
+    );
+    for command in [
+        "cargo fmt --all -- --check",
+        "cargo clippy --locked --all-targets --all-features -- -D warnings",
+        "cargo test --locked --all-features",
+        "cargo doc --locked --no-deps --all-features",
+    ] {
+        assert!(workflow.contains(command), "missing {command}\n{workflow}");
+    }
+}
+
+#[test]
+fn library_existing_render_emits_only_selected_assets_with_multiple_ruleset_contexts() {
+    let workspace = library_workspace("existing");
+    fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
+    fs::create_dir_all(workspace.0.join(".github/actions/setup-rust")).unwrap();
+    fs::write(workspace.0.join(CI), "name: Authored CI\n").unwrap();
+    fs::write(
+        workspace.0.join(".github/actions/setup-rust/action.yml"),
+        "name: Authored setup\n",
+    )
+    .unwrap();
+    let destination = workspace.0.join("rendered");
+    let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&workspace.0)
+        .args(["render", "--output"])
+        .arg(&destination)
+        .output()
+        .unwrap();
+    succeeds(&output);
+    let actual = tree(&destination);
+    assert_eq!(actual.keys().cloned().collect::<Vec<_>>(), vec![RULESET]);
+    let ruleset: serde_json::Value = serde_json::from_slice(&actual[RULESET]).unwrap();
+    assert_eq!(
+        ruleset["rules"][3]["parameters"]["required_status_checks"],
+        serde_json::json!([
+            {"context": "CI", "integration_id": 15368},
+            {"context": "MSRV", "integration_id": 15368},
+        ])
+    );
+    assert_eq!(
+        fs::read_to_string(workspace.0.join(CI)).unwrap(),
+        "name: Authored CI\n"
+    );
+    assert_eq!(
+        fs::read_to_string(workspace.0.join(".github/actions/setup-rust/action.yml")).unwrap(),
+        "name: Authored setup\n"
+    );
+}
+
+#[test]
+fn library_render_validates_prerequisites_from_checkout_root_before_creating_destination() {
+    let workspace = library_workspace("generated");
+    let external = Workspace::new();
+    let alternate = external.0.join("approved.toml");
+    fs::write(
+        &alternate,
+        toml::to_string(&library_config("generated")).unwrap(),
+    )
+    .unwrap();
+    fs::remove_file(workspace.0.join("rust-toolchain.toml")).unwrap();
+    let destination = workspace.0.join("not-created/output");
+    let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&workspace.0)
+        .args(["render", "--config"])
+        .arg(&alternate)
+        .args(["--output"])
+        .arg(&destination)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("rust-toolchain.toml"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!workspace.0.join("not-created").exists());
+
+    // Passing a valid library root while config lives outside still reads the checkout root.
+    let valid = library_workspace("generated");
+    let valid_dest = valid.0.join("rendered");
+    let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&valid.0)
+        .args(["render", "--config"])
+        .arg(&alternate)
+        .args(["--output"])
+        .arg(&valid_dest)
+        .output()
+        .unwrap();
+    succeeds(&output);
+    assert!(valid_dest.join(CI).is_file());
+
+    // Parent traversal in repository root is rejected before creating destination.
+    let parsed =
+        acme::FactoryConfig::from_toml(&toml::to_string(&library_config("generated")).unwrap())
+            .unwrap();
+    let escape_dest = valid.0.join("escape-dest");
+    let err = acme::render::render_to_directory_with_compiled_inputs(
+        &parsed,
+        &valid.0.join("src/.."),
+        &escape_dest,
+        None,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains(".."), "{err}");
+    assert!(!escape_dest.exists());
+}
+
+#[test]
+fn non_root_aware_render_to_directory_rejects_library_without_creating_destination() {
+    let workspace = library_workspace("generated");
+    let parsed =
+        acme::FactoryConfig::from_toml(&toml::to_string(&library_config("generated")).unwrap())
+            .unwrap();
+    let destination = workspace.0.join("should-not-exist");
+    let err = acme::render::render_to_directory(&parsed, &destination).unwrap_err();
+    assert!(
+        err.to_string().contains("repository root"),
+        "unexpected error: {err}"
+    );
+    assert!(!destination.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn library_render_rejects_symlinked_repository_root_before_creating_destination() {
+    use std::os::unix::fs::symlink;
+    let workspace = library_workspace("generated");
+    let link_holder = Workspace::new();
+    let root_link = link_holder.0.join("repo-link");
+    symlink(&workspace.0, &root_link).unwrap();
+    let parsed =
+        acme::FactoryConfig::from_toml(&toml::to_string(&library_config("generated")).unwrap())
+            .unwrap();
+    let destination = link_holder.0.join("never-created");
+    let err = acme::render::render_to_directory_with_compiled_inputs(
+        &parsed,
+        &root_link,
+        &destination,
+        None,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("symlink"), "{err}");
+    assert!(!destination.exists());
+}

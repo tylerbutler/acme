@@ -1,6 +1,7 @@
 use super::{RenderPlanError, build_render_plan, dependency_order, normalize};
 use crate::agent_catalog::{AgentModule, AgentOwnedPath, AgentPathKind, agent_modules};
 use crate::config::ModelId;
+use crate::presets::{self, Preset};
 use crate::{FactoryConfig, ModuleManifest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -44,6 +45,10 @@ pub fn build_agent_source_plan(
 ) -> Result<AgentSourcePlan, RenderPlanError> {
     let m2 = build_render_plan(config)?;
     validate_agent_config(config)?;
+    if presets::select(config)? == Preset::RustLibrary {
+        presets::preflight_library(repository.as_ref())
+            .map_err(|source| RenderPlanError(source.to_string()))?;
+    }
     let mut manifests: BTreeMap<_, _> = m2
         .modules
         .into_iter()

@@ -8,26 +8,144 @@ const CONFIG: &str = "factory/factory.toml";
 const RECORD: &str = "factory/managed-files.json";
 const CI: &str = ".github/workflows/ci.yml";
 
-#[test]
-fn library_commands_remain_disabled_without_writing_outputs() {
+fn copy_dir(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let target = destination.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn library_workspace(management: &str) -> Workspace {
     let workspace = Workspace::new();
+    for path in ["Cargo.toml", "Cargo.lock", "src/main.rs"] {
+        fs::remove_file(workspace.0.join(path)).unwrap();
+    }
+    copy_dir(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/rust-library")
+            .as_path(),
+        &workspace.0,
+    );
     workspace.change(|config| {
         config["profile"] = "library".into();
-        config["modules"]["ci"]
-            .as_table_mut()
-            .unwrap()
-            .insert("management".into(), "existing".into());
-        config["modules"]["ci"]["commands"] = toml::Value::Array(Vec::new());
-        config["modules"]["ci"]["step_names"] = toml::Value::Array(Vec::new());
+        let ci = config["modules"]["ci"].as_table_mut().unwrap();
+        ci.insert("management".into(), management.into());
+        if management == "generated" {
+            ci.insert(
+                "commands".into(),
+                toml::Value::Array(
+                    [
+                        "cargo fmt --all -- --check",
+                        "cargo clippy --locked --all-targets --all-features -- -D warnings",
+                        "cargo test --locked --all-features",
+                        "cargo doc --locked --no-deps --all-features",
+                    ]
+                    .map(Into::into)
+                    .into(),
+                ),
+            );
+            ci.insert(
+                "step_names".into(),
+                toml::Value::Array(
+                    ["Formatting", "Clippy", "Tests", "Docs"]
+                        .map(Into::into)
+                        .into(),
+                ),
+            );
+        } else {
+            ci.insert(
+                "required_checks".into(),
+                toml::Value::Array(["CI / test", "CI / msrv"].map(Into::into).into()),
+            );
+            ci.insert("commands".into(), toml::Value::Array(Vec::new()));
+            ci.insert("step_names".into(), toml::Value::Array(Vec::new()));
+        }
     });
-    for arguments in [
-        vec!["render", "--output", "rendered"],
-        vec!["sync"],
-        vec!["sync", "--check"],
-        vec!["compile", "--output", "compiled"],
-        vec!["init"],
-    ] {
-        workspace.rejects(&arguments, "unsupported render preset");
+    workspace
+}
+
+#[test]
+fn library_generated_init_prepares_change_set_and_passes_sync_check() {
+    let workspace = library_workspace("generated");
+    let before = tree(&workspace.0);
+    succeeds(&workspace.run(&["init"]));
+    for (path, bytes) in before {
+        assert_eq!(tree(&workspace.0)[&path], bytes);
+    }
+    let ci = fs::read_to_string(workspace.0.join(CI)).unwrap();
+    assert!(ci.contains("toolchain: \"1.89\""));
+    assert!(ci.contains("components: rustfmt,clippy,llvm-tools-preview"));
+    assert!(ci.contains("cargo doc --locked --no-deps --all-features"));
+    assert!(
+        workspace
+            .0
+            .join(".github/actions/setup-rust/action.yml")
+            .is_file()
+    );
+    assert!(workspace.0.join(".github/rulesets/main.json").is_file());
+    assert!(!workspace.0.join(".github/labels.yml").exists());
+    succeeds(&workspace.run(&["sync", "--check"]));
+
+    // Configured library projects direct to acme sync even if prerequisites later drift.
+    workspace.write("src/main.rs", "fn main() {}\n");
+    workspace.rejects(&["init"], "acme sync");
+}
+
+#[test]
+fn library_existing_init_leaves_authored_ci_untouched_and_passes_sync_check() {
+    let workspace = library_workspace("existing");
+    let authored_ci = "# Authored library CI workflow\nname: Existing CI\n";
+    workspace.write(CI, authored_ci);
+    succeeds(&workspace.run(&["init"]));
+    assert_eq!(
+        fs::read_to_string(workspace.0.join(CI)).unwrap(),
+        authored_ci
+    );
+    assert!(
+        !workspace
+            .0
+            .join(".github/actions/setup-rust/action.yml")
+            .exists()
+    );
+    let ruleset: serde_json::Value =
+        serde_json::from_slice(&fs::read(workspace.0.join(".github/rulesets/main.json")).unwrap())
+            .unwrap();
+    let checks: Vec<_> = ruleset["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|rule| rule["type"] == "required_status_checks")
+        .unwrap()["parameters"]["required_status_checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["context"].as_str().unwrap())
+        .collect();
+    assert_eq!(checks, vec!["CI / test", "CI / msrv"]);
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(workspace.0.join(RECORD)).unwrap()).unwrap();
+    let paths: Vec<_> = record["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, vec![".github/rulesets/main.json"]);
+    succeeds(&workspace.run(&["sync", "--check"]));
+}
+
+#[test]
+fn library_init_rejects_failed_prerequisites_without_writing_outputs() {
+    for management in ["generated", "existing"] {
+        let workspace = library_workspace(management);
+        workspace.write("src/main.rs", "fn main() {}\n");
+        workspace.rejects(&["init"], "binary");
     }
 }
 

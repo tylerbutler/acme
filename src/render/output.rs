@@ -1,5 +1,6 @@
 use super::{PlannedOutput, TemplateInputs, final_byte_plan};
 use crate::FactoryConfig;
+use crate::presets::{LibraryInputs, Preset};
 use std::fmt::{self, Write as _};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -16,8 +17,14 @@ impl fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
-/// Render M2-only configurations; enabled agents require explicit compiled inputs.
+/// Render M2-only CLI configurations; library presets and enabled agents need root-aware APIs.
 pub fn render_to_directory(config: &FactoryConfig, destination: &Path) -> Result<(), RenderError> {
+    if crate::presets::select(config) == Ok(Preset::RustLibrary) {
+        return Err(RenderError(
+            "Rust library rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
+                .to_owned(),
+        ));
+    }
     render_to_directory_with_compiled_inputs(config, Path::new("."), destination, None)
 }
 
@@ -74,13 +81,29 @@ pub fn render_to_directory_with_compiled_inputs(
     Ok(())
 }
 
-pub(super) fn render_output(output: &PlannedOutput) -> Result<Vec<u8>, RenderError> {
+pub(super) fn render_output(
+    output: &PlannedOutput,
+    preset: Preset,
+    library_inputs: Option<&LibraryInputs>,
+) -> Result<Vec<u8>, RenderError> {
     let substitutions = match &output.inputs {
         TemplateInputs::Static => Vec::new(),
         TemplateInputs::Ci {
             required_check,
             steps,
         } => {
+            let (toolchain, components) = match preset {
+                Preset::RustCli => ("1.85".to_owned(), "rustfmt,clippy".to_owned()),
+                Preset::RustLibrary => {
+                    let inputs = library_inputs.ok_or_else(|| {
+                        RenderError(
+                            "Rust library generated CI requires captured project toolchain inputs"
+                                .to_owned(),
+                        )
+                    })?;
+                    (inputs.channel.clone(), inputs.components.join(","))
+                }
+            };
             let rendered_steps = steps
                 .iter()
                 .map(|step| {
@@ -94,6 +117,8 @@ pub(super) fn render_output(output: &PlannedOutput) -> Result<Vec<u8>, RenderErr
                 .join("\n");
             vec![
                 ("CI_CHECK", yaml_scalar(required_check)),
+                ("RUST_TOOLCHAIN", yaml_scalar(&toolchain)),
+                ("RUST_COMPONENTS", yaml_scalar(&components)),
                 ("CI_STEPS", rendered_steps),
             ]
         }

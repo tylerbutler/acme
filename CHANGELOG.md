@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+### Features
+
+- Add Rust library preset (`profile = "library"`, `languages = ["rust"]`)
+  support across `render`, `init`, `sync`, `compile`, and read-only `doctor`
+  in both `generated` and `existing` CI modes.
+- Enforce a manual ownership handoff when switching a Rust library from
+  `generated` to `existing` CI, report explicit `UNVERIFIED` doctor entries
+  for existing CI workflow and execution limits, and reject `doctor --fix`
+  for library and existing-CI configurations.
+
 ## [0.6.0] - 2026-12-13
 
 ### Features

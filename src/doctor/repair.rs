@@ -52,7 +52,19 @@ pub fn run_doctor_fix_with_compiled_inputs(
     checkout: Option<&str>,
     compiled_inputs: Option<&Path>,
 ) -> DoctorReport {
-    let mut report = DoctorReport { checks: Vec::new() };
+    let mut report = DoctorReport {
+        checks: Vec::new(),
+        unverified: Vec::new(),
+    };
+    if config.profile == "library"
+        || config.modules.ci.management == crate::config::CiManagement::Existing
+    {
+        plan_failure(
+            &mut report,
+            "doctor --fix does not support the Rust library preset or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
+        );
+        return report;
+    }
     if split_repository(&config.repository).is_none()
         || checkout.is_some_and(|repository| !repository.eq_ignore_ascii_case(&config.repository))
     {

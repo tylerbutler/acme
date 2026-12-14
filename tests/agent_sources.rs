@@ -22,7 +22,7 @@ struct Workspace(PathBuf);
 impl Workspace {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "acme-agent-sources-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -446,4 +446,73 @@ fn disabled_modules_have_no_outputs_ownership_or_authored_requirements() {
     assert!(plan.runtime_tools.is_empty());
     config.modules.intake.enabled = true;
     assert!(workspace.plan(&config).is_err());
+}
+
+fn copy_dir(source: &std::path::Path, destination: &std::path::Path) {
+    fs::create_dir_all(destination).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let target = destination.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn library_config(management: &str) -> FactoryConfig {
+    let mut config = config();
+    "library".clone_into(&mut config.profile);
+    if management == "generated" {
+        config.modules.ci.management = acme::config::CiManagement::Generated;
+        config.modules.ci.required_checks = vec!["CI".to_owned()];
+        config.modules.ci.commands = vec![
+            "cargo fmt --all -- --check".to_owned(),
+            "cargo clippy --locked --all-targets --all-features -- -D warnings".to_owned(),
+            "cargo test --locked --all-features".to_owned(),
+            "cargo doc --locked --no-deps --all-features".to_owned(),
+        ];
+        config.modules.ci.step_names = vec![
+            "Formatting".to_owned(),
+            "Clippy".to_owned(),
+            "Tests".to_owned(),
+            "Docs".to_owned(),
+        ];
+    } else {
+        config.modules.ci.management = acme::config::CiManagement::Existing;
+        config.modules.ci.required_checks = vec!["CI / test".to_owned(), "CI / msrv".to_owned()];
+        config.modules.ci.commands.clear();
+        config.modules.ci.step_names.clear();
+    }
+    config
+}
+
+#[test]
+fn library_agent_source_plan_requires_library_prerequisites_in_both_ci_modes() {
+    for management in ["generated", "existing"] {
+        let workspace = Workspace::new();
+        let cfg = library_config(management);
+        let error = workspace.plan(&cfg).unwrap_err().to_string();
+        assert!(error.contains("Cargo.toml"), "{management}: {error}");
+
+        copy_dir(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-library"),
+            &workspace.0,
+        );
+        let plan = workspace.plan(&cfg).unwrap();
+        assert_eq!(plan.outputs.len(), 3);
+
+        // Even with agent modules disabled, library prerequisites are enforced.
+        fs::write(workspace.0.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let mut disabled = cfg;
+        disabled.modules.intake.enabled = false;
+        disabled.modules.spec.enabled = false;
+        disabled.modules.build_cloud.enabled = false;
+        disabled.modules.intake.workflow_enabled = false;
+        disabled.modules.build_cloud.workflow_enabled = false;
+        disabled.modules.build_cloud.assignment_enabled = false;
+        let error = workspace.plan(&disabled).unwrap_err().to_string();
+        assert!(error.contains("binary"), "{management}: {error}");
+    }
 }

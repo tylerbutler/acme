@@ -25,8 +25,8 @@ pub use dispatch::{
     SpecBinding, TaskKind, content_sha256,
 };
 pub use doctor::{
-    Check, DoctorReport, GitHubError, GitHubMethod, GitHubTransport, checkout_repository,
-    run_doctor, run_doctor_fix, run_doctor_fix_with_compiled_inputs,
+    Check, DoctorReport, GitHubError, GitHubMethod, GitHubTransport, UnverifiedCheck,
+    checkout_repository, run_doctor, run_doctor_fix, run_doctor_fix_with_compiled_inputs,
     run_doctor_with_compiled_inputs,
 };
 pub use manifest::{ManifestError, ModuleManifest};

@@ -1,5 +1,8 @@
-use super::{BytePlan, final_byte_plan, init, m2_byte_plan};
+use super::{
+    BytePlan, CiManagement, build_render_plan, final_byte_plan, init, m2_byte_plan_with_inputs,
+};
 use crate::agent_catalog::agent_modules;
+use crate::presets::{self, LibraryInputs, Preset};
 use crate::{FactoryConfig, builtin_modules};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -7,10 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const RECORD: &str = "factory/managed-files.json";
+const GENERATED_CI_PATHS: [&str; 2] = [
+    ".github/workflows/ci.yml",
+    ".github/actions/setup-rust/action.yml",
+];
 
 #[derive(Debug)]
 pub struct SyncError(pub(crate) String);
@@ -109,7 +116,8 @@ pub fn sync_repository_with_compiled_inputs(
 ) -> Result<SyncReport, SyncError> {
     let plan = final_byte_plan(config, root, compiled_inputs)
         .map_err(|error| SyncError(error.to_string()))?;
-    synchronize(config, root, check, None, plan)
+    let root = checked_sync_root(root)?;
+    synchronize_with_changes(config, &root, check, BTreeMap::new(), plan)
 }
 
 /// Initialize from explicitly approved bytes without replacing existing config.
@@ -130,17 +138,22 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
         .map_err(|error| SyncError(format!("approved config is not UTF-8: {error}")))?;
     let config = FactoryConfig::from_toml(text).map_err(|error| SyncError(error.to_string()))?;
     init::validate_config(&config)?;
-    let plan = m2_byte_plan(&config).map_err(|error| SyncError(error.to_string()))?;
-    synchronize(&config, root, false, Some(&bytes), plan)
+    let render_plan = build_render_plan(&config).map_err(|error| SyncError(error.to_string()))?;
+    let preset = presets::select(&config).map_err(|error| SyncError(error.to_string()))?;
+    let root = checked_sync_root(root)?;
+    let mut changes = BTreeMap::new();
+    let library_inputs = prepare_init(&config, preset, &root, &bytes, &mut changes)?;
+    let plan = m2_byte_plan_with_inputs(&render_plan, preset, library_inputs.as_ref())
+        .map_err(|error| SyncError(error.to_string()))?;
+    synchronize_with_changes(&config, &root, false, changes, plan)
 }
 
-fn synchronize(
-    config: &FactoryConfig,
-    root: &Path,
-    check: bool,
-    init_config: Option<&[u8]>,
-    plan: BytePlan,
-) -> Result<SyncReport, SyncError> {
+fn checked_sync_root(root: &Path) -> Result<PathBuf, SyncError> {
+    if root.components().any(|part| part == Component::ParentDir) {
+        return Err(SyncError(
+            "sync root must not contain parent (..) components".to_owned(),
+        ));
+    }
     let root = std::path::absolute(root).map_err(|error| io_error(root, &error))?;
     if root.components().any(|part| part == Component::ParentDir) {
         return Err(SyncError(
@@ -153,13 +166,32 @@ fn synchronize(
             "sync root must be an existing directory".to_owned(),
         ));
     }
+    Ok(root)
+}
+
+fn synchronize_with_changes(
+    config: &FactoryConfig,
+    root: &Path,
+    check: bool,
+    mut changes: BTreeMap<String, Change>,
+    plan: BytePlan,
+) -> Result<SyncReport, SyncError> {
     let record_path = root.join(RECORD);
-    let mut changes = BTreeMap::new();
-    if let Some(bytes) = init_config {
-        prepare_init(config, &root, bytes, &mut changes)?;
-    }
     let old_bytes = read_regular(&record_path)?;
     let old = read_record(old_bytes.as_deref())?;
+    if config.modules.ci.management == CiManagement::Existing {
+        let owned_ci: Vec<&str> = old
+            .iter()
+            .filter(|entry| GENERATED_CI_PATHS.contains(&entry.path.as_str()))
+            .map(|entry| entry.path.as_str())
+            .collect();
+        if !owned_ci.is_empty() {
+            return Err(SyncError(format!(
+                "cannot switch modules.ci.management from generated to existing while ownership record owns generated CI files ({}); hand off or remove owned CI files and update {RECORD} manually before running acme sync",
+                owned_ci.join(", ")
+            )));
+        }
+    }
     let mut desired = BTreeMap::new();
     let mut entries = Vec::new();
     for output in plan.outputs {
@@ -230,7 +262,7 @@ fn synchronize(
         return Ok(report);
     }
     apply_changes(
-        &root,
+        root,
         &changes,
         old_bytes.as_deref(),
         report.metadata_changed.then_some(new_bytes.as_slice()),
@@ -240,10 +272,11 @@ fn synchronize(
 
 fn prepare_init(
     config: &FactoryConfig,
+    preset: Preset,
     root: &Path,
     bytes: &[u8],
     changes: &mut BTreeMap<String, Change>,
-) -> Result<(), SyncError> {
+) -> Result<Option<LibraryInputs>, SyncError> {
     let record_path = root.join(RECORD);
     check_directories(record_path.parent().expect("record has a parent"))?;
     match fs::symlink_metadata(&record_path) {
@@ -255,7 +288,13 @@ fn prepare_init(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_error(&record_path, &error)),
     }
-    init::preflight(config, root)?;
+    let library_inputs = match preset {
+        Preset::RustCli => {
+            init::preflight(config, root)?;
+            None
+        }
+        Preset::RustLibrary => Some(presets::preflight_library(root)?),
+    };
     let before = read_regular(&root.join("factory/factory.toml"))?;
     if before.as_deref().is_some_and(|existing| existing != bytes) {
         return Err(SyncError(
@@ -271,7 +310,7 @@ fn prepare_init(
             },
         );
     }
-    Ok(())
+    Ok(library_inputs)
 }
 
 fn apply_changes(

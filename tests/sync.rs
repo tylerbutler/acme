@@ -928,3 +928,184 @@ fn staged_filename_collisions_never_replace_existing_files() {
         assert_eq!(fs::read_to_string(path).unwrap(), "keep");
     }
 }
+
+fn copy_dir(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let target = destination.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn configure_library(config: &mut toml::Value, management: &str) {
+    config["profile"] = "library".into();
+    disable_intake(config);
+    config["modules"]["spec"]["enabled"] = false.into();
+    config["modules"]["build_cloud"]["enabled"] = false.into();
+    config["modules"]["build_cloud"]["workflow_enabled"] = false.into();
+    config["modules"]["build_cloud"]["assignment_enabled"] = false.into();
+    let ci = config["modules"]["ci"].as_table_mut().unwrap();
+    ci.insert("management".into(), management.into());
+    if management == "generated" {
+        ci.insert(
+            "required_checks".into(),
+            toml::Value::Array(vec!["CI".into()]),
+        );
+        ci.insert(
+            "commands".into(),
+            toml::Value::Array(
+                [
+                    "cargo fmt --all -- --check",
+                    "cargo clippy --locked --all-targets --all-features -- -D warnings",
+                    "cargo test --locked --all-features",
+                    "cargo doc --locked --no-deps --all-features",
+                ]
+                .map(Into::into)
+                .into(),
+            ),
+        );
+        ci.insert(
+            "step_names".into(),
+            toml::Value::Array(
+                ["Formatting", "Clippy", "Tests", "Docs"]
+                    .map(Into::into)
+                    .into(),
+            ),
+        );
+    } else {
+        ci.insert(
+            "required_checks".into(),
+            toml::Value::Array(["CI / test", "CI / msrv"].map(Into::into).into()),
+        );
+        ci.insert("commands".into(), toml::Value::Array(Vec::new()));
+        ci.insert("step_names".into(), toml::Value::Array(Vec::new()));
+    }
+}
+
+fn library_workspace(management: &str) -> Workspace {
+    let workspace = Workspace::new();
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-library"),
+        &workspace.0,
+    );
+    workspace.change(|config| configure_library(config, management));
+    workspace
+}
+
+#[test]
+fn library_generated_sync_and_check_round_trip_and_respect_preflight() {
+    let workspace = library_workspace("generated");
+    fails(&workspace.run(&["sync", "--check"]), "drift");
+    workspace.sync();
+    succeeds(&workspace.run(&["sync", "--check"]));
+    let ci = fs::read_to_string(workspace.0.join(CI)).unwrap();
+    assert!(ci.contains("toolchain: \"1.89\""));
+    assert!(ci.contains("components: rustfmt,clippy,llvm-tools-preview"));
+    assert!(
+        workspace
+            .0
+            .join(".github/actions/setup-rust/action.yml")
+            .is_file()
+    );
+    assert!(workspace.0.join(".github/rulesets/main.json").is_file());
+
+    fs::write(workspace.0.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let before = tree(&workspace.0);
+    fails(&workspace.run(&["sync", "--check"]), "binary");
+    fails(&workspace.run(&["sync"]), "binary");
+    assert_eq!(tree(&workspace.0), before);
+}
+
+#[test]
+fn library_existing_sync_and_check_never_touch_authored_ci() {
+    let workspace = library_workspace("existing");
+    let authored = "# Authored library CI\nname: Custom\n";
+    fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
+    fs::write(workspace.0.join(CI), authored).unwrap();
+    let check = workspace.run(&["sync", "--check"]);
+    fails(&check, "drift");
+    assert!(
+        !String::from_utf8_lossy(&check.stdout).contains(CI),
+        "existing mode must not report CI drift: {}",
+        String::from_utf8_lossy(&check.stdout)
+    );
+    workspace.sync();
+    assert_eq!(fs::read_to_string(workspace.0.join(CI)).unwrap(), authored);
+    assert!(
+        !workspace
+            .0
+            .join(".github/actions/setup-rust/action.yml")
+            .exists()
+    );
+    succeeds(&workspace.run(&["sync", "--check"]));
+
+    fs::write(workspace.0.join(CI), "# Updated authored CI\n").unwrap();
+    succeeds(&workspace.run(&["sync", "--check"]));
+}
+
+#[test]
+fn switching_from_generated_to_existing_ci_is_rejected_without_deleting_owned_ci() {
+    // 1. Library generated -> library existing (both files present).
+    let workspace = library_workspace("generated");
+    workspace.sync();
+    workspace.change(|config| configure_library(config, "existing"));
+    let before = tree(&workspace.0);
+    for args in [&["sync", "--check"][..], &["sync"][..]] {
+        fails(&workspace.run(args), "manually");
+        assert_eq!(tree(&workspace.0), before);
+    }
+
+    // 2. Even if one owned CI file is missing on disk or only one CI path is recorded, still reject.
+    fs::remove_file(workspace.0.join(CI)).unwrap();
+    let mut record = workspace.record();
+    record["entries"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry["path"] != CI);
+    workspace.write_record(&record);
+    let before_partial = tree(&workspace.0);
+    for args in [&["sync", "--check"][..], &["sync"][..]] {
+        fails(&workspace.run(args), "manually");
+        assert_eq!(tree(&workspace.0), before_partial);
+    }
+
+    // 3. CLI generated -> library existing transition is also rejected.
+    let cli_to_lib = Workspace::new();
+    cli_to_lib.change(|config| {
+        disable_intake(config);
+        config["modules"]["spec"]["enabled"] = false.into();
+        config["modules"]["build_cloud"]["enabled"] = false.into();
+        config["modules"]["build_cloud"]["workflow_enabled"] = false.into();
+        config["modules"]["build_cloud"]["assignment_enabled"] = false.into();
+    });
+    cli_to_lib.sync();
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-library"),
+        &cli_to_lib.0,
+    );
+    cli_to_lib.change(|config| configure_library(config, "existing"));
+    let before_cli = tree(&cli_to_lib.0);
+    for args in [&["sync", "--check"][..], &["sync"][..]] {
+        fails(&cli_to_lib.run(args), "manually");
+        assert_eq!(tree(&cli_to_lib.0), before_cli);
+    }
+}
+
+#[test]
+fn switching_from_existing_to_generated_ci_refuses_to_overwrite_authored_ci() {
+    let workspace = library_workspace("existing");
+    let authored = "# Authored library CI\n";
+    fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
+    fs::write(workspace.0.join(CI), authored).unwrap();
+    workspace.sync();
+    workspace.change(|config| configure_library(config, "generated"));
+    let before = tree(&workspace.0);
+    fails(&workspace.run(&["sync"]), "conflicting unowned");
+    assert_eq!(tree(&workspace.0), before);
+    assert_eq!(fs::read_to_string(workspace.0.join(CI)).unwrap(), authored);
+}
