@@ -81,9 +81,9 @@ fn explicit_generated_management_preserves_the_cli_plan() {
 }
 
 #[test]
-fn public_planning_does_not_enable_library_commands() {
+fn cli_with_existing_ci_remains_rejected_in_render_planning() {
     let mut input = config();
-    input.profile = "library".into();
+    input.profile = "cli".into();
     input.modules.ci.management = acme::config::CiManagement::Existing;
     input.modules.ci.commands.clear();
     input.modules.ci.step_names.clear();
@@ -91,14 +91,73 @@ fn public_planning_does_not_enable_library_commands() {
         build_render_plan(&input)
             .unwrap_err()
             .to_string()
-            .contains("unsupported render preset")
-    );
-    input.profile = "cli".into();
-    assert!(
-        build_render_plan(&input)
-            .unwrap_err()
-            .to_string()
             .contains("existing CI requires")
+    );
+}
+
+#[test]
+fn library_generated_mode_plans_ci_and_ruleset_without_filesystem_access() {
+    let mut input = config();
+    input.profile = "library".into();
+    input.modules.ci.management = acme::config::CiManagement::Generated;
+    input.modules.ci.required_checks = vec!["CI".to_owned()];
+    input.modules.ci.commands = vec![
+        "cargo fmt --all -- --check".to_owned(),
+        "cargo clippy --locked --all-targets --all-features -- -D warnings".to_owned(),
+        "cargo test --locked --all-features".to_owned(),
+        "cargo doc --locked --no-deps --all-features".to_owned(),
+    ];
+    input.modules.ci.step_names = vec![
+        "Check formatting".to_owned(),
+        "Run clippy".to_owned(),
+        "Run tests".to_owned(),
+        "Build docs".to_owned(),
+    ];
+    input.modules.intake.enabled = false;
+    input.modules.spec.enabled = false;
+    input.modules.build_cloud.enabled = false;
+
+    let plan = build_render_plan(&input).unwrap();
+    let paths: Vec<_> = plan.outputs.iter().map(|output| output.path).collect();
+    assert_eq!(
+        paths,
+        vec![
+            ".github/actions/setup-rust/action.yml",
+            ".github/rulesets/main.json",
+            ".github/workflows/ci.yml",
+        ]
+    );
+    assert!(plan.modules.iter().any(|module| module.name == "ci"));
+    assert!(plan.modules.iter().any(|module| module.name == "ruleset"));
+}
+
+#[test]
+fn library_existing_mode_selects_ci_with_empty_output_inventory_and_multiple_checks() {
+    let mut input = config();
+    input.profile = "library".into();
+    input.modules.ci.management = acme::config::CiManagement::Existing;
+    input.modules.ci.required_checks = vec!["CI".to_owned(), "MSRV".to_owned(), "Docs".to_owned()];
+    input.modules.ci.commands.clear();
+    input.modules.ci.step_names.clear();
+    input.modules.intake.enabled = false;
+    input.modules.spec.enabled = false;
+    input.modules.build_cloud.enabled = false;
+
+    let plan = build_render_plan(&input).unwrap();
+    assert!(
+        plan.modules
+            .iter()
+            .any(|module| module.name == "ci" && module.provides.iter().any(|cap| cap == "ci"))
+    );
+    let paths: Vec<_> = plan.outputs.iter().map(|output| output.path).collect();
+    assert_eq!(paths, vec![".github/rulesets/main.json"]);
+    assert_eq!(
+        plan.outputs[0].inputs,
+        TemplateInputs::Ruleset {
+            required_checks: vec!["CI".to_owned(), "MSRV".to_owned(), "Docs".to_owned()],
+            required_approvals: 0,
+            require_extra_approval_for_unattributed_changes: false,
+        }
     );
 }
 #[test]

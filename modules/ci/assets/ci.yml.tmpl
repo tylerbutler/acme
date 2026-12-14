@@ -27,6 +27,6 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
-          toolchain: "1.85"
-          components: rustfmt,clippy
+          toolchain: @@ACME_RUST_TOOLCHAIN@@
+          components: @@ACME_RUST_COMPONENTS@@
 @@ACME_CI_STEPS@@

@@ -2,17 +2,8 @@ use crate::FactoryConfig;
 use crate::config::CiManagement;
 use crate::render::RenderPlanError;
 
-// Public library commands remain deferred to issue #117.
-#[allow(
-    dead_code,
-    reason = "Library preflight is internal groundwork for issue #117"
-)]
 mod library;
-#[allow(
-    unused_imports,
-    reason = "Library preflight is not a public command yet"
-)]
-pub use library::preflight_library;
+pub use library::{LibraryInputs, preflight_library};
 
 pub const LIBRARY_COMMANDS: [&str; 4] = [
     "cargo fmt --all -- --check",

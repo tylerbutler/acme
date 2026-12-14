@@ -1,3 +1,5 @@
+use crate::config::CiManagement;
+use crate::presets::{LibraryInputs, Preset};
 use crate::{BuiltinModule, ConfigBinding, FactoryConfig, ModuleManifest, builtin_modules};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -19,27 +21,30 @@ pub use sync::{
 };
 pub(crate) use sync::{check_directories, read_regular};
 
-struct BytePlan {
-    acme_version: &'static str,
-    outputs: Vec<ByteOutput>,
+pub(crate) struct BytePlan {
+    pub(crate) acme_version: &'static str,
+    pub(crate) outputs: Vec<ByteOutput>,
 }
 
-struct ByteOutput {
-    module: String,
-    path: &'static str,
-    contents: Vec<u8>,
+pub(crate) struct ByteOutput {
+    pub(crate) module: String,
+    pub(crate) path: &'static str,
+    pub(crate) contents: Vec<u8>,
 }
 
-fn m2_byte_plan(config: &FactoryConfig) -> Result<BytePlan, RenderPlanError> {
-    let plan = build_render_plan(config)?;
+pub(crate) fn m2_byte_plan_with_inputs(
+    plan: &RenderPlan,
+    preset: Preset,
+    library_inputs: Option<&LibraryInputs>,
+) -> Result<BytePlan, RenderPlanError> {
     let outputs = plan
         .outputs
-        .into_iter()
+        .iter()
         .map(|output| {
-            let contents = output::render_output(&output)
+            let contents = output::render_output(output, preset, library_inputs)
                 .map_err(|error| RenderPlanError(error.to_string()))?;
             Ok(ByteOutput {
-                module: output.module,
+                module: output.module.clone(),
                 path: output.path,
                 contents,
             })
@@ -51,12 +56,26 @@ fn m2_byte_plan(config: &FactoryConfig) -> Result<BytePlan, RenderPlanError> {
     })
 }
 
+pub(crate) fn m2_byte_plan(config: &FactoryConfig, root: &Path) -> Result<BytePlan, RenderPlanError> {
+    let preset = validate_config(config)?;
+    let plan = build_render_plan(config)?;
+    let library_inputs = if preset == Preset::RustLibrary {
+        Some(
+            crate::presets::preflight_library(root)
+                .map_err(|error| RenderPlanError(error.to_string()))?,
+        )
+    } else {
+        None
+    };
+    m2_byte_plan_with_inputs(&plan, preset, library_inputs.as_ref())
+}
+
 fn final_byte_plan(
     config: &FactoryConfig,
     repository: &Path,
     compiled_inputs: Option<&Path>,
 ) -> Result<BytePlan, RenderPlanError> {
-    let mut plan = m2_byte_plan(config)?;
+    let mut plan = m2_byte_plan(config, repository)?;
     if (config.modules.intake.enabled || config.modules.build_cloud.enabled)
         && compiled_inputs.is_none()
     {
@@ -185,20 +204,24 @@ pub fn build_render_plan_with_catalog(
     };
     for name in order {
         if let Some((module, manifest, true)) = modules.remove(&name) {
-            for asset in module.assets {
-                plan.outputs.push(PlannedOutput {
-                    module: name.clone(),
-                    path: asset.output_path,
-                    template: asset.template(),
-                    inputs: TemplateInputs::Static,
-                });
+            let skip_ci_outputs =
+                name == "ci" && config.modules.ci.management == CiManagement::Existing;
+            if !skip_ci_outputs {
+                for asset in module.assets {
+                    plan.outputs.push(PlannedOutput {
+                        module: name.clone(),
+                        path: asset.output_path,
+                        template: asset.template(),
+                        inputs: TemplateInputs::Static,
+                    });
+                }
             }
             plan.modules.push(manifest);
         }
     }
     plan.external_stages = external_stages;
     plan.outputs.sort_by_key(|output| output.path);
-    validate_paths(&plan.outputs, &plan.modules)?;
+    validate_paths(&plan.outputs, &plan.modules, config.modules.ci.management)?;
     for output in &mut plan.outputs {
         output.inputs = template_inputs(config, output.path);
     }
@@ -237,7 +260,7 @@ fn module_enabled(
     Ok(enabled)
 }
 
-pub(crate) fn validate_config(config: &FactoryConfig) -> Result<(), RenderPlanError> {
+pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     let acme = &config.toolchain.acme;
     if !acme.bootstrap && acme.target_version != env!("CARGO_PKG_VERSION") {
         return Err(RenderPlanError(format!(
@@ -248,12 +271,7 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<(), RenderPlanEr
             env!("CARGO_PKG_VERSION"),
         )));
     }
-    if crate::presets::select(config)? != crate::presets::Preset::RustCli {
-        return Err(RenderPlanError(
-            "unsupported render preset: require profile cli and languages [rust]".to_owned(),
-        ));
-    }
-    Ok(())
+    crate::presets::select(config)
 }
 
 fn external_stages(config: &FactoryConfig) -> Vec<ModuleManifest> {
@@ -428,6 +446,7 @@ fn validate_output_paths<'a>(
 fn validate_paths(
     outputs: &[PlannedOutput],
     selected_modules: &[ModuleManifest],
+    ci_management: CiManagement,
 ) -> Result<(), RenderPlanError> {
     validate_output_paths(outputs.iter().map(|output| output.path))?;
     let mut inventory = BTreeMap::new();
@@ -448,6 +467,14 @@ fn validate_paths(
         }
     }
     for (path, owner) in inventory {
+        if owner == "ci" && ci_management == CiManagement::Existing {
+            if outputs.iter().any(|output| output.path == path) {
+                return Err(RenderPlanError(format!(
+                    "existing CI mode must not emit {path}"
+                )));
+            }
+            continue;
+        }
         if selected_modules.iter().any(|module| module.name == owner)
             && !outputs.iter().any(|output| output.path == path)
         {

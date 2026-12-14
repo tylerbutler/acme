@@ -130,7 +130,7 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
         .map_err(|error| SyncError(format!("approved config is not UTF-8: {error}")))?;
     let config = FactoryConfig::from_toml(text).map_err(|error| SyncError(error.to_string()))?;
     init::validate_config(&config)?;
-    let plan = m2_byte_plan(&config).map_err(|error| SyncError(error.to_string()))?;
+    let plan = m2_byte_plan(&config, root).map_err(|error| SyncError(error.to_string()))?;
     synchronize(&config, root, false, Some(&bytes), plan)
 }
 
