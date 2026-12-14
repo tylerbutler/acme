@@ -95,10 +95,11 @@ approval. Preserve the existing M1–M5 results and exceptions above.
 [trellis](https://github.com/tylerbutler/trellis) is the `trellis-gleam` crate
 1.8.2 with MSRV 1.88, no root toolchain file, examples and a `build.rs` that
 invokes Git for development-version information. It uses tiny-update-check and
-has release-plz/cargo-dist/Homebrew workflows. Current legacy init rejects that
-build script; authored toolchain/CI integration also needs a compatibility
-contract. These are future contract questions, not permission to change source
-or relax validation here.
+has release-plz/cargo-dist/Homebrew workflows. Legacy init accepts an existing
+regular, nonempty Rust build script without inspecting or executing its commands.
+Preserving authored toolchain/CI integration still needs a compatibility
+contract. That future work does not permit source changes or relaxed validation
+here.
 
 The [M6](https://github.com/tylerbutler/acme/pull/36),
 [M7](https://github.com/tylerbutler/acme/pull/40) and
