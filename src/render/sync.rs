@@ -138,8 +138,7 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
         .map_err(|error| SyncError(format!("approved config is not UTF-8: {error}")))?;
     let config = FactoryConfig::from_toml(text).map_err(|error| SyncError(error.to_string()))?;
     init::validate_config(&config)?;
-    let render_plan =
-        build_render_plan(&config).map_err(|error| SyncError(error.to_string()))?;
+    let render_plan = build_render_plan(&config).map_err(|error| SyncError(error.to_string()))?;
     let preset = presets::select(&config).map_err(|error| SyncError(error.to_string()))?;
     let root = checked_sync_root(root)?;
     let mut changes = BTreeMap::new();
@@ -263,7 +262,7 @@ fn synchronize_with_changes(
         return Ok(report);
     }
     apply_changes(
-        &root,
+        root,
         &changes,
         old_bytes.as_deref(),
         report.metadata_changed.then_some(new_bytes.as_slice()),

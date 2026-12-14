@@ -56,7 +56,19 @@ pub(crate) fn m2_byte_plan_with_inputs(
     })
 }
 
-pub(crate) fn m2_byte_plan(config: &FactoryConfig, root: &Path) -> Result<BytePlan, RenderPlanError> {
+pub(crate) fn render_planned_output(
+    output: &PlannedOutput,
+    preset: Preset,
+    library_inputs: Option<&LibraryInputs>,
+) -> Result<Vec<u8>, RenderPlanError> {
+    output::render_output(output, preset, library_inputs)
+        .map_err(|error| RenderPlanError(error.to_string()))
+}
+
+pub(crate) fn m2_byte_plan(
+    config: &FactoryConfig,
+    root: &Path,
+) -> Result<BytePlan, RenderPlanError> {
     let preset = validate_config(config)?;
     let plan = build_render_plan(config)?;
     let library_inputs = if preset == Preset::RustLibrary {

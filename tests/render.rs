@@ -611,13 +611,8 @@ fn library_config(mode: &str) -> toml::Value {
             "cargo doc --locked --no-deps --all-features",
         ]
         .into();
-        config["modules"]["ci"]["step_names"] = vec![
-            "Check formatting",
-            "Run clippy",
-            "Run tests",
-            "Build docs",
-        ]
-        .into();
+        config["modules"]["ci"]["step_names"] =
+            vec!["Check formatting", "Run clippy", "Run tests", "Build docs"].into();
     }
     config
 }
@@ -655,18 +650,17 @@ fn library_generated_render_uses_authored_toolchain_and_preserves_component_orde
     let actual = tree(&destination);
     assert_eq!(
         actual.keys().cloned().collect::<Vec<_>>(),
-        vec![
-            ".github/actions/setup-rust/action.yml",
-            RULESET,
-            CI,
-        ]
+        vec![".github/actions/setup-rust/action.yml", RULESET, CI,]
     );
     assert_eq!(
         actual[".github/actions/setup-rust/action.yml"],
         include_bytes!("../.github/actions/setup-rust/action.yml")
     );
     let workflow = std::str::from_utf8(&actual[CI]).unwrap();
-    assert!(workflow.contains("          toolchain: \"1.89\"\n"), "{workflow}");
+    assert!(
+        workflow.contains("          toolchain: \"1.89\"\n"),
+        "{workflow}"
+    );
     assert!(
         workflow.contains("          components: clippy,rustfmt,llvm-tools-preview\n"),
         "{workflow}"
@@ -725,7 +719,11 @@ fn library_render_validates_prerequisites_from_checkout_root_before_creating_des
     let workspace = library_workspace("generated");
     let external = Workspace::new();
     let alternate = external.0.join("approved.toml");
-    fs::write(&alternate, toml::to_string(&library_config("generated")).unwrap()).unwrap();
+    fs::write(
+        &alternate,
+        toml::to_string(&library_config("generated")).unwrap(),
+    )
+    .unwrap();
     fs::remove_file(workspace.0.join("rust-toolchain.toml")).unwrap();
     let destination = workspace.0.join("not-created/output");
     let output = Command::new(env!("CARGO_BIN_EXE_acme"))
@@ -759,10 +757,9 @@ fn library_render_validates_prerequisites_from_checkout_root_before_creating_des
     assert!(valid_dest.join(CI).is_file());
 
     // Parent traversal in repository root is rejected before creating destination.
-    let parsed = acme::FactoryConfig::from_toml(
-        &toml::to_string(&library_config("generated")).unwrap(),
-    )
-    .unwrap();
+    let parsed =
+        acme::FactoryConfig::from_toml(&toml::to_string(&library_config("generated")).unwrap())
+            .unwrap();
     let escape_dest = valid.0.join("escape-dest");
     let err = acme::render::render_to_directory_with_compiled_inputs(
         &parsed,
@@ -778,10 +775,9 @@ fn library_render_validates_prerequisites_from_checkout_root_before_creating_des
 #[test]
 fn non_root_aware_render_to_directory_rejects_library_without_creating_destination() {
     let workspace = library_workspace("generated");
-    let parsed = acme::FactoryConfig::from_toml(
-        &toml::to_string(&library_config("generated")).unwrap(),
-    )
-    .unwrap();
+    let parsed =
+        acme::FactoryConfig::from_toml(&toml::to_string(&library_config("generated")).unwrap())
+            .unwrap();
     let destination = workspace.0.join("should-not-exist");
     let err = acme::render::render_to_directory(&parsed, &destination).unwrap_err();
     assert!(
@@ -799,10 +795,9 @@ fn library_render_rejects_symlinked_repository_root_before_creating_destination(
     let link_holder = Workspace::new();
     let root_link = link_holder.0.join("repo-link");
     symlink(&workspace.0, &root_link).unwrap();
-    let parsed = acme::FactoryConfig::from_toml(
-        &toml::to_string(&library_config("generated")).unwrap(),
-    )
-    .unwrap();
+    let parsed =
+        acme::FactoryConfig::from_toml(&toml::to_string(&library_config("generated")).unwrap())
+            .unwrap();
     let destination = link_holder.0.join("never-created");
     let err = acme::render::render_to_directory_with_compiled_inputs(
         &parsed,

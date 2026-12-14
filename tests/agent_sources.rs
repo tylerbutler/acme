@@ -463,7 +463,7 @@ fn copy_dir(source: &std::path::Path, destination: &std::path::Path) {
 
 fn library_config(management: &str) -> FactoryConfig {
     let mut config = config();
-    config.profile = "library".to_owned();
+    "library".clone_into(&mut config.profile);
     if management == "generated" {
         config.modules.ci.management = acme::config::CiManagement::Generated;
         config.modules.ci.required_checks = vec!["CI".to_owned()];

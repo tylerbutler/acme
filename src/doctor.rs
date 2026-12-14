@@ -1,6 +1,8 @@
+use crate::config::CiManagement;
+use crate::presets::{self, Preset};
 use crate::{ConfigBinding, FactoryConfig, builtin_modules};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 mod agents;
@@ -65,8 +67,15 @@ pub struct Check {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnverifiedCheck {
+    pub id: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DoctorReport {
     pub checks: Vec<Check>,
+    pub unverified: Vec<UnverifiedCheck>,
 }
 
 impl DoctorReport {
@@ -85,6 +94,9 @@ impl std::fmt::Display for DoctorReport {
                 "{status} {} | expected: {:?} | observed: {:?} | repair: {}",
                 check.id, check.expected, check.observed, check.repair
             )?;
+        }
+        for item in &self.unverified {
+            writeln!(formatter, "UNVERIFIED {}: {}", item.id, item.detail)?;
         }
         writeln!(
             formatter,
@@ -120,20 +132,28 @@ pub fn run_doctor_with_compiled_inputs(
     github: &impl GitHubTransport,
     compiled_inputs: Option<&Path>,
 ) -> DoctorReport {
-    let mut report = DoctorReport { checks: Vec::new() };
-    if config.profile == "library"
-        || config.modules.ci.management == crate::config::CiManagement::Existing
-    {
-        if let Err(error) = crate::render::validate_config(config) {
-            push(
-                &mut report,
-                "local.preset",
-                false,
-                "supported public command preset",
-                error.to_string(),
-                "Library command support is deferred; use an approved supported CLI configuration.",
-            );
-            return report;
+    let mut report = DoctorReport {
+        checks: Vec::new(),
+        unverified: Vec::new(),
+    };
+    if config.profile == "library" || config.modules.ci.management == CiManagement::Existing {
+        match crate::render::validate_config(config) {
+            Ok(Preset::RustLibrary) => {
+                run_library_doctor(config, root, github, compiled_inputs, &mut report);
+                return report;
+            }
+            Ok(Preset::RustCli) => {}
+            Err(error) => {
+                push(
+                    &mut report,
+                    "local.preset",
+                    false,
+                    "supported public command preset",
+                    error.to_string(),
+                    "Use an approved supported CLI or Rust library configuration.",
+                );
+                return report;
+            }
         }
     }
     check_local(config, root, &mut report);
@@ -157,6 +177,220 @@ pub fn run_doctor_with_compiled_inputs(
     check_actions_settings(github, &prefix, &mut report);
     agents::check_remote(config, github, &prefix, &mut report);
     report
+}
+
+fn run_library_doctor(
+    config: &FactoryConfig,
+    root: &Path,
+    github: &impl GitHubTransport,
+    compiled_inputs: Option<&Path>,
+    report: &mut DoctorReport,
+) {
+    let render_plan = match crate::render::build_render_plan(config) {
+        Ok(plan) => plan,
+        Err(error) => {
+            push(
+                report,
+                "local.plan",
+                false,
+                "valid render plan for approved configuration",
+                error.to_string(),
+                "Review factory.toml against the Rust library preset contract.",
+            );
+            return;
+        }
+    };
+    let selected_modules: BTreeSet<&str> = render_plan
+        .modules
+        .iter()
+        .map(|module| module.name.as_str())
+        .collect();
+    let expected_ruleset =
+        check_library_local(config, root, &render_plan, &selected_modules, report);
+    agents::check_local(config, root, compiled_inputs, report);
+
+    let Some((owner, repository)) = split_repository(&config.repository) else {
+        push(
+            report,
+            "github.repository-identity",
+            false,
+            "owner/repository",
+            &config.repository,
+            "Set repository to a GitHub owner/repository name in factory.toml.",
+        );
+        return;
+    };
+
+    let prefix = format!("repos/{owner}/{repository}");
+    if selected_modules.contains("labels") {
+        check_labels(github, &prefix, report);
+    }
+    match expected_ruleset {
+        Some(expected) => check_ruleset_against(&expected, github, &prefix, report),
+        None => push(
+            report,
+            "github.ruleset.expected",
+            false,
+            "valid planned ruleset data",
+            "invalid planned ruleset data",
+            "Review the ruleset module configuration.",
+        ),
+    }
+    check_repository_settings(github, &prefix, report);
+    check_actions_settings(github, &prefix, report);
+    agents::check_remote(config, github, &prefix, report);
+}
+
+fn check_library_local(
+    config: &FactoryConfig,
+    root: &Path,
+    render_plan: &crate::render::RenderPlan,
+    selected_modules: &BTreeSet<&str>,
+    report: &mut DoctorReport,
+) -> Option<Value> {
+    let library_inputs = match presets::preflight_library(root) {
+        Ok(inputs) => {
+            push(
+                report,
+                "local.library.prerequisites",
+                true,
+                "supported single-package Rust 2024 library layout and toolchain",
+                format!(
+                    "toolchain {} with components {}",
+                    inputs.channel,
+                    inputs.components.join(",")
+                ),
+                "No repair needed.",
+            );
+            Some(inputs)
+        }
+        Err(error) => {
+            push(
+                report,
+                "local.library.prerequisites",
+                false,
+                "supported single-package Rust 2024 library layout and toolchain",
+                error.to_string(),
+                "Fix the local Rust library layout, lockfile, Cargo config, or toolchain pin.",
+            );
+            None
+        }
+    };
+
+    for module in builtin_modules() {
+        let Ok(manifest) = module.manifest() else {
+            continue;
+        };
+        if !selected_modules.contains(manifest.name.as_str()) {
+            continue;
+        }
+        push(
+            report,
+            &format!("local.module.{}", manifest.name),
+            true,
+            "valid built-in module manifest",
+            "valid built-in module manifest",
+            "No repair needed.",
+        );
+        let binding_valid = module_binding_matches(config, module.binding, &manifest.name);
+        push(
+            report,
+            &format!("local.module.{}.config-binding", manifest.name),
+            binding_valid,
+            "module configuration enables its declared binding",
+            if binding_valid {
+                "module configuration matches its manifest"
+            } else {
+                "module configuration does not match its manifest"
+            },
+            "Review the module configuration and manifest together.",
+        );
+    }
+
+    let expected_ruleset =
+        check_library_assets(root, &render_plan.outputs, library_inputs.as_ref(), report);
+
+    match config.modules.ci.management {
+        CiManagement::Generated => {
+            check_ci_contract(config, root, report);
+            check_action_pins(root, report);
+        }
+        CiManagement::Existing => {
+            report.unverified.push(UnverifiedCheck {
+                id: "unverified.ci.existing-workflow".to_owned(),
+                detail: "existing CI workflow existence, job names, event coverage, action pins, and toolchain use are not verified by doctor.".to_owned(),
+            });
+            report.unverified.push(UnverifiedCheck {
+                id: "unverified.ci.existing-execution".to_owned(),
+                detail: "existing CI MSRV execution, feature coverage, and actual run results are not verified by doctor.".to_owned(),
+            });
+        }
+    }
+
+    if selected_modules.contains("issue-forms") {
+        check_issue_forms(root, report);
+    }
+    expected_ruleset
+}
+
+fn check_library_assets(
+    root: &Path,
+    outputs: &[crate::render::PlannedOutput],
+    library_inputs: Option<&presets::LibraryInputs>,
+    report: &mut DoctorReport,
+) -> Option<Value> {
+    let mut expected_ruleset = None;
+    for output in outputs {
+        if output.path == ".github/workflows/ci.yml" && library_inputs.is_none() {
+            push(
+                report,
+                &format!("local.asset.{}", stable_path(output.path)),
+                false,
+                "matches the planned module asset",
+                "cannot render CI asset because library prerequisites failed",
+                "Fix local library prerequisites and review the CI asset; doctor does not rewrite files.",
+            );
+            continue;
+        }
+        let expected =
+            match crate::render::render_planned_output(output, Preset::RustLibrary, library_inputs)
+            {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    push(
+                        report,
+                        &format!("local.asset.{}", stable_path(output.path)),
+                        false,
+                        "valid planned module asset",
+                        error.to_string(),
+                        "Review factory.toml and local prerequisites.",
+                    );
+                    continue;
+                }
+            };
+        if output.path == ".github/rulesets/main.json" {
+            expected_ruleset = serde_json::from_slice::<Value>(&expected).ok();
+        }
+        let contents = crate::render::read_regular(&root.join(output.path));
+        let passed = contents
+            .as_ref()
+            .is_ok_and(|actual| actual.as_deref() == Some(expected.as_slice()));
+        push(
+            report,
+            &format!("local.asset.{}", stable_path(output.path)),
+            passed,
+            "matches the planned module asset",
+            if passed {
+                "matches the planned module asset".to_owned()
+            } else if !matches!(&contents, Ok(Some(_))) {
+                "file is missing or unreadable".to_owned()
+            } else {
+                "file differs from the planned module asset".to_owned()
+            },
+            "Review the local change against its planned asset; doctor does not rewrite files.",
+        );
+    }
+    expected_ruleset
 }
 
 fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
@@ -499,6 +733,26 @@ fn check_labels(github: &impl GitHubTransport, prefix: &str, report: &mut Doctor
 }
 
 fn check_ruleset(github: &impl GitHubTransport, prefix: &str, report: &mut DoctorReport) {
+    let Ok(expected) = asset_json(".github/rulesets/main.json") else {
+        push(
+            report,
+            "github.ruleset.expected",
+            false,
+            "valid bundled ruleset data",
+            "invalid bundled ruleset data",
+            "Review the ruleset module asset.",
+        );
+        return;
+    };
+    check_ruleset_against(&expected, github, prefix, report);
+}
+
+fn check_ruleset_against(
+    expected: &Value,
+    github: &impl GitHubTransport,
+    prefix: &str,
+    report: &mut DoctorReport,
+) {
     let pages = match github.get(&format!("{prefix}/rulesets?per_page=100")) {
         Ok(pages) => pages,
         Err(error) => {
@@ -562,18 +816,7 @@ fn check_ruleset(github: &impl GitHubTransport, prefix: &str, report: &mut Docto
         );
         return;
     };
-    let Ok(expected) = asset_json(".github/rulesets/main.json") else {
-        push(
-            report,
-            "github.ruleset.expected",
-            false,
-            "valid bundled ruleset data",
-            "invalid bundled ruleset data",
-            "Review the ruleset module asset.",
-        );
-        return;
-    };
-    compare_ruleset(&expected, actual, report);
+    compare_ruleset(expected, actual, report);
 }
 
 fn compare_ruleset(expected: &Value, actual: &Value, report: &mut DoctorReport) {

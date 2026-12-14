@@ -27,7 +27,9 @@ fn library_workspace(management: &str) -> Workspace {
         fs::remove_file(workspace.0.join(path)).unwrap();
     }
     copy_dir(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-library").as_path(),
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/rust-library")
+            .as_path(),
         &workspace.0,
     );
     workspace.change(|config| {
@@ -80,7 +82,12 @@ fn library_generated_init_prepares_change_set_and_passes_sync_check() {
     assert!(ci.contains("toolchain: \"1.89\""));
     assert!(ci.contains("components: rustfmt,clippy,llvm-tools-preview"));
     assert!(ci.contains("cargo doc --locked --no-deps --all-features"));
-    assert!(workspace.0.join(".github/actions/setup-rust/action.yml").is_file());
+    assert!(
+        workspace
+            .0
+            .join(".github/actions/setup-rust/action.yml")
+            .is_file()
+    );
     assert!(workspace.0.join(".github/rulesets/main.json").is_file());
     assert!(!workspace.0.join(".github/labels.yml").exists());
     succeeds(&workspace.run(&["sync", "--check"]));
@@ -96,8 +103,16 @@ fn library_existing_init_leaves_authored_ci_untouched_and_passes_sync_check() {
     let authored_ci = "# Authored library CI workflow\nname: Existing CI\n";
     workspace.write(CI, authored_ci);
     succeeds(&workspace.run(&["init"]));
-    assert_eq!(fs::read_to_string(workspace.0.join(CI)).unwrap(), authored_ci);
-    assert!(!workspace.0.join(".github/actions/setup-rust/action.yml").exists());
+    assert_eq!(
+        fs::read_to_string(workspace.0.join(CI)).unwrap(),
+        authored_ci
+    );
+    assert!(
+        !workspace
+            .0
+            .join(".github/actions/setup-rust/action.yml")
+            .exists()
+    );
     let ruleset: serde_json::Value =
         serde_json::from_slice(&fs::read(workspace.0.join(".github/rulesets/main.json")).unwrap())
             .unwrap();

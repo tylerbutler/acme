@@ -952,7 +952,10 @@ fn configure_library(config: &mut toml::Value, management: &str) {
     let ci = config["modules"]["ci"].as_table_mut().unwrap();
     ci.insert("management".into(), management.into());
     if management == "generated" {
-        ci.insert("required_checks".into(), toml::Value::Array(vec!["CI".into()]));
+        ci.insert(
+            "required_checks".into(),
+            toml::Value::Array(vec!["CI".into()]),
+        );
         ci.insert(
             "commands".into(),
             toml::Value::Array(
@@ -1003,7 +1006,12 @@ fn library_generated_sync_and_check_round_trip_and_respect_preflight() {
     let ci = fs::read_to_string(workspace.0.join(CI)).unwrap();
     assert!(ci.contains("toolchain: \"1.89\""));
     assert!(ci.contains("components: rustfmt,clippy,llvm-tools-preview"));
-    assert!(workspace.0.join(".github/actions/setup-rust/action.yml").is_file());
+    assert!(
+        workspace
+            .0
+            .join(".github/actions/setup-rust/action.yml")
+            .is_file()
+    );
     assert!(workspace.0.join(".github/rulesets/main.json").is_file());
 
     fs::write(workspace.0.join("src/main.rs"), "fn main() {}\n").unwrap();
@@ -1028,7 +1036,12 @@ fn library_existing_sync_and_check_never_touch_authored_ci() {
     );
     workspace.sync();
     assert_eq!(fs::read_to_string(workspace.0.join(CI)).unwrap(), authored);
-    assert!(!workspace.0.join(".github/actions/setup-rust/action.yml").exists());
+    assert!(
+        !workspace
+            .0
+            .join(".github/actions/setup-rust/action.yml")
+            .exists()
+    );
     succeeds(&workspace.run(&["sync", "--check"]));
 
     fs::write(workspace.0.join(CI), "# Updated authored CI\n").unwrap();

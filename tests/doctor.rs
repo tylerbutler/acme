@@ -31,33 +31,243 @@ const DETECTION_FALLBACK: &str =
 type ConfigMutation = fn(&mut FactoryConfig);
 
 #[test]
-fn doctor_does_not_enable_library_or_existing_ci_support() {
+fn doctor_rejects_cli_with_existing_ci_before_github_reads() {
     struct NoGitHub;
     impl GitHubTransport for NoGitHub {
         fn get(&self, _: &str) -> Result<Vec<Value>, GitHubError> {
-            panic!("unsupported library config must fail before GitHub reads");
+            panic!("unsupported config must fail before GitHub reads");
         }
     }
-    for (profile, mode) in [
-        ("cli", acme::config::CiManagement::Existing),
-        ("library", acme::config::CiManagement::Existing),
-        ("library", acme::config::CiManagement::Generated),
-    ] {
-        let mut config = agent_config();
-        config.profile = profile.into();
-        config.modules.ci.management = mode;
+    let mut config = agent_config();
+    config.profile = "cli".into();
+    config.modules.ci.management = acme::config::CiManagement::Existing;
+    config.modules.ci.commands.clear();
+    config.modules.ci.step_names.clear();
+    config.modules.intake.enabled = false;
+    config.modules.build_cloud.enabled = false;
+    let report = run_doctor(&config, Path::new(ROOT), &NoGitHub);
+    assert!(!report.is_success());
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|check| check.id == "local.preset" && !check.passed)
+    );
+    let report = run_doctor_fix(&config, Path::new(ROOT), &NoGitHub, None);
+    assert!(!report.is_success());
+    assert!(!check(&report, "repair.plan").passed);
+}
+
+fn copy_dir(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let target = destination.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn library_config(management: acme::config::CiManagement, with_agents: bool) -> FactoryConfig {
+    let mut config = agent_config();
+    config.profile = "library".into();
+    config.modules.ci.management = management;
+    if management == acme::config::CiManagement::Generated {
+        config.modules.ci.required_checks = vec!["CI".into()];
+        config.modules.ci.commands = vec![
+            "cargo fmt --all -- --check".into(),
+            "cargo clippy --locked --all-targets --all-features -- -D warnings".into(),
+            "cargo test --locked --all-features".into(),
+            "cargo doc --locked --no-deps --all-features".into(),
+        ];
+        config.modules.ci.step_names = vec![
+            "Formatting".into(),
+            "Clippy".into(),
+            "Tests".into(),
+            "Docs".into(),
+        ];
+    } else {
+        config.modules.ci.required_checks = vec!["CI / test".into(), "CI / msrv".into()];
         config.modules.ci.commands.clear();
         config.modules.ci.step_names.clear();
+    }
+    if !with_agents {
         config.modules.intake.enabled = false;
+        config.modules.spec.enabled = false;
         config.modules.build_cloud.enabled = false;
-        let report = run_doctor(&config, Path::new(ROOT), &NoGitHub);
-        assert!(!report.is_success());
-        assert!(
-            report
-                .checks
-                .iter()
-                .any(|check| check.id == "local.preset" && !check.passed)
-        );
+        config.modules.intake.workflow_enabled = false;
+        config.modules.build_cloud.workflow_enabled = false;
+        config.modules.build_cloud.assignment_enabled = false;
+    }
+    config
+}
+
+fn ruleset_with_checks(contexts: &[&str]) -> Value {
+    let mut ruleset: Value =
+        serde_json::from_str(include_str!("../.github/rulesets/main.json")).unwrap();
+    for rule in ruleset["rules"].as_array_mut().unwrap() {
+        if rule["type"] == "required_status_checks" {
+            rule["parameters"]["required_status_checks"] = Value::Array(
+                contexts
+                    .iter()
+                    .map(|context| json!({"context": context}))
+                    .collect(),
+            );
+        }
+    }
+    ruleset
+}
+
+#[test]
+fn library_generated_doctor_checks_prerequisites_planned_assets_and_remote_settings() {
+    let config = library_config(acme::config::CiManagement::Generated, false);
+    let root = temporary_root();
+    copy_dir(&Path::new(ROOT).join("tests/fixtures/rust-library"), &root);
+    acme::render::sync_repository(&config, &root, false).unwrap();
+
+    let github = FakeGitHub::matching();
+    let report = run_doctor(&config, &root, &github);
+    assert!(report.is_success(), "{report}");
+    assert!(report.unverified.is_empty());
+    assert!(check(&report, "local.library.prerequisites").passed);
+    assert!(check(&report, "local.asset._github_workflows_ci_yml").passed);
+    assert!(check(&report, "local.asset._github_actions_setup_rust_action_yml").passed);
+    assert!(check(&report, "local.asset._github_rulesets_main_json").passed);
+    assert!(check(&report, "local.ci.required-checks").passed);
+    assert!(check(&report, "local.ci.commands").passed);
+    assert!(check(&report, "local.ci.action-pins").passed);
+    assert!(
+        !report
+            .checks
+            .iter()
+            .any(|c| c.id.starts_with("local.issue-form") || c.id.starts_with("github.label."))
+    );
+    assert!(!github.calls.borrow().iter().any(|call| call == LABELS));
+
+    // Local CI drift fails the planned asset check.
+    let ci_path = root.join(".github/workflows/ci.yml");
+    let original_ci = fs::read_to_string(&ci_path).unwrap();
+    fs::write(&ci_path, original_ci.replace("\"1.89\"", "\"1.85\"")).unwrap();
+    let drift = run_doctor(&config, &root, &github);
+    assert!(!check(&drift, "local.asset._github_workflows_ci_yml").passed);
+    fs::write(&ci_path, original_ci).unwrap();
+
+    // Failing library prerequisites reports local.library.prerequisites and does not invent a CI toolchain.
+    fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let failed = run_doctor(&config, &root, &github);
+    assert!(!check(&failed, "local.library.prerequisites").passed);
+    assert!(!check(&failed, "local.asset._github_workflows_ci_yml").passed);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn library_existing_doctor_checks_ruleset_contexts_skips_authored_ci_and_reports_unverified() {
+    let config = library_config(acme::config::CiManagement::Existing, false);
+    let root = temporary_root();
+    copy_dir(&Path::new(ROOT).join("tests/fixtures/rust-library"), &root);
+    fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    fs::write(
+        root.join(".github/workflows/ci.yml"),
+        "name: Unrelated\njobs:\n  x:\n    steps:\n      - uses: actions/checkout@v4\n",
+    )
+    .unwrap();
+    acme::render::sync_repository(&config, &root, false).unwrap();
+
+    let mut github = FakeGitHub::matching();
+    github.responses.insert(
+        RULESET.to_owned(),
+        vec![ruleset_with_checks(&["CI / test", "CI / msrv"])],
+    );
+    let report = run_doctor(&config, &root, &github);
+    assert!(report.is_success(), "{report}");
+    assert!(!report.unverified.is_empty());
+    let rendered = report.to_string();
+    assert!(rendered.contains("UNVERIFIED unverified.ci.existing-workflow:"));
+    assert!(rendered.contains("UNVERIFIED unverified.ci.existing-execution:"));
+    assert!(!report.checks.iter().any(|c| {
+        c.id.starts_with("local.ci.")
+            || c.id == "local.asset._github_workflows_ci_yml"
+            || c.id == "local.asset._github_actions_setup_rust_action_yml"
+    }));
+    assert!(check(&report, "github.ruleset.required-ci").passed);
+
+    // Absent authored CI workflow still passes without requiring generated CI.
+    fs::remove_file(root.join(".github/workflows/ci.yml")).unwrap();
+    let absent_ci = run_doctor(&config, &root, &github);
+    assert!(absent_ci.is_success(), "{absent_ci}");
+    assert!(!absent_ci.unverified.is_empty());
+
+    // Missing required context in GitHub ruleset fails github.ruleset.required-ci.
+    github.responses.insert(
+        RULESET.to_owned(),
+        vec![ruleset_with_checks(&["CI / test"])],
+    );
+    let missing_context = run_doctor(&config, &root, &github);
+    assert!(!check(&missing_context, "github.ruleset.required-ci").passed);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn library_doctor_with_enabled_agents_checks_m5_compiled_inputs_and_labels() {
+    let config = library_config(acme::config::CiManagement::Existing, true);
+    let root = temporary_root();
+    copy_dir(&Path::new(ROOT).join("tests/fixtures/rust-library"), &root);
+    fs::copy(Path::new(ROOT).join("AGENTS.md"), root.join("AGENTS.md")).unwrap();
+    fs::copy(
+        Path::new(ROOT).join("commit-types.json"),
+        root.join("commit-types.json"),
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("factory")).unwrap();
+    fs::write(
+        root.join("factory/factory.toml"),
+        toml::to_string(&config).unwrap(),
+    )
+    .unwrap();
+    let review = compiled_fixture::ReviewFixture::new();
+    let compiled = review
+        .refresh(&root, Path::new("factory/factory.toml"))
+        .unwrap();
+    acme::render::sync_repository_with_compiled_inputs(&config, &root, false, Some(&compiled))
+        .unwrap();
+
+    let mut github = FakeGitHub::matching();
+    github.responses.insert(
+        RULESET.to_owned(),
+        vec![ruleset_with_checks(&["CI / test", "CI / msrv"])],
+    );
+    let report = run_doctor_with_compiled_inputs(&config, &root, &github, Some(&compiled));
+    assert!(report.is_success(), "{report}");
+    assert!(!report.unverified.is_empty());
+    assert!(check(&report, "local.agent.compiled-inputs").passed);
+    assert!(check(&report, "github.label.needs_spec").passed);
+    assert!(check(&report, "local.issue-forms.inventory").passed);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn library_doctor_fix_is_rejected_before_any_github_reads_or_writes() {
+    struct NoGitHub;
+    impl GitHubTransport for NoGitHub {
+        fn get(&self, _: &str) -> Result<Vec<Value>, GitHubError> {
+            panic!("doctor --fix must reject library preset before GitHub reads");
+        }
+        fn write(&self, _: GitHubMethod, _: &str, _: &Value) -> Result<(), GitHubError> {
+            panic!("doctor --fix must reject library preset before GitHub writes");
+        }
+    }
+    for mode in [
+        acme::config::CiManagement::Generated,
+        acme::config::CiManagement::Existing,
+    ] {
+        let config = library_config(mode, false);
         let report = run_doctor_fix(&config, Path::new(ROOT), &NoGitHub, None);
         assert!(!report.is_success());
         assert!(!check(&report, "repair.plan").passed);
