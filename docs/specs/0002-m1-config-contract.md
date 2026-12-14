@@ -40,6 +40,18 @@ come later; parsing a manifest does not prove its gate is implemented.
 
 ## Acceptance scenarios
 
+### Proposed Rust-library extension
+
+[Spec 0014](0014-rust-library-preset.md) proposes optional
+`modules.ci.management = "generated" | "existing"` with omitted values retaining
+generated CI. Keep schema version 0 and unknown-field rejection. The existing
+CI fields stay required; existing mode requires empty command/name lists and
+nonempty required-check contexts. Rust/schema validation must agree on field
+types, enum values and omission; shared command validation checks mode/preset
+combinations. This pending revision changes no runtime or approved fixture.
+
+### Original M1 acceptance
+
 1. The unchanged factory fixture loads as `FactoryConfig` and passes the
    generated schema, including the disabled stages.
 2. Focused invalid fixtures exercise malformed TOML, unknown nested fields,

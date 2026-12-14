@@ -28,7 +28,11 @@ sync. It does not activate agent stages or perform remote operations.
 Explicit `doctor --fix` repairs
 supported remote drift after plan validation and then runs fresh checks.
 The next priority is the [manual PR review pilot](docs/specs/0017-pr-review-handoff.md)
-on acme itself. Preset expansion is paused. Automatic dispatch (specs 0010 and
+on acme itself. Preset implementation is paused. Only the
+[Rust-library contract revision](docs/specs/0014-rust-library-preset.md) and
+dependent design guidance have resumed under #113; merge that revision and
+obtain separate sequential approvals for #116 and #117 before implementation.
+Other presets stay paused. Automatic dispatch (specs 0010 and
 0011) stays paused; do not extend the coordinator, claims or claim store unless
 the owner reprioritizes dispatch. The `src/` dispatch modules stay unused.
 Read `factory/brief.md` and `docs/specs/0001-bootstrap.md` first.

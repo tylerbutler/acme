@@ -87,6 +87,19 @@ review directory; the owner reviews generated changes before publication.
 
 ## Model configuration and compatibility
 
+### Proposed Rust-library compatibility
+
+Pending [spec 0014](0014-rust-library-preset.md) adds root-aware library
+preflight and explicit CI ownership selection. Existing CI can satisfy the
+declared CI capability without generated CI assets; it does not prove workflow
+semantics or executed results. Keep M5 source/lock/helper inventory, authored
+prerequisites, explicit compilation, captured review bytes and record validation
+in both CI modes. No implicit compile, activation or repair follows. Changes
+to approved CI mode or config must invalidate stale compiled review inputs under
+the existing binding rules. Library runtime support awaits separate approvals.
+
+### Existing model fields
+
 Add these optional nonempty string fields to the Rust config types and
 generated schema. Omission preserves current behavior; do not migrate or
 rename the existing builder-model field.

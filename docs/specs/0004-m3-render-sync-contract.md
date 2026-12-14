@@ -157,6 +157,24 @@ module contracts compatible or fail with migration guidance before writing.
 Use controlled versioned fixtures to test an old-to-new upgrade; do not invent
 a published release or change the live bootstrap flag to make tests pass.
 
+## Proposed Rust-library extension
+
+Pending [spec 0014](0014-rust-library-preset.md) qualifies the baseline mapping
+above. Omitted CI management keeps CLI output unchanged. In library existing-CI
+mode, enabled CI supplies its capability and required-check configuration with
+an empty selected inventory. Required contexts still render to the ruleset;
+neither CI workflow nor setup action becomes owned, even at their usual paths.
+Do not enforce the baseline full-CI-inventory check on that empty mode.
+Generated library CI uses captured authored toolchain/channel inputs; keep
+config-only selection pure and validate the source root before final bytes.
+
+Keep record format 1, finite shipped-inventory validation, exact-byte adoption,
+hash checks, conflicts and no-write check mode. A generated-to-existing change
+with recorded CI paths fails before mutation and needs an owner-reviewed manual
+ownership handoff preserving files. Do not treat it as ordinary output removal.
+Existing-to-generated requires an explicit config change and normal exact-byte
+adoption. This proposal supplies no migration or runtime support yet.
+
 ## Acceptance scenarios
 
 1. A supported config produces a stable plan. Missing/ambiguous capabilities,

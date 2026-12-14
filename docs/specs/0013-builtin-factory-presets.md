@@ -1,8 +1,12 @@
 # Built-in factory presets
 
-**Status: paused.** The [PR review pilot](0017-pr-review-handoff.md) takes
-priority. Keep the preset contracts for reference; completing the pilot does
-not approve or restart expansion.
+**Status: Rust-library design revision only; implementation remains paused.**
+The owner resumed [spec 0014](0014-rust-library-preset.md) and dependent contracts
+under #113 to support authored CI and toolchains. Merge the revised design,
+then obtain separate sequential build approvals for #116 and #117. Other
+presets and automatic dispatch remain paused. The
+[PR review pilot](0017-pr-review-handoff.md) continues; its completion does not
+approve expansion.
 
 ## Goal
 
@@ -37,8 +41,11 @@ Keep these responsibilities shared:
 - Common GitHub assets and settings checks where their behavior is unchanged.
 
 Each built-in preset supplies project prerequisites, language or framework
-setup, CI assets and supported command validation. Doctor must check the
-assets selected for that preset rather than assume Rust assets.
+setup, selected CI ownership and supported command validation. Spec 0014
+proposes existing-CI mode with required-check configuration and no CI asset
+ownership, while retaining generated-CI defaults. Doctor checks selected
+assets and repository settings; a matching context does not verify authored
+workflow semantics or actual executed results.
 
 Project purpose and language/framework are distinct concerns. A library is
 not a language, and Astro is not interchangeable with every TypeScript
@@ -53,7 +60,10 @@ broader project support does not authorize arbitrary shell execution.
 
 ## Delivery sequence
 
-If the owner resumes expansion, use the sequence below and the
+The current authorization covers the Rust-library design revision only. After
+its review and merge, implement #116 and then #117 only with separate approvals.
+A supporting release and target onboarding follow as separate reviewed work;
+neither is part of the design revision. For broader expansion, use the sequence below and the
 [self-use value review](0001-bootstrap.md#factory-value-and-portability).
 The Rust library and TypeScript contracts describe how those presets would
 work, not a reason to build them now.
@@ -103,7 +113,7 @@ files and authored project inputs the preset requires.
 
 ## Scope and non-goals
 
-This is a planning update, not approval to implement all slices, create
+This is a planning update, not approval to implement any slice, create
 remote sample repositories, or run paid tests. Current release and adoption
 requirements still apply.
 

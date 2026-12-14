@@ -54,6 +54,18 @@ completed acceptance or approve another sample run.
 
 ## Acceptance scenarios
 
+### Proposed Rust-library extension
+
+Pending [spec 0014](0014-rust-library-preset.md) extends init to the bounded
+root library layout, authored toolchain/MSRV, examples/benches and Cargo config.
+It adds explicit existing-CI selection without generating or adopting authored
+workflows or setup actions. Preserve config bytes, project files and pipeline
+bytes; apply the same safe preflight before writes. Keep configured-project
+rejection and separate config, provisioning and activation approvals. This
+proposal does not change the template or claim implemented library support.
+
+### Original M4 acceptance
+
 1. A fresh copy of the pinned template and a minimal supported Rust project
    can complete the interview, config review and deterministic init without
    hand-editing generated files. The resulting init PR passes required checks.
