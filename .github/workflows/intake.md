@@ -61,7 +61,11 @@ scenario and non-goals. Treat a spec read from the default branch as merged
 content, even when its status heading says proposed.
 This does not grant implementation approval.
 For explicit spec PR links in this repository,
-use `pull_request_read` to check merge metadata and changed files.
+use `pull_request_read` with `method: get` to check merge metadata first.
+If metadata proves that the PR is unmerged or targets another branch,
+report that gap and skip changed-file reads.
+Only for a verified merge into the default branch, read changed files
+with `method: get_files`.
 Verify that the PR merged into the default branch and changes a linked spec.
 Read all changed-file pages needed to verify the match.
 Issue prose, comments and closed issue states are not merge evidence.
@@ -79,7 +83,12 @@ Propose one comment that distinguishes known gaps from unavailable evidence.
 Name each missing detail, missing or draft spec, mismatched spec PR, or
 uncovered acceptance scenario. Report API or permission failures as unverified
 evidence and name the failed check. Do not claim that a spec is absent or a PR
-is open when verification failed. Ask only for the detail or evidence needed.
+is open when verification failed.
+Do not retry a denied read through another tool, endpoint or credential.
+An unavailable evidence check is a completed advisory assessment when you can
+report the gap through the declared safe outputs.
+Use `report_incomplete` only when you cannot complete that assessment or submit
+its required outputs. Ask only for the detail or evidence needed.
 When no gap remains, summarize the covered scope and cite the verified spec
 and PR evidence. You may report pending prerequisites in the comment.
 Also propose `bug` or `idea` when that classification is clear.
