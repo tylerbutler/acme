@@ -1,7 +1,8 @@
 # Namespaced factory configuration
 
-**Status: proposed for [#166](https://github.com/tylerbutler/acme/issues/166);
-owner review required. Documentation only, not implementation approval.**
+**Status: owner-reviewed policy for [#166](https://github.com/tylerbutler/acme/issues/166),
+recorded on 2026-12-14 in [#172](https://github.com/tylerbutler/acme/pull/172).
+Documentation only, not implementation approval.**
 
 ## Goal and basis
 
@@ -19,7 +20,7 @@ Follow the [M1 config contract](0002-m1-config-contract.md),
 separate [existing-Rust-CLI contract](0018-existing-rust-cli-compatibility.md)
 merged in #168. Namespacing grants no additional preset support or file ownership.
 
-### Confirmed requirements and proposed policy
+### Confirmed requirements and owner decisions
 
 Issue #166 requires a dedicated acme namespace, strict validation inside it,
 preservation of unrelated settings, consistent readers/schema/examples/docs and
@@ -28,19 +29,18 @@ compatibility, version and mixed-format policy before implementation.
 
 The owner clarified that backward compatibility is not required. Require the
 namespaced layout; do not retain a legacy reader, compatibility mode or
-deprecation period. The remaining policy recommendations are:
+deprecation period. During the #172 walkthrough, the owner confirmed each
+remaining policy:
 
-| Decision for owner review | Proposed policy | Tradeoff / alternative |
+| Decision | Owner-approved policy | Tradeoff |
 | --- | --- | --- |
 | Namespace and version | Use `[acme]`; retain `schema_version = 0` inside it | Keep the existing logical config version; require a supporting binary for the breaking layout change. A version bump would signal the break but would also change the normalized config and compiled hash. |
 | Root settings beside `[acme]` | Treat all root entries except `acme` as foreign, including old acme field names | Avoids reserving common names such as `modules` and `toolchain`. Leftover root settings have no acme effect; never merge them into the namespace. |
 | Preservation | Keep existing commands byte-preserving; require lossless foreign-content edits if a future approved writer changes the shared document | Protects settings and authored text. Reconstructing the file from typed acme config cannot satisfy this rule. This spec adds no writer. |
 | Compiled binding | Hash the normalized typed acme config, excluding the document wrapper and foreign settings | Keeps foreign-only edits from invalidating review inputs. Hashing the whole file would bind unrelated tools and formatting to agent compilation. |
 
-The table contains proposals, not recorded owner decisions. The namespaced-only
-requirement above is owner-directed. The contract below uses the proposed
-policies so a reviewer can evaluate one complete design. Resolve objections
-before approving implementation; merging this spec does not approve a build.
+These decisions settle the policy table. The contract below records them;
+merging this spec does not approve a build.
 
 ## Document format
 
@@ -251,6 +251,13 @@ explicit recompilation despite an unchanged logical config hash.
 Consumers still call `validate_compiled_inputs` and use its captured bytes;
 hashes detect mismatch, not compiler authenticity.
 
+The [build-approver proposal in #171](https://github.com/tylerbutler/acme/pull/171)
+can change normalized acme fields, including `solo` and build-approver settings.
+Those changes can change the config hash and require recompilation. The
+namespace-only equivalence check must use the same normalized fields on both
+sides; it does not promise hash equality across separate field changes.
+This spec does not choose #171's policies or implementation order.
+
 The paused GitHub state reader also uses config loading, but its protected-main
 file-approval check covers the complete config bytes. Excluding foreign entries
 from the compilation hash does not exclude them from that existing approval
@@ -330,8 +337,9 @@ filename change, runtime implementation, rewrite tool or CLI command. Do not
 change workflow enablement, variable gates, budgets, human approval rules,
 deferred M6/M7/M8 proposals or paused dispatch.
 
-The owner has waived backward compatibility. Owner review must resolve the
-remaining policy table, particularly schema version 0, ignored foreign root
-settings and the foreign-text preservation guarantee. A later bounded issue
-must cite the reviewed spec and receive separate owner build approval. Releases,
-template updates, config adoption and target operations keep their own approvals.
+The owner has waived backward compatibility and confirmed schema version 0,
+foreign root settings, exact foreign-text preservation and acme-only compiled
+binding. No policy decisions remain open in this spec. A later bounded
+implementation issue must cite the reviewed spec and receive separate owner
+build approval. Releases, template updates, config adoption and target
+operations keep their own approvals.
