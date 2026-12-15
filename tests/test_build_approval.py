@@ -149,6 +149,7 @@ class ApprovalTests(unittest.TestCase):
             "> > Example marker:\nTask type: spec-authoring",
             "> ```markdown\n> Example marker:\n> ```\nTask type: spec-authoring",
             "> ~~~markdown\n> Task type: spec-authoring\n> ~~~",
+            "> Example:\n```text\n\nTask type: spec-authoring\n```",
         ):
             with self.subTest(body=body):
                 issue["body"] = body
@@ -167,6 +168,17 @@ class ApprovalTests(unittest.TestCase):
                 with self.subTest(quote=quote, blank=blank):
                     issue["body"] = quote + "\n" + blank + "\nTask type: spec-authoring"
                     self.assertEqual(self.check()["scope"], "documentation-only")
+
+    def test_authoring_accepts_marker_after_top_level_fence_ends_quote(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        issue["labels"] = [{"name": "task"}]
+        for fence in ("```", "~~~"):
+            with self.subTest(fence=fence):
+                issue["body"] = (
+                    f"> Example:\n{fence}text\nTask type: spec-authoring\n"
+                    f"{fence}\nTask type: spec-authoring"
+                )
+                self.assertEqual(self.check()["scope"], "documentation-only")
 
     def test_authoring_cli_reports_scope_not_merged_spec_approval(self):
         self.responses["repos/owner/acme/issues/42"].update(

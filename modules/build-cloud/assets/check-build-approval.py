@@ -34,15 +34,16 @@ def is_spec_authoring(body):
             if re.fullmatch(rf" {{0,3}}{fence[0]}{{{len(fence)},}}\s*", line):
                 fence = None
             continue
+        opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if opening:
+            fence = opening[1]
+            quoted = False
+            continue
         if not line.strip():
             quoted = False
         if re.match(r"^ {0,3}>", line):
             quoted = True
         if quoted:
-            continue
-        opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
-        if opening:
-            fence = opening[1]
             continue
         if re.match(r"^ {0,3}task\s+type\s*:", line, re.IGNORECASE):
             fields.append(line)
