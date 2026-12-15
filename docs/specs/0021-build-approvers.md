@@ -1,7 +1,7 @@
 # Build approvers: build approval by more than one maintainer
 
-**Status: proposed contract; pending owner review and merge. No implementation
-approval.**
+**Status: owner-selected design decisions; pending spec merge. No implementation
+or rollout approval.**
 
 ## Goal and basis
 
@@ -28,18 +28,20 @@ These items lock the factory to one maintainer or record that assumption:
 | `gate = "owner-ready-for-agent"` | The gate value names the owner | The value assumes one person |
 | `src/coordinator_event.rs`, `src/github_state.rs`, `src/claim_store.rs`, [spec 0011](0011-github-claim-store.md) | Owner-only actor checks and a `"User"` owner type | Paused dispatch code; not used |
 
-The ruleset is not a lock. `modules.merge.required_approvals` is already
-configurable. Render supports values above zero, and doctor compares the live
-value with config.
+The ruleset is not a lock. The merge module's `required_approvals` field is
+already configurable. Render supports values above zero, and doctor compares
+the live value with config.
 
 ## Contract
 
 ### Config
 
-Add two required fields to `[modules.build_cloud]`:
+Add two required fields to `[acme.modules.build_cloud]`, following the
+namespaced layout in merged
+[#169](https://github.com/tylerbutler/acme/pull/169):
 
 ```toml
-[modules.build_cloud]
+[acme.modules.build_cloud]
 approvers = ["tylerbutler"]
 roles = ["admin"]
 ```
@@ -96,7 +98,7 @@ Do not change merge authority or the ruleset defaults. Replace the ADR 0001
 rationale for solo mode with this rule: the person who requested an agent PR
 cannot approve it. A repository with one maintainer therefore uses zero
 required approvals. A repository with more maintainers can set
-`modules.merge.required_approvals` to 1 or more. Another maintainer then
+`acme.modules.merge.required_approvals` to 1 or more. Another maintainer then
 approves.
 
 Inference, not verified: for Build-cloud, GitHub records the `GH_PAT` account
@@ -115,16 +117,18 @@ before a config relies on it.
 
 ### `solo` and the gate name
 
-Remove `solo` from config, schema and fixtures. It has no behavior. The
+Remove `acme.solo` from config, schema and fixtures. It has no behavior. The
 approver list and `required_approvals` now hold the decisions that it named.
 
 Rename the gate value `owner-ready-for-agent` to `approver-ready-for-agent`
 in config, manifests, validation and documentation.
 
-Both are breaking config changes. Add no compatibility reader. Coordinate
-with the namespaced-config proposal in
-[#169](https://github.com/tylerbutler/acme/pull/169): the change that lands
-second moves these fields into the current layout.
+Both are breaking config changes. Add no compatibility reader. The
+namespaced-config spec in #169 merged first; use its `[acme]` layout.
+These field changes alter normalized typed config and require new compiled
+review inputs. The namespace-only hash-preservation rule does not apply
+across these config changes. Keep the existing compiled-input validation
+and explicit recompilation requirements.
 
 ### Wording
 
@@ -157,23 +161,35 @@ onboarding tests them.
 
 ## Owner decisions
 
-1. **Approval identity.** Use a login list and a role check (proposed), a role
-   check only, or a login list only. A role check only lets any account with a
-   granted role approve a build without a reviewed config change.
-2. **Fallback.** Require `approvers` with no default (proposed), or default to
-   the owner login of a user-owned repository.
-3. **Cleanup.** Remove `solo` and rename the gate (proposed), or keep either.
-4. **Roles.** Allow `admin`, `maintainer` and `maintain` (proposed), or also
-   allow `write`.
-5. **Order.** Decide whether this change or #169 lands first.
+The owner selected the approval, fallback, cleanup and role rules below on
+2026-12-14. These decisions settle the proposals in this document; they do
+not approve implementation or rollout.
+
+1. **Approval identity: decided.** Require both a login list and a repository
+   role check. The owner selected this rule over role-only or list-only
+   approval. Holding a permitted role does not authorize an unlisted account.
+2. **Fallback: decided.** Require explicit `approvers` with no default or
+   owner fallback, including on user-owned repositories. Missing config fails
+   validation instead of granting build authority.
+3. **Cleanup: decided.** Remove the unused `solo` field and rename
+   `owner-ready-for-agent` to `approver-ready-for-agent`. The owner selected
+   both breaking changes rather than retaining the field or old gate name.
+4. **Roles: decided.** Allow `admin` and `maintain`, including the `maintainer`
+   alias. Do not allow `write`. A listed approver must hold a configured role.
+5. **Order: resolved.** #169 merged first. Use its namespaced config layout;
+   this spec does not reopen the namespace decisions.
 
 ## Acceptance scenarios
 
-1. **Config.** Acme's config with one approver and `roles = ["admin"]`
-   validates. Each of these fails before any write, with an error that names
+1. **Config.** Acme's namespaced config with one approver and
+   `roles = ["admin"]` validates. `maintain` and its `maintainer` alias are
+   accepted. Each of these fails before any write, with an error that names
    the field: a missing field, an empty list, more than 50 logins, invalid
-   login syntax, duplicates that differ only in case, an unknown role and a
-   remaining `solo` field. The generated schema matches the config types.
+   login syntax, duplicates that differ only in case, an unknown role,
+   `write`, a remaining `acme.solo` field and the old
+   `owner-ready-for-agent` gate value. The generated schema matches the config
+   types. Changed typed fields invalidate old compiled review inputs under
+   the existing config-binding rules.
 2. **Render and compile.** Render produces deterministic Build-cloud source
    with the approver guard for both actors and no `github.repository_owner`
    reference. Fixtures with one and two approvers have reviewed golden bytes.
