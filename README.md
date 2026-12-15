@@ -31,6 +31,14 @@ duplicate-safe implementation issue after spec acceptance, with build
 authorization and prerequisites checked before execution. The handoff is not
 implemented or activated; existing issues retain their current lifecycle.
 
+**Proposed scheduled issue management:**
+[Spec 0023](docs/specs/0023-scheduled-issue-management.md) defines a scheduled
+reasoning agent for classification, semantic spec coverage and remaining
+implementation scope. Clear bookkeeping repairs and missing trackers need no
+per-gap confirmation; bounded write controls preserve lifecycle identity and
+separate approvals. The reconciler is not implemented or active; cadence,
+reporting and run limits remain proposals.
+
 ## Development
 
 ```sh
