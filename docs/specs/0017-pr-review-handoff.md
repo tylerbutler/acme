@@ -63,8 +63,10 @@ review problem under test.
 ## Scope and approvals
 
 Follow the [pilot plan](../superpowers/plans/2026-11-24-pr-review-pilot.md).
-Use normal acme work only, after the spec merges and the owner approves the
-relevant issue. Keep existing build approvals, CI and human merge. No new
+Use normal acme work only, with task authorization and prerequisites verified
+under [the standing policy](../../AGENTS.md#build-authorization).
+An implementation-ready spec merge needs no second build approval; this pilot
+spec does not authorize other work. Keep CI and human merge. No new
 CLI, schema, renderer module, policy engine, dashboard or merge gate. Do not
 activate automated review, start extra paid runs, change workflows or create
 another repo for the pilot. If the manual practice is enough, stop there.

@@ -15,15 +15,21 @@ minimum loop by hand: issue forms, labels, CI, ruleset, staged intake and
 owner-authorized cloud assignment. Use Copilot for all agent stages. The later
 review stage must use a different model from the builder.
 
-Use L3 autonomy. A human approves the config, adds `ready-for-agent`, reviews
-changes and merges. The schema, modules and renderer always need human merge.
+Use L3 autonomy. A human approves the config and authorizes bounded builds
+through an implementation-ready spec merge or the existing owner routes.
+Agents may assign spec-authorized tasks after verifying prerequisites, without
+a second approval. A human reviews changes and merges. The schema, modules and
+renderer always need human merge.
 Secrets and private holdout scenarios must never be changed or exposed by agents.
 
 Use a 5000-AI-credit cap per main agent run. Do not configure monthly or daily
 budgets at this stage. The owner approved leaving Intake and Build-cloud enabled
 with live safe outputs and both variable gates on. Qualifying events can use
-paid inference. Only the owner can approve a build, with the ready label or
-by direct Copilot assignment; human merge is still required.
+paid inference. Build-cloud still requires an owner-applied ready label;
+spec-authorized agent assignment uses an available direct route instead.
+Follow [build authorization](../AGENTS.md#build-authorization). Research/design-only
+documents and roadmaps must state that they do not authorize implementation.
+Historical documentation merges do not gain retroactive build authorization.
 
 The M0 scope deferred the CLI, a second template, holdout, local builds,
 automated review, release and ops. Its sequence was schema, doctor, then a
@@ -36,7 +42,9 @@ complete the bounded Rust-library slices (#116 then #117), onboard
 tiny-update-check with its authored CI/toolchain intact, scope existing-CLI
 compatibility separately, and then onboard trellis. Collect evidence from useful
 routine changes rather than treating more installed modules as success.
-Each implementation, release and target operation retains its own approval.
+Bounded implementation follows the spec-merge authorization policy.
+Release publication, credential provisioning, target operations and automation
+activation retain their separate owner approvals.
 
 Continue the [manual PR review pilot](../docs/specs/0017-pr-review-handoff.md).
 The builder uses the approved issue's acceptance scenarios to plan checks,
@@ -46,8 +54,9 @@ whether this saves owner review time without hiding missed criteria.
 
 Maintain the installed CLI and approved workflows. The
 [library contract](../docs/specs/0014-rust-library-preset.md) merged in #161;
-#116 is active within its approved scope and #117 still needs #116 merged and
-separate approval. Keep other presets and automatic dispatch paused.
+#116/#117 retain their bounded scope and recorded prerequisites and approvals.
+This policy change starts no pending task. Keep other presets and automatic
+dispatch paused.
 M6 review/holdout stays deferred; M7 workers, automated provenance and ops are
 independent optional tracks. Their whole milestones do not block core
 onboarding. The pilot is human review, not activation of the automated stage.

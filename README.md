@@ -455,11 +455,25 @@ the shared instruction source.
 | `docs/specs/0001-bootstrap.md` | M0 scope, gates and acceptance criteria |
 | `docs/adr/0001-factory-boundaries.md` | Architecture and bootstrap exceptions |
 
+Human merge of an implementation-ready spec authorizes agents to assign and
+build its linked bounded tasks once prerequisites are satisfied, without a
+second build or assignment approval. Follow the
+[build authorization rules](AGENTS.md#build-authorization) for scope, merge
+evidence and prerequisite checks. Research/design-only documents and roadmaps
+must state that they do not authorize implementation. This policy does not
+reauthorize historical specs or start pending work.
+
+Code merge remains human-controlled. Release publication, credential
+provisioning, live target operations and automation activation retain separate
+owner consent. Automatic dispatch stays paused.
+
 The owner approved leaving Intake and Build-cloud enabled with live safe
 outputs and both variable gates set to `true`. Intake triages admin-opened
 issues. Build-cloud still requires the owner to add `ready-for-agent` to a
 specified issue. The owner can also assign Copilot directly, which skips
-Build-cloud and its gates. **These events can use paid AI credits.** Each main agent run
+Build-cloud and its gates. Agents may use a permitted direct-assignment route
+for spec-authorized tasks; the installed workflow has no spec-merge route.
+**These events can use paid AI credits.** Each main agent run
 has a 5000-AI-credit cap; monthly and daily budgets are off.
 Both authentication paths use `GH_PAT`. Inference and live assignment passed. See
 [the bootstrap guide](docs/bootstrap.md) before enabling anything.
