@@ -70,7 +70,7 @@
     {
       "module": "build_cloud",
       "path": "scripts/check-build-approval.py",
-      "sha256": "face7bad1e7e38e1c0778c3ceaee5c4f8bfb6256b15c75313527ac3a2d1a49fb"
+      "sha256": "5f873a668eccc6753cd53570796372b4ffd1a9da052dd4c26466dc52765bea17"
     }
   ]
 }

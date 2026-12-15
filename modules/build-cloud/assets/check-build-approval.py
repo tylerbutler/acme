@@ -28,10 +28,17 @@ def github_api(endpoint):
 def is_spec_authoring(body):
     fields = []
     fence = None
+    quoted = False
     for line in body.splitlines():
         if fence:
             if re.fullmatch(rf" {{0,3}}{fence[0]}{{{len(fence)},}}\s*", line):
                 fence = None
+            continue
+        if not line.strip():
+            quoted = False
+        if re.match(r"^ {0,3}>", line):
+            quoted = True
+        if quoted:
             continue
         opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
         if opening:

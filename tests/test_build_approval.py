@@ -139,6 +139,35 @@ class ApprovalTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Missing linked spec"):
                     self.check()
 
+    def test_lazy_quoted_markers_do_not_exempt_missing_spec(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        issue["labels"] = [{"name": "task"}]
+        for body in (
+            "> Example marker:\nTask type: spec-authoring",
+            "> Example marker:\ncontinued example\nTask type: spec-authoring",
+            "   > Example marker:\nTask type: spec-authoring",
+            "> > Example marker:\nTask type: spec-authoring",
+            "> ```markdown\n> Example marker:\n> ```\nTask type: spec-authoring",
+            "> ~~~markdown\n> Task type: spec-authoring\n> ~~~",
+        ):
+            with self.subTest(body=body):
+                issue["body"] = body
+                with self.assertRaisesRegex(ValueError, "Missing linked spec"):
+                    self.check()
+
+    def test_authoring_accepts_top_level_marker_after_quote_blank_line(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        issue["labels"] = [{"name": "task"}]
+        for quote in (
+            "> Example marker:\nTask type: spec-authoring",
+            "> > Example marker:\nTask type: spec-authoring",
+            "> ```markdown\n> Task type: spec-authoring\n> ```",
+        ):
+            for blank in ("", "   "):
+                with self.subTest(quote=quote, blank=blank):
+                    issue["body"] = quote + "\n" + blank + "\nTask type: spec-authoring"
+                    self.assertEqual(self.check()["scope"], "documentation-only")
+
     def test_authoring_cli_reports_scope_not_merged_spec_approval(self):
         self.responses["repos/owner/acme/issues/42"].update(
             body="Task type: spec-authoring", labels=[{"name": "task"}]
