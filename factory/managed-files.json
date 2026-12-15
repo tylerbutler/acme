@@ -20,7 +20,7 @@
     {
       "module": "issue-forms",
       "path": ".github/ISSUE_TEMPLATE/spec-request.yml",
-      "sha256": "501e41d7add369c06bf04ccf1d47bb30bdbd31f99df29eccd9b67fe1fbf03173"
+      "sha256": "1c81f55b1e7da8a44cb6e16b2693690c9e41a8bcd4b0cfd845cb636ddc1202f7"
     },
     {
       "module": "issue-forms",
@@ -45,12 +45,12 @@
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.lock.yml",
-      "sha256": "8f5f5f6f2731c8a19de00f3280d3e23e397e35038de032e9fe8b9e07a3b70751"
+      "sha256": "78b85e53feeb228c692e1a1fa970d680bcd917c8c9e7d8df1a1893fb874277bc"
     },
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.md",
-      "sha256": "2df7cc62e88f781d1fe53172a1e68e80382c6c6a864549fa5fa9bf880d09f851"
+      "sha256": "a4357dba0d60a9c23c6c185043f56c935456c2bd094521dfbfa92f8a7958ddb4"
     },
     {
       "module": "ci",
@@ -70,7 +70,7 @@
     {
       "module": "build_cloud",
       "path": "scripts/check-build-approval.py",
-      "sha256": "34ed81b6eb2ce0752a273de9bf16dddc886fd44eca5e753a53087f987aac4286"
+      "sha256": "13ca68f7b7c93105ff1da843f790085ca0c89e9cf02c91d369826693a0fbf127"
     }
   ]
 }

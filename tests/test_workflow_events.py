@@ -260,6 +260,7 @@ class CompiledEventFixtures(WorkflowEventFixture, unittest.TestCase):
             if name == "build-cloud":
                 expected["approval"] = ["activation"]
                 expected["detection"].append("approval")
+                expected["safe_outputs"] = ["activation", "agent", "approval", "detection"]
             for job, dependencies in expected.items():
                 with self.subTest(workflow=name, job=job):
                     self.assertEqual(needs(block(lock, job, 2)), dependencies)

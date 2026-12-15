@@ -4,6 +4,14 @@ title: "[spec] "
 labels: [needs-spec, task]
 body:
   - type: textarea
+    id: task-type
+    attributes:
+      label: Task type
+      description: Keep this exact standalone line for documentation-only spec authoring. It does not approve implementation.
+      value: "Task type: spec-authoring"
+    validations:
+      required: true
+  - type: textarea
     id: goal
     attributes:
       label: Goal
@@ -21,10 +29,9 @@ body:
     id: spec
     attributes:
       label: Spec and prerequisites
-      description: Optional during planning. Before build approval, use a full spec file URL and an optional spec PR URL.
+      description: Link context and prerequisites. A prospective spec need not exist for spec authoring. Do not include an explicit Spec PR.
       placeholder: |
         Spec: https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md
-        Spec PR: https://github.com/OWNER/REPO/pull/NUMBER
         Prerequisites:
     validations:
       required: false
