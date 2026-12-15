@@ -1,8 +1,9 @@
 # Built-in factory presets
 
 **Status: bounded Rust-library delivery; other presets remain paused.**
-[Spec 0014](0014-rust-library-preset.md) merged in #161. #116 is active within
-its approved scope; #117 still needs #116 merged and separate approval.
+[Spec 0014](0014-rust-library-preset.md) merged in #161. #116/#117 retain their
+bounded scope, prerequisites and recorded approvals. This roadmap does not
+authorize implementation or reopen pending work.
 [Proposed ADR 0002](../adr/0002-modular-factory-composition.md) describes built-in
 composition and presets as defaults, not a new schema or broader build approval.
 Automatic dispatch stays paused. The [PR review pilot](0017-pr-review-handoff.md)
@@ -17,7 +18,7 @@ projects. Keep the deterministic engine and human approval rules shared.
 Rust CLI is the current supported preset, not the long-term product boundary.
 This plan does not make the other presets available or promise all five in the
 next release. Existing Rust-only command behavior remains unchanged until
-separately approved implementation lands.
+authorized implementation lands.
 
 ## Approaches and decision
 
@@ -66,8 +67,10 @@ broader project support does not authorize arbitrary shell execution.
 
 ## Delivery sequence
 
-Complete the approved #116 slice, then obtain separate approval for #117 after
-#116 merges. Keep both acceptance contracts unchanged by this architecture
+Keep the #116-before-#117 dependency and recorded build approvals. Follow
+[build authorization](../../AGENTS.md#build-authorization) for future work;
+a qualifying human spec merge needs no second build approval.
+Keep both acceptance contracts unchanged by this architecture
 proposal. A supporting release and tiny-update-check onboarding follow as
 separate reviewed work, retaining existing CI/tooling. Existing-CLI
 compatibility is proposed separately in
@@ -97,11 +100,12 @@ TypeScript slice as a future non-Rust qualification without making it a
 prerequisite for the two real Rust projects. A modular direction does not
 justify a universal extension interface or arbitrary provider support.
 
-Before each slice, merge a bounded implementation contract and obtain owner
-approval for its issue. Each contract must select the supported project
-layout, toolchain and package-manager versions, lockfile rules, CI commands,
-owned paths and config compatibility behavior. It must state which existing
-files and authored project inputs the preset requires.
+Before each slice, verify authorization under a human-merged bounded
+implementation contract and satisfy its prerequisites. Historical merges and
+this roadmap do not supply that authorization. Each contract must select the
+supported project layout, toolchain and package-manager versions, lockfile
+rules, CI commands, owned paths and config compatibility behavior. It must
+state which existing files and authored project inputs the preset requires.
 
 ## Acceptance scenarios
 

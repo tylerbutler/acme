@@ -22,12 +22,30 @@ evidence. Pending implementation dependencies alone are not specification gaps.
 Unavailable evidence is reported as unverified. Existing labels remain unchanged.
 Offline fixtures check prompt requirements and authority bounds, not model compliance.
 
+### Build authorization and installed routes
+
+Follow [AGENTS.md](../AGENTS.md#build-authorization): human merge of an
+implementation-ready spec authorizes agents to assign and build its linked
+bounded tasks after prerequisites are satisfied. No second build or assignment
+approval is needed. Verify the authorizing human merge and task coverage;
+resolve design decisions and confirm prerequisite implementation merges and
+required manual acceptance before dispatch. Do not start historical pending
+work or infer authorization from a roadmap or research/design-only document.
+Those documents must state that they do not authorize implementation.
+
+Keep human code merge and separate owner consent for release publication,
+credential provisioning, live target operations and automation activation.
+Automatic dispatch remains paused. The following describes the installed
+owner-label workflow, not the full standing authorization policy.
+
 Build-cloud checks both the original actor and the rerun actor against the
 repository owner. Only the `ready-for-agent` label can trigger assignment.
 The owner can also approve a build outside this workflow and let an agent
 assign it, or assign Copilot directly. Follow [Build routes](../AGENTS.md#build-routes)
 for owner approval and agent assignment checks. Direct assignment skips the
-workflow approval job, variable gates and credit cap; the owner checks the spec.
+workflow approval job, variable gates and credit cap. An agent may also use an
+available direct-assignment route for a spec-authorized task after the standing
+checks. Do not impersonate the owner or bypass workflow checks.
 
 Before inference, a read-only approval job checks that linked specs exist on
 the default branch. When an issue identifies a `Spec PR`, the check uses the
@@ -41,7 +59,7 @@ or a Markdown link whose label starts with `Spec PR:`. The `Merged`, `Approved`
 and `Proposed` prefixes are also supported. Ordinary prose and unrelated PR
 links are not approval declarations.
 
-### Check an issue before build approval
+### Check an issue before assignment
 
 Put a full spec file URL in the issue body. A code-formatted path, a shorthand
 PR number, a link in a comment or a link only in the spec PR body does not
@@ -58,7 +76,8 @@ it must name a merged PR that changes a linked spec. After a spec merges,
 update its implementation issue to remove stale draft status and add these
 links. PR publication and merge do not repair the issue body automatically.
 
-Run the same validator locally before requesting an owner ready label:
+Run the same validator locally before agent assignment or requesting an owner
+ready label:
 
 ```sh
 just check-build-approval tylerbutler/acme 99 main
@@ -71,6 +90,22 @@ invalid or unavailable evidence. It does not write Actions output files,
 change GitHub state, run inference or assign work. A pass is not approval of
 scope or proof that prerequisites are complete. Build-cloud repeats its
 check when the owner applies the ready label.
+
+### Enforcement gaps and follow-up
+
+This policy change does not alter runtime enforcement:
+
+| Asset | Current limit and follow-up |
+| --- | --- |
+| `.github/workflows/build-cloud.md`, its compiled lock and `modules/build-cloud/assets/build-cloud.md` | Owner actor/rerun checks and a required ready label still gate assignment. A spec-merge route would need a separate scoped workflow change and activation approval; do not remove or bypass these checks here. |
+| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata. It does not check the human merger, implementation readiness, linked task coverage, prerequisites or duplicate work. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
+| `src/render/agent_sources.rs` | Agent-source validation still requires the `owner-ready-for-agent` spec gate. The new standing rule adds no rendered gate or config support; any such change needs its own bounded implementation. |
+| `.github/workflows/intake.md` and `modules/intake/assets/intake.md` | The prompt still describes owner-only build approval. Intake remains triage-only; aligning authored and rendered prompts requires a separate workflow change and recompilation, not new assignment authority for Intake. |
+
+The declaration/receipt machinery in paused specs 0010/0011 is not a
+prerequisite for manual agent-directed assignment under the standing rule.
+It remains an unactivated automatic-dispatch design; do not enroll tasks or
+resume its implementation as a side effect of this policy.
 
 ### Continuous operation
 
@@ -246,10 +281,13 @@ gh api graphql -f issue=ISSUE_ID -f bot=BOT_ID -f query='mutation($issue: ID!, $
 }'
 ```
 
-When scope needs a split, keep the parent as an unapproved tracker and create
+When scope needs a split, keep the parent as a tracker and create
 bounded child issues with their own goal, acceptance scenarios, non-goals and
-approved spec links. Only the owner may apply `ready-for-agent` to each child
-after its prerequisites are satisfied. Parent approval does not transfer.
+spec links. A human-merged implementation-ready spec must cover each child
+before an agent assigns it, and its prerequisites must be satisfied. Scope
+expansion needs a human-merged spec update before implementation; parent
+approval does not transfer. The owner-only ready-label workflow remains
+available.
 
 ### Factory-value evidence
 
