@@ -276,7 +276,7 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
     let acme = &config.toolchain.acme;
     if !acme.bootstrap && acme.target_version != env!("CARGO_PKG_VERSION") {
         return Err(RenderPlanError(format!(
-            "toolchain.acme.target_version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
+            "acme.toolchain.acme.target_version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
             acme.target_version,
             env!("CARGO_PKG_VERSION"),
             env!("CARGO_PKG_VERSION"),

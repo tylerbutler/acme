@@ -1,5 +1,9 @@
 # M1: typed configuration and module contracts
 
+The document layout is superseded by [spec 0019](0019-namespaced-factory-config.md):
+current input requires `[acme]`; paths below describe normalized acme fields.
+Historical acceptance evidence is unchanged.
+
 ## Goal and basis
 
 Turn the hand-written `factory/factory.toml` into a typed, testable contract.

@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[path = "support/compiled_fixture.rs"]
 pub mod compiled_fixture;
 
+#[path = "support/shared_config.rs"]
+pub mod shared_config;
+
 const RECORD: &str = "compiled-workflows.json";
 const OWNERSHIP: &str = "factory/managed-files.json";
 
@@ -711,7 +714,7 @@ impl Workspace {
         .unwrap();
         let mut config = FactoryConfig::from_toml(include_str!("../factory/factory.toml")).unwrap();
         env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
-        fs::write(path.join("factory.toml"), toml::to_string(&config).unwrap()).unwrap();
+        fs::write(path.join("factory.toml"), shared_config::document(&config)).unwrap();
         Self(path)
     }
 
@@ -723,11 +726,7 @@ impl Workspace {
 
     #[cfg(unix)]
     fn write_config(&self, config: &FactoryConfig) {
-        fs::write(
-            self.0.join("factory.toml"),
-            toml::to_string(config).unwrap(),
-        )
-        .unwrap();
+        fs::write(self.0.join("factory.toml"), shared_config::document(config)).unwrap();
     }
 }
 
@@ -946,6 +945,93 @@ fn validator_rejects_all_stale_edited_and_extra_inputs() {
     fs::remove_file(directory.join(".github/workflows/intake.lock.yml")).unwrap();
     assert!(validate_compiled_inputs(&config, &workspace.0, &directory).is_err());
     rejects_handoff(&config, &workspace, &directory);
+}
+
+#[cfg(unix)]
+#[test]
+fn compiled_binding_ignores_foreign_and_format_edits_but_rejects_changed_acme_settings() {
+    let workspace = Workspace::new();
+    let path = workspace.0.join("factory.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    let config = workspace.config();
+    let shared = shared_config::with_foreign(&original);
+    fs::write(&path, &shared).unwrap();
+    succeeds(&compile_fixture(&workspace, "review", ""));
+    assert_eq!(fs::read(&path).unwrap(), shared.as_bytes());
+    fs::create_dir_all(workspace.0.join("factory")).unwrap();
+    fs::write(workspace.0.join("factory/factory.toml"), &shared).unwrap();
+    let default_compile = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&workspace.0)
+        .env("PATH", workspace.0.join("bin"))
+        .args(["compile", "--output", "default-review"])
+        .output()
+        .unwrap();
+    succeeds(&default_compile);
+    assert_eq!(
+        fs::read(workspace.0.join("factory/factory.toml")).unwrap(),
+        shared.as_bytes()
+    );
+    let review = workspace.0.join("review");
+    let reviewed = validate_compiled_inputs(&config, &workspace.0, &review).unwrap();
+    let original_record = fs::read(review.join(RECORD)).unwrap();
+    assert_eq!(
+        fs::read(workspace.0.join("default-review").join(RECORD)).unwrap(),
+        original_record
+    );
+    let record: Value = serde_json::from_slice(&original_record).unwrap();
+    let mut normalized = serde_json::to_vec_pretty(&config).unwrap();
+    normalized.push(b'\n');
+    assert_eq!(
+        record["config_sha256"],
+        format!("{:x}", Sha256::digest(normalized))
+    );
+
+    for variant in [
+        shared.replace("retain spelling", "a foreign-only edit"),
+        format!("# Extra authored comment\r\n{}", shared.replace(" = ", "=")),
+    ] {
+        fs::write(&path, &variant).unwrap();
+        let edited = workspace.config();
+        assert_eq!(edited, config);
+        assert_eq!(
+            serde_json::to_vec(&edited).unwrap(),
+            serde_json::to_vec(&config).unwrap()
+        );
+        let validated = validate_compiled_inputs(&edited, &workspace.0, &review).unwrap();
+        assert_eq!(validated.outputs, reviewed.outputs);
+        succeeds(&handoff_cli(
+            &workspace,
+            &[
+                "render",
+                "--config",
+                "factory.toml",
+                "--output",
+                "rendered",
+                "--compiled-inputs",
+                "review",
+            ],
+        ));
+        fs::remove_dir_all(workspace.0.join("rendered")).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), variant.as_bytes());
+        assert_eq!(fs::read(review.join(RECORD)).unwrap(), original_record);
+    }
+
+    // Recompilation uses the same normalized binding, not merely a permissive validator.
+    succeeds(&compile_fixture(&workspace, "repeated", ""));
+    assert_eq!(
+        fs::read(workspace.0.join("repeated").join(RECORD)).unwrap(),
+        original_record
+    );
+    let mut changed: toml::Value = toml::from_str(&original).unwrap();
+    changed["acme"]["solo"] = (!config.solo).into();
+    fs::write(
+        &path,
+        shared_config::with_foreign(&toml::to_string(&changed).unwrap()),
+    )
+    .unwrap();
+    let stale = workspace.config();
+    assert!(validate_compiled_inputs(&stale, &workspace.0, &review).is_err());
+    rejects_handoff(&stale, &workspace, &review);
 }
 
 #[cfg(unix)]

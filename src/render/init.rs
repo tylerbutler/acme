@@ -5,14 +5,14 @@ use toml::Value;
 
 pub(super) fn validate_config(config: &FactoryConfig) -> Result<(), SyncError> {
     if config.toolchain.acme.bootstrap {
-        return Err(error("init requires toolchain.acme.bootstrap = false"));
+        return Err(error("init requires acme.toolchain.acme.bootstrap = false"));
     }
     if config.autonomy != "L3" {
         return Err(error("init requires L3 autonomy"));
     }
     if config.coordinator.automatic_dispatch {
         return Err(error(
-            "init requires coordinator.automatic_dispatch = false",
+            "init requires acme.coordinator.automatic_dispatch = false",
         ));
     }
     let modules = &config.modules;

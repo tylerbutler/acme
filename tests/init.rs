@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "support/shared_config.rs"]
+pub mod shared_config;
+
 const CONFIG: &str = "factory/factory.toml";
 const RECORD: &str = "factory/managed-files.json";
 const CI: &str = ".github/workflows/ci.yml";
@@ -175,6 +178,8 @@ impl Workspace {
         workspace.write("docs/specs/example.md", "# Authored spec\n");
         let mut config: toml::Value =
             toml::from_str(include_str!("../factory/factory.toml")).unwrap();
+        let document = &mut config;
+        let config = &mut document["acme"];
         config["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
         for module in ["intake", "spec", "build_cloud"] {
             config["modules"][module]["enabled"] = false.into();
@@ -193,7 +198,7 @@ impl Workspace {
         );
         config["modules"]["ci"]["step_names"] =
             toml::Value::Array(["Formatting", "Clippy", "Tests"].map(Into::into).into());
-        workspace.write(CONFIG, &toml::to_string(&config).unwrap());
+        workspace.write(CONFIG, &toml::to_string(document).unwrap());
         workspace
     }
 
@@ -206,7 +211,7 @@ impl Workspace {
     fn change(&self, change: impl FnOnce(&mut toml::Value)) {
         let mut config: toml::Value =
             toml::from_str(&fs::read_to_string(self.0.join(CONFIG)).unwrap()).unwrap();
-        change(&mut config);
+        change(&mut config["acme"]);
         self.write(CONFIG, &toml::to_string(&config).unwrap());
     }
 
@@ -309,10 +314,7 @@ fn init_matches_render_and_sync_and_preserves_authored_inputs_without_programs()
 #[test]
 fn alternate_config_is_copied_exactly_and_is_deterministic() {
     let source = Workspace::new();
-    let approved = format!(
-        "# Reviewed config\r\n{}",
-        fs::read_to_string(source.0.join(CONFIG)).unwrap()
-    );
+    let approved = shared_config::with_foreign(&fs::read_to_string(source.0.join(CONFIG)).unwrap());
     source.write("approved.toml", &approved);
     let first = Workspace::new();
     let second = Workspace::new();
@@ -329,6 +331,25 @@ fn alternate_config_is_copied_exactly_and_is_deterministic() {
         );
     }
     assert_eq!(tree(&first.0), tree(&second.0));
+}
+
+#[test]
+fn library_init_copies_complete_shared_source_bytes_in_both_ci_modes() {
+    for mode in ["generated", "existing"] {
+        let workspace = library_workspace(mode);
+        let approved =
+            shared_config::with_foreign(&fs::read_to_string(workspace.0.join(CONFIG)).unwrap());
+        workspace.write("approved.toml", &approved);
+        fs::remove_file(workspace.0.join(CONFIG)).unwrap();
+        succeeds(&workspace.run(&["init", "--config", "approved.toml"]));
+        for path in [CONFIG, "approved.toml"] {
+            assert_eq!(
+                fs::read(workspace.0.join(path)).unwrap(),
+                approved.as_bytes()
+            );
+        }
+        succeeds(&workspace.run(&["sync", "--check"]));
+    }
 }
 
 #[test]
@@ -427,6 +448,29 @@ fn conflicting_canonical_config_is_never_replaced() {
         &(config + "\n# Different approved bytes\n"),
     );
     workspace.rejects(&["init", "--config", "approved.toml"], "conflicting");
+}
+
+#[test]
+fn init_rejects_foreign_only_or_different_foreign_destination_before_any_writes() {
+    for foreign_only in [false, true] {
+        let workspace = Workspace::new();
+        let settings = fs::read_to_string(workspace.0.join(CONFIG)).unwrap();
+        let approved = shared_config::with_foreign(&settings);
+        workspace.write("approved.toml", &approved);
+        let destination = if foreign_only {
+            "[another_tool]\nkeep = 'reviewed destination'\n".to_owned()
+        } else {
+            approved.replace("retain spelling", "different reviewed value")
+        };
+        workspace.write(CONFIG, &destination);
+        if !foreign_only {
+            assert_eq!(
+                acme::FactoryConfig::from_toml(&approved).unwrap(),
+                acme::FactoryConfig::from_toml(&destination).unwrap()
+            );
+        }
+        workspace.rejects(&["init", "--config", "approved.toml"], "conflicting");
+    }
 }
 
 #[test]
