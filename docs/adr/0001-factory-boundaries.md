@@ -4,9 +4,13 @@ Status: accepted for bootstrap.
 
 The bootstrap decisions and status below are historical. The current
 [build authorization policy](../../AGENTS.md#build-authorization) permits
-agent assignment after a qualifying human spec merge and prerequisite checks;
-the owner-label workflow below remains installed. Historical documentation
-merges do not gain retroactive authorization.
+agent assignment after a qualifying human spec merge and prerequisite checks.
+Its [direct-owner amendment exception](../../AGENTS.md#approved-amendments-to-existing-specs)
+also permits an explicitly approved existing-spec amendment and bounded
+implementation in one PR, without a prior spec-only merge. Scope review remains
+an agent and human obligation, not a new workflow gate. The owner-label workflow
+below remains installed. Historical documentation merges do not gain retroactive
+authorization.
 [Proposed ADR 0002](0002-modular-factory-composition.md) extends composition
 direction without replacing the deterministic-engine, approval or safe-ownership
 boundaries. It supplies no runtime support or implementation approval.

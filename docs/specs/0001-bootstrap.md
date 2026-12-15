@@ -85,6 +85,10 @@ existing M1–M5 results and exceptions above. For future bounded tasks, follow
 implementation-ready spec authorizes its linked scope once prerequisites are
 satisfied, without a second build approval. This rule does not retroactively
 authorize the pending work listed here.
+The [direct-owner amendment exception](../../AGENTS.md#approved-amendments-to-existing-specs)
+also permits an explicitly accepted amendment to an existing spec and its
+bounded implementation in one PR, without first merging a separate spec PR.
+It changes no installed workflow gate or prerequisite.
 
 | Step | Scope | Readiness evidence |
 | --- | --- | --- |

@@ -477,6 +477,10 @@ second build or assignment approval. Follow the
 evidence and prerequisite checks. Research/design-only documents and roadmaps
 must state that they do not authorize implementation. This policy does not
 reauthorize historical specs or start pending work.
+The owner may explicitly approve a fixed amendment to an existing spec and
+its bounded implementation through the direct route, allowing both in one PR.
+See the [amendment exception](AGENTS.md#approved-amendments-to-existing-specs);
+this adds no amendment validation to Build-cloud.
 
 Code merge remains human-controlled. Release publication, credential
 provisioning, live target operations and automation activation retain separate

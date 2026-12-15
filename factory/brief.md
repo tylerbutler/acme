@@ -17,6 +17,9 @@ review stage must use a different model from the builder.
 
 Use L3 autonomy. A human approves the config and authorizes bounded builds
 through an implementation-ready spec merge or the existing owner routes.
+Direct owner approval may cover a concrete existing-spec amendment and its
+bounded implementation in one PR under the
+[amendment exception](../AGENTS.md#approved-amendments-to-existing-specs).
 Agents may assign spec-authorized tasks after verifying prerequisites, without
 a second approval. A human reviews changes and merges. The schema, modules and
 renderer always need human merge.
