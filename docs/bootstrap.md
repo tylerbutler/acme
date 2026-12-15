@@ -97,14 +97,39 @@ change GitHub state, run inference or assign work. A pass is not approval of
 scope or proof that prerequisites are complete. Build-cloud repeats its
 check when the owner applies the ready label.
 
+### Documentation-only spec authoring
+
+An owner-approved authoring issue can use exactly one standalone body line
+`Task type: spec-authoring` instead of existing/merged-spec evidence. The
+spec-request form includes this required field. The helper requires valid
+issue labels with `task` and without `tracking`. It does not infer authoring
+from the title, `needs-spec`, quoted text, indented code or backtick/tilde
+fences. Duplicate, conflicting and noncanonical task-type fields fail closed.
+Use an unindented line with the exact spelling and no extra spaces.
+
+The prospective spec URL is optional and its file need not exist. An explicit
+`Spec PR:` is rejected on this path; move implementation evidence to a separate
+implementation task. Preflight and Actions evidence identify
+`task_type: spec-authoring` and `scope: documentation-only`, without claiming a
+spec was merged. The workflow passes that evidence into builder instructions,
+so removing the live marker cannot broaden an authoring approval.
+
+This permits only spec documentation and directly related documentation,
+not code, tests, configuration or workflow changes. The workflow and builder
+prompts carry this restriction; no mechanical changed-path policy is added.
+It does not grant
+implementation approval. Owner approval, the ready-label workflow route,
+actor and variable gates, prerequisites and all other boundaries still apply.
+Unmarked tasks keep their existing spec checks and role convention.
+
 ### Enforcement gaps and follow-up
 
-This policy change does not alter runtime enforcement:
+The authoring exception above is narrow. These limits still apply:
 
 | Asset | Current limit and follow-up |
 | --- | --- |
 | `.github/workflows/build-cloud.md`, its compiled lock and `modules/build-cloud/assets/build-cloud.md` | Owner actor/rerun checks and a required ready label still gate assignment. A spec-merge route would need a separate scoped workflow change and activation approval; do not remove or bypass these checks here. |
-| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata. It does not check the human merger, implementation readiness, linked task coverage, prerequisites or duplicate work. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
+| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked documentation-only authoring eligibility. It does not check owner approval, the human merger, implementation readiness, linked task coverage, prerequisites or duplicate work. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
 | `src/render/agent_sources.rs` | Agent-source validation still requires the `owner-ready-for-agent` spec gate. The new standing rule adds no rendered gate or config support; any such change needs its own bounded implementation. |
 | `.github/workflows/intake.md` and `modules/intake/assets/intake.md` | The prompt still describes owner-only build approval. Intake remains triage-only; aligning authored and rendered prompts requires a separate workflow change and recompilation, not new assignment authority for Intake. |
 

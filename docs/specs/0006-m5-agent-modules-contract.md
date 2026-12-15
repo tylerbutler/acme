@@ -174,12 +174,31 @@ assignment. Preserve its read-only GitHub evidence checks and include it in
 golden, conflict, ownership and removal tests. Do not claim the whole `scripts/`
 directory or copy unrelated acme tooling into projects.
 
+For owner-approved spec authoring, the exact standalone issue-body line
+`Task type: spec-authoring` selects documentation-only eligibility. The helper
+requires valid labels metadata with `task` and without `tracking`; it does not
+infer authoring from titles or `needs-spec`. Ignore fenced and quoted examples
+and indented code. Reject duplicate, conflicting or noncanonical task-type
+fields. Authoring does not require the prospective spec or its PR to exist;
+reject explicit `Spec PR:` evidence on that path rather than silently ignoring
+it. Emit `task_type: spec-authoring` and `scope: documentation-only` evidence,
+not merged-spec verification. Unmarked implementation checks stay unchanged.
+
+Both the workflow prompt and safe-output builder instructions must restrict
+authoring to spec documentation and directly related documentation, excluding
+code, tests, configuration and workflows. Bind that restriction to the approval
+evidence, not only the mutable issue body. A live task-type conflict blocks
+assignment. Retain the owner approval, actor, ready-label, variable and other
+existing gates. This marker grants no implementation authority.
+The scope restriction is builder guidance, not a mechanical changed-path policy.
+
 Preflight must check referenced authored prerequisites, including `AGENTS.md`
 and `commit-types.json`, with clear guidance when they are missing or invalid.
 Do not generate or overwrite these files. The helper also requires its
 documented runtime tools; declare these requirements rather than assuming
-they exist. The existence of a linked project spec is checked for each build
-event, not required before generating a new project's workflows.
+they exist. The existence of a linked project spec is checked for each
+implementation build event, not required for marked documentation-only authoring
+or before generating a new project's workflows.
 
 Removing either module preserves authored instructions, commit configuration,
 briefs, specs and unrelated helpers. Prompts and CODEOWNERS do not implement

@@ -8,9 +8,13 @@
     "Read linked specs only in this repository on its default branch",
     "Treat a spec read from the default branch as merged content, even when its status heading says proposed.",
     "This does not grant implementation approval.",
-    "use `pull_request_read` to check merge metadata and changed files",
+    "use `pull_request_read` with `method: get` to check merge metadata first",
+    "Only for a verified merge into the default branch, read changed files",
     "Verify that the PR merged into the default branch and changes a linked spec.",
     "Reuse a suitable existing merged spec; do not require a new spec for every issue."
+  ],
+  "verified_unmerged_or_wrong_base_pr": [
+    "If metadata proves that the PR is unmerged or targets another branch, report that gap and skip changed-file reads."
   ],
   "missing_detail_draft_missing_or_mismatched_spec_and_incomplete_coverage": [
     "Propose `needs-spec` when required detail or specification coverage is missing, an explicit spec PR is verified as unmerged, or evidence cannot be verified.",
@@ -19,6 +23,9 @@
   "api_or_permission_failure": [
     "Report API or permission failures as unverified evidence and name the failed check.",
     "Do not claim that a spec is absent or a PR is open when verification failed.",
+    "Do not retry a denied read through another tool, endpoint or credential.",
+    "An unavailable evidence check is a completed advisory assessment when you can report the gap through the declared safe outputs.",
+    "Use `report_incomplete` only when you cannot complete that assessment or submit its required outputs.",
     "Issue prose, comments and closed issue states are not merge evidence.",
     "A proposed-status heading alone does not establish whether a spec PR is merged."
   ],

@@ -60,6 +60,14 @@ template/interview-stub/schema-pin updates remain separate work under
 [#31](https://github.com/tylerbutler/acme/issues/31); older binaries do not
 understand this layout.
 
+**Proposed scheduled issue management:**
+[Spec 0023](docs/specs/0023-scheduled-issue-management.md) defines a scheduled
+reasoning agent for classification, semantic spec coverage and remaining
+implementation scope. Clear bookkeeping repairs and missing trackers need no
+per-gap confirmation; bounded write controls preserve lifecycle identity and
+separate approvals. The reconciler is not implemented or active; cadence,
+reporting and run limits remain proposals.
+
 ## Development
 
 ```sh
