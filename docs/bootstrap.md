@@ -24,8 +24,10 @@ Offline fixtures check prompt requirements and authority bounds, not model compl
 
 Build-cloud checks both the original actor and the rerun actor against the
 repository owner. Only the `ready-for-agent` label can trigger assignment.
-The owner can also assign Copilot directly, outside this workflow. That route
-skips the approval job, variable gates and credit cap; the owner checks the spec.
+The owner can also approve a build outside this workflow and let an agent
+assign it, or assign Copilot directly. Follow [Build routes](../AGENTS.md#build-routes)
+for owner approval and agent assignment checks. Direct assignment skips the
+workflow approval job, variable gates and credit cap; the owner checks the spec.
 
 Before inference, a read-only approval job checks that linked specs exist on
 the default branch. When an issue identifies a `Spec PR`, the check uses the
