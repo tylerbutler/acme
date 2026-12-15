@@ -40,10 +40,12 @@ owner-label workflow, not the full standing authorization policy.
 
 Build-cloud checks both the original actor and the rerun actor against the
 repository owner. Only the `ready-for-agent` label can trigger assignment.
-The owner can also assign Copilot directly, outside this workflow. Direct
-assignment skips the approval job, variable gates and credit cap. An agent may
-use an available direct-assignment route for a spec-authorized task after the
-standing checks. Do not impersonate the owner or bypass workflow checks.
+The owner can also approve a build outside this workflow and let an agent
+assign it, or assign Copilot directly. Follow [Build routes](../AGENTS.md#build-routes)
+for owner approval and agent assignment checks. Direct assignment skips the
+workflow approval job, variable gates and credit cap. An agent may also use an
+available direct-assignment route for a spec-authorized task after the standing
+checks. Do not impersonate the owner or bypass workflow checks.
 
 Before inference, a read-only approval job checks that linked specs exist on
 the default branch. When an issue identifies a `Spec PR`, the check uses the

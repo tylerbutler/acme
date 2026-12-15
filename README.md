@@ -470,9 +470,11 @@ owner consent. Automatic dispatch stays paused.
 The owner approved leaving Intake and Build-cloud enabled with live safe
 outputs and both variable gates set to `true`. Intake triages admin-opened
 issues. Build-cloud still requires the owner to add `ready-for-agent` to a
-specified issue. The owner can also assign Copilot directly, which skips
-Build-cloud and its gates. Agents may use a permitted direct-assignment route
-for spec-authorized tasks; the installed workflow has no spec-merge route.
+specified issue. The owner can also approve a build and let an agent assign it,
+or assign Copilot directly, under [Build routes](AGENTS.md#build-routes).
+Direct assignment skips Build-cloud and its gates.
+Agents may also use a permitted direct-assignment route for spec-authorized
+tasks; the installed workflow has no spec-merge route.
 **These events can use paid AI credits.** Each main agent run
 has a 5000-AI-credit cap; monthly and daily budgets are off.
 Both authentication paths use `GH_PAT`. Inference and live assignment passed. See
