@@ -22,8 +22,8 @@ Secrets and private holdout scenarios must never be changed or exposed by agents
 Use a 5000-AI-credit cap per main agent run. Do not configure monthly or daily
 budgets at this stage. The owner approved leaving Intake and Build-cloud enabled
 with live safe outputs and both variable gates on. Qualifying events can use
-paid inference. Only the owner can approve a build, with the ready label or
-by direct Copilot assignment; human merge is still required.
+paid inference. Only the owner can approve a build. Agents may assign approved
+work under [Build routes](../AGENTS.md#build-routes); human merge is still required.
 
 The M0 scope deferred the CLI, a second template, holdout, local builds,
 automated review, release and ops. Its sequence was schema, doctor, then a
