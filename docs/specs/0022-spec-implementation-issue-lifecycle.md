@@ -1,8 +1,9 @@
 # Separate specification and implementation issues
 
-**Status: proposed design for [#177](https://github.com/tylerbutler/acme/issues/177).
+**Status: owner-selected design decisions for
+[#177](https://github.com/tylerbutler/acme/issues/177); pending spec merge.
 Documentation only; this document does not authorize implementation or activate
-the proposed handoff.**
+the handoff.**
 
 ## Goal and basis
 
@@ -37,7 +38,7 @@ returns local proposals and backlog drafts. It does not publish issues or PRs,
 and still describes owner-only build approval. This proposal does not grant
 that skill remote-write authority or claim its guidance already matches #174.
 
-## Proposed approach
+## Selected approach
 
 Use native GitHub closing links and one deterministic Actions handoff with a
 small helper. The helper reads accepted Markdown and GitHub metadata; it creates
@@ -48,12 +49,13 @@ scope.
 
 | Alternative | Decision and tradeoff |
 | --- | --- |
-| Native closing links plus a bounded handoff | Proposed: reuses issues, comments and Actions; requires explicit recovery for uncertain API writes |
+| Native closing links plus a bounded handoff | Selected: reuses issues, comments and Actions; requires explicit recovery for uncertain API writes |
 | Keep one issue open through implementation | Rejected: does not represent completion of the authoring task |
 | Extend Intake or resume the dispatch coordinator | Rejected: adds inference or execution authority to a tracking operation; paused specs 0010/0011 are unnecessary |
 
-The one-to-one mapping, Markdown fields, initial `blocked` state and recovery
-rules below are proposed decisions for review, not previously approved behavior.
+The owner accepted the one-to-one mapping, initial `blocked` state, post-merge
+task identity rule and conservative recovery behavior on 2026-12-14.
+These design decisions do not establish implemented behavior.
 
 ## Issue identity and completion
 
@@ -142,11 +144,16 @@ Do not overwrite human edits to either issue on a replay.
 ### Authorization without a preallocated issue number
 
 #174 requires an implementation-ready spec to identify its bounded task issues.
-The new implementation issue has no GitHub number until after merge. This
-proposal makes that transition explicit: the reviewed source-issue identity
-and its single implementation handoff identify the bounded future task.
-The new issue must reproduce that handoff and link its evidence; its assigned
-number adds no scope or authority.
+The new implementation issue has no GitHub number until after merge. The owner
+selected this clarification: the human approves the exact implementation scope
+in the merged spec, identified by the source issue and its single implementation
+handoff. That handoff must state the goal, acceptance scenarios, non-goals and
+prerequisites before merge; no preallocated implementation issue is required.
+
+The generated issue records that accepted work and links its evidence. Its
+assigned number adds no scope or authority. An agent cannot add work to the
+issue and inherit approval from the accepted handoff. Scope expansion still
+requires a human-reviewed spec update under the standing policy.
 
 Before adopting this lifecycle, update the standing guidance to recognize that
 mapping. Until then, do not claim a newly generated issue satisfies the current
@@ -285,14 +292,30 @@ serialization and fault injection, without inference or live writes. Run
 ordinary repository checks; do not duplicate unrelated CI policy in tests.
 Offline evidence does not establish real event delivery or token capabilities.
 
-## Scope and owner decisions
+## Owner decisions and implementation tracking
 
-The owner reviews the proposed one-to-one mapping, post-merge task identity
-rule and conservative recovery behavior through this specification PR.
-No additional product decision blocks review of this document. A later bounded
-implementation issue must establish its own authorization and prerequisites;
-merging this design-only proposal does not create or approve that task.
-Activation and any live acceptance remain separate owner decisions.
+The owner accepted these decisions on 2026-12-14:
+
+1. One spec-authoring task maps to one implementation task. Split larger work
+   into bounded authoring tasks before acceptance.
+2. Create the implementation issue unassigned and blocked until authorization
+   and prerequisite checks pass, even when the work appears ready.
+3. The accepted source issue and exact implementation handoff identify approved
+   work before GitHub assigns the implementation issue number. The new number
+   does not grant authorization or permit scope expansion.
+4. Reconcile uncertain creation requests before another create attempt. A failed
+   handoff does not reopen the accepted spec-authoring issue.
+
+Track the unimplemented capability in
+[#182](https://github.com/tylerbutler/acme/issues/182). Maintainers created that
+coverage tracker by hand; it is separate from authoring task #177 and is not
+evidence that this automation exists. The specification PR closes #177 only;
+keep #182 open until its implementation completion checks are satisfied.
+
+No product decision remains unresolved. A later bounded implementation task
+must establish its own authorization and prerequisites; merging this design-only
+spec does not approve that task. Activation and any live acceptance remain
+separate owner decisions.
 
 No runtime/workflow changes, automatic assignment, LLM-based issue splitting,
 retroactive migration, new approver policy, namespacing decision, dispatch
