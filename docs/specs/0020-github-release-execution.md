@@ -1,0 +1,603 @@
+# GitHub release execution and binary assets
+
+**Status: proposed for owner review. Specification only; no implementation,
+activation or publication approval.**
+
+## Goal and basis
+
+Specify the bounded release-execution capability requested in
+[#167](https://github.com/tylerbutler/acme/issues/167). A human merges a dedicated
+release PR; execution then builds the selected revision, creates a GitHub Release
+and attaches downloadable binaries. This path requires no crate publication,
+`cargo publish`, crates.io token or publishing account.
+
+Follow [ADR 0002](../adr/0002-modular-factory-composition.md), including the
+capability map added in [#165](https://github.com/tylerbutler/acme/pull/165).
+Release intent owns change tracking, version selection, notes and release-PR
+preparation. Release execution validates that handoff and publishes it.
+Use Changie as the selectable intent default for the current Rust projects,
+including acme and the trellis repository. Use the trellis tool as the
+selectable intent default for Gleam projects. These defaults do not require
+either tool as part of this execution module or grant it asset ownership.
+This spec defines Rust execution only; it adds no Gleam execution support or
+implemented intent adapter.
+
+Acme currently rejects enabled `modules.release`, ships no release module or
+workflow, and has `publish = false` in its own Cargo manifest. Its
+[manual release procedure](../bootstrap.md#owner-only-m5-release-and-adoption)
+records builds and immutable version tags; those records do not establish a
+reusable GitHub Release/binary-upload implementation.
+
+### Qualification order and target compatibility
+
+Qualify the implementation on `tylerbutler/acme` first, then adopt it in
+[tylerbutler/trellis](https://github.com/tylerbutler/trellis). The owner clarified
+this order after identifying trellis as the external target. Each activation
+and publication still requires separate approval. Acme needs an approved
+project-owned cargo-dist configuration; this spec does not install one.
+
+Trellis supplies the second-target compatibility case. Read-only inspection at
+[`cf42d60eaa45aca66a5ab6e8986a6d3532a52b9c`](https://github.com/tylerbutler/trellis/tree/cf42d60eaa45aca66a5ab6e8986a6d3532a52b9c)
+found a single `trellis-gleam` package at `1.8.2`, binary `trellis`, MIT
+`LICENSE`, and authored cargo-dist configuration pinned to `0.32.0`.
+Its current configuration includes the five selected platforms,
+shell/PowerShell/Homebrew installers, man pages, attestations and a
+custom Homebrew publisher. Its published `v1.8.2` assets use cargo-dist's
+package-based names, such as `trellis-gleam-x86_64-unknown-linux-gnu.tar.xz`.
+Do not assume archive names equal the binary name.
+
+The authored workflow chain prepares a release PR with Changie, then uses
+release-plz after merge to create a tag and publish the crate. A separate
+tag-triggered cargo-dist workflow publishes binary assets and invokes the
+Homebrew publisher. Those target workflows do not authorize acme to adopt them.
+
+The owner selected preservation of these downloadable assets, a separate
+optional Homebrew publisher and optional attestations. Do not remove platforms
+or ancillary outputs to claim successful onboarding. Keep all target files and
+operational settings unchanged until a separately approved adoption. The
+target's build script uses Git description metadata, so qualification must also
+check release-tag context and the actual `trellis --version` output.
+
+Support trellis's configured extra downloads without making them mandatory
+for acme's first release. Do not require Homebrew credentials or create new
+installers merely to qualify the core GitHub release path.
+
+### Requirements and recorded design choices
+
+Confirmed requirements are the intent/execution separation, human release-PR
+merge trigger, GitHub Release plus binaries, no crates.io dependency, explicit
+activation, bounded ownership and revision-bound publication evidence.
+
+The recorded owner decisions below define the design direction. Exact tool
+qualification and operational approvals remain separate. Review or merge of
+this document alone does not install tools in a target repository or authorize
+remote changes. There is no 0.7.0 commitment. Deferred M7 work (#34 / #40),
+broader automated provenance, local workers and operations are not prerequisites.
+
+## Selected tooling and scope
+
+Use cargo-dist for binary builds and packaging, with minimal acme glue for
+release-PR authorization and GitHub publication. Keep ordinary GitHub Actions
+and `gh`; the bounded Python helper validates the handoff and publication
+state rather than implementing a second archive builder. Do not introduce an
+agent workflow, LLM invocation, release service or general executor.
+Validation, binary build/package and publication are jobs within one execution
+module, with different permissions. They do not require separate build,
+provenance or operations modules. Keep release intent as the neighboring
+responsibility; this slice does not implement its automation.
+
+| Approach | Fit and tradeoff |
+| --- | --- |
+| cargo-dist, selected | Reuses binary-build and packaging tooling; acme keeps the release-merge trigger, authorization and publication boundary |
+| Custom Cargo/Python packaging, not selected | Avoids cargo-dist integration constraints but requires acme to maintain cross-platform archive code |
+| Preserve authored release automation | Valid existing implementation choice under ADR 0002; acme owns no files and does not claim this built-in's execution evidence |
+
+Use cargo-dist's standalone build functionality, not its default tag-push
+publication workflow. The [cargo-dist introduction](https://axodotdev.github.io/cargo-dist/book/)
+documents that separation. Pin a reviewed cargo-dist release and validate its
+machine-readable build manifest against the expected version, targets and
+artifacts. Implementation must select the exact supported invocation and
+configuration for that pin; do not install an unpinned latest version.
+If cargo-dist would skip a package with `publish = false`, select it through
+its distribution configuration without enabling crate publication. Build the
+selected installer and formula files without invoking package-manager
+publishers; artifact generation grants no remote publication authority.
+
+Support one root Cargo package, `profile = "cli"`, `languages = ["rust"]`, one
+explicitly selected binary and default Cargo features. Package and binary names
+may differ; an ordinary companion library is allowed. Require a committed
+lockfile, literal package version and concrete approved Rust toolchain.
+Preserve `publish = false`; do not require changing package publishing metadata.
+Cargo may download build dependencies.
+
+Cargo workspaces, library-only packages, multiple release binaries, custom build
+commands/features, cross compilation, application signing/notarization, remote
+package publication and prereleases are outside this first implementation.
+A build may run reviewed package build scripts in the read-only build job;
+static validation does not prove their safety or reproducibility. Unsupported
+project/config combinations fail before rendering or publication.
+
+## Release-PR handoff
+
+Use the configured release label, the root Cargo package version bump and the
+matching reviewed version entry in the project changelog. Cargo.toml supplies
+the version, `vVERSION` supplies the tag, and GitHub's authenticated merged-PR
+response supplies the revision. Do not require a separate acme JSON descriptor
+or notes file. Execution reads these authored inputs without owning them.
+
+Use cargo-dist's planned release notes from the matching changelog entry, and
+capture the source bytes and resulting notes. Require a nonempty entry for the
+selected version; missing or ambiguous notes fail rather than falling back to
+unreviewed generated release notes. The implementation must qualify changelog
+recognition for its pinned cargo-dist version against acme and trellis fixtures.
+Treat notes and manifest data as data, not commands.
+
+Release-intent tooling or a maintainer prepares these inputs without invoking
+publication. This handoff needs no universal module API or new tracking format.
+A manually authored release PR can qualify acme first without requiring the
+selected Changie intent automation to be implemented or activated.
+
+Validate the following before building and revalidate mutable GitHub facts
+before the first remote write:
+
+- The PR changes the root package version and its matching changelog entry.
+  Require a literal stable SemVer `MAJOR.MINOR.PATCH`, decimal components without leading
+  zeros, and an exact `tag = "v" + version`. Reject suffixes, ranges, whitespace,
+  expressions, paths and shell syntax. Require the lockfile's root package
+  version to agree. Require a version greater than the first parent's package
+  version and any existing stable `vMAJOR.MINOR.PATCH` tag/release; an exact
+  retry of this release is the sole exception.
+- Resolve release revision `M` from GitHub's merged PR `merge_commit_sha`.
+  Support squash merges in this first slice, matching acme and trellis. Require
+  the effective merge policy to allow squash only, `M` to have one parent,
+  the PR to belong to the configured repository and its base to match the
+  protected default branch. Confirm that `M` remains reachable from it.
+  Record `head.sha` and `merge_commit_sha` from the same authenticated merged
+  PR response; the trees need not match if the branch advanced before merge.
+  Do not build current branch HEAD, a PR head or a moving ref.
+- Read the changelog, Cargo inputs, cargo-dist config, selected binary entry
+  point, toolchain and owned workflow/helper at `M`, using safe relative paths and
+  regular-file checks. Require the version/changelog changes against `M`'s
+  parent, not just a label on an ordinary code PR. Derive `M` from authenticated
+  GitHub observations rather than accepting a project-supplied revision.
+- Resolve an existing tag to its peeled commit, including annotated tags.
+  Accept only `M`; fail on a different commit. Never move or delete a tag.
+  Permit unrelated historical tags, but reject malformed/conflicting release
+  state rather than treating an API failure as absence.
+
+Paginate required API collections. Treat only a confirmed not-found response
+as absence; authentication, permission and transient API failures are errors.
+
+Required status checks and human review remain the repository's merge policy.
+The execution validator checks supported active PR-only/no-bypass branch
+protection and required contexts, and requires their successful results for the
+merged PR's reviewed head. Support GitHub Actions check runs with their expected
+application identity in this slice, matching the current ruleset contract.
+Record those SHAs separately from `M`; do not claim those checks tested the
+squash revision or every release requirement.
+
+## Trigger, authorization and activation
+
+Use `pull_request` with `types: [closed]`. The validator binds the base to the
+configured repository's authenticated default branch. Ordinary code-PR merges
+produce an explicit non-release skip, not a publication success. A PR carrying
+the configured release label is a candidate: missing or invalid version/changelog
+data must fail, rather than silently skip.
+
+Require `merged = true`, a same-repository head, and GitHub API evidence that
+`merged_by` has type `User`. Rely on the repository's supported protected-branch
+merge policy for authority; do not require a separate release-merger allowlist.
+Record the merger's immutable numeric ID for evidence, not as a second
+authorization configuration. Recheck the PR's release label through the API.
+Titles, branch names, PR bodies, labels alone, current collaborator status and
+the rerun actor do not authorize a release. This is the supported GitHub
+human-account observation, not proof that no automation used that account.
+
+Do not add `pull_request_target`, tag-push, ordinary push, `workflow_run`,
+issue-comment, schedule or arbitrary `workflow_dispatch` publication paths.
+Do not use a privileged follower to consume artifacts from untrusted PR runs.
+An authorized maintainer may rerun the original release-merge workflow; it
+must validate that same PR, revision and authorization again.
+
+Use one operational activation control: repository variable
+`ACME_GITHUB_RELEASE_ENABLED` must equal `true`; missing or any other value
+means off. Do not add a separate config execution flag. Selection renders
+assets without setting the remote variable or provisioning credentials.
+Check the operational gate before builds and the publication job. Reruns must
+validate the current provider selection and authorization again, without
+treating old workflow context as a new activation grant.
+
+The owner must approve and perform activation, create the release label and
+review repository Actions/token policy. Rendering, sync, config approval and
+doctor do none of this. If the variable already equals `true`, installing a
+workflow can make it operational; require an explicit owner-reviewed activation
+handoff rather than claiming that configuration is inactive. Local commands do
+not query or reset the remote gate. Doctor reports its observed state.
+The repository variable uses GitHub's job/run context, not a continuously
+polled revocation service; the owner must cancel an already running writer.
+
+Use job-level permissions; unspecified permissions are `none`:
+
+| Job | Token permissions and executable scope |
+| --- | --- |
+| Validate | `contents: read`, `pull-requests: read`, `checks: read`; inspect authenticated PR/ref/check data |
+| Build/package | `contents: read`; checkout exactly `M`, no persisted credentials, no publishing token; run Cargo and native smoke checks |
+| Attest, when selected | `contents: read`, `id-token: write`, `attestations: write`; attest captured artifacts without release-write permission or package execution |
+| Publish/verify | `contents: write`, `pull-requests: read`, `checks: read`, `actions: read`; consume only this run's validated artifacts |
+
+Pin third-party Actions by SHA with ratchet comments; pin selected tools and
+record actual versions. Avoid shared caches with untrusted PR jobs. Keep the
+writer separate from package compilation, build scripts and binary execution.
+The writer may run the reviewed release helper, but must not execute downloaded
+assets or shell fragments from build outputs or PR fields. Parse values as
+typed data; pass arguments without shell evaluation, quote paths and use an
+explicit repository on API/`gh` calls. Restrict writes to that repository's
+release/tag endpoints. `contents: write` is broader GitHub authority than those
+operations; do not describe it as a release-only token.
+
+Use the run's `GITHUB_TOKEN` for GitHub publication. Require no PAT, crates.io
+secret, package permission or credential provisioning. Optional attestations
+use GitHub's short-lived OIDC identity in their dedicated job only.
+If repository policy denies the required writes, fail with owner guidance;
+do not seek stronger credentials.
+
+### Optional artifact attestations
+
+Support the project-owned cargo-dist attestation setting without requiring
+attestations for the core GitHub-only path. When enabled, attest the captured
+release files and verify their subject digests and producing revision/run
+before publication. Exclude the final publication-evidence file from this
+attestation set so it can record the attestation results without a hash cycle.
+An attestation failure blocks publication for that selected configuration;
+do not drop the requirement or rebuild different files.
+Record attestation identity, subjects and verification outcome in publication
+evidence. The attestation job must not compile code or execute captured binaries.
+
+These attestations associate artifacts with their GitHub production context.
+They do not prove independent review, reproducible builds, isolated holdout
+results or platform application signing. This bounded integration does not
+activate a broader M7 provenance system.
+
+## Selected targets and artifact contract
+
+Support the five targets below in the first implementation. Require every
+selected target to pass before publication; do not publish a partial matrix.
+Use cargo-dist's standard archive names and layout. Runner labels remain
+proposals:
+
+| Rust target | Runner label | Download |
+| --- | --- | --- |
+| `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | cargo-dist `.tar.xz` archive |
+| `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` | cargo-dist `.tar.xz` archive |
+| `x86_64-apple-darwin` | `macos-15-intel` | cargo-dist `.tar.xz` archive |
+| `aarch64-apple-darwin` | `macos-15` | cargo-dist `.tar.xz` archive |
+| `x86_64-pc-windows-msvc` | `windows-2022` | cargo-dist `.zip` archive |
+
+`B` is the approved binary name. Restrict it to ASCII letters, digits, hyphens
+and underscores; it must match
+the selected Cargo binary. Use versioned OS labels rather than `*-latest`;
+GitHub still updates these images. Confirm runner availability and actual
+builds during implementation qualification. This table establishes neither an
+older-OS support promise nor portable GNU/Linux linkage.
+
+Use cargo-dist to build/package `B` for each selected target at `M` with the
+approved Rust toolchain. Require locked dependency resolution and record the
+Cargo profile used by cargo-dist. Each build job runs `B --version` on its
+native runner, requires the selected version, and records the result. Fail the
+release if any required target fails; do not publish a reduced target set.
+
+For build scripts that use `git describe`, a disposable build checkout may
+create a local-only `vVERSION` tag at validated `M` before compilation.
+Check any existing tag first and fail on another target; do not replace it.
+Record this local tag context without claiming the remote tag exists.
+The read-only build job may upload internal Actions artifacts, but must not
+publish a remote tag or GitHub Release asset.
+
+Each archive contains the selected executable (`B.exe` on Windows), explicit
+owner-reviewed project license files and reviewed included files from `M`.
+Preserve trellis's configured man-page includes. Support safe regular-file
+license paths without restricting the project to MIT/Apache. Do not rely on
+cargo-dist choosing one arbitrary match when several license files exist.
+Use its standard tarball directory and zip-root layout rather than repackaging.
+Exclude source trees from binary archives; exclude tokens and intermediate
+files from all downloads. Validate archive entries
+for path traversal, symlinks and duplicate names before recording the archive.
+
+Publish the five binary archives and the selected cargo-dist-generated
+shell/PowerShell installers, Homebrew formula and source archive. Include
+cargo-dist's SHA-256 checksum artifacts, `dist-manifest.json` and the
+`release-evidence.json` publication record. Do not add application signing, a
+custom `SHA256SUMS` format or renamed copies. The captured cargo-dist plan must
+enumerate the exact filenames, formats and
+target associations before upload; qualify that inventory for the pinned
+version. Preserve the final captured build manifest bytes and checksum files.
+Publication evidence records their hashes and the archive hashes; it cannot
+contain its own digest. GitHub's automatic source archives are not module-owned
+release assets.
+
+Archive bytes may differ across clean rebuilds because of timestamps or runner
+images. Bind evidence to the actual captured bytes; do not promise reproducible
+binaries or substitute a fresh build for an already uploaded asset.
+
+## Publication, failures and retries
+
+Serialize publication jobs with one repository-scoped concurrency group and
+`cancel-in-progress: false`. Enter it only after release-candidate validation;
+ordinary code-PR merges must not compete for it. Recheck remote state after
+acquiring it. GitHub may replace pending jobs and does not guarantee FIFO
+execution. Report cancellation without claiming publication; use the original
+run's authorized rerun path for recovery. This mechanism does not serialize
+human or other-tool writers or introduce a release queue.
+
+Only after all required builds, global artifact generation, native smoke checks,
+local asset validation and selected attestation verification succeed may the
+writer create the absent tag at exactly `M`, then create a draft release with
+the reviewed notes. Use explicit tag/ref API operations and
+`gh release create --draft --verify-tag`; do not let `gh` create a tag from
+default-branch HEAD. Create an annotated tag for a new release, without requiring
+signing credentials. Existing annotated or lightweight tags are acceptable only
+when they peel to `M`. Neither tag creation nor a draft proves publication.
+
+Give the draft an execution identity containing repository ID, PR number,
+`M`, version, tag, Cargo/changelog hashes, evidence-file hash and originating
+workflow run ID. Keep it in a structured, delimited record separate from the notes;
+duplicate or invalid identity records are conflicts. Upload
+`release-evidence.json` first to fix the expected asset set and hashes before
+uploading the distribution files. Use captured artifacts from this workflow
+run, identified by artifact IDs
+and target metadata; never select artifacts by a broad name/latest-run search.
+
+Before publishing, list the complete asset set, require uploaded states and
+expected sizes, download the assets and compare their hashes with captured
+bytes. Require the tag still at `M` and the draft identity unchanged. Publish
+only that complete draft. Mark a newly published stable version as Latest.
+Do not change Latest during a no-write retry of an older published release.
+Create no automatic discussion. Reread release visibility, Latest state,
+tag target and asset inventory after publishing.
+
+| Observed state | Required behavior |
+| --- | --- |
+| Build/check failure | Fail with target/check details; create no tag or release |
+| Tag exists at another revision | Conflict; create/update nothing and retain the tag |
+| Tag creation succeeds but draft creation fails | Report the orphan tag and failed step; retry may use that tag only at `M` |
+| Matching draft without evidence after an interrupted create | Resume only for the same originating run/identity, with captured build artifacts available |
+| Matching draft with some uploaded assets | Keep matching bytes; upload missing assets only after comparing against the evidence fixed by the first attempt |
+| Wrong asset hash, duplicate name, unexpected asset or incomplete upload state | Stop for owner recovery; no `--clobber`, asset deletion, automatic rollback or overwrite |
+| Another draft/release or conflicting identity | Stop; no adoption of a manually published or other-tool release |
+| Matching published release with exact assets and hashes | Report verified existing publication; perform no writes |
+| Published release with missing/different assets | Fail; do not silently repair a published release |
+| Timeout or lost API response | Read remote state to reconcile the attempted mutation; if state remains unknown, stop without repeating it |
+
+Reruns retain the original workflow run ID. Reuse the first persisted evidence
+bytes unchanged; record later publication attempts and current gate observations
+in the run summary. Reuse successful captured build artifacts; if a full rerun
+rebuilds different bytes, fail rather than replacing earlier uploads.
+Expired/missing build artifacts block completing a partial draft and require
+owner recovery, not a new unbound build. An already published release can pass
+a no-write retry using its identity-bound evidence and downloaded assets.
+Do not create a replacement tag/version or delete a partial draft on the owner's
+behalf.
+
+There is no multi-request transaction or race-free guarantee against external
+writers. A timeout after publication may leave a public release with an
+unverified result; report that uncertainty with its IDs/URL. GitHub release
+immutability, if enabled by the owner, strengthens protection after publication
+but does not protect a draft. The module must not change that setting.
+
+### Optional Homebrew publication
+
+Keep remote tap updates separately owned and optional. A project may use its
+existing Homebrew publisher after verified GitHub publication, with its own
+approved invocation and credential access. Do not adopt that workflow or
+provision its credentials as part of this module.
+
+The GitHub release must work without tap credentials. Report a Homebrew failure
+as a separate integration failure; do not roll back the GitHub release, claim
+the tap update succeeded or hide it behind the core publication result.
+Preserve the released version, artifact URLs and hashes at that handoff.
+This boundary does not require another acme module or a generic callback API.
+
+## Publication evidence and assurance limits
+
+Require `release-evidence.json` format version 1 to contain repository identity,
+release PR number/URL and merger ID, reviewed head and merge SHA `M`, version,
+tag, hashes of Cargo.toml/changelog/notes/workflow/helper/Cargo.lock/cargo-dist
+config, resolved Rust and tool versions, runner OS/image metadata, build
+run/attempt URLs and artifact IDs.
+List each target's smoke-check result and archive name, size and SHA-256, plus
+the cargo-dist manifest and checksum-file hashes. Capture these fields before
+uploading; omit the not-yet-known release ID rather than inventing it.
+
+After publication, the run summary records release ID/URL, peeled tag commit,
+asset IDs/names/sizes/hashes, evidence-file hash, current policy revision/gate
+observations and final verification outcome. On failure, record completed writes,
+known remote objects and unresolved state.
+The release evidence and workflow record together bind publication to `M`
+and the downloaded bytes. A later consumer must read the published release,
+resolve its tag and verify the assets/evidence; a green workflow alone is
+insufficient. Checksums prove byte identity, not independent review, signatures,
+reproducible builds or isolated holdout assurance. Verify selected GitHub
+attestations as a separate observation; broader provenance work remains optional.
+
+## Module ownership, config and doctor
+
+Use built-in owner `github-release-execution` with exactly two outputs:
+`.github/workflows/acme-release.yml` and `.github/acme/release.py`. Extend the
+existing catalog/manifest/render/sync mechanisms and their
+[M3 ownership rules](0004-m3-render-sync-contract.md); do not add a plugin API.
+Cargo-dist configuration remains project-owned and can be maintained
+independently of acme. Read and validate its compatibility with this execution
+contract; do not generate, rewrite, adopt or delete it during render/sync/init.
+Report incompatible settings before writes rather than repairing them.
+Do not run `dist init`, claim its generated workflow or expand the owned
+inventory as a side effect of selection.
+The logical need is a validated human-merged release-PR handoff; the provided
+outcome is a revision-bound GitHub publication. Provider selection establishes
+neither an observed merge nor successful publication.
+
+The module owns neither changelog data, `Cargo.toml`, lockfile, toolchain,
+licenses, cargo-dist config, authored CI/release workflows nor intent-tool config.
+It must not edit another publisher to make room. Reject output collisions,
+multiple declared publishers for the same repository/version scope and known
+overlapping publication workflows. A maintainer must inventory authored
+automation during activation; static detection cannot prove absence of a
+hidden publisher. Existing cargo-dist/release-plz/manual publication requires
+an owner-reviewed handoff before activating this owner for the same scope.
+
+Removal deletes only recorded, unmodified module outputs after normal hash
+preflight. Preserve authored handoff/intent data and all tags, releases and
+assets. Disabling config or removing files does not cancel an in-flight run or
+revoke its token; the owner must stop it and revoke operational activation
+before ownership transfer. Do not add a force-adoption/removal option.
+
+Use the existing release-module section for selection. Under the namespacing
+design, its path is `acme.modules.release`. This is a future configuration
+excerpt, not input supported by today's release stub:
+
+```toml
+[acme.modules.release]
+enabled = true
+implementation = "cargo-dist"
+release_label = "release"
+```
+
+`enabled` selects rendered assets, not operational activation. Keep the existing
+disabled stub valid with `enabled = false`; require the supported implementation
+and a nonempty literal release label for selection. Treat labels as API data,
+not expressions or shell input. Define matching typed Rust/schema fields and
+manifest bindings, retain unknown-field rejection and preserve unselected
+outputs. Do not reinterpret the currently rejected enabled stub as support.
+
+Reuse the existing configured repository identity and resolve its default
+branch during authenticated execution. Do not add an alternate upload
+repository. Keep targets, installers, features and cargo-dist/Rust toolchain
+settings in project-owned Cargo/cargo-dist inputs; do not mirror them under
+acme. Validate their resolved plan against this supported scope, including the
+one selected release binary. A developer-only binary such as acme's
+`generate-schema` must not become an accidental release binary.
+
+Follow [Spec 0019](https://github.com/tylerbutler/acme/blob/main/docs/specs/0019-namespaced-factory-config.md)
+for namespacing and migration policy; this spec adds no second compatibility
+policy or general composition framework. Keep the logical release-section
+extension separable from that document-wide change rather than making #166 an
+unjustified implementation prerequisite.
+
+An authored cargo-dist configuration may contain settings for integrations
+outside core GitHub publication, such as trellis's Homebrew publisher.
+Accept supported settings without rewriting them, but invoke only the selected
+planning/build/artifact stages. Do not execute `dist init`, `generate`, `host`
+or external publish jobs as a side effect of reading that configuration.
+Only the separately approved Homebrew handoff may invoke its existing publisher.
+
+Render/sync/init stay local and deterministic. They do not execute Cargo,
+contact GitHub, create tags/releases, set variables or provision credentials.
+Do not equate the target package version with the running acme binary's
+factory-version pin.
+
+Add read-only doctor checks for selected output bytes/action pins,
+supported local handoff/project inputs, known ownership conflicts, configured
+gates, repository identity and supported branch/Actions settings. Report off
+gates as inactive, not as publication success. Report missing auth/API failures
+for required checks as errors. Unsupported remote policy visibility remains
+`UNVERIFIED` and blocks activation qualification when the policy is required.
+
+Doctor must state that static checks do not prove build success, effective
+token scopes, human identity beyond GitHub metadata, absence of other writers,
+or a published release. Do not add publication to normal doctor or broaden
+`doctor --fix`; unsupported release repairs/activation remain owner operations.
+
+## Focused acceptance scenarios
+
+These are requirements for a later approved implementation, not results from
+this documentation change. Use shared validator/packaging/publication logic
+with fake GitHub transport and captured fixtures; avoid a second copy of
+workflow policy in tests.
+
+1. **Authorized handoff.** A same-repository, labeled release PR squash-merged
+   by a human under the supported repository merge policy resolves to `M`
+   even after later branch merges. The workflow uses `M` throughout. Ordinary
+   merges skip. Closed-unmerged, fork, bot, unsupported merge policy, disabled
+   gate, missing/stale changelog entry, mismatched versions, missing checks,
+   moved tag and unknown API state permit no publication. Distinguish invalid
+   candidates from non-release skips.
+2. **Complete GitHub-only assets.** Native jobs produce the five named archives,
+   selected installer/formula/source files, exact included contents, successful
+   version smoke checks, checksums and evidence. Use acme/trellis-shaped inputs,
+   including different package/binary names and developer-only binaries that
+   must not ship. Missing targets, unsafe archive entries or mismatched hashes
+   fail. Run with no crates.io credentials and `publish = false`; observe no
+   `cargo publish` or crate-upload operation. Cargo dependency downloads/builds
+   remain allowed.
+3. **Ownership and inert selection.** Repeated rendering is byte-stable, sync
+   twice is idempotent and check mode writes nothing. Conflicting files or
+   publishers block adoption; removal preserves authored files and remote
+   releases. Preserve project-owned cargo-dist bytes without duplicate acme
+   build settings. Selection provisions no credentials. An absent remote
+   variable leaves execution off; selection does not change it. Existing
+   disabled configs retain their prior behavior.
+4. **Failure and retry.** Cover pending-job cancellation and inject failure
+   after tag creation, draft creation, evidence upload, an archive upload and
+   final publish, including lost
+   responses. Reconcile matching state, reuse exact captured bytes and add
+   only missing assets. A verified published retry writes nothing. Different
+   hashes/identity, incomplete uploads, expired artifacts or unknown state stop
+   with partial-write evidence and preserve existing objects.
+5. **Evidence and limits.** A consumer verifies a published release's tag,
+   `M`, complete asset inventory and downloaded hashes against the evidence.
+   Stale/missing evidence or a green run with no verified publication does
+   not pass. Doctor reports supported settings, inactive state and unverified
+   assurance separately, with no writes or publication claims. Enabled
+   attestation failure blocks publication; disabling the optional integration
+   requires an explicit config change, not a failure fallback. A Homebrew
+   update failure remains separate from verified GitHub publication.
+
+Run `just check`, focused helper/fake-API tests, cargo-dist plan/build integration
+checks and actionlint on the owned workflow during implementation. Native
+matrix execution and end-to-end GitHub publication remain unverified until
+the owner approves a bounded qualification
+run in an explicitly selected repository. That run must include a real human
+release-PR merge, no crates.io credentials, a complete downloaded-byte check
+and a no-write retry. It grants no approval for another repository or routine
+production activation. Local mocks alone cannot establish those live claims.
+
+## Recorded owner decisions
+
+| Decision | Owner choice and consequence |
+| --- | --- |
+| Execution tooling | Use cargo-dist for builds and packaging with minimal acme release glue. Avoid custom cross-platform packaging; retain the human release-PR merge trigger and no-crates.io boundary. Exact cargo-dist version/configuration still needs implementation qualification. |
+| Initial platforms | Support Linux x64 GNU, Linux ARM64 GNU, macOS Intel, macOS Apple Silicon and Windows x64 MSVC. The owner added Linux ARM64 to match trellis. Require all five targets to pass before publication. Other architectures remain later work. |
+| Download format | Use cargo-dist's standard archive names/layout, Unix `.tar.xz`, Windows `.zip`, checksums and build manifest. Include explicit reviewed project license files without an MIT/Apache restriction. After selecting trellis, the owner expanded the initial archive-only choice to preserve its shell/PowerShell installers, Homebrew formula, source archive and included man pages. Application signing remains excluded. |
+| Cargo-dist configuration ownership | Keep configuration project-owned and independently configurable. Acme validates compatibility but does not rewrite, adopt or delete it. Existing publishing workflows remain unowned and require an explicit publication-responsibility handoff before acme activation. |
+| Package scope | Support a single-package Rust CLI, one selected release binary and default Cargo features. Allow an ordinary companion library. Defer workspaces, multi-binary releases and custom feature combinations. |
+| Qualification order | Qualify on `tylerbutler/acme` first, then adopt in `tylerbutler/trellis`. Preserve trellis compatibility without requiring its optional integrations for acme's first release. Target adoption and publication retain separate approval. |
+| Homebrew tap publication | Keep the existing publisher optional and separately owned. Invoke it only after verified GitHub publication with separately approved credentials/wiring; report its result independently and do not roll back a successful GitHub release on tap failure. |
+| Artifact attestations | Support optional GitHub attestations, enforced before publication when enabled. Use a dedicated short-lived-identity job; preserve build/publish permission separation. They are optional for acme and distinct from application signing. |
+| Release-PR inputs | Use the configured release label, Cargo version bump and matching reviewed changelog entry. Consume cargo-dist's planned notes; derive the tag and merged revision. Do not add duplicate descriptor/notes files; keep intent automation separate. |
+| Human merge authority | Use the repository's supported protected-branch merge authority. Reject bot merges; record the human merger ID as evidence without a second release-merger allowlist. |
+| Intent defaults | Use Changie for current Rust projects, including acme and the trellis repository; use the trellis tool for Gleam projects. Keep these selectable defaults separate from execution and ownership. This Rust execution spec does not implement intent automation or Gleam execution. |
+| Merge method | Support squash merges first and build GitHub's exact resulting merge commit. Match current acme/trellis merge settings without changing them. |
+| Activation | Use the repository-side `ACME_GITHUB_RELEASE_ENABLED=true` switch only; missing means off. Do not add a config execution flag. Rendering does not change the gate. Require an explicit activation handoff if a pre-existing true value would enable installed assets. |
+| Version tags | Create annotated `vVERSION` tags at the exact release-PR merge commit, without requiring signing credentials. Preserve matching existing annotated or lightweight tags; do not move tags. |
+| Latest release | Mark each newly published stable release as GitHub Latest after complete asset verification. A no-write retry of an older publication must not change Latest. |
+| Prereleases | Support stable SemVer releases only initially. Defer prerelease execution without limiting the independent intent tools' capabilities. |
+| Acme configuration | Reuse the release-module section, namespaced as `acme.modules.release`, for selection and the release label. Keep cargo-dist targets, installers, features and pins in project-owned configuration. Keep activation solely in the repository variable and migration policy in Spec 0019. |
+
+## Implementation and rollout gates
+
+The owner resolved the design choices above; this does not approve a build.
+Before implementation approval, review and merge this contract and scope its
+implementation issue. Qualify the exact cargo-dist version, manifest fields,
+toolchain and runner mapping using the selected acme and trellis inputs.
+Document unsupported settings rather than silently broadening scope.
+
+Before each target activation, obtain separate approval for its authored config,
+publisher ownership handoff, repository variable and required job permissions.
+Run the approved live qualification on acme first. Trellis adoption must preserve
+its selected downloads and optional integration boundaries. Do not enable both
+its existing release-plz/tag-triggered publisher and acme publication for the
+same version scope. Crate publishing must not supply a prerequisite tag or
+credential to the GitHub-only path.
+
+Crate publishing remains a later selectable responsibility with separate
+ownership, permission and evidence requirements. It must not become a hidden
+step, credential requirement or prerequisite of this GitHub-only path.
