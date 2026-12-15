@@ -164,10 +164,14 @@ The maintainer or assigning agent can clear `blocked` after those checks pass;
 that verification needs no second build approval for qualifying spec-authorized
 scope. Unmet prerequisites or explicit pauses keep implementation blocked.
 This helper does not watch dependency completion or dispatch work. Existing
-direct owner approval remains available; only the owner applies
-`ready-for-agent`. Code merge, release/publication, credentials/provisioning,
-live adoption/repair and automation activation keep their separate consent.
-Do not decide the independent approver-policy proposal in #171 here.
+direct-approval and ready-label routes keep their own actor policy. The installed
+label route remains owner-only; the human-merged
+[approver contract](https://github.com/tylerbutler/acme/blob/main/docs/specs/0021-build-approvers.md)
+defines its future replacement
+without changing merge authority. This handoff neither implements nor overrides
+that independent contract. Code merge, release/publication,
+credentials/provisioning, live adoption/repair and automation activation keep
+their separate consent.
 
 ## Duplicate safety and recovery
 
