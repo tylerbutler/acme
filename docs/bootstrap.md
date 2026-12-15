@@ -107,6 +107,11 @@ prerequisite for manual agent-directed assignment under the standing rule.
 It remains an unactivated automatic-dispatch design; do not enroll tasks or
 resume its implementation as a side effect of this policy.
 
+[Proposed spec 0022](specs/0022-spec-implementation-issue-lifecycle.md) separates
+spec-authoring issues from implementation issues and defines a duplicate-safe
+creation handoff. No such handoff is installed. The proposal does not dispatch
+work, migrate existing issues or repair the enforcement gaps above.
+
 ### Continuous operation
 
 The owner approved leaving both agent workflows enabled with live safe outputs

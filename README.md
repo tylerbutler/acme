@@ -24,6 +24,13 @@ approved work.
 capabilities, implementations, asset ownership and evidence; other presets and
 deferred automation stay off.
 
+**Proposed issue lifecycle:**
+[Spec 0022](docs/specs/0022-spec-implementation-issue-lifecycle.md) separates
+spec-authoring completion from implementation tracking. It proposes a linked,
+duplicate-safe implementation issue after spec acceptance, with build
+authorization and prerequisites checked before execution. The handoff is not
+implemented or activated; existing issues retain their current lifecycle.
+
 ## Development
 
 ```sh
