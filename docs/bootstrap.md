@@ -3,19 +3,116 @@
 ## What is installed
 
 This is the M0 hand-built factory. Files in `.github/`, `AGENTS.md` and the
-approved draft in `factory/factory.toml` are future renderer fixtures. There is
-no renderer or doctor yet. Keep config and fixtures consistent by hand.
+approved draft in `factory/factory.toml` are renderer fixtures. Render produces
+the deterministic M2 inventory. Sync can adopt exact matching files with separate
+owner approval. Doctor checks supported local assets and remote settings.
 
-The `main` ruleset requires a PR, the GitHub Actions `CI` check, an up-to-date
-branch and resolved review threads. It has zero required approvals and no
+The `main` ruleset requires a PR, the GitHub Actions `CI` check and resolved
+review threads. Branches do not have to be up to date before merging.
+It has zero required approvals and no
 bypass actors. Auto-merge is off. A human reviews and merges.
 The extra-approval rule for unattributed Copilot changes is explicitly off:
 GitHub enables it by default, which can require an approval even in solo mode.
 
 Intake accepts admin-triggered issue opens during bootstrap. Its only writes
 are label and comment outputs. It cannot apply `ready-for-agent`.
+It checks issue detail and linked default-branch specs before proposing
+`needs-spec`. Explicit spec PR links need verified merge and changed-file
+evidence. Pending implementation dependencies alone are not specification gaps.
+Unavailable evidence is reported as unverified. Existing labels remain unchanged.
+Offline fixtures check prompt requirements and authority bounds, not model compliance.
+
+### Build authorization and installed routes
+
+Follow [AGENTS.md](../AGENTS.md#build-authorization): human merge of an
+implementation-ready spec authorizes agents to assign and build its linked
+bounded tasks after prerequisites are satisfied. No second build or assignment
+approval is needed. Verify the authorizing human merge and task coverage;
+resolve design decisions and confirm prerequisite implementation merges and
+required manual acceptance before dispatch. Do not start historical pending
+work or infer authorization from a roadmap or research/design-only document.
+Those documents must state that they do not authorize implementation.
+
+Keep human code merge and separate owner consent for release publication,
+credential provisioning, live target operations and automation activation.
+Automatic dispatch remains paused. The following describes the installed
+owner-label workflow, not the full standing authorization policy.
+
 Build-cloud checks both the original actor and the rerun actor against the
 repository owner. Only the `ready-for-agent` label can trigger assignment.
+The owner can also approve a build outside this workflow and let an agent
+assign it, or assign Copilot directly. Follow [Build routes](../AGENTS.md#build-routes)
+for owner approval and agent assignment checks. Direct assignment skips the
+workflow approval job, variable gates and credit cap. An agent may also use an
+available direct-assignment route for a spec-authorized task after the standing
+checks. Do not impersonate the owner or bypass workflow checks.
+
+Before inference, a read-only approval job checks that linked specs exist on
+the default branch. When an issue identifies a `Spec PR`, the check uses the
+pull-request API's `merged` field, verifies its base repository and branch, and
+confirms that it changes a linked spec. An issue API's `closed` state does not
+prove whether a PR merged. Missing or unreadable evidence blocks the build
+and appears in the approval job summary. Main-only spec links remain supported
+for the existing owner-ready path; this is not automatic coordinator approval.
+Identify a spec PR with `Spec PR: https://github.com/OWNER/REPO/pull/NUMBER`
+or a Markdown link whose label starts with `Spec PR:`. The `Merged`, `Approved`
+and `Proposed` prefixes are also supported. Ordinary prose and unrelated PR
+links are not approval declarations.
+
+### Check an issue before assignment
+
+Put a full spec file URL in the issue body. A code-formatted path, a shorthand
+PR number, a link in a comment or a link only in the spec PR body does not
+satisfy the checker. For example:
+
+```markdown
+## Spec and prerequisites
+[Spec](https://github.com/tylerbutler/acme/blob/main/docs/specs/0012-intake-spec-classification.md)
+Spec PR: https://github.com/tylerbutler/acme/pull/100
+```
+
+The spec PR line is optional for an existing default-branch spec. If present,
+it must name a merged PR that changes a linked spec. After a spec merges,
+update its implementation issue to remove stale draft status and add these
+links. PR publication and merge do not repair the issue body automatically.
+
+Run the same validator locally before agent assignment or requesting an owner
+ready label:
+
+```sh
+just check-build-approval tylerbutler/acme 99 main
+```
+
+Supply the intended repository, issue number and actual default branch.
+The command requires an authenticated `gh` CLI. It reads current issue,
+file and PR metadata, prints the result, and exits nonzero on missing,
+invalid or unavailable evidence. It does not write Actions output files,
+change GitHub state, run inference or assign work. A pass is not approval of
+scope or proof that prerequisites are complete. Build-cloud repeats its
+check when the owner applies the ready label.
+
+### Enforcement gaps and follow-up
+
+This policy change does not alter runtime enforcement:
+
+| Asset | Current limit and follow-up |
+| --- | --- |
+| `.github/workflows/build-cloud.md`, its compiled lock and `modules/build-cloud/assets/build-cloud.md` | Owner actor/rerun checks and a required ready label still gate assignment. A spec-merge route would need a separate scoped workflow change and activation approval; do not remove or bypass these checks here. |
+| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata. It does not check the human merger, implementation readiness, linked task coverage, prerequisites or duplicate work. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
+| `src/render/agent_sources.rs` | Agent-source validation still requires the `owner-ready-for-agent` spec gate. The new standing rule adds no rendered gate or config support; any such change needs its own bounded implementation. |
+| `.github/workflows/intake.md` and `modules/intake/assets/intake.md` | The prompt still describes owner-only build approval. Intake remains triage-only; aligning authored and rendered prompts requires a separate workflow change and recompilation, not new assignment authority for Intake. |
+
+The declaration/receipt machinery in paused specs 0010/0011 is not a
+prerequisite for manual agent-directed assignment under the standing rule.
+It remains an unactivated automatic-dispatch design; do not enroll tasks or
+resume its implementation as a side effect of this policy.
+
+[Proposed spec 0022](specs/0022-spec-implementation-issue-lifecycle.md) separates
+spec-authoring issues from implementation issues and defines a duplicate-safe
+creation handoff. No such handoff is installed. The proposal does not dispatch
+work, migrate existing issues or repair the enforcement gaps above.
+
+### Continuous operation
 
 The owner approved leaving both agent workflows enabled with live safe outputs
 and both enablement variables set to `true`. Intake handles admin-opened issues.
@@ -31,7 +128,7 @@ Threat detection keeps its separate compiler-default credit limit.
 Install the pinned compiler and actionlint, then run:
 
 ```sh
-gh extension install github/gh-aw --pin v0.93.5
+gh extension install github/gh-aw --pin v1.4.8
 just workflows
 ```
 
@@ -40,7 +137,7 @@ Do not edit lock files by hand. See the upstream
 [gh-aw docs](https://github.github.com/gh-aw/) for the current authentication
 requirements. The compiler pins the generated action references.
 
-## Apply remote settings
+## Initial bootstrap settings
 
 After the initial push, authenticate `gh` as the repository owner and run:
 
@@ -56,7 +153,42 @@ Use the continuous-operation commands below to restore the approved operating
 state afterward.
 
 `.github/labels.yml` is JSON-compatible YAML so the temporary Python tool needs
-no YAML dependency. The Rust doctor replaces this tool in M2.
+no YAML dependency. Use explicit doctor repairs for supported setting drift.
+Do not run the bootstrap tool as a repair: it disables live workflows and gates.
+
+## Owner-only M2 acceptance
+
+The M2 live exit check is not yet recorded. Implementation tests use fake remote
+state only. They do not authorize a live check, deliberate drift or a repair.
+After merge, the owner must approve each live step separately:
+
+1. Approve a read-only `cargo run -- doctor` on `tylerbutler/acme`.
+2. Record the command, revision, configured repository, exit status and report.
+   Resolve local drift through reviewed edits, not through remote repairs.
+3. Approve one controlled change to a managed label. Save its original fields,
+   change only that label, and run read-only doctor to record the named failure.
+4. Review all reported drift and approve `cargo run -- doctor --fix` explicitly.
+   The command repairs all supported drift, not only the test label. It requires
+   an authenticated repository administrator and matching repository identity.
+5. Record the repair report and final read-only report. Verify that unrelated
+   resources remain intact. Record a second fix with no writes if approved.
+6. Link the evidence before claiming that the M2 live exit check passed.
+
+Doctor validates a complete plan before any writes. It blocks conflicting
+checkout identity, missing admin access, unreadable state and duplicate managed
+rulesets. It repairs only managed labels, the named `main` ruleset, documented
+repository settings and Actions defaults. It never writes local source files.
+Inherited rulesets require action by their owner.
+
+After writes, doctor reads fresh state and runs the same checks. It stops on the
+first write failure and reports partial application. An API error can occur
+after a change took effect. There is no transaction or rollback. Review the
+fresh report before approving a retry; remaining drift or unreadable state
+still exits unsuccessfully.
+
+Do not change secrets, workflow enablement, variable gates, staging, budgets,
+assignments or issue state for this test. Never invoke `just bootstrap-github`
+from doctor or as an acceptance repair.
 
 ## Credentials and explicit owner actions
 
@@ -117,6 +249,116 @@ Enabling workflows does not replay old issue events.
 A staged preview alone does not verify live assignment permissions. Set
 `bootstrap.live_loop_verified=true` only after the live loop passes.
 
+### Retry an unfinished build
+
+Closing a builder PR does not remove Copilot from its issue. The assignment
+handler skips issues that already have Copilot assigned. A successful workflow
+can also report a no-op instead of starting a builder; inspect its outputs.
+
+For a same-issue retry, the owner must first confirm that no builder or open
+implementation PR remains active. Close the old PR without merge, remove
+Copilot from the issue, then remove and reapply `ready-for-agent`. Reopening
+the old PR or rerunning the workflow does not clear the existing assignment.
+Approval failures must be resolved before retrying; do not bypass the gate.
+
+To remove Copilot, use the GraphQL API. Copilot is the bot `copilot-swe-agent`.
+`gh issue edit --remove-assignee Copilot` and the REST assignees API report
+success but do not remove it. First, get the issue ID and the bot ID:
+
+```sh
+gh api graphql -F number=ISSUE_NUMBER -f query='query($number: Int!) {
+  repository(owner: "tylerbutler", name: "acme") {
+    issue(number: $number) {
+      id
+      assignedActors(first: 20) { nodes { ... on Bot { id login } ... on User { login } } }
+    }
+  }
+}'
+```
+
+Then remove the bot. The output must not list `copilot-swe-agent`:
+
+```sh
+gh api graphql -f issue=ISSUE_ID -f bot=BOT_ID -f query='mutation($issue: ID!, $bot: ID!) {
+  removeAssigneesFromAssignable(input: {assignableId: $issue, assigneeIds: [$bot]}) {
+    assignable { ... on Issue { assignedActors(first: 20) { nodes { ... on Bot { login } ... on User { login } } } } }
+  }
+}'
+```
+
+When scope needs a split, keep the parent as a tracker and create
+bounded child issues with their own goal, acceptance scenarios, non-goals and
+spec links. A human-merged implementation-ready spec must cover each child
+before an agent assigns it, and its prerequisites must be satisfied. Scope
+expansion needs a human-merged spec update before implementation; parent
+approval does not transfer. The owner-only ready-label workflow remains
+available.
+
+### Factory-value evidence
+
+Use acme's normal approved work to test factory value. Add observations to
+the existing acceptance record or linked issue/PR comments; do not create a
+separate metrics system. Link the issue, workflow runs, resulting PR and
+relevant config version or revision.
+
+For the [PR review pilot](specs/0017-pr-review-handoff.md), use the
+[pilot observation and decision format](superpowers/plans/2026-11-24-pr-review-pilot.md#observe-normal-work).
+
+For each observed path, record:
+
+- Owner interventions and active effort, separate from elapsed time and waits.
+- Repeated explanations, manual configuration edits and failed handoffs.
+- Whether the PR met its acceptance scenarios and what rework was required.
+- Benefits or added work compared with direct owner assignment, when comparable
+  evidence exists; otherwise, mark the comparison unavailable.
+
+Record failures and unknowns as well as successful paths. Do not infer measured
+savings from a completed loop, generated files or an unavailable comparison.
+Before preset expansion implementation, record the owner's review of benefits,
+significant unresolved friction and the next improvement. Missing evidence
+leaves the review incomplete.
+
+This records evidence, not approval. Normal work remains subject to its existing
+approvals; new test events, repositories, activation changes and paid acceptance
+runs still need separate owner approval. Historical acceptance results and
+exceptions remain unchanged. Sample projects test installation and portability,
+not factory value.
+
+#### PR review pilot: first checkpoint
+
+On 2026-12-13, the owner reviewed the first three pilot PRs. All three used the
+label route: `ready-for-agent`, Build-cloud and Copilot.
+
+| Issue/PR | Change | Owner minutes | Clarification rounds | Missed criteria | Result | Observation |
+| --- | --- | --- | --- | --- | --- | --- |
+| #142/#143 | Production fix: macOS `TMPDIR` | 10 | 0 | 0 | Accepted | [#143](https://github.com/tylerbutler/acme/pull/143#issuecomment-7681734581) |
+| #144/#147 | gh-aw `v1.4.8` compiler upgrade | 10 | 0 | 0 | Accepted | [#147](https://github.com/tylerbutler/acme/pull/147#issuecomment-7681734805) |
+| #149/#152 | Documentation | 2 | 0 | 0 | Accepted | [#152](https://github.com/tylerbutler/acme/pull/152#issuecomment-7682088786) |
+
+**Decision: keep** the manual practice. Example: in #147, the handoff put the
+blocking permission decision first and marked the affected scenario as blocked,
+not met.
+
+**Savings: inconclusive.** No comparable direct-assignment PR has measured owner
+minutes, so there is no baseline. Do not claim time savings from this checkpoint.
+
+Limits of this evidence:
+
+- For #143 and #147, an assistant in the owner's session did most of the
+  verification: compiler proofs, the permission comparison and macOS runs.
+  Owner minutes do not include that work.
+- The three changes differ in size and risk. They are not comparable to each
+  other.
+- No handoff linked a run or gave the exact command for its claims, although
+  `AGENTS.md` requires this. This is builder compliance, not a wording problem,
+  so the practice is not revised.
+- The first Build-cloud run for #149 did not assign Copilot because of an
+  `AGENTS.md` conflict (#150, fixed in #151). This is factory friction, not
+  review time.
+
+Next: record owner minutes for the next comparable direct-assignment PR without
+the handoff, to give a baseline. The CLI stays unchanged.
+
 ### Verified M0 loop
 
 The owner-approved live build loop passed on 2026-10-26:
@@ -152,7 +394,8 @@ credits.
 - Live Intake label/comment writes were not exercised in this build loop.
   [Staged Intake](https://github.com/tylerbutler/acme/actions/runs/40277232574)
   passed separately.
-- No release pin: there is no released CLI. `target_version` is not an install pin.
+- The live config still uses bootstrap mode. Its `target_version` is a build
+  target, not an enforced install pin.
 - No automated review. Copilot will run review with a different model from build.
 - No enforceable agent-author/path gate yet. CODEOWNERS and risk paths document
   the policy; they do not enforce it. M2 must add the policy check.
@@ -160,6 +403,357 @@ credits.
   not a platform-enforced timeout.
 - No holdout, build-local, release, ops, merge queue or second template repo.
 
-Before adoption, run the future renderer against this config until the fixtures
-have zero diff. Then run doctor and sync. Build the first release by hand and
-replace the bootstrap marker with a tagged stage0 pin, never HEAD.
+## Owner-only stage0 adoption
+
+Only the owner may build and tag stage0, approve the non-bootstrap pin, and
+adopt the live factory. Agents must not publish releases or change the live
+bootstrap flag. A tag alone does not prove adoption.
+
+1. Select a reviewed, human-merged revision. Use the pinned Rust toolchain.
+   Run `just check`, then build the binary by hand:
+
+   ```sh
+   cargo build --locked --release --bin acme
+   ```
+
+   Record the source revision, `Cargo.toml` package version, toolchain and build
+   result. Preserve the resulting binary outside the build directory.
+2. Verify that the package version is the intended concrete version. The owner
+   publishes the corresponding `v<target_version>` tag on that exact revision.
+   If the tag already exists, verify its revision; never move it to newer code.
+   Changes after stage0 require a new version and tag. There is no release
+   automation, self-update or automatic download.
+3. Install that exact binary explicitly. In a reviewed config change, set
+   `[toolchain.acme]` to `bootstrap = false` and set `target_version` to its
+   package version, without `v`. Keep `schema_version = 0` and all unrelated
+   settings unchanged. For example, a binary built as `0.1.0` uses the real
+   tag `v0.1.0` and pin `"0.1.0"`, not HEAD, `latest` or a range.
+4. With the installed binary, render the approved config into a fresh temporary
+   directory:
+
+   ```sh
+   preview=$(mktemp -d)
+   acme render --config factory/factory.toml --output "$preview"
+   ```
+
+   Compare every rendered file with its matching checkout path using raw bytes.
+   Include hidden `.github` paths. The current inventory is the CI workflow,
+   Rust setup action, labels, ruleset and four issue-form files.
+   Require zero golden diff for initial adoption. Do not copy unexpected output
+   over reviewed fixtures. Resolve incompatible schema or module contracts
+   through a reviewed migration before retrying; do not bypass validation.
+5. Inspect `acme sync --check`. An initial ownership-record change is expected
+   and makes check mode fail. Resolve any conflict manually. Approve and run
+   `acme sync`, then run `acme sync --check` again. The second check must succeed
+   without output or metadata drift.
+6. Approve and run read-only `acme doctor` with authenticated `gh`. Do not pass
+   `--fix`. Record the installed binary's version and source revision, tag,
+   golden comparison, sync reports and doctor report. Missing credentials or
+   unresolved checks mean adoption is not verified.
+7. Review the pin and `factory/managed-files.json` diff. Human-merge the adoption
+   changes only after the checks pass. Only then claim self-hosting adoption.
+
+### Stage0 adoption evidence
+
+Recorded on 2026-10-28 from source revision
+`997a365af1e2b167b2c209f84798006c77860feb`. The package version was `0.1.0`.
+The pinned Rust toolchain resolved to `rustc 1.85.1
+(4eb161250 2025-03-15)`. `TMPDIR=/private/tmp just check` passed; 26 Python
+tests ran and 2 were skipped.
+
+The owner authorized retargeting the existing `v0.1.0` tag. Its previous
+commit was `0342c130b30658eb91d4aaacba8a77a87345e70b`; it now points to
+`997a365af1e2b167b2c209f84798006c77860feb` through annotated tag object
+`22e77755b4018ac2e85efbf06e5971c8dbd11831`. This is an exception to step 2
+above. Existing clones may still retain the previous target.
+
+`cargo build --locked --release --bin acme` passed. A copy of the binary was
+preserved outside the build directory; its SHA-256 is
+`87c2c902492e6525ae1f32d89a6e01c5e2695ee692877f0af0c7f79818c8c0cb`.
+That binary rendered all 8 inventory files, each matching the checkout
+byte-for-byte. The first `sync --check` requested only
+`factory/managed-files.json`; sync wrote that record, and the next check was
+clean.
+
+Read-only `doctor --config factory/factory.toml` reported 56 PASS, 0 FAIL and
+3 DEFERRED: path-author enforcement, model separation and token-scope
+verification. These safeguards remain unimplemented or unenforced. No
+`doctor --fix` command was run. Adoption remains pending human review and merge.
+
+For an upgrade, approve a new concrete config pin and explicitly install the
+matching tagged binary. Render, review the output diff, sync, check again and
+run read-only doctor. Unchanged outputs may require only an ownership-record
+version change. The next sync must be a no-op. Do not edit recorded hashes to
+override modified owned files.
+
+## Owner-only M5 release and adoption
+
+Track this work in [#96](https://github.com/tylerbutler/acme/issues/96), under
+the [M5 contract](specs/0006-m5-agent-modules-contract.md). The implementation
+prerequisites merged in
+[#105](https://github.com/tylerbutler/acme/pull/105),
+[#106](https://github.com/tylerbutler/acme/pull/106) and
+[#107](https://github.com/tylerbutler/acme/pull/107).
+
+The `0.4.0` release includes the M5 implementation and the compiler compatibility
+fix from [#110](https://github.com/tylerbutler/acme/pull/110). The existing `v0.2.0`
+tag identifies older code; never move it to this implementation. The live
+factory stays pinned to `0.1.0` until the owner approves a separate adoption
+change. Preparing this release does not publish it, install a binary or adopt
+workflow files.
+
+Only the owner may publish the release. Publication, installation and live
+adoption require explicit owner action or approval. Keep the current workflow
+enablement, variable gates, staging, model choices, secret references and
+budgets unchanged. Do not use bootstrap mode or a fictitious pin. Do not run
+`doctor --fix`, provisioning, workflow jobs or paid acceptance tests.
+
+### Build and publish the merged release
+
+1. Select the human-merged release-preparation revision on `main`. Confirm that
+   its package version is `0.4.0` and the checkout is clean. Use the pinned Rust
+   toolchain, then record these commands and their results:
+
+   ```sh
+   git rev-parse HEAD
+   rustc --version
+   just check
+   just prove-compilation
+   cargo build --locked --release --bin acme
+   shasum -a 256 target/release/acme
+   ```
+
+   Preserve the binary outside `target/`, together with its revision, package
+   version, toolchain and SHA-256. Do not rebuild it from an unmerged adoption
+   branch and call it the released binary.
+2. The owner publishes a new immutable `v0.4.0` tag on that exact merged
+   revision. If it already exists, verify its target; do not move it. Record
+   the tag and release evidence in #96. Changes to released code require a new
+   package version and tag.
+3. Explicitly install the preserved binary at the intended executable path.
+   Retain the previous binary until adoption is complete. Compare the installed
+   binary's SHA-256 with the recorded build hash, and use that explicit path
+   for every command below. The examples call it `acme_binary`:
+
+   ```sh
+   acme_binary="$HOME/.local/bin/acme"
+   shasum -a 256 "$acme_binary"
+   ```
+
+   The path is an example, not an installation command. The CLI has no
+   self-update or automatic download step.
+
+### Prepare and verify the adoption change
+
+1. On a separate adoption branch, review a change to only
+   `toolchain.acme.target_version` in `factory/factory.toml`, from `"0.1.0"`
+   to `"0.4.0"`. Keep `bootstrap = false` and all other config values unchanged.
+   The package version, real release tag and installed binary must match.
+2. Install gh-aw `v1.4.8`, native actionlint `1.7.12` or later, and Git `2.28`
+   or later if missing.
+   Tool installation is an explicit prerequisite, not part of compilation.
+   With the approved config, compile and render into separate new directories:
+
+   ```sh
+   review=$(cd "$(mktemp -d)" && pwd -P)
+   preview=$(cd "$(mktemp -d)" && pwd -P)
+   "$acme_binary" compile --config factory/factory.toml --output "$review"
+   "$acme_binary" render --config factory/factory.toml \
+     --compiled-inputs "$review" --output "$preview"
+   ```
+
+   Use canonical directory paths without symlink components, as above.
+   Compilation resolves the system temporary path; no `TMPDIR` override is
+   needed on macOS. Keep temporary compilation outside Git checkouts.
+   Compilation does not run inference or workflow jobs.
+3. Compare every rendered file with its matching checkout path using raw bytes.
+   Require all 13 files to match: the 8 M2 files listed in stage0 adoption,
+   both workflow Markdown files, both compiled locks and
+   `scripts/check-build-approval.py`. Include hidden `.github` paths.
+   Review the compilation record and preserve the comparison evidence.
+   `compiled-workflows.json` is review metadata, not a managed checkout file.
+   Stop on any difference; do not copy output over live files or edit locks
+   or recorded hashes to force adoption.
+4. Inspect the complete sync plan:
+
+   ```sh
+   "$acme_binary" sync --check --config factory/factory.toml \
+     --compiled-inputs "$review"
+   ```
+
+   Before adoption, an ownership-record change is expected and makes check
+   mode fail. It must not request workflow content changes. Resolve conflicts
+   through review before proceeding. After explicit owner approval, run:
+
+   ```sh
+   "$acme_binary" sync --config factory/factory.toml --compiled-inputs "$review"
+   "$acme_binary" sync --config factory/factory.toml --compiled-inputs "$review"
+   "$acme_binary" sync --check --config factory/factory.toml \
+     --compiled-inputs "$review"
+   "$acme_binary" doctor --config factory/factory.toml \
+     --compiled-inputs "$review"
+   ```
+
+   The first sync adopts exact outputs and writes ownership metadata. The
+   second sync must be a no-op, and the final check must pass. Doctor is
+   read-only and requires authenticated `gh`. Record all results, including
+   failures, unavailable API evidence and deferred checks. Do not claim that
+   credential-name checks verify token scopes or assignment capability.
+5. Review the config pin and `factory/managed-files.json` diff. Expect the
+   generating version to become `0.4.0`, with the existing M2 entries preserved
+   and five exact agent-module ownership entries added. No workflow, helper or
+   other rendered content may change for this adoption. Link the draft adoption
+   PR, release revision/tag, installed binary hash, compilation record,
+   comparison, sync reports and fresh doctor report in #96. Preserve the review
+   directory outside the checkout until review is complete.
+
+Only the owner reviews and merges the adoption PR. Keep #96 open until its
+release and adoption evidence is complete and the adoption change is
+human-merged. Staged/live event acceptance is separate work with separate
+owner approval.
+
+### M5 0.3.0 adoption attempt: blocked
+
+On 2026-10-30, the owner published annotated tag `v0.3.0` with tag object
+`9a9fcc0b8d189c4de8c8d7d6e745e99d52c0ce18`, targeting human-merged revision
+`a771d3336c40d02cfe88c914338c4895afc72b0f`. The release build used
+`rustc 1.85.1 (4eb161250 2025-03-15)`. Both
+`TMPDIR=/private/tmp just check` and
+`cargo build --locked --release --bin acme` passed. The ordinary check skipped
+the installed-compiler proof and three Python checks.
+
+The preserved binary was installed at an explicit session-local path. Its
+SHA-256 before and after installation was
+`14be19b8fa67117e8b7c72f1d4c537c6bd57cfd9ac59ca7fe8325f61c1eb6b6f`.
+The adoption branch proposes only the config pin change from `0.1.0` to
+`0.3.0`; this is not a completed adoption.
+
+Explicit compilation with that binary, gh-aw `v0.93.5` and native actionlint
+`1.7.12` failed at actionlint with exit status 1. No completed
+`compiled-workflows.json` was published. The CLI reported only
+`actionlint failed (exit status: 1):`, without the validator diagnostics.
+Running the same actionlint options against the reviewed checkout locks
+reported six errors:
+
+- Intake: unsupported `concurrency.queue` at lines 64 and 1230, and
+  unsupported `job.workflow_ref` at line 132.
+- Build-cloud: unsupported `concurrency.queue` at lines 64 and 1285, and
+  unsupported `job.workflow_ref` at line 134.
+
+No validation was suppressed, no lock bytes were edited, and sync was not run.
+The ownership record and all live workflow files remain unchanged. The full
+13-file rendered comparison and sync idempotence checks remain unverified.
+
+Fresh read-only doctor failed `local.agent.compiled-inputs` because no reviewed
+compiled inputs were available. The remote workflow-state, activation-variable
+and configured secret-name checks passed. Path-author enforcement, model
+separation and token-scope verification remain deferred. Doctor did not repair
+settings or start inference.
+
+The `0.3.0` pin was not adopted. PR #110 resolved the compiler and validator
+blockers in `0.4.0`. The next section records the repeated adoption checks.
+
+### M5 0.4.0 adoption verification: pending human merge
+
+On 2026-10-30, the owner published annotated tag `v0.4.0`, with tag object
+`e91573142f631033f36e88bb74acca5a623a29b3`, targeting merged revision
+`556001a110a5de9fab8ee9da70858ce1f7f82e3c` from #110.
+The clean release checkout passed `TMPDIR=/private/tmp just check`,
+`TMPDIR=/private/tmp just prove-compilation` and
+`cargo build --locked --release --bin acme`, using
+`rustc 1.85.1 (4eb161250 2025-03-15)`.
+Both installed-compiler proofs passed. Three optional Python checks were skipped.
+[Merged-revision CI](https://github.com/tylerbutler/acme/actions/runs/41131271250)
+also passed.
+
+The preserved binary was installed at an explicit session-local path beside
+the previous binary. Both copies have SHA-256
+`9cce85ee825cce28e983543db7796600853b32d30261ddf865c87c7af1f4413d`.
+Every adoption command used that installed path, not a build from this branch.
+The config changes only `toolchain.acme.target_version` to `0.4.0`.
+
+Compilation passed with gh-aw `v0.93.5` and actionlint `1.7.12`.
+The reviewed `compiled-workflows.json` has SHA-256
+`4a2ce6cf4d827fc73ea22f5ad4e2e7cf5d825402656219621b41b186c40622c9`.
+All 13 rendered files match the checkout byte for byte, including hidden paths.
+The comparison report has SHA-256
+`2d8860a0420f0458516df577c4ac800596615880558346341436dddb4fa9d133`.
+The review directory, compilation record, comparison and command reports remain
+outside the checkout until review is complete. Evidence is linked from #96 and
+the adoption PR [#109](https://github.com/tylerbutler/acme/pull/109).
+
+The first read-only sync plan correctly rejected stale ownership hashes for
+`bug.yml`, `idea.yml` and `spec-request.yml`. Merged
+[#103](https://github.com/tylerbutler/acme/pull/103) added the spec-reference
+fields to these files without changing their recorded hashes. All three old
+hashes match the files before #103; all three current files match the renderer.
+The owner explicitly approved correction of only these three hashes and local
+sync. No file bytes were changed to satisfy the record.
+
+After that correction, `sync --check` requested only an ownership-record update.
+The first sync wrote that record, the second reported `Sync is clean.`, and
+the final `sync --check` reported `Sync is clean.`. The record now has version
+`0.4.0`, the eight M2 entries with the three approved hash corrections, and five
+new agent-module entries. No workflow, helper or other rendered bytes changed.
+
+Fresh read-only doctor exited 0 with 88 PASS, 0 FAIL and 3 DEFERRED.
+Path-author enforcement, model separation and token-scope verification remain
+deferred. Secret-name checks do not prove token scopes or assignment capability.
+No remote repair, workflow activation, gate change or paid test was performed.
+Keep #96 open until the owner merges #109. Staged/live event acceptance remains
+separate work.
+
+## M4 release preparation and template handoff
+
+The `0.2.0` candidate adds deterministic local `acme init` for an approved
+CLI/Rust config. It does not publish a release or complete the
+[M4 sample acceptance](specs/0005-m4-init-template-contract.md#acceptance-scenarios).
+The adopted `v0.1.0` binary has no init command.
+
+The live factory remains pinned to `0.1.0`, with its existing ownership record.
+Keep that installed binary for live factory operations. The `0.2.0` candidate
+must reject the old pin before render, sync or init writes. Do not change
+bootstrap mode or the live pin to bypass this check.
+
+1. After human merge, the owner selects the exact reviewed revision with
+   package version `0.2.0` and uses the pinned toolchain:
+
+   ```sh
+   just check
+   cargo build --locked --release --bin acme
+   git rev-parse HEAD
+   rustc --version
+   sha256sum target/release/acme
+   ```
+
+   Record the revision, package version, toolchain, binary hash and check
+   results. Preserve this binary outside the build directory. These results
+   verify a candidate; they do not prove publication or live adoption.
+2. Verify rendering with a temporary copy of the complete factory config.
+   Change only that copy's `toolchain.acme.target_version` to `"0.2.0"`.
+   Use the candidate's explicit path and `render --config PATH --output DIR`
+   with a fresh output directory. Compare every generated byte with the
+   reviewed M2 inventory, including hidden paths. Do not run sync in the live
+   checkout or change its ownership record.
+3. The owner publishes a new immutable `v0.2.0` tag on that exact merged
+   revision. Never move `v0.1.0` or reuse it for the init implementation.
+   Explicitly install the matching binary for new projects. Upgrading the
+   live factory still requires the separate reviewed pin, render, sync and
+   read-only doctor procedure above.
+4. Only after publication, prepare a separate change in
+   [`tylerbutler/acme-template`](https://github.com/tylerbutler/acme-template).
+   Pin the actual release and verify the bundled schema against that revision.
+   Copy the generated schema unchanged if an update is needed. Update the
+   README, agent map, interview guidance and scenario checks for the released
+   init command.
+5. In that template change, keep all modules off by default. Permit the
+   interview to propose supported CI only when the owner explicitly requests
+   it. Keep agent stages, workflow/assignment flags and automatic dispatch off.
+   The interview stays read-only and requires complete config review before a
+   human invokes init. Publishing the generated CI workflow needs separate
+   approval; it does not authorize agent workflows or paid work.
+
+Keep [#86](https://github.com/tylerbutler/acme/issues/86) open. Creating the sample
+repository and running its brief-to-human-merge test require separate owner
+approval. Record elapsed time, waits and failures; a successful local render
+or init is not the milestone exit check.

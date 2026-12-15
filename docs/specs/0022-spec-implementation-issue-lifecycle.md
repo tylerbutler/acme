@@ -1,0 +1,322 @@
+# Separate specification and implementation issues
+
+**Status: owner-selected design decisions for
+[#177](https://github.com/tylerbutler/acme/issues/177); pending spec merge.
+Documentation only; this document does not authorize implementation or activate
+the handoff.**
+
+## Goal and basis
+
+Finish a specification-authoring task when a human accepts its specification.
+Track delivery in a separate implementation issue so an accepted spec does not
+leave its authoring task open until code ships.
+
+The requested lifecycle is: specification PR merge closes the authoring issue;
+a handoff creates and links the implementation issue; implementation PR merge
+closes that issue. Creation must survive retries without duplicate work and
+preserve the accepted scope, prerequisites and authorization evidence.
+
+Follow [build authorization](../../AGENTS.md#build-authorization), adopted through
+the human merge of [#174](https://github.com/tylerbutler/acme/pull/174),
+[issue roles](0016-issue-role-labels.md) and
+[Intake classification](0012-intake-spec-classification.md).
+The [brief](../../factory/brief.md) retains the human code-merge boundary and
+separate operational approvals.
+
+### Current behavior
+
+The spec-request form applies `task` and `needs-spec` but does not separate
+authoring completion from implementation completion. Intake can add limited
+labels and comments; it cannot create the linked implementation issue.
+Build-cloud requires an owner-applied ready label and does not run on spec merge.
+The [installed-policy gaps](../bootstrap.md#enforcement-gaps-and-follow-up)
+remain; neither labels nor the approval helper enforce the full standing policy.
+
+The template's
+[spec-writer](https://github.com/tylerbutler/acme-template/blob/main/.agents/skills/spec-writer/SKILL.md)
+returns local proposals and backlog drafts. It does not publish issues or PRs,
+and still describes owner-only build approval. This proposal does not grant
+that skill remote-write authority or claim its guidance already matches #174.
+
+## Selected approach
+
+Use native GitHub closing links and one deterministic Actions handoff with a
+small helper. The helper reads accepted Markdown and GitHub metadata; it creates
+the issue and records links without an LLM. Keep existing Intake and Build-cloud
+triggers and permissions unchanged. Scope the first handoff to
+`tylerbutler/acme`; reusable module, schema and renderer support need separate
+scope.
+
+| Alternative | Decision and tradeoff |
+| --- | --- |
+| Native closing links plus a bounded handoff | Selected: reuses issues, comments and Actions; requires explicit recovery for uncertain API writes |
+| Keep one issue open through implementation | Rejected: does not represent completion of the authoring task |
+| Extend Intake or resume the dispatch coordinator | Rejected: adds inference or execution authority to a tracking operation; paused specs 0010/0011 are unnecessary |
+
+The owner accepted the one-to-one mapping, initial `blocked` state, post-merge
+task identity rule and conservative recovery behavior on 2026-12-14.
+These design decisions do not establish implemented behavior.
+
+## Issue identity and completion
+
+Both authoring and implementation are `task` issues under spec 0016. A
+multi-task parent remains `tracking`; it does not become an authoring task
+because it has `needs-spec`. Introduce no new role label or title requirement.
+
+| Record | Scope | Completion |
+| --- | --- | --- |
+| Spec-authoring issue | Produce the named, reviewable specification | Human merges its specification PR to the default branch |
+| Implementation issue | Deliver the bounded implementation in the accepted spec | Human merges its implementation PR to the default branch |
+| Optional tracking issue | Coordinate multiple tasks | Its own stated completion checks, independent of either PR |
+
+The spec PR uses `Closes #SOURCE` for the authoring task only. The implementation
+PR uses `Closes #IMPLEMENTATION` and non-closing references to the source issue
+and spec PR. Do not manually link the implementation issue as a closing target
+of the spec PR or carry its closing keyword into the generated issue.
+Use [GitHub's default-branch closing behavior](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue);
+merging elsewhere does not complete this lifecycle.
+
+Keep the closed source issue's history and labels. Do not reopen it or wait for
+implementation prerequisites before considering its specification accepted.
+An issue closure alone does not prove a spec merge or an implementation merge.
+
+## Accepted-spec handoff
+
+Opt in through one `Implementation handoff` section in one changed spec under
+`docs/specs/`. The section names exactly one same-repository authoring issue
+with a full `Source issue:` URL and defines:
+
+| Field | Required content |
+| --- | --- |
+| Implementation readiness | Literal `implementation-ready`; other values do not qualify |
+| Implementation title and goal | One bounded deliverable, distinct from writing the spec |
+| Acceptance scenarios | Three to five implementation checks with observable outcomes |
+| Non-goals | Scope exclusions for that deliverable |
+| Prerequisites | Explicit issue/PR links and required manual evidence, or `None` |
+
+The section's named fields must be unambiguous. Missing fields, multiple source
+issues or competing handoff sections are validation failures, not permission
+to infer a backlog. Split a larger proposal into bounded authoring tasks before
+acceptance. A source issue maps to at most one implementation issue; a later
+spec amendment does not start a second implementation for that source.
+
+Before creating an issue, the helper verifies through authenticated GitHub
+responses that:
+
+- The PR merged into this repository's current default branch, a human with
+  merge authority performed the merge, and the PR changed the selected spec.
+- The merged spec content contains the handoff and identifies the same source
+  task as the PR's sole authoring-issue closing target. The source has role
+  `task`, without conflicting `tracking`. A label or title alone is not opt-in.
+- The handoff declares `implementation-ready`. The reviewer must exclude
+  research, roadmaps, unresolved design and human-only implementation before
+  accepting that declaration. Conflicting authorization declarations block the
+  handoff; the helper does not establish semantic scope coverage.
+- The spec still exists on the default branch. A subsequent change to its
+  handoff requires reconciliation rather than silently using different scope.
+
+Read the spec at the API-reported merge commit, not the PR branch, and capture
+that commit and the accepted handoff. Treat PR/issue bodies as untrusted data,
+not commands or permission to expand scope. Unknown merger authority, missing
+metadata or unreadable content stops creation with an unverified result.
+Human review of the handoff and the assigning agent's later coverage check
+remain necessary; structured fields do not enforce policy by themselves.
+
+Create an unassigned issue with `task` and `blocked` only. Do not copy
+`ready-for-agent`, `in-progress`, `needs-human-review`, `needs-spec`, assignees
+or authoring acceptance checks from the source. Its body contains:
+
+- The implementation goal, acceptance scenarios and non-goals from the
+  accepted handoff, plus the prerequisite links and manual-evidence requirements.
+- A non-closing source-issue link, a full default-branch `Spec:` file URL and
+  `Spec PR: https://github.com/OWNER/REPO/pull/NUMBER`, compatible with the
+  existing approval helper. Also link the merge-commit version of the spec.
+- The human merger, merge commit, handoff run URL and a readiness note:
+  authorization and prerequisites need verification before execution.
+- A stable marker `<!-- acme-spec-implementation:OWNER/REPO#SOURCE -->`.
+  The marker is a lookup key, not authorization evidence.
+
+Add a return link on the source issue through the handoff-status comment
+described below. Use ordinary links; native sub-issue/dependency relationships
+are optional conveniences, not correctness or authorization requirements.
+Do not overwrite human edits to either issue on a replay.
+
+### Authorization without a preallocated issue number
+
+#174 requires an implementation-ready spec to identify its bounded task issues.
+The new implementation issue has no GitHub number until after merge. The owner
+selected this clarification: the human approves the exact implementation scope
+in the merged spec, identified by the source issue and its single implementation
+handoff. That handoff must state the goal, acceptance scenarios, non-goals and
+prerequisites before merge; no preallocated implementation issue is required.
+
+The generated issue records that accepted work and links its evidence. Its
+assigned number adds no scope or authority. An agent cannot add work to the
+issue and inherit approval from the accepted handoff. Scope expansion still
+requires a human-reviewed spec update under the standing policy.
+
+Before adopting this lifecycle, update the standing guidance to recognize that
+mapping. Until then, do not claim a newly generated issue satisfies the current
+linked-task rule merely because an agent created it. This design-only spec has
+no implementation handoff and authorizes no runtime task.
+
+Creation leaves readiness unverified. An assigning agent must still verify the
+human merge, exact task coverage, current prerequisites and duplicate-work
+checks under `AGENTS.md`, including `just check-build-approval`. Required
+implementation PRs need human merges; required manual acceptance needs recorded
+evidence. The marker, closed source, helper pass or green CI cannot replace
+those checks.
+
+The maintainer or assigning agent can clear `blocked` after those checks pass;
+that verification needs no second build approval for qualifying spec-authorized
+scope. Unmet prerequisites or explicit pauses keep implementation blocked.
+This helper does not watch dependency completion or dispatch work. Existing
+direct-approval and ready-label routes keep their own actor policy. The installed
+label route remains owner-only; the human-merged
+[approver contract](https://github.com/tylerbutler/acme/blob/main/docs/specs/0021-build-approvers.md)
+defines its future replacement
+without changing merge authority. This handoff neither implements nor overrides
+that independent contract. Code merge, release/publication,
+credentials/provisioning, live adoption/repair and automation activation keep
+their separate consent.
+
+## Duplicate safety and recovery
+
+Use the repository and source issue number as the stable key, independent of
+run attempt, PR revision, title or spec amendment. All handoff and recovery runs
+use one shared Actions concurrency group per key, with
+`cancel-in-progress: false`. [Actions concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+serializes the writer; it is not an exactly-once API guarantee or a promise to
+retain every pending run.
+
+Under that serialization, read the source's handoff-status comment and paginate
+repository issues in all states to find the exact marker. Do not rely on title
+matching or search-index absence. Validate candidate provenance and accepted
+scope; the marker alone is insufficient. Reuse a single matching issue,
+including a closed issue, and repair only missing workflow-owned links/status.
+Multiple candidates or mismatched content require human reconciliation.
+Read a recorded implementation issue URL before considering a new create.
+A deleted issue, missing marker or inconsistent receipt requires reconciliation,
+not a replacement issue. The guarantee covers this serialized writer; concurrent
+manual creation or edits require reconciliation too.
+
+Before the first create request, write and confirm a source-issue status comment
+that records the key, accepted PR/commit and run URL with `creation pending`.
+Reuse that workflow-authored comment for `created`, `links pending`,
+`creation uncertain` or `blocked` results. A failed or uncertain status write
+stops before issue creation. An interrupted `creation pending` attempt is
+uncertain on the next run, not a fresh opportunity to create.
+
+| Failure point | Required result and recovery |
+| --- | --- |
+| Validation or reads fail before any create attempt | Fail the run; report the missing evidence and retry after repair |
+| GitHub rejects creation with a confirmed non-creation response | Record the error and allow a serialized retry after repair |
+| Create times out, returns an ambiguous error, or loses its response | Mark uncertain; reconcile the attempted request before another create |
+| Create succeeds but return-link/status update fails | Report the known issue URL and fail; retry repairs links to that issue |
+| Replay finds completed handoff | Reuse the same issue without changing its state, labels, assignment or human-authored body |
+
+Absence of a candidate after an uncertain request does not prove non-creation.
+If the helper cannot establish the outcome, a maintainer must reconcile it and
+record the chosen issue or evidence that permits another attempt. Do not trade
+duplicate prevention for silent loss or blind retries.
+
+Expose failures in the Actions result and summary with the source, spec PR,
+accepted commit, known issue URL, last confirmed write and recovery action.
+Update the source status comment when permissions allow; if that fails too,
+retain the failed run as evidence. Spec acceptance and issue creation are not
+atomic: the source can remain closed with a failed handoff. Do not claim
+implementation tracking succeeded or reopen the accepted authoring task.
+
+## Trigger, rollout and compatibility
+
+The future workflow handles merged-PR `closed` events and an explicit
+maintainer recovery invocation selecting the accepted PR. Use trusted
+default-branch workflow/helper code, minimal issue-write and PR/content-read
+permissions, and SHA-pinned Actions. Do not execute PR-head code or content.
+Use the repository `GITHUB_TOKEN`, not the inference/assignment `GH_PAT`.
+No new service, claim store or dispatch module is required.
+Qualify that token's ability to create issues and links before
+activation; missing capability blocks rollout rather than weakening checks.
+
+Update acme's authoring form/guidance to distinguish authoring checks from
+implementation checks. Align the future handoff, issue-body conventions and
+standing authorization guidance in the same bounded implementation. Preserve
+the template spec-writer's local proposal-only boundary; changes in
+`acme-template` need a separate task and PR.
+Do not silently retrofit Intake, Build-cloud, their bundled assets or compiler
+outputs. Any managed-form change must follow the existing bundled-asset,
+ownership and adoption contracts.
+
+Until separately approved activation, maintainers use the existing manual
+process. Record the activation boundary and process only opted-in spec PRs
+merged after it; recovery cannot enroll older PRs. Closing an unmerged PR,
+rejecting a spec or merging to another branch creates no implementation issue
+and does not close its authoring task through this workflow. A maintainer can
+close a rejected task as not planned without implying accepted scope.
+
+No retrospective migration follows from this proposal. Leave #166/#167 and
+other existing issues, labels and PR closing targets unchanged. Later conversion
+requires explicit per-issue review; no bulk issue splitting or backfill is in
+scope. Spec amendments retain the existing mapping and require review of scope
+changes; they do not overwrite a child or manufacture new authorization.
+
+## Acceptance scenarios for future implementation
+
+1. **Accepted handoff:** Given an opted-in, bounded spec with verified human
+   merge metadata, a default-branch merge closes only the source and produces
+   one unassigned `task`/`blocked` implementation issue with the accepted checks,
+   prerequisite requirements, both spec links and return link. A later
+   implementation PR closes only that implementation issue.
+2. **Readiness separation:** An unfinished dependency, missing manual evidence
+   or explicit pause leaves the created issue blocked. Creation performs no
+   assignment or readiness-label write. Completing checks allows the existing
+   authorized build routes without requiring a second approval or changing
+   Intake/Build-cloud authority.
+3. **Retry and partial failure:** Repeated and concurrent deliveries reuse one
+   issue, including a closed one. Fixtures interrupt before/after creation and
+   link writes, inject ambiguous responses, edited/forged markers and multiple
+   matches, and show safe repair or visible reconciliation without blind creates.
+4. **Ineligible inputs:** Unmerged/rejected or wrong-base PRs, missing/conflicting
+   roles, ambiguous handoffs, unavailable merge evidence, design-only or
+   unresolved readiness declarations, pre-activation merges and absent opt-in
+   create no issue. Review checks semantic scope; helper tests check structured
+   declarations. Distinguish invalid inputs from unverified evidence.
+5. **Compatibility and review:** Existing issue history and independent policy
+   work stay unchanged. Local fake-GitHub tests and `just check` pass. An owner
+   reviews examples of both issues, PR closing targets and failure summaries;
+   record any separately approved live check and its limits.
+
+These are requirements for a later implementation, not evidence that the
+automation exists. Use focused helper tests with fake API state, including
+serialization and fault injection, without inference or live writes. Run
+ordinary repository checks; do not duplicate unrelated CI policy in tests.
+Offline evidence does not establish real event delivery or token capabilities.
+
+## Owner decisions and implementation tracking
+
+The owner accepted these decisions on 2026-12-14:
+
+1. One spec-authoring task maps to one implementation task. Split larger work
+   into bounded authoring tasks before acceptance.
+2. Create the implementation issue unassigned and blocked until authorization
+   and prerequisite checks pass, even when the work appears ready.
+3. The accepted source issue and exact implementation handoff identify approved
+   work before GitHub assigns the implementation issue number. The new number
+   does not grant authorization or permit scope expansion.
+4. Reconcile uncertain creation requests before another create attempt. A failed
+   handoff does not reopen the accepted spec-authoring issue.
+
+Track the unimplemented capability in
+[#182](https://github.com/tylerbutler/acme/issues/182). Maintainers created that
+coverage tracker by hand; it is separate from authoring task #177 and is not
+evidence that this automation exists. The specification PR closes #177 only;
+keep #182 open until its implementation completion checks are satisfied.
+
+No product decision remains unresolved. A later bounded implementation task
+must establish its own authorization and prerequisites; merging this design-only
+spec does not approve that task. Activation and any live acceptance remain
+separate owner decisions.
+
+No runtime/workflow changes, automatic assignment, LLM-based issue splitting,
+retroactive migration, new approver policy, namespacing decision, dispatch
+resumption or enforcement-gap repair accompanies this documentation PR.

@@ -1,0 +1,76 @@
+{
+  "format_version": 1,
+  "acme_version": "0.6.0",
+  "entries": [
+    {
+      "module": "issue-forms",
+      "path": ".github/ISSUE_TEMPLATE/bug.yml",
+      "sha256": "847b91eb50f04c128ed18a48b946f4af47e04121c5ad9ec44089f915d5a0bb85"
+    },
+    {
+      "module": "issue-forms",
+      "path": ".github/ISSUE_TEMPLATE/config.yml",
+      "sha256": "1f103c6a9dd07cd13a9a6f17ace6b813f47747eb9cb7e00488cb2073caaf91bb"
+    },
+    {
+      "module": "issue-forms",
+      "path": ".github/ISSUE_TEMPLATE/idea.yml",
+      "sha256": "fe847aaf234e2d725e826237362357c5e2f149c7c1cdff88ee948eaed90e6cf1"
+    },
+    {
+      "module": "issue-forms",
+      "path": ".github/ISSUE_TEMPLATE/spec-request.yml",
+      "sha256": "501e41d7add369c06bf04ccf1d47bb30bdbd31f99df29eccd9b67fe1fbf03173"
+    },
+    {
+      "module": "issue-forms",
+      "path": ".github/ISSUE_TEMPLATE/tracking.yml",
+      "sha256": "7a813c03383f578bd8cf212d497de7bf24236657a55a732043101a1f7c30ab2a"
+    },
+    {
+      "module": "ci",
+      "path": ".github/actions/setup-rust/action.yml",
+      "sha256": "2410048c521137a003e0e981005a473d32e51d4db2ff1ed1231ad274081c0377"
+    },
+    {
+      "module": "labels",
+      "path": ".github/labels.yml",
+      "sha256": "b56e484bf1fd03b00368371d829035bc706df67534647740128634708b4df622"
+    },
+    {
+      "module": "ruleset",
+      "path": ".github/rulesets/main.json",
+      "sha256": "9632ead9609e04753b81ab41063833e9c0b8827f50f1045530436b4935cbacc8"
+    },
+    {
+      "module": "build_cloud",
+      "path": ".github/workflows/build-cloud.lock.yml",
+      "sha256": "8f5f5f6f2731c8a19de00f3280d3e23e397e35038de032e9fe8b9e07a3b70751"
+    },
+    {
+      "module": "build_cloud",
+      "path": ".github/workflows/build-cloud.md",
+      "sha256": "2df7cc62e88f781d1fe53172a1e68e80382c6c6a864549fa5fa9bf880d09f851"
+    },
+    {
+      "module": "ci",
+      "path": ".github/workflows/ci.yml",
+      "sha256": "bb485d9fc6e2bb9812e794e669574f24d19d78ad43a16cb639a777e1fd1feb7e"
+    },
+    {
+      "module": "intake",
+      "path": ".github/workflows/intake.lock.yml",
+      "sha256": "8c2a4f39db0e6950dff3fa069ff45e78bbfb17053b3f0f2ef67258502fe62112"
+    },
+    {
+      "module": "intake",
+      "path": ".github/workflows/intake.md",
+      "sha256": "37ed504fa500996537be61ab4e4cf53879295f221654d014a937fbe5190b32d0"
+    },
+    {
+      "module": "build_cloud",
+      "path": "scripts/check-build-approval.py",
+      "sha256": "34ed81b6eb2ce0752a273de9bf16dddc886fd44eca5e753a53087f987aac4286"
+    }
+  ]
+}
