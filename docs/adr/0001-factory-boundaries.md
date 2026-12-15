@@ -2,6 +2,15 @@
 
 Status: accepted for bootstrap.
 
+The bootstrap decisions and status below are historical. The current
+[build authorization policy](../../AGENTS.md#build-authorization) permits
+agent assignment after a qualifying human spec merge and prerequisite checks;
+the owner-label workflow below remains installed. Historical documentation
+merges do not gain retroactive authorization.
+[Proposed ADR 0002](0002-modular-factory-composition.md) extends composition
+direction without replacing the deterministic-engine, approval or safe-ownership
+boundaries. It supplies no runtime support or implementation approval.
+
 ## Decision
 
 Use a Rust binary for deterministic configuration and rendering. It never calls
@@ -27,6 +36,8 @@ started with staged outputs. After the staged tests passed, the owner approved
 leaving Intake and Build-cloud enabled with live safe outputs. The repository
 variables remain kill switches. Only the owner can approve a build with the
 ready label; all merges remain human-controlled.
+Amendment: the owner may also assign Copilot directly. That route skips the
+Build-cloud workflow and its gates; it is still owner approval of one build.
 The owner initially declined budget caps, then approved 5000 AI credits per
 main agent run after the pinned firewall rejected the negative no-cap value.
 Monthly and daily budgets remain off. Staged runs still use AI credits.

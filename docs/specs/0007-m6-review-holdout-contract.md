@@ -17,10 +17,55 @@ staged/live acceptance. A waiver is not passing evidence for those tests.
 M5 acceptance does not resolve M6's open questions or authorize implementation.
 Basic project onboarding does not depend on M6 review or private holdout.
 
+## Merged context and assurance limits
+
+The human-merged [ADR 0002](../adr/0002-modular-factory-composition.md)
+([#162](https://github.com/tylerbutler/acme/pull/162)) separates capability,
+implementation, asset ownership and observable evidence. Apply that distinction
+to M6: maintainers can retain human review without selecting automated review
+or holdout. An optional unselected capability creates no new gate. Selecting a
+provider or installing its files does not establish a result for a required
+gate, and a human acknowledgment cannot replace model independence or private
+isolation where that gate requires them. The ADR adds no generic provider schema
+or evidence adapter.
+
+The [manual review pilot](0017-pr-review-handoff.md) asks builders to link
+acceptance claims to evidence and gaps for human review. It does not establish
+independent automated review or activate M6. Rust-library support now includes
+the internal and command-integration slices
+[#163](https://github.com/tylerbutler/acme/pull/163) and
+[#164](https://github.com/tylerbutler/acme/pull/164). Its existing-CI doctor path
+reports authored workflow semantics and execution as `UNVERIFIED`; matching
+assets/settings do not prove a CI run, review or holdout result.
+The [existing-CLI contract](0018-existing-rust-cli-compatibility.md), merged in
+[#168](https://github.com/tylerbutler/acme/pull/168), defines later compatibility
+work, not implemented existing-CLI support or an M6 prerequisite.
+
+Future M6 config work must coordinate with the merged
+[namespace contract](0019-namespaced-factory-config.md)
+([#169](https://github.com/tylerbutler/acme/pull/169), with owner decisions in
+[#172](https://github.com/tylerbutler/acme/pull/172)) and
+[build-approver contract](0021-build-approvers.md)
+([#171](https://github.com/tylerbutler/acme/pull/171)). They define `[acme]`
+and explicit build approvers/roles without implementing those changes.
+The installed reader still uses root-level config, and Build-cloud still checks
+the owner. Do not treat either installed limitation as a permanent M6 design
+requirement or claim the replacement already works. These designs preserve
+separate config, operational and human-merge authority.
+
+The merged [release-execution design](0020-github-release-execution.md)
+([#170](https://github.com/tylerbutler/acme/pull/170)) separates publication
+evidence from independent review and isolated holdout assurance. Checksums bind
+bytes; they do not authenticate an evaluator or prove either M6 property.
+That design implements no release module. Neither it nor the optional M7
+provenance track supplies the missing M6 evidence or requires M6 for core
+onboarding.
+
 ## Required outcomes for any later implementation
 
-- Render optional review/holdout modules with typed config, doctor checks,
-  declared capabilities, owned outputs and explicit required status names.
+- For a selected acme review/holdout implementation, render optional modules
+  with typed config, doctor checks, declared capabilities, owned outputs and
+  explicit required status names.
   Missing, failed, stale or unverified results must not count as a passing
   required gate. Disabling a module needs a reviewed config/ruleset change.
 - Review uses Copilot with a model different from the builder's actual model.
@@ -29,9 +74,11 @@ Basic project onboarding does not depend on M6 review or private holdout.
   Tie findings and gate results to the exact PR head, invalidate stale results,
   and block unresolved findings classified as blocking by the approved policy.
 - A human still merges. Agent review is not a substitute for human authority
-  or a reason to change solo approvals from zero. Define how deterministic
-  author/path restrictions become enforceable; do not claim prompts enforce
-  `never-agent`.
+  or a reason to change the single-maintainer default of zero required
+  approvals. Preserve approved team review requirements; the build-approver
+  design does not transfer merge authority to a reviewer or builder.
+  Define how deterministic author/path restrictions become enforceable; do not
+  claim prompts enforce `never-agent`.
 - Keep real holdout scenarios in a separate private repository without builder
   access. Provisioning and credentials require a separate owner-approved plan.
   Fetch scenarios using a trusted path; execute untrusted PR artifacts without
@@ -91,10 +138,23 @@ activation consent. M5 itself is no longer an unfinished prerequisite.
 
 M6 remains deferred on unresolved research, trust decisions and owner priority.
 A later bounded design must select an implementable integration and its
-evidence before separate build approval. Merge of this proposal would preserve
-direction only. It would not approve implementation, private provisioning,
-paid tests or activation, and it would not block the core onboarding journey
-described in the [M8 draft proposal](https://github.com/tylerbutler/acme/pull/37).
+evidence before implementation can qualify under
+[build authorization](../../AGENTS.md#build-authorization), adopted in
+[#174](https://github.com/tylerbutler/acme/pull/174).
+A human merge of an implementation-ready spec can authorize its linked bounded
+tasks after prerequisite verification, without a second build or assignment
+approval. The existing owner-ready-label and direct-approval routes remain.
+Historical documentation merges gain no retroactive authorization.
+
+This proposal remains design-only, identifies no executable implementation
+tasks and leaves trust decisions unresolved. Its merge would not qualify as
+implementation authorization, private provisioning, paid-test or activation
+consent. The merged [spec/implementation issue lifecycle](0022-spec-implementation-issue-lifecycle.md)
+([#178](https://github.com/tylerbutler/acme/pull/178)) is also design-only and
+does not implement an issue handoff or turn this milestone tracker into a
+builder task. This refresh adds no implementation handoff or issue automation.
+Core onboarding remains independent, as described in the
+[M8 draft proposal](https://github.com/tylerbutler/acme/pull/37).
 
 ## Non-goals and approval
 

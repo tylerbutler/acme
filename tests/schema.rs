@@ -1,0 +1,205 @@
+use acme::{ConfigError, FactoryConfig, config::factory_schema};
+use serde_json::Value;
+
+const FACTORY: &str = include_str!("../factory/factory.toml");
+
+fn assert_schema_and_rust_agree(schema: &Value, input: &str) {
+    let toml_value: toml::Value = toml::from_str(input).expect("test case should be valid TOML");
+    let json_value = serde_json::to_value(toml_value).expect("TOML value should convert to JSON");
+    let validator = jsonschema::validator_for(schema).expect("generated schema should be valid");
+
+    assert_eq!(
+        FactoryConfig::from_toml(input).is_ok(),
+        validator.is_valid(&json_value),
+        "Rust and JSON Schema validation should agree"
+    );
+}
+
+#[test]
+fn generated_schema_declares_a_dialect_and_validates_raw_factory_toml() {
+    let schema = serde_json::to_value(factory_schema()).expect("schema should serialize");
+    assert!(schema["$schema"].is_string());
+
+    let toml_value: toml::Value = toml::from_str(FACTORY).expect("fixture should be valid TOML");
+    let json_value = serde_json::to_value(toml_value).expect("fixture should convert to JSON");
+    let validator = jsonschema::validator_for(&schema).expect("generated schema should be valid");
+
+    assert!(validator.is_valid(&json_value));
+
+    assert!(
+        schema["properties"]["coordinator"].is_object(),
+        "schema should support optional coordinator settings"
+    );
+    assert!(
+        !schema["required"]
+            .as_array()
+            .expect("required fields should be an array")
+            .iter()
+            .any(|field| field == "coordinator"),
+        "coordinator settings should remain optional for the existing fixture"
+    );
+}
+
+#[test]
+fn schema_and_rust_reject_the_same_parsed_toml_contract_errors() {
+    let schema = serde_json::to_value(factory_schema()).expect("schema should serialize");
+
+    let coordinator = FACTORY.replace(
+        "[bootstrap]",
+        "[coordinator]\nautomatic_dispatch = true\nmax_active_tasks = 2\nmax_assignments_per_reconciliation = 1\nmax_attempts = 3\n\n[bootstrap]",
+    );
+    assert_schema_and_rust_agree(&schema, &coordinator);
+
+    let unsupported_version = FACTORY.replace("schema_version = 0", "schema_version = 1");
+    assert_schema_and_rust_agree(&schema, &unsupported_version);
+    assert!(FactoryConfig::from_toml(&unsupported_version).is_err());
+
+    let unknown_nested_field = FACTORY.replace(
+        "[modules.review]\nenabled = false",
+        "[modules.review]\nenabled = false\nunknown = true",
+    );
+    assert_schema_and_rust_agree(&schema, &unknown_nested_field);
+    assert!(FactoryConfig::from_toml(&unknown_nested_field).is_err());
+
+    let wrong_type = FACTORY.replace("solo = true", "solo = \"true\"");
+    assert_schema_and_rust_agree(&schema, &wrong_type);
+    assert!(FactoryConfig::from_toml(&wrong_type).is_err());
+
+    let missing_required_field = FACTORY.replace("repository = \"tylerbutler/acme\"\n", "");
+    assert_schema_and_rust_agree(&schema, &missing_required_field);
+    assert!(FactoryConfig::from_toml(&missing_required_field).is_err());
+}
+
+#[test]
+fn malformed_toml_remains_a_toml_parser_error() {
+    let input = "schema_version = [";
+
+    assert!(matches!(
+        FactoryConfig::from_toml(input),
+        Err(ConfigError::Parse(_))
+    ));
+    assert!(toml::from_str::<toml::Value>(input).is_err());
+}
+
+#[test]
+fn ci_step_names_are_required_strings_in_rust_and_schema() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
+    raw["modules"]["ci"]
+        .as_table_mut()
+        .unwrap()
+        .remove("step_names");
+    let missing = toml::to_string(&raw).unwrap();
+    assert_schema_and_rust_agree(&schema, &missing);
+    assert!(FactoryConfig::from_toml(&missing).is_err());
+
+    raw["modules"]["ci"].as_table_mut().unwrap().insert(
+        "step_names".to_owned(),
+        toml::Value::Array(vec![toml::Value::Integer(1)]),
+    );
+    let wrong_type = toml::to_string(&raw).unwrap();
+    assert_schema_and_rust_agree(&schema, &wrong_type);
+    assert!(FactoryConfig::from_toml(&wrong_type).is_err());
+}
+
+#[test]
+fn ci_management_is_optional_and_typed_in_rust_and_schema() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    for (mode, valid) in [
+        (toml::Value::String("generated".into()), true),
+        (toml::Value::String("existing".into()), true),
+        (toml::Value::String("external".into()), false),
+        (toml::Value::Boolean(false), false),
+    ] {
+        let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
+        raw["modules"]["ci"]
+            .as_table_mut()
+            .unwrap()
+            .insert("management".into(), mode);
+        let input = toml::to_string(&raw).unwrap();
+        assert_schema_and_rust_agree(&schema, &input);
+        assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid);
+    }
+    let explicit = FACTORY.replace("[modules.ci]", "[modules.ci]\nmanagement = \"generated\"");
+    assert_eq!(
+        FactoryConfig::from_toml(FACTORY).unwrap(),
+        FactoryConfig::from_toml(&explicit).unwrap()
+    );
+}
+
+#[test]
+fn optional_agent_models_are_safe_identifiers_in_rust_and_schema() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    for engine in ["intake", "build_cloud"] {
+        for field in ["controller_model", "detection_model"] {
+            for (model, valid) in [
+                ("auto", true),
+                ("gpt-6.1-sol", true),
+                ("Claude_Sonnet-4.5", true),
+                ("", false),
+                (" ", false),
+                (" model", false),
+                ("model ", false),
+                ("model\npermissions: write-all", false),
+                ("model\n", false),
+                ("${{ secrets.GH_PAT }}", false),
+                ("model: value", false),
+                ("../model", false),
+                ("*alias", false),
+                ("é", false),
+                ("model\u{7f}", false),
+            ] {
+                let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
+                raw["engines"][engine]
+                    .as_table_mut()
+                    .unwrap()
+                    .insert(field.to_owned(), toml::Value::String(model.to_owned()));
+                let input = toml::to_string(&raw).unwrap();
+                assert_schema_and_rust_agree(&schema, &input);
+                assert_eq!(
+                    FactoryConfig::from_toml(&input).is_ok(),
+                    valid,
+                    "{engine}.{field}: {model:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn optional_models_preserve_omission_types_and_length_limits() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    let config = FactoryConfig::from_toml(FACTORY).unwrap();
+    assert!(config.engines.intake.controller_model.is_none());
+    assert!(config.engines.intake.detection_model.is_none());
+    assert!(config.engines.build_cloud.controller_model.is_none());
+    assert!(config.engines.build_cloud.detection_model.is_none());
+    assert_eq!(config.engines.build_cloud.model, "gpt-6.1-sol");
+    for engine in ["intake", "build_cloud"] {
+        for field in ["controller_model", "detection_model"] {
+            for value in [
+                toml::Value::Integer(1),
+                toml::Value::Boolean(true),
+                toml::Value::Array(Vec::new()),
+                toml::Value::String("a".repeat(129)),
+            ] {
+                let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
+                raw["engines"][engine]
+                    .as_table_mut()
+                    .unwrap()
+                    .insert(field.to_owned(), value);
+                let input = toml::to_string(&raw).unwrap();
+                assert_schema_and_rust_agree(&schema, &input);
+                assert!(FactoryConfig::from_toml(&input).is_err());
+            }
+            let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
+            raw["engines"][engine]
+                .as_table_mut()
+                .unwrap()
+                .insert(field.to_owned(), toml::Value::String("a".repeat(128)));
+            let input = toml::to_string(&raw).unwrap();
+            assert_schema_and_rust_agree(&schema, &input);
+            assert!(FactoryConfig::from_toml(&input).is_ok());
+        }
+    }
+}
