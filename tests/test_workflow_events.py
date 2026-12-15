@@ -317,18 +317,22 @@ class CompiledEventFixtures(WorkflowEventFixture, unittest.TestCase):
                     expected,
                 )
 
-    def test_intake_prompt_contract_fixtures_without_inference(self):
+    def test_prompt_contract_fixtures_without_inference(self):
         # These checks verify prompt requirements, not model compliance.
-        cases = json.loads((ROOT / "tests/fixtures/intake-classification.json").read_text())
-        for path in (
-            ".github/workflows/intake.md",
-            "modules/intake/assets/intake.md",
+        for workflow, fixture in (
+            ("intake", "intake-classification.json"),
+            ("build-cloud", "build-cloud-completion.json"),
         ):
-            source = " ".join((ROOT / path).read_text().split())
-            for case, requirements in cases.items():
-                with self.subTest(path=path, case=case):
-                    for requirement in requirements:
-                        self.assertIn(requirement, source)
+            cases = json.loads((ROOT / "tests/fixtures" / fixture).read_text())
+            for path in (
+                f".github/workflows/{workflow}.md",
+                f"modules/{workflow}/assets/{workflow}.md",
+            ):
+                source = " ".join((ROOT / path).read_text().split())
+                for case, requirements in cases.items():
+                    with self.subTest(path=path, case=case):
+                        for requirement in requirements:
+                            self.assertIn(requirement, source)
 
     def test_intake_inventory_hashes_match_reviewed_files(self):
         record = json.loads((ROOT / "factory/managed-files.json").read_text())
