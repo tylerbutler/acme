@@ -132,6 +132,18 @@ format. The summary does not approve a merge.
 
 ## Build authorization
 
+An explicitly marked spec-authoring task is a documentation-only exception to
+the existing/merged-spec requirement below. Put exactly one standalone line
+`Task type: spec-authoring` in the issue body and apply the `task` role without
+`tracking`. The marker does not grant approval: the owner must still approve
+the bounded authoring task through the ready-label or direct-approval route.
+The future spec and its PR need not exist. Do not include an explicit `Spec PR`
+line on an authoring task; use a separate implementation task for that evidence.
+Authoring can change only spec documentation and directly related documentation,
+not code, tests, configuration or workflows. This restriction is builder
+guidance, not a mechanical changed-path policy. All other gates and prerequisites
+still apply. Writing a spec does not authorize implementing it.
+
 A human with merge authority authorizes implementation by merging an
 implementation-ready spec to the default branch. The spec must identify the
 bounded task issues and settle their scope, acceptance scenarios and non-goals.
@@ -176,14 +188,16 @@ These routes dispatch authorized work; none approves a code merge.
    builder through an available direct-assignment route. No second owner
    ready-label action or mechanical assignment approval is required.
 2. **Label.** The owner applies `ready-for-agent`. Build-cloud checks the owner
-   identity, both variable gates and the merged spec before it assigns Copilot.
+   identity, both variable gates and spec evidence before it assigns Copilot.
+   A marked spec-authoring task uses documentation-only eligibility instead of
+   existing/merged-spec evidence.
 3. **Owner direct approval.** The owner explicitly approves building a bounded
    issue, including by assigning Copilot directly. An agent may assign that
    approved issue without another assignment approval. Verify the owner's
    approval for the issue's current scope and the prerequisites above.
    Direct assignment does not run Build-cloud or apply its workflow spec check,
-   variable gates or 5000-credit cap. The owner must confirm that the spec is
-   merged.
+   variable gates or 5000-credit cap. For implementation, the owner must confirm
+   that the spec is merged. Marked authoring approval covers documentation only.
 
 The installed Build-cloud workflow still requires an owner-applied ready label;
 this documentation does not add a spec-merge trigger or relax its checks.
@@ -225,10 +239,13 @@ and history, remove the old role and apply the new one. Do not change readiness
 or assignment as a side effect. API, `gh` and blank-editor authors must select
 the role explicitly.
 
-This is an authoring convention, not a machine-enforced assignment gate.
-Build-cloud and direct owner assignment remain unchanged. The `tracking`
+For ordinary tasks, this is an authoring convention, not a machine-enforced
+assignment gate. Build-cloud and direct owner assignment remain unchanged. The `tracking`
 label does not mechanically prevent assignment through either route. Intake
 does not infer, apply or correct role labels.
+The sole helper exception is marked spec-authoring eligibility: it requires
+valid labels metadata with `task` and without `tracking`. Ordinary implementation
+validation does not gain a role gate.
 
 ### Issue content
 
@@ -245,6 +262,12 @@ Use a full GitHub file URL for the spec:
 A bare path, shorthand PR number or link in a comment is not sufficient.
 Identify an optional spec PR with
 `Spec PR: https://github.com/OWNER/REPO/pull/NUMBER`.
+For spec authoring, use the exact marker above instead; a prospective spec URL
+is optional and need not resolve. The helper reads only an unindented, exact,
+standalone marker, outside backtick/tilde fences, quotes and indented code.
+It rejects duplicate or conflicting `Task type:` fields and noncanonical
+field spelling or spacing. Titles, `needs-spec` and quoted examples never
+opt in. The spec-request form supplies the required marker field.
 After the spec merges, update the issue body to replace draft references and
 stale status text. Opening or merging a spec PR does not update the issue.
 
@@ -252,7 +275,9 @@ Before assigning a task or requesting the owner's ready-label route, run
 `just check-build-approval OWNER/REPO ISSUE_NUMBER DEFAULT_BRANCH`.
 This uses the Build-cloud spec validator with read-only requests. Report any
 failure and repair the issue references before proceeding. A pass checks spec
-file and optional spec-PR evidence only. It does not verify human authorization,
+file and optional spec-PR evidence, or explicit documentation-only authoring
+eligibility. Authoring evidence does not claim a spec merge.
+It does not verify human authorization,
 implementation readiness, task coverage or prerequisites, and does not dispatch
 a builder. Verify those conditions under "Build authorization" even if no
 `Spec PR` line is required by the helper.

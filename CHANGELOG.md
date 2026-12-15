@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+- Allow explicitly marked, owner-approved spec-authoring tasks without an
+  existing or merged spec, restricted to documentation-only authoring.
 - Add Rust library preset (`profile = "library"`, `languages = ["rust"]`)
   support across `render`, `init`, `sync`, `compile`, and read-only `doctor`
   in both `generated` and `existing` CI modes.

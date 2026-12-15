@@ -62,6 +62,114 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(result["specs"], [SPEC_PATH])
         self.assertEqual(result["spec_pull_requests"], [44])
 
+    def test_authoring_accepts_an_absent_prospective_spec_without_reading_it(self):
+        self.responses = {
+            "repos/owner/acme/issues/42": {
+                "body": (
+                    "Task type: spec-authoring\n"
+                    "Spec: https://github.com/owner/acme/blob/main/"
+                    "docs/specs/not-written.md"
+                ),
+                "labels": [{"name": "task"}, {"name": "needs-spec"}],
+            }
+        }
+        result = self.check()
+        self.assertEqual(result["task_type"], "spec-authoring")
+        self.assertEqual(result["scope"], "documentation-only")
+        self.assertNotIn("specs", result)
+        self.assertNotIn("spec_pull_requests", result)
+        self.responses["repos/owner/acme/issues/42"]["body"] = (
+            "Task type: spec-authoring"
+        )
+        self.assertEqual(self.check()["scope"], "documentation-only")
+
+    def test_authoring_requires_valid_task_role_metadata(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        issue["body"] = "Task type: spec-authoring"
+        for labels in (
+            None, "task", [], ["task"], [{"name": "tracking"}],
+            [{"name": "task"}, {"name": "tracking"}],
+            [{"name": "task"}, {}], [{"name": "task"}, {"name": None}],
+            [{"name": "task"}, {"name": ""}],
+            [{"name": "task"}, {"name": " "}],
+        ):
+            with self.subTest(labels=labels):
+                issue["labels"] = labels
+                with self.assertRaisesRegex(ValueError, "role|labels"):
+                    self.check()
+        issue.pop("labels")
+        with self.assertRaisesRegex(ValueError, "labels"):
+            self.check()
+
+    def test_authoring_rejects_explicit_spec_pr_even_if_merged(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        issue.update(body="Task type: spec-authoring\n" + BODY, labels=[{"name": "task"}])
+        with self.assertRaisesRegex(ValueError, "Spec PR|spec PR"):
+            self.check()
+
+    def test_rejects_invalid_or_conflicting_task_type_fields(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        issue["labels"] = [{"name": "task"}]
+        for marker in (
+            "Task type: implementation",
+            "Task type: spec-authoring\nTask type: implementation",
+            "Task type: spec-authoring\nTask type: spec-authoring",
+            "task type: spec-authoring",
+            " Task type: spec-authoring",
+            "Task type: spec-authoring ",
+            "Task type: spec-authoring and implementation",
+        ):
+            with self.subTest(marker=marker):
+                issue["body"] = marker + "\n" + BODY
+                with self.assertRaisesRegex(ValueError, "Task type"):
+                    self.check()
+
+    def test_title_labels_and_marker_examples_do_not_exempt_missing_spec(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        issue.update(title="[spec] Write a spec", labels=[{"name": "needs-spec"}])
+        for body in (
+            "", "> Task type: spec-authoring", "    Task type: spec-authoring",
+            "```\nTask type: spec-authoring\n```",
+            "~~~text\nTask type: spec-authoring\n~~~",
+            "````markdown\n```\nTask type: spec-authoring\n````",
+            "Use `Task type: spec-authoring` to request documentation.",
+        ):
+            with self.subTest(body=body):
+                issue["body"] = body
+                with self.assertRaisesRegex(ValueError, "Missing linked spec"):
+                    self.check()
+
+    def test_authoring_cli_reports_scope_not_merged_spec_approval(self):
+        self.responses["repos/owner/acme/issues/42"].update(
+            body="Task type: spec-authoring", labels=[{"name": "task"}]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            summary = Path(directory) / "summary"
+            env = {
+                "GITHUB_REPOSITORY": REPOSITORY, "ISSUE_NUMBER": "42",
+                "DEFAULT_BRANCH": "main", "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(summary),
+            }
+            stdout = io.StringIO()
+            with patch.dict(os.environ, env), patch.object(
+                approval, "github_api", side_effect=self.api
+            ), patch("sys.stdout", stdout):
+                self.assertEqual(approval.main(), 0)
+                self.assertEqual(approval.main([
+                    "--repository", REPOSITORY, "--issue", "42",
+                    "--default-branch", "main",
+                ]), 0)
+            values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            self.assertEqual(values["approved"], "true")
+            self.assertEqual(json.loads(values["evidence"])["scope"], "documentation-only")
+            for text in (summary.read_text(), stdout.getvalue()):
+                self.assertIn("spec-authoring", text)
+                self.assertIn("documentation-only", text)
+                self.assertNotIn("Build approval verified", text)
+                self.assertNotIn("Verified merged spec PRs", text)
+                self.assertIn("does not authorize implementation", text)
+
     def test_rejects_unmerged_and_unknown_merge_evidence(self):
         for metadata in (
             {"state": "open", "merged": False},

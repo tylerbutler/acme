@@ -25,7 +25,26 @@ def github_api(endpoint):
         raise ValueError(f"Cannot read GitHub approval evidence: {endpoint}") from error
 
 
-def spec_links(body, repository):
+def is_spec_authoring(body):
+    fields = []
+    fence = None
+    for line in body.splitlines():
+        if fence:
+            if re.fullmatch(rf" {{0,3}}{fence[0]}{{{len(fence)},}}\s*", line):
+                fence = None
+            continue
+        opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if opening:
+            fence = opening[1]
+            continue
+        if re.match(r"^ {0,3}task\s+type\s*:", line, re.IGNORECASE):
+            fields.append(line)
+    if fields and fields != ["Task type: spec-authoring"]:
+        raise ValueError("Task type must be one exact line: Task type: spec-authoring")
+    return bool(fields)
+
+
+def spec_links(body, repository, *, required=True):
     specs = set()
     pulls = set()
     for line in body.splitlines():
@@ -59,7 +78,7 @@ def spec_links(body, repository):
                     found_spec_pr = True
         if is_spec_pr and not found_spec_pr:
             raise ValueError("Missing or invalid explicit spec PR link")
-    if not specs:
+    if required and not specs:
         raise ValueError(
             "Missing linked spec under docs/specs/ in this repository. "
             "Add a full GitHub file URL, for example "
@@ -79,6 +98,28 @@ def check_approval(repository, issue_number, default_branch, api):
     issue = api(f"repos/{repository}/issues/{issue_number}")
     if not isinstance(issue, dict) or not isinstance(issue.get("body"), str):
         raise ValueError("Missing issue body")
+    if is_spec_authoring(issue["body"]):
+        labels = issue.get("labels")
+        if not isinstance(labels, list) or any(
+            not isinstance(label, dict)
+            or not isinstance(label.get("name"), str)
+            or not label["name"].strip()
+            for label in labels
+        ):
+            raise ValueError("Spec-authoring requires valid issue labels metadata")
+        roles = {label["name"] for label in labels} & {"task", "tracking"}
+        if roles != {"task"}:
+            raise ValueError("Spec-authoring requires the task role without tracking")
+        _, pulls = spec_links(issue["body"], repository, required=False)
+        if pulls:
+            raise ValueError("Spec-authoring cannot include an explicit Spec PR")
+        return {
+            "repository": repository,
+            "issue": issue_number,
+            "branch": default_branch,
+            "task_type": "spec-authoring",
+            "scope": "documentation-only",
+        }
     specs, pulls = spec_links(issue["body"], repository)
     for spec in specs:
         evidence = api(
@@ -159,13 +200,21 @@ def main(argv=()):
         if not preflight:
             with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
                 output.write(f"approved=true\nevidence={json.dumps(evidence)}\n")
-        pulls = ", ".join(f"#{number}" for number in evidence["spec_pull_requests"])
-        heading = "Build spec preflight passed" if preflight else "Build approval verified"
-        summary = (
-            f"## {heading}\n\n"
-            f"Specs on `{evidence['branch']}`: {', '.join(evidence['specs'])}\n\n"
-            f"Verified merged spec PRs: {pulls or 'none linked (main-only spec)'}\n"
-        )
+        if evidence.get("task_type") == "spec-authoring":
+            summary = (
+                "## Spec-authoring eligibility checked\n\n"
+                "Task type: spec-authoring; scope: documentation-only.\n\n"
+                "No existing or merged spec is required for this authoring task. "
+                "This check does not authorize implementation or replace owner approval.\n"
+            )
+        else:
+            pulls = ", ".join(f"#{number}" for number in evidence["spec_pull_requests"])
+            heading = "Build spec preflight passed" if preflight else "Build approval verified"
+            summary = (
+                f"## {heading}\n\n"
+                f"Specs on `{evidence['branch']}`: {', '.join(evidence['specs'])}\n\n"
+                f"Verified merged spec PRs: {pulls or 'none linked (main-only spec)'}\n"
+            )
         result = 0
     if not preflight:
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as output:
