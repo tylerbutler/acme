@@ -35,7 +35,7 @@ type ConfigMutation = fn(&mut FactoryConfig);
 pub mod shared_config;
 
 #[test]
-fn doctor_rejects_cli_with_existing_ci_before_github_reads() {
+fn doctor_fix_rejects_existing_cli_before_github_reads() {
     struct NoGitHub;
     impl GitHubTransport for NoGitHub {
         fn get(&self, _: &str) -> Result<Vec<Value>, GitHubError> {
@@ -49,14 +49,6 @@ fn doctor_rejects_cli_with_existing_ci_before_github_reads() {
     config.modules.ci.step_names.clear();
     config.modules.intake.enabled = false;
     config.modules.build_cloud.enabled = false;
-    let report = run_doctor(&config, Path::new(ROOT), &NoGitHub);
-    assert!(!report.is_success());
-    assert!(
-        report
-            .checks
-            .iter()
-            .any(|check| check.id == "local.preset" && !check.passed)
-    );
     let report = run_doctor_fix(&config, Path::new(ROOT), &NoGitHub, None);
     assert!(!report.is_success());
     assert!(!check(&report, "repair.plan").passed);
@@ -87,6 +79,165 @@ fn invalid_programmatic_github_settings_fail_before_local_or_remote_checks() {
     assert!(!report.is_success());
     assert!(!check(&report, "local.config").passed);
     assert_eq!(report.checks.len(), 1);
+}
+
+#[test]
+fn existing_cli_doctor_checks_selected_assets_and_reports_ci_as_unverified() {
+    let mut config = agent_config();
+    config.modules.ci.management = acme::config::CiManagement::Existing;
+    config.modules.ci.required_checks = vec!["Authored CI / test".into()];
+    config.modules.ci.commands.clear();
+    config.modules.ci.step_names.clear();
+    config.modules.intake.enabled = false;
+    config.modules.spec.enabled = false;
+    config.modules.build_cloud.enabled = false;
+    config.modules.intake.workflow_enabled = false;
+    config.modules.build_cloud.workflow_enabled = false;
+    config.modules.build_cloud.assignment_enabled = false;
+    let root = temporary_root();
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.88\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"sample\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    fs::write(root.join(".github/workflows/ci.yml"), "authored bytes\n").unwrap();
+    acme::render::sync_repository(&config, &root, false).unwrap();
+    let mut github = FakeGitHub::matching();
+    github.responses.insert(
+        RULESET.to_owned(),
+        vec![ruleset_with_checks(&["Authored CI / test"])],
+    );
+
+    let report = run_doctor(&config, &root, &github);
+    assert!(report.is_success(), "{report}");
+    assert!(check(&report, "local.cli.prerequisites").passed);
+    assert!(check(&report, "local.asset._github_rulesets_main_json").passed);
+    assert!(
+        report
+            .to_string()
+            .contains("UNVERIFIED unverified.ci.existing-workflow:")
+    );
+    assert!(
+        report
+            .to_string()
+            .contains("UNVERIFIED unverified.ci.existing-execution:")
+    );
+    assert!(!report.checks.iter().any(|check| {
+        check.id.starts_with("local.ci.")
+            || check.id == "local.asset._github_workflows_ci_yml"
+            || check.id == "local.asset._github_actions_setup_rust_action_yml"
+    }));
+    assert!(check(&report, "github.ruleset.required-ci").passed);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn existing_cli_doctor_supports_configured_github_settings() {
+    let mut config = with_github_settings(
+        r#"[acme.github.repository]
+has_projects = true
+
+[acme.github.ruleset]
+name = "protected-main"
+required_linear_history = true"#,
+    );
+    config.modules.ci.management = acme::config::CiManagement::Existing;
+    config.modules.ci.required_checks = vec!["Authored CI / test".into()];
+    config.modules.ci.commands.clear();
+    config.modules.ci.step_names.clear();
+    config
+        .github
+        .as_mut()
+        .unwrap()
+        .ruleset
+        .as_mut()
+        .unwrap()
+        .required_status_checks = Some(vec![acme::config::RequiredStatusCheckConfig {
+        context: "Authored CI / test".to_owned(),
+        integration_id: None,
+    }]);
+    config.modules.intake.enabled = false;
+    config.modules.spec.enabled = false;
+    config.modules.build_cloud.enabled = false;
+    config.modules.intake.workflow_enabled = false;
+    config.modules.build_cloud.workflow_enabled = false;
+    config.modules.build_cloud.assignment_enabled = false;
+    let root = temporary_root();
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.88\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"sample\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    acme::render::sync_repository(&config, &root, false).unwrap();
+
+    let mut github = FakeGitHub::matching();
+    github.responses.get_mut(REPOSITORY).unwrap()[0]["has_projects"] = json!(true);
+    github.responses.insert(
+        RULESETS.to_owned(),
+        vec![json!([{"id": 7, "name": "protected-main"}])],
+    );
+    let mut ruleset = ruleset_with_checks(&["Authored CI / test"]);
+    ruleset["name"] = json!("protected-main");
+    ruleset["rules"]
+        .as_array_mut()
+        .unwrap()
+        .insert(2, json!({"type": "required_linear_history"}));
+    for rule in ruleset["rules"].as_array_mut().unwrap() {
+        if rule["type"] == "required_status_checks" {
+            rule["parameters"]["required_status_checks"] =
+                json!([{"context": "Authored CI / test"}]);
+        }
+    }
+    github.responses.insert(RULESET.to_owned(), vec![ruleset]);
+
+    let report = run_doctor(&config, &root, &github);
+    assert!(report.is_success(), "{report}");
+    assert!(check(&report, "local.asset._github_rulesets_main_json").passed);
+    assert!(check(&report, "github.repository.has_projects").passed);
+    assert!(check(&report, "github.ruleset.unique-name").passed);
+    assert!(check(&report, "github.ruleset.rule-types").passed);
+    assert!(
+        check(&report, "github.ruleset.rule-types")
+            .expected
+            .contains("required_linear_history")
+    );
+    assert!(check(&report, "github.ruleset.required-ci").passed);
+    assert!(
+        report
+            .unverified
+            .iter()
+            .any(|entry| entry.id == "unverified.ci.existing-workflow")
+    );
+    assert!(
+        report
+            .unverified
+            .iter()
+            .any(|entry| entry.id == "unverified.ruleset.check-integrations")
+    );
+    assert!(
+        report
+            .unverified
+            .iter()
+            .any(|entry| entry.id == "unverified.ruleset.unsupported-parameters")
+    );
+    fs::remove_dir_all(root).unwrap();
 }
 
 fn copy_dir(source: &Path, destination: &Path) {

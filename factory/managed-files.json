@@ -60,12 +60,12 @@
     {
       "module": "intake",
       "path": ".github/workflows/intake.lock.yml",
-      "sha256": "8c2a4f39db0e6950dff3fa069ff45e78bbfb17053b3f0f2ef67258502fe62112"
+      "sha256": "fce780bdeb57a35bd31fae23614f05017a09ced290939c176bbdb0d644aec475"
     },
     {
       "module": "intake",
       "path": ".github/workflows/intake.md",
-      "sha256": "37ed504fa500996537be61ab4e4cf53879295f221654d014a937fbe5190b32d0"
+      "sha256": "396d9986bf24d3aa1844a3de827b696559d6173a83244199d9e4fad37ebd3588"
     },
     {
       "module": "build_cloud",

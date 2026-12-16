@@ -87,17 +87,41 @@ fn explicit_generated_management_preserves_the_cli_plan() {
 }
 
 #[test]
-fn cli_with_existing_ci_remains_rejected_in_render_planning() {
+fn cli_existing_ci_uses_empty_inventory_and_literal_required_check_contexts() {
     let mut input = config();
     input.profile = "cli".into();
     input.modules.ci.management = acme::config::CiManagement::Existing;
+    input.modules.ci.required_checks = vec!["test".to_owned(), "MSRV / Linux".to_owned()];
     input.modules.ci.commands.clear();
     input.modules.ci.step_names.clear();
-    assert!(
-        build_render_plan(&input)
-            .unwrap_err()
-            .to_string()
-            .contains("existing CI requires")
+    let plan = build_render_plan(&input).unwrap();
+    assert!(plan.modules.iter().any(|module| module.name == "ci"));
+    assert!(plan.outputs.iter().all(|output| !matches!(
+        output.path,
+        ".github/workflows/ci.yml" | ".github/actions/setup-rust/action.yml"
+    )));
+    let ruleset = plan
+        .outputs
+        .iter()
+        .find(|output| output.path == ".github/rulesets/main.json")
+        .unwrap();
+    assert_eq!(
+        ruleset.inputs,
+        TemplateInputs::Ruleset {
+            name: "main".to_owned(),
+            required_checks: ["test", "MSRV / Linux"]
+                .into_iter()
+                .map(|context| acme::config::RequiredStatusCheckConfig {
+                    context: context.to_owned(),
+                    integration_id: Some(15368),
+                })
+                .collect(),
+            bypass_actors: Vec::new(),
+            required_linear_history: false,
+            required_review_thread_resolution: true,
+            required_approvals: 0,
+            require_extra_approval_for_unattributed_changes: false,
+        }
     );
 }
 

@@ -95,13 +95,17 @@ pub(crate) fn m2_byte_plan(
 ) -> Result<BytePlan, RenderPlanError> {
     let preset = validate_config(config)?;
     let plan = build_render_plan(config)?;
-    let library_inputs = if preset == Preset::RustLibrary {
-        Some(
+    let library_inputs = match preset {
+        Preset::RustLibrary => Some(
             crate::presets::preflight_library(root)
                 .map_err(|error| RenderPlanError(error.to_string()))?,
-        )
-    } else {
-        None
+        ),
+        Preset::RustCli if config.modules.ci.management == CiManagement::Existing => {
+            crate::presets::preflight_existing_cli(root)
+                .map_err(|error| RenderPlanError(error.to_string()))?;
+            None
+        }
+        Preset::RustCli => None,
     };
     m2_byte_plan_with_inputs(&plan, preset, library_inputs.as_ref())
 }

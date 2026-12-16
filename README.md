@@ -240,7 +240,7 @@ Init does not execute configured CI commands, call an LLM, read secret values,
 contact GitHub, provision settings, activate agent workflows, create a branch or
 PR, or start paid work. Repository administration needs separate owner approval.
 
-### Rust library preset
+### Rust CLI and library presets
 
 The Rust library preset (`acme.profile = "library"`, `acme.languages = ["rust"]`) works
 across `init`, `render`, `sync`, `compile` and read-only `doctor` under
@@ -250,36 +250,50 @@ workspace, no binary targets (`src/main.rs`, `src/bin/`, or `[[bin]]`), no
 custom `.cargo/config.toml` or `.cargo/config`, and a valid `Cargo.lock` when
 locked commands are used.
 
-`acme.modules.ci.management` selects how CI is owned for library configs (`"existing"`
-is rejected for CLI configs):
+Rust CLI configs (`acme.profile = "cli"`, `acme.languages = ["rust"]`) also
+support existing CI under
+[spec 0018](docs/specs/0018-existing-rust-cli-compatibility.md). Root-aware
+commands validate a single-package Rust 2024 manifest, MSRV of at least 1.85,
+a version-4 lockfile and at least one regular binary target. The preflight
+allows ordinary companion libraries, unexecuted build scripts, optional
+toolchain files, non-Rust example files and test fixture directories. It does
+not inspect unrelated trees or execute project tools.
 
-- `"generated"` (default): requires a concrete `rust-toolchain.toml` channel
-  with `rustfmt` and `clippy` components, exact `required_checks = ["CI"]`, and
+`acme.modules.ci.management` selects CI ownership for supported CLI and library
+configs:
+
+- `"generated"` (default): generated Rust CLI behavior is unchanged. For
+  libraries, it requires a concrete `rust-toolchain.toml` channel with
+  `rustfmt` and `clippy` components, exact `required_checks = ["CI"]`, and
   the four library commands (`cargo fmt --all -- --check`,
   `cargo clippy --locked --all-targets --all-features -- -D warnings`,
   `cargo test --locked --all-features`,
   `cargo doc --locked --no-deps --all-features`). Renders
   `.github/workflows/ci.yml` and `.github/actions/setup-rust/action.yml` using
   the repository's pinned toolchain.
-- `"existing"`: requires one or more non-empty `required_checks` and empty
+- `"existing"`: requires one or more distinct literal `required_checks` and empty
   `commands` and `step_names`. Omits `.github/workflows/ci.yml` and
   `.github/actions/setup-rust/action.yml` from managed outputs, preserves any
   authored CI files untouched, and emits the configured required check contexts
-  into `.github/rulesets/main.json`.
+  into `.github/rulesets/main.json`. For CLI configs, preflight also checks the
+  bounded Cargo manifest, targets, lockfile, toolchain and Cargo config without
+  inspecting authored workflow or release files.
 
-Switching a synced library from `generated` to `existing` CI is a manual
+Switching a synced project from `generated` to `existing` CI is a manual
 handoff: `sync` and `sync --check` fail before writing if generated CI outputs
 are still recorded in `factory/managed-files.json`. Switching from `existing`
-to `generated` fails on conflicting authored CI files without overwriting them.
+to `generated` adopts only exact rendered bytes and never overwrites conflicting
+authored CI files.
 
-Read-only `acme doctor` checks local library prerequisites, planned module
-assets, enabled M5 compiled agent inputs, and remote GitHub settings (including
-all configured `required_checks` contexts in the configured ruleset). In `existing`
+Read-only `acme doctor` checks local prerequisites, selected module assets,
+enabled M5 compiled agent inputs, and remote GitHub settings (including all
+configured `required_checks` contexts in the configured ruleset). In `existing`
 CI mode, doctor does not inspect authored CI files and reports explicit
 `UNVERIFIED` entries for workflow structure and CI execution evidence.
-`acme doctor --fix` rejects library and existing-CI configs before making any
-GitHub API calls. Workspaces, hybrid crates, source conversion, release
-automation, and other language presets remain out of scope.
+`acme doctor --fix` rejects Rust library and existing-CI configs before making
+any GitHub API calls. Workspaces, proc-macro crates, build-script execution,
+authored workflow changes, release automation and other language presets
+remain out of scope.
 
 ### Local sync
 

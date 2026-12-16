@@ -45,9 +45,18 @@ pub fn build_agent_source_plan(
 ) -> Result<AgentSourcePlan, RenderPlanError> {
     let m2 = build_render_plan(config)?;
     validate_agent_config(config)?;
-    if presets::select(config)? == Preset::RustLibrary {
-        presets::preflight_library(repository.as_ref())
-            .map_err(|source| RenderPlanError(source.to_string()))?;
+    match presets::select(config)? {
+        Preset::RustLibrary => {
+            presets::preflight_library(repository.as_ref())
+                .map_err(|source| RenderPlanError(source.to_string()))?;
+        }
+        Preset::RustCli
+            if config.modules.ci.management == crate::config::CiManagement::Existing =>
+        {
+            presets::preflight_existing_cli(repository.as_ref())
+                .map_err(|source| RenderPlanError(source.to_string()))?;
+        }
+        Preset::RustCli => {}
     }
     let mut manifests: BTreeMap<_, _> = m2
         .modules
