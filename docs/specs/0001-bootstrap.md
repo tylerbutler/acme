@@ -88,6 +88,10 @@ authorize the pending work listed here.
 The [direct-owner amendment exception](../../AGENTS.md#approved-amendments-to-existing-specs)
 also permits an explicitly accepted amendment to an existing spec and its
 bounded implementation in one PR, without first merging a separate spec PR.
+Full PR merge-metadata and prerequisite verification runs at
+[dispatch time](../../AGENTS.md#dispatch-time-verification); for an assigned
+issue dispatched through Build-cloud or owner direct assignment, the builder
+runs only local [builder-time checks](../../AGENTS.md#builder-time-checks).
 It changes no installed workflow gate or prerequisite.
 
 | Step | Scope | Readiness evidence |

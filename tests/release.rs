@@ -16,22 +16,41 @@ fn release_document(settings: &str) -> String {
 #[test]
 fn selected_release_config_is_typed_and_bounded() {
     let document = release_document(
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"\ndist_config = \"existing\"",
     );
     assert!(FactoryConfig::from_toml(&document).is_ok());
+    let generated = release_document(
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\"]",
+    );
+    assert!(FactoryConfig::from_toml(&generated).is_ok());
     for settings in [
         "enabled = true",
-        "enabled = true\nimplementation = \"other\"\nrelease_label = \"release\"",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"\"",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"${{ github.token }}\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"",
+        "enabled = true\nimplementation = \"other\"\nrelease_label = \"release\"\ndist_config = \"existing\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"\"\ndist_config = \"existing\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"${{ github.token }}\"\ndist_config = \"existing\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"\ndist_config = \"existing\"\nbinary = \"demo\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"\ndist_config = \"existing\"\ninclude = [\"LICENSE\"]",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"\ndist_config = \"generated\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"\ndist_config = \"generated\"\nbinary = \"demo\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = []",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\", \"LICENSE\"]",
         "enabled = false\nunknown = true",
     ] {
-        assert!(FactoryConfig::from_toml(&release_document(settings)).is_err());
+        assert!(
+            FactoryConfig::from_toml(&release_document(settings)).is_err(),
+            "{settings}"
+        );
     }
     assert!(
         FactoryConfig::from_toml(&document.replace("profile = \"cli\"", "profile = \"library\""))
             .is_err()
     );
+    let with_bypass = document.replace(
+        "[acme.bootstrap]",
+        "[acme.github.ruleset]\nbypass_actors = [{ actor_type = \"Team\", actor_id = 1, bypass_mode = \"always\" }]\n\n[acme.bootstrap]",
+    );
+    assert!(FactoryConfig::from_toml(&with_bypass).is_err());
     assert!(FactoryConfig::from_toml(&release_document("")).is_ok());
     let unchanged = FactoryConfig::from_toml(FACTORY).unwrap();
     assert_eq!(
@@ -45,13 +64,13 @@ struct Project(PathBuf);
 impl Project {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let project = Self(std::env::temp_dir().join(format!(
+        let project = Self(std::env::temp_dir().canonicalize().unwrap().join(format!(
             "acme-release-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         )));
         fs::create_dir_all(&project.0).unwrap();
-        project.write("Cargo.toml", "[package]\nname = \"demo\"\nversion = \"1.2.3\"\nedition = \"2024\"\nrust-version = \"1.85\"\npublish = false\n\n[package.metadata.dist]\ndist = true\n");
+        project.write("Cargo.toml", "[package]\nname = \"demo\"\nversion = \"1.2.3\"\nedition = \"2024\"\nrust-version = \"1.85\"\npublish = false\n\n[package.metadata.dist]\ndist = true\n\n[profile.dist]\ninherits = \"release\"\n");
         project.write("src/main.rs", "fn main() {}\n");
         project.write(
             "Cargo.lock",
@@ -64,6 +83,13 @@ impl Project {
             "# Changelog\n\n## 1.2.3\n\nRelease notes.\n",
         );
         project.write("dist-workspace.toml", DIST);
+        project
+    }
+
+    fn new_fresh() -> Self {
+        let project = Self::new();
+        fs::remove_file(project.0.join("dist-workspace.toml")).unwrap();
+        project.write("Cargo.toml", "[package]\nname = \"demo\"\nversion = \"1.2.3\"\nedition = \"2024\"\nrust-version = \"1.85\"\npublish = false\n\n[profile.dist]\ninherits = \"release\"\n");
         project
     }
 
@@ -97,10 +123,19 @@ const DIST: &str = r#"[workspace]
     "#;
 
 fn config() -> FactoryConfig {
-    let mut config = FactoryConfig::from_toml(&release_document(
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"",
-    ))
-    .unwrap();
+    config_with(
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"existing\"",
+    )
+}
+
+fn generated_config() -> FactoryConfig {
+    config_with(
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\"]",
+    )
+}
+
+fn config_with(release_settings: &str) -> FactoryConfig {
+    let mut config = FactoryConfig::from_toml(&release_document(release_settings)).unwrap();
     config.toolchain.acme.bootstrap = false;
     config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
     config.modules.intake.enabled = false;
@@ -295,13 +330,16 @@ fn metadata_dist_format_does_not_require_acme_config_and_preserves_bytes() {
     fs::remove_file(project.0.join("dist-workspace.toml")).unwrap();
     let cargo = fs::read_to_string(project.0.join("Cargo.toml"))
         .unwrap()
-        .replace("\n[package.metadata.dist]\ndist = true\n", "")
-        + "\n[package.metadata.dist]\n"
-        + &DIST
-            .split_once("[dist]\n")
-            .unwrap()
-            .1
-            .replace("[dist.binaries]", "[package.metadata.dist.binaries]");
+        .replace(
+            "\n[package.metadata.dist]\ndist = true\n",
+            &format!(
+                "\n[package.metadata.dist]\n{}",
+                DIST.split_once("[dist]\n")
+                    .unwrap()
+                    .1
+                    .replace("[dist.binaries]", "[package.metadata.dist.binaries]")
+            ),
+        );
     project.write("Cargo.toml", &cargo);
     sync_repository(&config(), &project.0, false).unwrap();
     assert_eq!(
@@ -495,8 +533,12 @@ fn package_local_archive_inputs_override_workspace_defaults() {
             .replace("auto-includes = false", "")
             .replace("include = [\"LICENSE\"]", ""),
     );
-    let cargo = fs::read_to_string(project.0.join("Cargo.toml")).unwrap()
-        + "\nauto-includes = false\ninclude = [\"LICENSE\"]\n";
+    let cargo = fs::read_to_string(project.0.join("Cargo.toml"))
+        .unwrap()
+        .replace(
+            "[package.metadata.dist]\ndist = true\n",
+            "[package.metadata.dist]\ndist = true\nauto-includes = false\ninclude = [\"LICENSE\"]\n",
+        );
     project.write("Cargo.toml", &cargo);
     render_to_directory_with_compiled_inputs(
         &config(),
@@ -509,7 +551,30 @@ fn package_local_archive_inputs_override_workspace_defaults() {
 
 struct Remote {
     gate: Result<Vec<serde_json::Value>, acme::GitHubError>,
+    rulesets: Result<Vec<serde_json::Value>, acme::GitHubError>,
+    ruleset_detail: Result<Vec<serde_json::Value>, acme::GitHubError>,
     reads: std::cell::Cell<usize>,
+}
+
+impl Remote {
+    fn clean(gate: Result<Vec<serde_json::Value>, acme::GitHubError>) -> Self {
+        Self {
+            gate,
+            rulesets: Ok(vec![serde_json::json!([
+                {"id": 1, "target": "branch", "enforcement": "active"}
+            ])]),
+            ruleset_detail: Ok(vec![serde_json::json!({
+                "id": 1,
+                "name": "main",
+                "target": "branch",
+                "enforcement": "active",
+                "bypass_actors": [],
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                "rules": []
+            })]),
+            reads: std::cell::Cell::new(0),
+        }
+    }
 }
 
 impl acme::GitHubTransport for Remote {
@@ -523,6 +588,12 @@ impl acme::GitHubTransport for Remote {
                 "id": 123, "full_name": "tylerbutler/acme", "default_branch": "main",
                 "allow_squash_merge": true, "allow_merge_commit": false, "allow_rebase_merge": false
             })]);
+        }
+        if endpoint.ends_with("/rulesets?includes_parents=true&per_page=100") {
+            return self.rulesets.clone();
+        }
+        if endpoint.ends_with("/rulesets/1") {
+            return self.ruleset_detail.clone();
         }
         Err(acme::GitHubError::ApiFailure)
     }
@@ -542,10 +613,9 @@ fn release_doctor_reports_exact_bytes_inactive_gate_and_assurance_without_writes
     let project = Project::new();
     let config = config();
     sync_repository(&config, &project.0, false).unwrap();
-    let remote = Remote {
-        gate: Ok(vec![serde_json::json!({"total_count":0, "variables":[]})]),
-        reads: std::cell::Cell::new(0),
-    };
+    let remote = Remote::clean(Ok(vec![
+        serde_json::json!({"total_count":0, "variables":[]}),
+    ]));
     let report = acme::run_doctor(&config, &project.0, &remote);
     assert!(
         report
@@ -569,6 +639,13 @@ fn release_doctor_reports_exact_bytes_inactive_gate_and_assurance_without_writes
             .any(|check| check.id == "github.release.gate"
                 && check.passed
                 && check.observed.contains("inactive"))
+    );
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|check| check.id == "github.release.ruleset-bypass" && check.passed),
+        "{report}"
     );
     assert!(
         report
@@ -596,6 +673,61 @@ fn release_doctor_reports_exact_bytes_inactive_gate_and_assurance_without_writes
 }
 
 #[test]
+fn release_doctor_enforces_explicit_empty_bypass_actors_with_admin_visibility() {
+    let project = Project::new();
+    let config = config();
+    sync_repository(&config, &project.0, false).unwrap();
+    for (detail, expected) in [
+        (
+            serde_json::json!({
+                "id": 1, "name": "main", "target": "branch", "enforcement": "active",
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                "rules": []
+            }),
+            "omitted bypass_actors",
+        ),
+        (
+            serde_json::json!({
+                "id": 1, "name": "main", "target": "branch", "enforcement": "active",
+                "bypass_actors": [{"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}],
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                "rules": []
+            }),
+            "permits 1 bypass actor",
+        ),
+    ] {
+        let mut remote = Remote::clean(Ok(vec![
+            serde_json::json!({"total_count":0, "variables":[]}),
+        ]));
+        remote.ruleset_detail = Ok(vec![detail]);
+        let report = acme::run_doctor(&config, &project.0, &remote);
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.id == "github.release.ruleset-bypass"
+                    && !check.passed
+                    && check.observed.contains(expected)),
+            "{report}"
+        );
+    }
+    let mut remote = Remote::clean(Ok(vec![
+        serde_json::json!({"total_count":0, "variables":[]}),
+    ]));
+    remote.rulesets = Ok(vec![serde_json::json!([])]);
+    let report = acme::run_doctor(&config, &project.0, &remote);
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|check| check.id == "github.release.ruleset-bypass"
+                && !check.passed
+                && check.observed.contains("no active branch ruleset")),
+        "{report}"
+    );
+}
+
+#[test]
 fn release_doctor_never_treats_unknown_gate_as_inactive() {
     let project = Project::new();
     let config = config();
@@ -607,14 +739,7 @@ fn release_doctor_never_treats_unknown_gate_as_inactive() {
             {"name":"ACME_GITHUB_RELEASE_ENABLED","value":"false"}
         ]})]),
     ] {
-        let report = acme::run_doctor(
-            &config,
-            &project.0,
-            &Remote {
-                gate,
-                reads: std::cell::Cell::new(0),
-            },
-        );
+        let report = acme::run_doctor(&config, &project.0, &Remote::clean(gate));
         assert!(
             report
                 .checks
@@ -623,4 +748,182 @@ fn release_doctor_never_treats_unknown_gate_as_inactive() {
             "{report}"
         );
     }
+}
+
+#[test]
+fn generated_dist_config_renders_syncs_detects_drift_and_removes_cleanly() {
+    let project = Project::new_fresh();
+    let mut config = generated_config();
+    let plan = build_render_plan(&config).unwrap();
+    let paths: Vec<_> = plan
+        .outputs
+        .iter()
+        .filter(|output| output.module == "github-release-execution")
+        .map(|output| output.path)
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            ".github/acme/release.py",
+            ".github/workflows/acme-release.yml",
+            "dist-workspace.toml",
+        ]
+    );
+    let destination = project.0.join("rendered");
+    render_to_directory_with_compiled_inputs(&config, &project.0, &destination, None).unwrap();
+    let rendered_dist = fs::read_to_string(destination.join("dist-workspace.toml")).unwrap();
+    assert!(rendered_dist.contains("cargo-dist-version = \"0.32.0\""));
+    assert!(rendered_dist.contains("include = [\"LICENSE\"]"));
+    assert!(rendered_dist.contains("x86_64-unknown-linux-gnu = [\"demo\"]"));
+    assert!(!rendered_dist.contains("__ACME_"));
+    assert!(!project.0.join("dist-workspace.toml").exists());
+
+    sync_repository(&config, &project.0, false).unwrap();
+    assert_eq!(
+        fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap(),
+        rendered_dist
+    );
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.0.join("factory/managed-files.json")).unwrap())
+            .unwrap();
+    assert!(
+        record["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == "dist-workspace.toml")
+    );
+    assert!(
+        !sync_repository(&config, &project.0, true)
+            .unwrap()
+            .metadata_changed
+    );
+
+    let remote = Remote::clean(Ok(vec![
+        serde_json::json!({"total_count":0, "variables":[]}),
+    ]));
+    let report = acme::run_doctor(&config, &project.0, &remote);
+    let release_checks: Vec<_> = report
+        .checks
+        .iter()
+        .filter(|check| check.id.starts_with("local.release"))
+        .collect();
+    assert_eq!(release_checks.len(), 5);
+    assert!(release_checks.iter().all(|check| check.passed), "{report}");
+
+    project.write("dist-workspace.toml", "# manual edit\n");
+    let drift_report = acme::run_doctor(&config, &project.0, &remote);
+    assert!(
+        drift_report
+            .checks
+            .iter()
+            .any(|check| check.id == "local.release.bytes.dist-workspace.toml" && !check.passed)
+    );
+    config.modules.release.enabled = false;
+    assert!(
+        sync_repository(&config, &project.0, false)
+            .unwrap_err()
+            .to_string()
+            .contains("modified owned")
+    );
+    project.write("dist-workspace.toml", &rendered_dist);
+    sync_repository(&config, &project.0, false).unwrap();
+    for path in paths {
+        assert!(!project.0.join(path).exists(), "{path} should be removed");
+    }
+    assert!(project.0.join("LICENSE").is_file());
+    assert!(project.0.join("CHANGELOG.md").is_file());
+}
+
+#[test]
+fn generated_dist_config_adopts_exact_bytes_and_rejects_conflicts_and_metadata_dist() {
+    let project = Project::new_fresh();
+    let config = generated_config();
+    project.write("dist-workspace.toml", "# custom unowned dist\n");
+    let conflict = sync_repository(&config, &project.0, false)
+        .unwrap_err()
+        .to_string();
+    assert!(conflict.contains("conflicting unowned file"), "{conflict}");
+    assert!(!project.0.join("factory/managed-files.json").exists());
+
+    let destination = project.0.join("rendered");
+    render_to_directory_with_compiled_inputs(&config, &project.0, &destination, None).unwrap();
+    let exact = fs::read_to_string(destination.join("dist-workspace.toml")).unwrap();
+    project.write("dist-workspace.toml", &exact);
+    let summary = sync_repository(&config, &project.0, false).unwrap();
+    assert!(
+        !summary
+            .creates
+            .iter()
+            .any(|path| path == "dist-workspace.toml")
+    );
+    assert!(
+        !summary
+            .updates
+            .iter()
+            .any(|path| path == "dist-workspace.toml")
+    );
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.0.join("factory/managed-files.json")).unwrap())
+            .unwrap();
+    assert!(
+        record["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == "dist-workspace.toml")
+    );
+
+    let metadata_project = Project::new_fresh();
+    let cargo = fs::read_to_string(metadata_project.0.join("Cargo.toml")).unwrap()
+        + "\n[package.metadata.dist]\ndist = true\n";
+    metadata_project.write("Cargo.toml", &cargo);
+    let metadata_error = render_to_directory_with_compiled_inputs(
+        &config,
+        &metadata_project.0,
+        &metadata_project.0.join("out"),
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        metadata_error.contains("forbids [package.metadata.dist]"),
+        "{metadata_error}"
+    );
+
+    let no_profile = Project::new_fresh();
+    no_profile.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"1.2.3\"\nedition = \"2024\"\nrust-version = \"1.85\"\npublish = false\n",
+    );
+    let profile_error = render_to_directory_with_compiled_inputs(
+        &config,
+        &no_profile.0,
+        &no_profile.0.join("out"),
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(profile_error.contains("[profile.dist]"), "{profile_error}");
+}
+
+#[test]
+fn switching_from_generated_to_existing_dist_config_requires_manual_handoff() {
+    let project = Project::new_fresh();
+    let generated = generated_config();
+    sync_repository(&generated, &project.0, false).unwrap();
+    let before = fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap();
+
+    let existing = config();
+    let error = sync_repository(&existing, &project.0, false)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("hand off or remove dist-workspace.toml"),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap(),
+        before
+    );
 }

@@ -243,10 +243,24 @@ def active_settings(document):
     label = release.get("release_label")
     require(isinstance(label, str) and label.strip() == label and label,
             "a literal release label is required")
+    dist_config_mode = release.get("dist_config")
+    require(dist_config_mode in ("generated", "existing"),
+            "release dist_config must be generated or existing")
+    if dist_config_mode == "generated":
+        binary = release.get("binary")
+        include = release.get("include")
+        require(isinstance(binary, str) and NAME.fullmatch(binary),
+                "generated dist_config requires a literal release binary name")
+        require(isinstance(include, list) and include
+                and all(isinstance(item, str) and item for item in include),
+                "generated dist_config requires an explicit nonempty include list")
+    else:
+        require(release.get("binary") is None and not release.get("include"),
+                "existing dist_config must not set binary or include")
     project = config.get("project", config)
     require(project.get("profile") == "cli" and project.get("languages") == ["rust"],
             "release execution requires one Rust CLI project")
-    return config, label
+    return config, label, release
 
 
 def repository_name(config):
@@ -264,6 +278,7 @@ def verify_policy(api, repository, branch, head):
     protected = False
     no_force_push = False
     no_delete = False
+    bypass_actors_visibility = "verified_empty"
     policy = []
     for summary in rules:
         if summary.get("enforcement") != "active":
@@ -283,10 +298,14 @@ def verify_policy(api, repository, branch, head):
             continue
         if not any(v in ("~DEFAULT_BRANCH", "~ALL", ref) for v in includes):
             continue
-        require(isinstance(detail.get("bypass_actors"), list),
-                "ruleset bypass visibility is unknown; owner must qualify explicit bypass_actors "
-                "visibility with GITHUB_TOKEN before activation")
-        require(not detail["bypass_actors"], "branch ruleset bypass is unsupported")
+        bypass_actors = detail.get("bypass_actors")
+        if bypass_actors is None:
+            # GitHub omits bypass_actors for GITHUB_TOKEN; acme doctor enforces bypass policy with admin auth.
+            bypass_actors_visibility = "unverified_by_github_token"
+        else:
+            require(isinstance(bypass_actors, list),
+                    "ruleset bypass_actors must be a list when present")
+            require(not bypass_actors, "branch ruleset bypass is unsupported")
         require(isinstance(detail.get("rules"), list),
                 "ruleset rule visibility is unknown; owner policy qualification is required")
         policy.append(detail)
@@ -317,7 +336,11 @@ def verify_policy(api, repository, branch, head):
                 f"required Actions check is not successful for reviewed head: {name}")
         observations.append({"name": name, "app_id": app, "head_sha": head,
                              "id": matches[0]["id"]})
-    return {"sha256": digest(json_bytes(policy)), "checks": observations}
+    return {
+        "sha256": digest(json_bytes(policy)),
+        "checks": observations,
+        "bypass_actors_visibility": bypass_actors_visibility,
+    }
 
 
 def peel_tag(api, repository, tag):
@@ -375,7 +398,7 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
         return {"release": False, "published": False,
                 "reason": "ACME_GITHUB_RELEASE_ENABLED is not true; execution is inactive"}
     require(re.fullmatch(r"[1-9][0-9]*", str(run_id)), "originating workflow run ID is required")
-    config, label = active_settings(tomllib.loads(regular(root, config_path).read_text()))
+    config, label, release_cfg = active_settings(tomllib.loads(regular(root, config_path).read_text()))
     require(repository_name(config) == repository, "configured repository does not match transport")
     prefix = "repos/" + repository
     repo = api.request("GET", prefix)
@@ -393,10 +416,12 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
             "current provider configuration must be a regular file")
     try:
         current_bytes = base64.b64decode("".join(current["content"].split()), validate=True)
-        current_config, current_label = active_settings(tomllib.loads(current_bytes.decode()))
+        current_config, current_label, current_release = active_settings(
+            tomllib.loads(current_bytes.decode()))
     except (ValueError, KeyError) as error:
         raise ReleaseError("invalid current default-branch provider configuration") from error
-    require(repository_name(current_config) == repository and current_label == label,
+    require(repository_name(current_config) == repository and current_label == label
+            and current_release.get("dist_config") == release_cfg.get("dist_config"),
             "current default-branch release provider/label differs")
     require(os.environ.get("ACME_RELEASE_REPOSITORY", repository) == repository
             and os.environ.get("ACME_RELEASE_LABEL", label) == label,
@@ -428,9 +453,11 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
             and compare.get("merge_base_commit", {}).get("sha") == revision,
             "release revision is no longer reachable from the default branch")
     policy = verify_policy(api, repository, branch, head)
-    authored, merged_label = active_settings(tree_file(root, revision, config_path))
-    require(repository_name(authored) == repository and merged_label == label,
+    authored, merged_label, authored_release = active_settings(tree_file(root, revision, config_path))
+    require(repository_name(authored) == repository and merged_label == label
+            and authored_release.get("dist_config") == release_cfg.get("dist_config"),
             "merged release provider differs from current selection")
+    dist_config_mode = authored_release["dist_config"]
     cargo_bytes = git_file(root, revision, "Cargo.toml")
     cargo = tomllib.loads(cargo_bytes.decode())
     require("workspace" not in cargo and "package" in cargo, "Cargo workspaces are unsupported")
@@ -455,24 +482,37 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
     require(re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?", toolchain),
             "a concrete approved Rust toolchain is required")
     dist_path = "dist-workspace.toml"
-    try:
-        dist_document = tree_file(root, revision, dist_path)
-        dist = dist_document["dist"]
-        require("workspace" not in dist_document or dist_document["workspace"].get("members") == ["cargo:."],
-                "unsupported cargo-dist workspace members")
-        paths.append(dist_path)
-    except ReleaseError:
-        entry = run(["git", "ls-tree", revision, "--", dist_path], root)
-        require(not entry, "invalid dist-workspace.toml")
-        dist_path = "Cargo.toml"
-        dist = package.get("metadata", {}).get("dist", {})
     package_dist = package.get("metadata", {}).get("dist", {})
     require(isinstance(package_dist, dict), "package.metadata.dist must be a table")
-    if dist_path == "dist-workspace.toml":
-        allowed = {"dist", "binaries", "include", "auto-includes", "features", "all-features",
-                   "default-features", "unix-archive", "windows-archive"}
-        require(set(package_dist) <= allowed, "unsupported package cargo-dist override")
-        dist = {**dist, **package_dist}
+    if dist_config_mode == "generated":
+        require(not package_dist, "generated dist_config forbids [package.metadata.dist] in Cargo.toml")
+        dist_document = tree_file(root, revision, dist_path)
+        dist = dist_document.get("dist")
+        require(isinstance(dist, dict), "generated dist-workspace.toml requires a [dist] table")
+        require("workspace" not in dist_document
+                or dist_document["workspace"].get("members") == ["cargo:."],
+                "unsupported cargo-dist workspace members")
+        require(dist.get("auto-includes") is False,
+                "generated dist-workspace.toml requires auto-includes = false")
+        paths.append(dist_path)
+    else:
+        try:
+            dist_document = tree_file(root, revision, dist_path)
+            dist = dist_document["dist"]
+            require("workspace" not in dist_document
+                    or dist_document["workspace"].get("members") == ["cargo:."],
+                    "unsupported cargo-dist workspace members")
+            paths.append(dist_path)
+        except ReleaseError:
+            entry = run(["git", "ls-tree", revision, "--", dist_path], root)
+            require(not entry, "invalid dist-workspace.toml")
+            dist_path = "Cargo.toml"
+            dist = package_dist
+        if dist_path == "dist-workspace.toml":
+            allowed = {"dist", "binaries", "include", "auto-includes", "features", "all-features",
+                       "default-features", "unix-archive", "windows-archive"}
+            require(set(package_dist) <= allowed, "unsupported package cargo-dist override")
+            dist = {**dist, **package_dist}
     require(dist.get("cargo-dist-version") == DIST_VERSION, "cargo-dist must be pinned to 0.32.0")
     require(set(dist.get("targets", [])) == set(TARGETS)
             and len(dist["targets"]) == len(TARGETS), "all five supported targets are required")
@@ -487,9 +527,9 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
             "unsupported cargo-dist MSVC runtime configuration")
     require(not dist.get("ssldotcom-windows-sign") and not dist.get("macos-sign"),
             "application signing is unsupported")
-    selected = package.get("metadata", {}).get("dist", {}).get("binaries", dist.get("binaries"))
-    require(package.get("publish") is not False or package_dist.get("dist") is True,
-            "publish=false packages require package.metadata.dist.dist=true")
+    selected = package_dist.get("binaries", dist.get("binaries"))
+    require(package.get("publish") is not False or dist.get("dist") is True,
+            "publish=false packages require cargo-dist dist = true")
     require(isinstance(selected, dict), "explicit per-target cargo-dist binary selections are required")
     if isinstance(selected, dict):
         require(set(selected) == set(TARGETS)
@@ -500,6 +540,11 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
     require(isinstance(selected, list) and len(selected) == 1 and NAME.fullmatch(selected[0]),
             "exactly one explicitly selected release binary is required")
     binary = selected[0]
+    if dist_config_mode == "generated":
+        require(binary == authored_release["binary"],
+                "generated dist-workspace.toml binary differs from factory.toml")
+        require(dist.get("include") == authored_release["include"],
+                "generated dist-workspace.toml include differs from factory.toml")
     files = tracked_files(root, revision)
     entry = binary_entry(cargo, package, binary, files)
     require(git_file(root, revision, entry).decode().strip(), "selected binary entry point is empty")
@@ -581,7 +626,8 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
         "revision": revision, "reviewed_head": head, "parent": parent,
         "default_branch": branch, "version": version, "tag": tag, "package": package["name"],
         "binary": binary, "config": config_path, "sources": sources, "notes": notes,
-        "changelog": changelog, "dist_config": dist_path, "toolchain": toolchain,
+        "changelog": changelog, "dist_config": dist_path, "dist_config_mode": dist_config_mode,
+        "toolchain": toolchain,
         "include": includes, "installers": installers, "source_tarball": dist.get("source-tarball", True),
         "attest": dist.get("github-attestations", False), "profile": "dist",
         "run_id": str(run_id), "policy": policy, "gate": gate,
@@ -1158,7 +1204,8 @@ def collect(candidate, root, inputs, artifact_metadata, output):
         "cargo_dist_version": DIST_VERSION, "cargo_profile": candidate["profile"],
         "tools": {"python": sys.version, "git": run(["git", "--version"]),
                   "gh": run(["gh", "--version"])},
-        "run_id": candidate["run_id"], "builds": sorted(builds, key=lambda x: x["target"]),
+        "run_id": candidate["run_id"], "policy": candidate["policy"],
+        "builds": sorted(builds, key=lambda x: x["target"]),
         "assets": assets, "attestations": {"required": candidate["attest"], "verified": False, "subjects": []},
         "homebrew": {"selected": "homebrew" in candidate["installers"],
                      "status": "separately-owned; not executed"},

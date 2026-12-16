@@ -1,5 +1,6 @@
-use super::{PlannedOutput, TemplateInputs, final_byte_plan};
+use super::{CiStep, PlannedOutput, TemplateInputs, final_byte_plan};
 use crate::FactoryConfig;
+use crate::config::{BypassActorConfig, BypassActorType, BypassMode, RequiredStatusCheckConfig};
 use crate::presets::{LibraryInputs, Preset};
 use std::fmt::{self, Write as _};
 use std::fs::{self, OpenOptions};
@@ -17,11 +18,28 @@ impl fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
-/// Render M2-only CLI configurations; library presets and enabled agents need root-aware APIs.
+/// Render M2-only CLI configurations; library presets, enabled agents, and enabled release-intent need root-aware APIs.
 pub fn render_to_directory(config: &FactoryConfig, destination: &Path) -> Result<(), RenderError> {
-    if crate::presets::select(config) == Ok(Preset::RustLibrary) {
+    if let Ok(preset @ (Preset::RustLibrary | Preset::GleamLibrary)) =
+        crate::presets::select(config)
+    {
+        let name = if preset == Preset::RustLibrary {
+            "Rust"
+        } else {
+            "Gleam"
+        };
+        return Err(RenderError(format!(
+            "{name} library rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
+        )));
+    }
+    if config
+        .modules
+        .release_intent
+        .as_ref()
+        .is_some_and(|module| module.enabled)
+    {
         return Err(RenderError(
-            "Rust library rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
+            "enabled release_intent rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
                 .to_owned(),
         ));
     }
@@ -86,71 +104,43 @@ pub(super) fn render_output(
     preset: Preset,
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Vec<u8>, RenderError> {
-    let substitutions = match &output.inputs {
-        TemplateInputs::Static => Vec::new(),
-        TemplateInputs::Release { repository, label } => {
-            return render_release(output.template, repository, label.as_str());
+    if let TemplateInputs::Release { repository, label } = &output.inputs {
+        return render_release(output.template, repository, label.as_str());
+    }
+    if let TemplateInputs::ReleaseDist { binary, include } = &output.inputs {
+        return render_release_dist(output.template, binary.as_str(), include);
+    }
+    let substitutions = output_substitutions(output, preset, library_inputs)?;
+    let pin_substitutions = crate::action_pins::substitutions().map_err(RenderError)?;
+    let template_bytes = match (&output.inputs, output.path) {
+        (
+            TemplateInputs::ReleaseIntent {
+                config:
+                    crate::config::ReleaseIntentModuleConfig {
+                        implementation: crate::config::ReleaseIntentImplementation::Trellis,
+                        ..
+                    },
+            },
+            ".github/workflows/changelog-check.yml",
+        ) => {
+            &include_bytes!("../../modules/release-intent/assets/changelog-check-trellis.yml.tmpl")
+                [..]
         }
-        TemplateInputs::Ci {
-            required_check,
-            steps,
-        } => {
-            let (toolchain, components) = match preset {
-                Preset::RustCli => ("1.85".to_owned(), "rustfmt,clippy".to_owned()),
-                Preset::RustLibrary => {
-                    let inputs = library_inputs.ok_or_else(|| {
-                        RenderError(
-                            "Rust library generated CI requires captured project toolchain inputs"
-                                .to_owned(),
-                        )
-                    })?;
-                    (inputs.channel.clone(), inputs.components.join(","))
-                }
-            };
-            let rendered_steps = steps
-                .iter()
-                .map(|step| {
-                    format!(
-                        "      - name: {}\n        run: {}",
-                        yaml_scalar(&step.name),
-                        yaml_scalar(&step.command)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            vec![
-                ("CI_CHECK", yaml_scalar(required_check)),
-                ("RUST_TOOLCHAIN", yaml_scalar(&toolchain)),
-                ("RUST_COMPONENTS", yaml_scalar(&components)),
-                ("CI_STEPS", rendered_steps),
-            ]
+        (
+            TemplateInputs::ReleaseIntent {
+                config:
+                    crate::config::ReleaseIntentModuleConfig {
+                        implementation: crate::config::ReleaseIntentImplementation::Trellis,
+                        ..
+                    },
+            },
+            ".github/workflows/release-intent.yml",
+        ) => {
+            &include_bytes!("../../modules/release-intent/assets/release-intent-trellis.yml.tmpl")[..]
         }
-        TemplateInputs::Ruleset {
-            required_checks,
-            required_approvals,
-            require_extra_approval_for_unattributed_changes,
-        } => {
-            let checks = required_checks
-                .iter()
-                .map(|check| {
-                    format!(
-                        "          {{\"context\": {}, \"integration_id\": 15368}}",
-                        json_string(check)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(",\n");
-            vec![
-                ("REQUIRED_CHECKS", checks),
-                ("REQUIRED_APPROVALS", required_approvals.to_string()),
-                (
-                    "EXTRA_APPROVAL",
-                    require_extra_approval_for_unattributed_changes.to_string(),
-                ),
-            ]
-        }
+        _ => output.template,
     };
-    let template = std::str::from_utf8(output.template)
+    let template = std::str::from_utf8(template_bytes)
         .map_err(|error| RenderError(format!("invalid template for {}: {error}", output.path)))?;
     let template = template.replace("\r\n", "\n").replace('\r', "\n");
     let mut remaining = template.as_str();
@@ -163,9 +153,16 @@ pub(super) fn render_output(
                 output.path
             ))
         })?;
-        let (_, value) = substitutions
+        let value = substitutions
             .iter()
             .find(|(name, _)| *name == key)
+            .map(|(_, value)| value.as_str())
+            .or_else(|| {
+                pin_substitutions
+                    .iter()
+                    .find(|(name, _)| name == key)
+                    .map(|(_, value)| value.as_str())
+            })
             .ok_or_else(|| RenderError(format!("unknown placeholder {key} in {}", output.path)))?;
         rendered.push_str(value);
         remaining = rest;
@@ -194,6 +191,265 @@ fn render_release(template: &[u8], repository: &str, label: &str) -> Result<Vec<
     }
     rendered.push_str(remaining);
     Ok(rendered.into_bytes())
+}
+
+fn render_release_dist(
+    template: &[u8],
+    binary: &str,
+    include: &[crate::config::ReleaseIncludePath],
+) -> Result<Vec<u8>, RenderError> {
+    let template = std::str::from_utf8(template)
+        .map_err(|error| RenderError(format!("invalid release dist template: {error}")))?;
+    let rendered_include = format!(
+        "[{}]",
+        include
+            .iter()
+            .map(|entry| json_string(entry.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let rendered_binary = json_string(binary);
+    // Use one pass so inserted values cannot expand into additional placeholders.
+    let mut rendered = String::new();
+    let mut remaining = template;
+    while let Some((before, after)) = remaining.split_once("__ACME_") {
+        rendered.push_str(before);
+        let (key, rest) = after
+            .split_once("__")
+            .ok_or_else(|| RenderError("unclosed release dist placeholder".to_owned()))?;
+        rendered.push_str(match key {
+            "DIST_INCLUDE" => &rendered_include,
+            "DIST_BINARY" => &rendered_binary,
+            _ => {
+                return Err(RenderError(format!(
+                    "unknown release dist placeholder {key}"
+                )));
+            }
+        });
+        remaining = rest;
+    }
+    rendered.push_str(remaining);
+    Ok(rendered.into_bytes())
+}
+
+fn output_substitutions(
+    output: &PlannedOutput,
+    preset: Preset,
+    library_inputs: Option<&LibraryInputs>,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    match &output.inputs {
+        TemplateInputs::Static
+        | TemplateInputs::Release { .. }
+        | TemplateInputs::ReleaseDist { .. } => Ok(Vec::new()),
+        TemplateInputs::Ci {
+            required_check,
+            steps,
+        } => ci_substitutions(required_check, steps, preset, library_inputs),
+        TemplateInputs::Ruleset {
+            name,
+            required_checks,
+            bypass_actors,
+            required_linear_history,
+            required_review_thread_resolution,
+            required_approvals,
+            require_extra_approval_for_unattributed_changes,
+        } => Ok(ruleset_substitutions(
+            name,
+            required_checks,
+            bypass_actors,
+            *required_linear_history,
+            *required_review_thread_resolution,
+            *required_approvals,
+            *require_extra_approval_for_unattributed_changes,
+        )),
+        TemplateInputs::ReleaseIntent { config } => release_intent_substitutions(config),
+    }
+}
+
+fn ci_substitutions(
+    required_check: &str,
+    steps: &[CiStep],
+    preset: Preset,
+    library_inputs: Option<&LibraryInputs>,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let (toolchain, components) = match preset {
+        Preset::RustCli => ("1.85".to_owned(), "rustfmt,clippy".to_owned()),
+        Preset::RustLibrary => {
+            let inputs = library_inputs.ok_or_else(|| {
+                RenderError(
+                    "Rust library generated CI requires captured project toolchain inputs"
+                        .to_owned(),
+                )
+            })?;
+            (inputs.channel.clone(), inputs.components.join(","))
+        }
+        Preset::GleamLibrary => {
+            return Err(RenderError("Gleam generated CI is unsupported".to_owned()));
+        }
+    };
+    let rendered_steps = steps
+        .iter()
+        .map(|step| {
+            format!(
+                "      - name: {}\n        run: {}",
+                yaml_scalar(&step.name),
+                yaml_scalar(&step.command)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(vec![
+        ("CI_CHECK", yaml_scalar(required_check)),
+        ("RUST_TOOLCHAIN", yaml_scalar(&toolchain)),
+        ("RUST_COMPONENTS", yaml_scalar(&components)),
+        ("CI_STEPS", rendered_steps),
+    ])
+}
+
+fn ruleset_substitutions(
+    name: &str,
+    required_checks: &[RequiredStatusCheckConfig],
+    bypass_actors: &[BypassActorConfig],
+    required_linear_history: bool,
+    required_review_thread_resolution: bool,
+    required_approvals: u32,
+    require_extra_approval_for_unattributed_changes: bool,
+) -> Vec<(&'static str, String)> {
+    let checks = required_checks
+        .iter()
+        .map(|check| {
+            check.integration_id.map_or_else(
+                || format!("          {{\"context\": {}}}", json_string(&check.context)),
+                |integration_id| {
+                    format!(
+                        "          {{\"context\": {}, \"integration_id\": {integration_id}}}",
+                        json_string(&check.context)
+                    )
+                },
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",\n");
+    let bypass_actors = if bypass_actors.is_empty() {
+        "[]".to_owned()
+    } else {
+        format!(
+            "[\n{}\n  ]",
+            bypass_actors
+                .iter()
+                .map(render_bypass_actor)
+                .collect::<Vec<_>>()
+                .join(",\n")
+        )
+    };
+    vec![
+        ("RULESET_NAME", json_string(name)),
+        ("BYPASS_ACTORS", bypass_actors),
+        (
+            "LINEAR_HISTORY",
+            if required_linear_history {
+                ",\n    {\"type\": \"required_linear_history\"}".to_owned()
+            } else {
+                String::new()
+            },
+        ),
+        ("REQUIRED_CHECKS", checks),
+        (
+            "REQUIRED_REVIEW_THREAD_RESOLUTION",
+            required_review_thread_resolution.to_string(),
+        ),
+        ("REQUIRED_APPROVALS", required_approvals.to_string()),
+        (
+            "EXTRA_APPROVAL",
+            require_extra_approval_for_unattributed_changes.to_string(),
+        ),
+    ]
+}
+
+fn release_intent_substitutions(
+    config: &crate::config::ReleaseIntentModuleConfig,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let runs_on = match config.runs_on {
+        crate::config::ReleaseRunner::Ubuntu2604 => "ubuntu-26.04",
+        crate::config::ReleaseRunner::Ubuntu2404 => "ubuntu-24.04",
+        crate::config::ReleaseRunner::Ubuntu2204 => "ubuntu-22.04",
+    };
+    let mut values = vec![
+        ("RUNS_ON", yaml_scalar(runs_on)),
+        ("APP_ID_SECRET", config.app_id_secret.clone()),
+        (
+            "APP_PRIVATE_KEY_SECRET",
+            config.app_private_key_secret.clone(),
+        ),
+    ];
+    match config.implementation {
+        crate::config::ReleaseIntentImplementation::Changie => {
+            let changie = config.changie.as_ref().ok_or_else(|| {
+                RenderError("Changie release intent requires a changie table".to_owned())
+            })?;
+            values.extend([
+                ("BASE_BRANCH", yaml_scalar("main")),
+                (
+                    "MISSING_HINT",
+                    yaml_scalar(changie.missing_entry_hint.as_deref().unwrap_or("")),
+                ),
+                ("PR_TITLE_TEMPLATE", yaml_scalar(&changie.pr_title_template)),
+                (
+                    "VERSION_FILES",
+                    changie
+                        .version_files
+                        .iter()
+                        .map(|path| format!("            {path}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                (
+                    "LOCK_REFRESH",
+                    if changie.update_cargo_lock {
+                        "\n          post-batch-command: cargo update --workspace".to_owned()
+                    } else {
+                        String::new()
+                    },
+                ),
+            ]);
+        }
+        crate::config::ReleaseIntentImplementation::Trellis => {
+            let trellis = config.trellis.as_ref().ok_or_else(|| {
+                RenderError("Trellis release intent requires a trellis table".to_owned())
+            })?;
+            values.extend([
+                ("BASE_BRANCH", yaml_scalar(&trellis.base_branch)),
+                ("RELEASE_BRANCH", yaml_scalar(&trellis.release_branch)),
+                (
+                    "RELEASE_MODE",
+                    yaml_scalar(match trellis.release_mode {
+                        crate::config::TrellisReleaseMode::Hex => "hex",
+                        crate::config::TrellisReleaseMode::GitOnly => "git_only",
+                        crate::config::TrellisReleaseMode::Mixed => "mixed",
+                    }),
+                ),
+            ]);
+        }
+    }
+    Ok(values)
+}
+
+fn render_bypass_actor(actor: &BypassActorConfig) -> String {
+    let actor_type = match actor.actor_type {
+        BypassActorType::Integration => "Integration",
+        BypassActorType::RepositoryRole => "RepositoryRole",
+        BypassActorType::Team => "Team",
+    };
+    let bypass_mode = match actor.bypass_mode {
+        BypassMode::Always => "always",
+        BypassMode::PullRequest => "pull_request",
+    };
+    format!(
+        "    {{\"actor_type\": {}, \"actor_id\": {}, \"bypass_mode\": {}}}",
+        json_string(actor_type),
+        actor.actor_id,
+        json_string(bypass_mode)
+    )
 }
 
 fn yaml_scalar(value: &str) -> String {

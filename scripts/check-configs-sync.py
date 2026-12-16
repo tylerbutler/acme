@@ -51,13 +51,24 @@ def main():
             "cliff.toml does not exist. Run: python3 scripts/generate-cliff-configs.py"
         )
 
+    # Check action pins sync
+    pin_check = subprocess.run(
+        ["python3", str(root / "scripts" / "sync-action-pins.py"), "--check"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if pin_check.returncode != 0:
+        detail = (pin_check.stdout or pin_check.stderr).strip()
+        errors.append(detail or "action pins out of sync with action-pins.toml")
+
     if errors:
         print("Config sync check failed:\n")
         for error in errors:
             print(f"  - {error}\n")
         sys.exit(1)
     else:
-        print("All configs are in sync with commit-types.json")
+        print("All configs are in sync with commit-types.json and action-pins.toml")
         sys.exit(0)
 
 

@@ -30,9 +30,13 @@ fmt-check:
 generate-configs:
     python3 scripts/generate-cliff-configs.py
     python3 scripts/generate-commitlint-config.py
+    python3 scripts/sync-action-pins.py
 
 check-configs:
     python3 scripts/check-configs-sync.py
+
+update-action-pins *args:
+    python3 scripts/update-action-pins.py {{args}}
 
 generate-schema:
     cargo run --locked --bin generate-schema

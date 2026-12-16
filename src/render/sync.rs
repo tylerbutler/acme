@@ -114,8 +114,9 @@ pub fn sync_repository_with_compiled_inputs(
     check: bool,
     compiled_inputs: Option<&Path>,
 ) -> Result<SyncReport, SyncError> {
-    let root = checked_sync_root(root)?;
+    let root = checked_root(root, "sync")?;
     reject_existing_ci_handoff(config, &root)?;
+    reject_existing_release_dist_handoff(config, &root)?;
     let plan = final_byte_plan(config, &root, compiled_inputs)
         .map_err(|error| SyncError(error.to_string()))?;
     synchronize_with_changes(&root, check, BTreeMap::new(), plan)
@@ -141,9 +142,9 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     init::validate_config(&config)?;
     let render_plan = build_render_plan(&config).map_err(|error| SyncError(error.to_string()))?;
     let preset = presets::select(&config).map_err(|error| SyncError(error.to_string()))?;
-    let root = checked_sync_root(root)?;
+    let root = checked_root(root, "sync")?;
     if config.modules.release.enabled {
-        crate::release::preflight(&root)?;
+        crate::release::preflight(&config, &root)?;
     }
     let mut changes = BTreeMap::new();
     let library_inputs = prepare_init(&config, preset, &root, &bytes, &mut changes)?;
@@ -152,23 +153,28 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     synchronize_with_changes(&root, false, changes, plan)
 }
 
-fn checked_sync_root(root: &Path) -> Result<PathBuf, SyncError> {
+pub fn checked_root(root: &Path, label: &str) -> Result<PathBuf, SyncError> {
+    if root.as_os_str().is_empty() {
+        return Err(SyncError(format!(
+            "{label} root must be an existing directory"
+        )));
+    }
     if root.components().any(|part| part == Component::ParentDir) {
-        return Err(SyncError(
-            "sync root must not contain parent (..) components".to_owned(),
-        ));
+        return Err(SyncError(format!(
+            "{label} root must not contain parent (..) components"
+        )));
     }
     let root = std::path::absolute(root).map_err(|error| io_error(root, &error))?;
     if root.components().any(|part| part == Component::ParentDir) {
-        return Err(SyncError(
-            "sync root must not contain parent (..) components".to_owned(),
-        ));
+        return Err(SyncError(format!(
+            "{label} root must not contain parent (..) components"
+        )));
     }
     check_directories(&root)?;
     if !root.is_dir() {
-        return Err(SyncError(
-            "sync root must be an existing directory".to_owned(),
-        ));
+        return Err(SyncError(format!(
+            "{label} root must be an existing directory"
+        )));
     }
     Ok(root)
 }
@@ -280,6 +286,25 @@ fn reject_existing_ci_handoff(config: &FactoryConfig, root: &Path) -> Result<(),
     Ok(())
 }
 
+fn reject_existing_release_dist_handoff(
+    config: &FactoryConfig,
+    root: &Path,
+) -> Result<(), SyncError> {
+    if !config.modules.release.enabled
+        || config.modules.release.dist_config != Some(crate::config::ReleaseDistConfig::Existing)
+    {
+        return Ok(());
+    }
+    let record_path = root.join(RECORD);
+    let old = read_record(read_regular(&record_path)?.as_deref())?;
+    if old.iter().any(|entry| entry.path == "dist-workspace.toml") {
+        return Err(SyncError(format!(
+            "cannot switch acme.modules.release.dist_config from generated to existing while ownership record owns dist-workspace.toml; hand off or remove dist-workspace.toml and update {RECORD} manually before running acme sync"
+        )));
+    }
+    Ok(())
+}
+
 fn prepare_init(
     config: &FactoryConfig,
     preset: Preset,
@@ -298,6 +323,7 @@ fn prepare_init(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_error(&record_path, &error)),
     }
+    crate::release_intent::preflight(config, root).map_err(SyncError)?;
     let library_inputs = match preset {
         Preset::RustCli => {
             if config.modules.ci.management == CiManagement::Existing {
@@ -308,6 +334,10 @@ fn prepare_init(
             None
         }
         Preset::RustLibrary => Some(presets::preflight_library(root)?),
+        Preset::GleamLibrary => {
+            presets::preflight_gleam(root)?;
+            None
+        }
     };
     let before = read_regular(&root.join("factory/factory.toml"))?;
     if before.as_deref().is_some_and(|existing| existing != bytes) {

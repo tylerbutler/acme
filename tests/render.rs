@@ -205,6 +205,169 @@ fn matching_pin_and_bootstrap_bypass_render_the_golden_inventory() {
 }
 
 #[test]
+fn configured_ruleset_render_is_escaped_ordered_and_deterministic() {
+    let workspace = Workspace::new();
+    let actual = workspace.changed(|config| {
+        config.as_table_mut().unwrap().insert(
+            "github".into(),
+            toml::Value::try_from(serde_json::json!({
+                "ruleset": {
+                    "name": "protected \"main\"",
+                    "required_linear_history": true,
+                    "required_review_thread_resolution": false,
+                    "required_status_checks": [{"context": "CI"}],
+                    "bypass_actors": [
+                        {"actor_type": "Team", "actor_id": 1, "bypass_mode": "always"},
+                        {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
+                    ]
+                }
+            }))
+            .unwrap(),
+        );
+    });
+
+    assert_eq!(
+        actual[RULESET],
+        br#"{
+  "name": "protected \"main\"",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [
+    {"actor_type": "Team", "actor_id": 1, "bypass_mode": "always"},
+    {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
+  ],
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/main"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {"type": "required_linear_history"},
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "require_extra_approval_for_unattributed_changes": false,
+        "required_review_thread_resolution": false,
+        "allowed_merge_methods": ["squash"]
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {"context": "CI"}
+        ]
+      }
+    }
+  ]
+}
+"#
+    );
+}
+
+#[test]
+fn configured_existing_ci_library_ruleset_matches_spec_example() {
+    let workspace = library_workspace("existing");
+    let mut document = library_config("existing");
+    document["acme"]["modules"]["ci"]["required_checks"] = vec!["CI", "external/check"].into();
+    document["acme"].as_table_mut().unwrap().insert(
+        "github".into(),
+        toml::Value::try_from(serde_json::json!({
+            "repository": {
+                "allow_auto_merge": true,
+                "has_projects": false
+            },
+            "ruleset": {
+                "name": "protected-main",
+                "required_linear_history": true,
+                "required_review_thread_resolution": false,
+                "required_status_checks": [
+                    {"context": "CI", "integration_id": 15368},
+                    {"context": "external/check"}
+                ],
+                "bypass_actors": [
+                    {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
+                ]
+            }
+        }))
+        .unwrap(),
+    );
+    fs::write(
+        workspace.0.join("factory/factory.toml"),
+        toml::to_string(&document).unwrap(),
+    )
+    .unwrap();
+
+    let destination = workspace.0.join("rendered");
+    let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&workspace.0)
+        .args(["render", "--output"])
+        .arg(&destination)
+        .env("PATH", workspace.0.join("no-programs"))
+        .output()
+        .unwrap();
+    succeeds(&output);
+
+    let files = tree(&destination);
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        files[RULESET],
+        br#"{
+  "name": "protected-main",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [
+    {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
+  ],
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/main"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {"type": "required_linear_history"},
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "require_extra_approval_for_unattributed_changes": false,
+        "required_review_thread_resolution": false,
+        "allowed_merge_methods": ["squash"]
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {"context": "CI", "integration_id": 15368},
+          {"context": "external/check"}
+        ]
+      }
+    }
+  ]
+}
+"#
+    );
+}
+
+#[test]
 fn rejected_version_pins_leave_missing_and_empty_destinations_untouched() {
     for pin in [
         "0.0.1", "0.1.0", "HEAD", "latest", "^0.1.0", "v0.1.0", "0.1.0 ",
@@ -714,6 +877,61 @@ fn library_existing_render_emits_only_selected_assets_with_multiple_ruleset_cont
         fs::read_to_string(workspace.0.join(".github/actions/setup-rust/action.yml")).unwrap(),
         "name: Authored setup\n"
     );
+}
+
+#[test]
+fn gleam_render_uses_checkout_root_not_alternate_config_or_output() {
+    let workspace = Workspace::new();
+    let mut config = library_config("existing");
+    config["acme"]["languages"] = vec!["gleam"].into();
+    fs::create_dir_all(workspace.0.join("alternate")).unwrap();
+    fs::write(
+        workspace.0.join("alternate/config.toml"),
+        toml::to_string(&config).unwrap(),
+    )
+    .unwrap();
+    fs::write(workspace.0.join("alternate/gleam.toml"), "").unwrap();
+    fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
+    fs::write(workspace.0.join(CI), "# authored\n").unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_acme"))
+            .current_dir(&workspace.0)
+            .args([
+                "render",
+                "--config",
+                "alternate/config.toml",
+                "--output",
+                "alternate/output",
+            ])
+            .output()
+            .unwrap()
+    };
+    let blocked = run();
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("gleam.toml"));
+    assert!(!workspace.0.join("alternate/output").exists());
+    fs::write(workspace.0.join("gleam.toml"), "").unwrap();
+    succeeds(&run());
+    assert!(!workspace.0.join("alternate/output").join(CI).exists());
+
+    let parsed = acme::FactoryConfig::from_toml(&toml::to_string(&config).unwrap()).unwrap();
+    let api_destination = workspace.0.join("api-output");
+    let no_root = acme::render::render_to_directory(&parsed, &api_destination).unwrap_err();
+    assert!(
+        no_root
+            .to_string()
+            .contains("render_to_directory_with_compiled_inputs")
+    );
+    assert!(!api_destination.exists());
+    let unsafe_root = acme::render::render_to_directory_with_compiled_inputs(
+        &parsed,
+        &workspace.0.join("alternate/.."),
+        &api_destination,
+        None,
+    )
+    .unwrap_err();
+    assert!(unsafe_root.to_string().contains("parent (..)"));
+    assert!(!api_destination.exists());
 }
 
 #[test]

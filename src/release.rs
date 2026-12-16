@@ -1,4 +1,6 @@
 //! Local, static release prerequisites. Never execute Cargo, Git or cargo-dist.
+use crate::FactoryConfig;
+use crate::config::ReleaseDistConfig;
 use crate::render::{SyncError, check_directories, read_regular};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
@@ -78,7 +80,7 @@ fn strings<'a>(table: &'a toml::Table, key: &str) -> Result<Vec<&'a str>, SyncEr
     )
 }
 
-pub fn preflight(root: &Path) -> Result<(), SyncError> {
+pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
     if root.components().any(|part| part == Component::ParentDir) {
         return Err(error("root must not contain parent components"));
     }
@@ -109,10 +111,77 @@ pub fn preflight(root: &Path) -> Result<(), SyncError> {
         .ok_or_else(|| error("requires a literal stable package version"))?;
     validate_lock_and_toolchain(&root, package_name, version)?;
     validate_cargo_layout(&root, &cargo)?;
+    validate_dist_profile(&cargo)?;
     let metadata = package.get("metadata").and_then(|value| value.get("dist"));
+    let effective = match config.modules.release.dist_config {
+        Some(ReleaseDistConfig::Generated) => {
+            if metadata.is_some() {
+                return Err(error(
+                    "dist_config = \"generated\" forbids [package.metadata.dist] in Cargo.toml",
+                ));
+            }
+            generated_dist_table(config)?
+        }
+        Some(ReleaseDistConfig::Existing) => existing_dist_table(&root, metadata)?,
+        None => {
+            return Err(error(
+                "enabled release requires dist_config = \"generated\" or \"existing\"",
+            ));
+        }
+    };
+    validate_dist(&effective)?;
+    if package.get("publish") == Some(&Value::Boolean(false))
+        && effective.get("dist").and_then(Value::as_bool) != Some(true)
+    {
+        return Err(error("publish=false requires cargo-dist dist = true"));
+    }
+    validate_binary(&root, &cargo, package, package_name, &effective)?;
+    validate_includes(&root, package, &effective)?;
+    if required(&root, "CHANGELOG.md")?.is_empty() {
+        return Err(error("changelog must be nonempty"));
+    }
+    overlapping_publishers(&root)
+}
+
+fn validate_dist_profile(cargo: &Value) -> Result<(), SyncError> {
+    let profile = cargo
+        .get("profile")
+        .and_then(|value| value.get("dist"))
+        .and_then(Value::as_table)
+        .ok_or_else(|| error("Cargo.toml requires [profile.dist] with inherits = \"release\""))?;
+    if profile.get("inherits").and_then(Value::as_str) != Some("release") {
+        return Err(error(
+            "Cargo.toml [profile.dist] requires inherits = \"release\"",
+        ));
+    }
+    Ok(())
+}
+
+fn generated_dist_table(config: &FactoryConfig) -> Result<toml::Table, SyncError> {
+    let plan = crate::render::build_render_plan(config)
+        .map_err(|source| error(&format!("invalid release plan: {source}")))?;
+    let output = plan
+        .outputs
+        .iter()
+        .find(|output| output.path == "dist-workspace.toml")
+        .ok_or_else(|| error("generated dist_config did not plan dist-workspace.toml"))?;
+    let bytes = crate::render::render_planned_output(output, crate::presets::Preset::RustCli, None)
+        .map_err(|source| error(&format!("cannot render dist-workspace.toml: {source}")))?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| error("rendered dist-workspace.toml must be UTF-8"))?;
+    let document: Value = toml::from_str(text)
+        .map_err(|source| error(&format!("invalid rendered dist-workspace.toml: {source}")))?;
+    document
+        .get("dist")
+        .and_then(Value::as_table)
+        .cloned()
+        .ok_or_else(|| error("rendered dist-workspace.toml requires a [dist] table"))
+}
+
+fn existing_dist_table(root: &Path, metadata: Option<&Value>) -> Result<toml::Table, SyncError> {
     let dist_document = read_regular(&root.join("dist-workspace.toml"))?;
     let dist_file = if dist_document.is_some() {
-        Some(document(&root, "dist-workspace.toml")?)
+        Some(document(root, "dist-workspace.toml")?)
     } else {
         None
     };
@@ -152,23 +221,7 @@ pub fn preflight(root: &Path) -> Result<(), SyncError> {
             }
         }
     }
-    validate_dist(&effective)?;
-    if package.get("publish") == Some(&Value::Boolean(false))
-        && metadata
-            .and_then(|value| value.get("dist"))
-            .and_then(Value::as_bool)
-            != Some(true)
-    {
-        return Err(error(
-            "publish=false requires package.metadata.dist.dist = true",
-        ));
-    }
-    validate_binary(&root, &cargo, package, package_name, &effective)?;
-    validate_includes(&root, package, &effective)?;
-    if required(&root, "CHANGELOG.md")?.is_empty() {
-        return Err(error("changelog must be nonempty"));
-    }
-    overlapping_publishers(&root)
+    Ok(effective)
 }
 
 fn validate_lock_and_toolchain(

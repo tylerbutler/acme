@@ -18,18 +18,11 @@ pub const LIBRARY_COMMANDS: [&str; 4] = [
 pub enum Preset {
     RustCli,
     RustLibrary,
+    GleamLibrary,
 }
 
 pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
-    let preset = match (config.profile.as_str(), config.languages.as_slice()) {
-        ("cli", [language]) if language == "rust" => Preset::RustCli,
-        ("library", [language]) if language == "rust" => Preset::RustLibrary,
-        _ => {
-            return Err(RenderPlanError(
-                "unsupported render preset: require profile cli and languages [rust]".into(),
-            ));
-        }
-    };
+    let preset = select_combination(config)?;
     for (name, enabled) in [
         ("review", config.modules.review.enabled),
         ("holdout", config.modules.holdout.enabled),
@@ -45,23 +38,25 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     config
         .modules
         .release
-        .validate(&config.profile, &config.languages)
+        .validate(
+            &config.profile,
+            &config.languages,
+            &config.effective_ruleset_settings().bypass_actors,
+        )
         .map_err(|message| RenderPlanError(message.to_owned()))?;
     let ci = &config.modules.ci;
-    if ci.management == CiManagement::Existing {
-        validate_existing_ci(config)?;
-    }
-    if preset == Preset::RustLibrary
-        && (config.autonomy != "L3"
-            || config.coordinator.automatic_dispatch
-            || !ci.enabled
-            || !config.modules.merge.enabled
-            || config.engines.review.enabled)
-    {
-        return Err(RenderPlanError("Rust library requires L3, disabled automatic dispatch and review, enabled CI and human merge".into()));
-    }
     match ci.management {
         CiManagement::Generated => {
+            if preset == Preset::GleamLibrary {
+                return Err(RenderPlanError(
+                    "Gleam generated CI is unsupported; configure existing CI".into(),
+                ));
+            }
+            if preset != Preset::RustCli && (!ci.enabled || !has_strict_guardrails(config)) {
+                return Err(RenderPlanError(
+                    "library requires L3, disabled automatic dispatch and review, enabled CI and human merge".into(),
+                ));
+            }
             if ci.enabled
                 && (ci.gate != "required-status-check"
                     || ci.required_checks.len() != 1
@@ -84,7 +79,7 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
                 ));
             }
         }
-        CiManagement::Existing => {}
+        CiManagement::Existing => validate_existing_ci(config)?,
     }
     let merge = &config.modules.merge;
     if merge.enabled
@@ -110,16 +105,54 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     Ok(preset)
 }
 
+fn select_combination(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
+    Ok(
+        match (config.profile.as_str(), config.languages.as_slice()) {
+            ("cli", [language]) if language == "rust" => Preset::RustCli,
+            ("library", [language]) if language == "rust" => Preset::RustLibrary,
+            ("library", [language]) if language == "gleam" => Preset::GleamLibrary,
+            ("cli", [language]) if language == "gleam" => {
+                return Err(RenderPlanError(
+                    "Gleam CLI is unsupported; use the Gleam library preset with existing CI"
+                        .into(),
+                ));
+            }
+            _ => {
+                return Err(RenderPlanError(
+                "unsupported render preset: use Rust CLI, Rust library, or Gleam library with existing CI; select exactly one supported language".into(),
+            ));
+            }
+        },
+    )
+}
+
+#[allow(
+    clippy::redundant_pub_crate,
+    reason = "preflight is an internal contract"
+)]
+pub(crate) fn preflight_gleam(root: &std::path::Path) -> Result<(), crate::render::SyncError> {
+    let root = crate::render::checked_root(root, "library")?;
+    for path in ["gleam.toml", ".github/workflows/ci.yml"] {
+        crate::render::read_regular(&root.join(path))?.ok_or_else(|| {
+            crate::render::SyncError(format!("missing {path}; prepare the authored file"))
+        })?;
+    }
+    Ok(())
+}
+
+fn has_strict_guardrails(config: &FactoryConfig) -> bool {
+    config.autonomy == "L3"
+        && !config.coordinator.automatic_dispatch
+        && config.modules.merge.enabled
+        && !config.engines.review.enabled
+}
+
 fn validate_existing_ci(config: &FactoryConfig) -> Result<(), RenderPlanError> {
     let ci = &config.modules.ci;
     if !ci.enabled {
         return Err(RenderPlanError("existing CI requires enabled CI".into()));
     }
-    if config.autonomy != "L3"
-        || config.coordinator.automatic_dispatch
-        || !config.modules.merge.enabled
-        || config.engines.review.enabled
-    {
+    if !has_strict_guardrails(config) {
         return Err(RenderPlanError(
             "existing CI requires L3, disabled automatic dispatch and review, and human merge"
                 .into(),

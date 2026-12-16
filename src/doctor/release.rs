@@ -4,6 +4,7 @@ use super::{
 };
 use crate::presets::Preset;
 use crate::{FactoryConfig, render};
+use serde_json::Value;
 use std::path::Path;
 
 pub(super) fn check(
@@ -12,7 +13,7 @@ pub(super) fn check(
     github: &impl GitHubTransport,
     report: &mut DoctorReport,
 ) {
-    let result = crate::release::preflight(root);
+    let result = crate::release::preflight(config, root);
     push(
         report,
         "local.release.inputs",
@@ -100,11 +101,12 @@ pub(super) fn check(
     };
     let prefix = format!("repos/{owner}/{repository}");
     check_gate(github, &prefix, report);
-    check_repository(config, github, &prefix, report);
-    // Managed ruleset/Actions checks run in the calling doctor; not all effective policy is visible.
+    let default_branch = check_repository(config, github, &prefix, report);
+    check_ruleset_bypass(github, &prefix, default_branch.as_deref(), report);
+    // Admin doctor checks ruleset bypass_actors; runtime release.py checks effective branch rules.
     report.unverified.push(UnverifiedCheck {
         id: "github.release.activation-policy".into(),
-        detail: "Activation qualification requires the execution validator's effective branch policy, inherited rules, required-check application identities and token permissions. Normal doctor does not establish that full policy.".into(),
+        detail: "Doctor verifies active default-branch ruleset bypass_actors with admin gh auth, while runtime release.py verifies PR-only squash protection, required status checks (Actions app 15368), non_fast_forward and deletion under GITHUB_TOKEN where GitHub may omit bypass_actors.".into(),
     });
 }
 
@@ -165,18 +167,20 @@ fn check_repository(
     github: &impl GitHubTransport,
     prefix: &str,
     report: &mut DoctorReport,
-) {
+) -> Option<String> {
     match github.get(prefix) {
         Ok(pages) => {
             let actual = single_object(&pages);
+            let default_branch = actual
+                .and_then(|repo| repo["default_branch"].as_str())
+                .filter(|branch| !branch.is_empty())
+                .map(str::to_owned);
             let valid = actual.is_some_and(|repo| {
                 repo["full_name"]
                     .as_str()
                     .is_some_and(|name| name.eq_ignore_ascii_case(&config.repository))
                     && repo["id"].as_u64().is_some()
-                    && repo["default_branch"]
-                        .as_str()
-                        .is_some_and(|branch| !branch.is_empty())
+                    && default_branch.is_some()
                     && repo["allow_squash_merge"] == true
                     && repo["allow_merge_commit"] == false
                     && repo["allow_rebase_merge"] == false
@@ -193,9 +197,209 @@ fn check_repository(
                 },
                 "Owner must review repository settings.",
             );
+            default_branch
         }
-        Err(error) => api_failure(report, "github.release.repository", error),
+        Err(error) => {
+            api_failure(report, "github.release.repository", error);
+            None
+        }
     }
+}
+
+fn push_bypass_failure(report: &mut DoctorReport, observed: impl Into<String>, repair: &str) {
+    push(
+        report,
+        "github.release.ruleset-bypass",
+        false,
+        "explicit empty bypass_actors on every active default-branch ruleset",
+        observed,
+        repair,
+    );
+}
+
+fn check_ruleset_bypass(
+    github: &impl GitHubTransport,
+    prefix: &str,
+    default_branch: Option<&str>,
+    report: &mut DoctorReport,
+) {
+    let Some(default_branch) = default_branch else {
+        push_bypass_failure(
+            report,
+            "default branch is unavailable",
+            "Verify repository metadata and rerun acme doctor with admin gh access.",
+        );
+        return;
+    };
+    let pages = match github.get(&format!(
+        "{prefix}/rulesets?includes_parents=true&per_page=100"
+    )) {
+        Ok(pages) => pages,
+        Err(error) => {
+            api_failure(report, "github.release.ruleset-bypass", error);
+            return;
+        }
+    };
+    let mut matched = 0_usize;
+    for page in &pages {
+        let Some(items) = page.as_array() else {
+            push_bypass_failure(
+                report,
+                "rulesets response did not return an array page",
+                "Inspect repository rulesets with admin gh access.",
+            );
+            return;
+        };
+        for summary in items {
+            match check_ruleset_summary(github, prefix, default_branch, summary, report) {
+                RulesetCheck::Skipped => {}
+                RulesetCheck::MatchedEmpty => matched += 1,
+                RulesetCheck::Failed => return,
+            }
+        }
+    }
+    let passed = matched > 0;
+    push(
+        report,
+        "github.release.ruleset-bypass",
+        passed,
+        "explicit empty bypass_actors on every active default-branch ruleset",
+        if passed {
+            format!("verified empty bypass_actors on {matched} active default-branch ruleset(s)")
+        } else {
+            format!("no active branch ruleset protects {default_branch}")
+        },
+        if passed {
+            "No repair needed."
+        } else {
+            "Configure an active branch ruleset with empty bypass_actors protecting the default branch."
+        },
+    );
+}
+
+enum RulesetCheck {
+    Skipped,
+    MatchedEmpty,
+    Failed,
+}
+
+fn check_ruleset_summary(
+    github: &impl GitHubTransport,
+    prefix: &str,
+    default_branch: &str,
+    summary: &Value,
+    report: &mut DoctorReport,
+) -> RulesetCheck {
+    if summary["enforcement"].as_str() != Some("active")
+        || summary
+            .get("target")
+            .and_then(Value::as_str)
+            .is_some_and(|target| target != "branch")
+    {
+        return RulesetCheck::Skipped;
+    }
+    let Some(id) = summary["id"].as_u64() else {
+        push_bypass_failure(
+            report,
+            "active branch ruleset is missing a numeric id",
+            "Inspect repository rulesets with admin gh access.",
+        );
+        return RulesetCheck::Failed;
+    };
+    let detail_pages = match github.get(&format!("{prefix}/rulesets/{id}")) {
+        Ok(pages) => pages,
+        Err(error) => {
+            api_failure(report, "github.release.ruleset-bypass", error);
+            return RulesetCheck::Failed;
+        }
+    };
+    let Some(detail) = single_object(&detail_pages) else {
+        push_bypass_failure(
+            report,
+            format!("ruleset {id} did not return a single ruleset object"),
+            "Inspect repository rulesets with admin gh access.",
+        );
+        return RulesetCheck::Failed;
+    };
+    if detail["target"].as_str() != Some("branch")
+        || detail["enforcement"].as_str() != Some("active")
+        || !ruleset_matches_branch(detail, default_branch)
+    {
+        return RulesetCheck::Skipped;
+    }
+    let name = detail["name"].as_str().unwrap_or("unnamed");
+    match detail.get("bypass_actors").and_then(Value::as_array) {
+        Some(actors) if actors.is_empty() => RulesetCheck::MatchedEmpty,
+        Some(actors) => {
+            push_bypass_failure(
+                report,
+                format!(
+                    "active default-branch ruleset {name} permits {} bypass actor(s)",
+                    actors.len()
+                ),
+                "Remove all bypass_actors from active default-branch rulesets before activating release execution.",
+            );
+            RulesetCheck::Failed
+        }
+        None => {
+            push_bypass_failure(
+                report,
+                format!(
+                    "active default-branch ruleset {name} omitted bypass_actors; admin gh auth is required"
+                ),
+                "Run acme doctor with authenticated repository-administration gh access to verify empty bypass_actors.",
+            );
+            RulesetCheck::Failed
+        }
+    }
+}
+
+fn ruleset_matches_branch(detail: &Value, default_branch: &str) -> bool {
+    let ref_name = &detail["conditions"]["ref_name"];
+    let Some(include_patterns) = ref_name["include"].as_array() else {
+        return false;
+    };
+    let exclude_patterns = ref_name["exclude"].as_array();
+    let reference = format!("refs/heads/{default_branch}");
+    let matches_pattern = |pattern: &str| {
+        pattern == "~DEFAULT_BRANCH" || pattern == "~ALL" || glob_matches(pattern, &reference)
+    };
+    let matched_include = include_patterns
+        .iter()
+        .filter_map(Value::as_str)
+        .any(matches_pattern);
+    let matched_exclude = exclude_patterns
+        .is_some_and(|items| items.iter().filter_map(Value::as_str).any(matches_pattern));
+    matched_include && !matched_exclude
+}
+
+const fn glob_matches(pattern: &str, text: &str) -> bool {
+    let pattern_bytes = pattern.as_bytes();
+    let text_bytes = text.as_bytes();
+    let (mut p_idx, mut t_idx) = (0, 0);
+    let (mut star_idx, mut match_idx) = (None, 0);
+    while t_idx < text_bytes.len() {
+        if p_idx < pattern_bytes.len()
+            && (pattern_bytes[p_idx] == b'?' || pattern_bytes[p_idx] == text_bytes[t_idx])
+        {
+            p_idx += 1;
+            t_idx += 1;
+        } else if p_idx < pattern_bytes.len() && pattern_bytes[p_idx] == b'*' {
+            star_idx = Some(p_idx);
+            match_idx = t_idx;
+            p_idx += 1;
+        } else if let Some(star) = star_idx {
+            p_idx = star + 1;
+            match_idx += 1;
+            t_idx = match_idx;
+        } else {
+            return false;
+        }
+    }
+    while p_idx < pattern_bytes.len() && pattern_bytes[p_idx] == b'*' {
+        p_idx += 1;
+    }
+    p_idx == pattern_bytes.len()
 }
 
 fn action_pins(text: &str) -> bool {

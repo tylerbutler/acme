@@ -1,0 +1,4 @@
+name = "release_intent"
+needs = []
+provides = ["release-intent"]
+gate = "enabled-release-intent"

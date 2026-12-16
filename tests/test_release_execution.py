@@ -74,7 +74,8 @@ class HandoffFixture(unittest.TestCase):
         self.files = {
             "factory/factory.toml": (
                 '[acme]\nrepository="owner/project"\nprofile="cli"\nlanguages=["rust"]\n'
-                '[acme.modules.release]\nenabled=true\nimplementation="cargo-dist"\nrelease_label="release"\n'),
+                '[acme.modules.release]\nenabled=true\nimplementation="cargo-dist"\n'
+                'release_label="release"\ndist_config="existing"\n'),
             "Cargo.toml": self.cargo("1.0.0"),
             "dist-workspace.toml": self.dist_config(),
             "Cargo.lock": lockfile("1.0.0"),
@@ -184,18 +185,75 @@ class HandoffTests(HandoffFixture):
         self.assertFalse(any("/protection" in endpoint for _, endpoint in self.api.requests))
         self.assertEqual(self.api.writes, [])
 
-    def test_missing_or_untyped_bypass_visibility_fails_without_credential_fallback(self):
-        self.policy["current_user_can_bypass"] = "never"
-        for value in (None, {}, "", False, "missing"):
+    def test_bypass_actors_option_a_omitted_empty_and_non_empty(self):
+        self.policy["bypass_actors"] = []
+        candidate = self.validate()
+        self.assertEqual(candidate["policy"]["bypass_actors_visibility"], "verified_empty")
+        self.assertFalse(any("/protection" in endpoint for _, endpoint in self.api.requests))
+        self.assertEqual(self.api.writes, [])
+
+        for value in ("missing", None):
             if value == "missing":
                 self.policy.pop("bypass_actors", None)
             else:
                 self.policy["bypass_actors"] = value
             self.api.requests.clear()
-            with self.subTest(value=value), self.assertRaisesRegex(release.ReleaseError, "visibility.*unknown"):
+            with self.subTest(omitted=value):
+                candidate = self.validate()
+                self.assertEqual(
+                    candidate["policy"]["bypass_actors_visibility"],
+                    "unverified_by_github_token",
+                )
+            self.assertFalse(any("/protection" in endpoint for _, endpoint in self.api.requests))
+            self.assertEqual(self.api.writes, [])
+
+        for value in ([{"actor_id": 1}], {}, "", False):
+            self.policy["bypass_actors"] = value
+            self.api.requests.clear()
+            with self.subTest(rejected=value), self.assertRaisesRegex(release.ReleaseError, "bypass"):
                 self.validate()
             self.assertFalse(any("/protection" in endpoint for _, endpoint in self.api.requests))
             self.assertEqual(self.api.writes, [])
+
+    def test_generated_dist_config_validates_template_and_rejects_metadata_or_drift(self):
+        template = (ROOT / "modules/github-release-execution/assets/dist-workspace.toml").read_text()
+        rendered_dist = (
+            template.replace("__ACME_DIST_INCLUDE__", json.dumps(["LICENSE"]))
+            .replace("__ACME_DIST_BINARY__", json.dumps("tool"))
+        )
+        (self.root / "factory/factory.toml").write_text(
+            '[acme]\nrepository="owner/project"\nprofile="cli"\nlanguages=["rust"]\n'
+            '[acme.modules.release]\nenabled=true\nimplementation="cargo-dist"\n'
+            'release_label="release"\ndist_config="generated"\nbinary="tool"\ninclude=["LICENSE"]\n'
+        )
+        cargo = (self.root / "Cargo.toml").read_text().replace("[package.metadata.dist]\ndist=true\n", "")
+        (self.root / "Cargo.toml").write_text(cargo)
+        (self.root / "dist-workspace.toml").write_text(rendered_dist)
+        self.git("add", ".")
+        self.git("commit", "--amend", "--quiet", "--no-edit")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        candidate = self.validate()
+        self.assertEqual(candidate["binary"], "tool")
+        self.assertEqual(candidate["include"], ["LICENSE"])
+        self.assertEqual(candidate["policy"]["bypass_actors_visibility"], "verified_empty")
+
+        (self.root / "Cargo.toml").write_text(cargo + "\n[package.metadata.dist]\ndist=true\n")
+        self.git("add", ".")
+        self.git("commit", "--amend", "--quiet", "--no-edit")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        with self.assertRaisesRegex(release.ReleaseError, "forbids \\[package\\.metadata\\.dist\\]"):
+            self.validate()
+
+        (self.root / "Cargo.toml").write_text(cargo)
+        (self.root / "dist-workspace.toml").write_text(rendered_dist.replace('"tool"', '"developer-only"'))
+        self.git("add", ".")
+        self.git("commit", "--amend", "--quiet", "--no-edit")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        with self.assertRaisesRegex(release.ReleaseError, "binary"):
+            self.validate()
 
     def test_incomplete_ruleset_protection_blocks_without_classic_permission_probe(self):
         original = copy.deepcopy(self.policy["rules"])
@@ -594,6 +652,7 @@ class ArtifactTests(HandoffFixture):
         return release.publish(api, candidate, self.root, bundle, "true", revalidator=self.revalidate)
 
     def test_complete_native_assets_collect_and_publish_evidence_first(self):
+        self.policy.pop("bypass_actors", None)
         candidate, bundle = self.bundle()
         api = PublicationGitHub(candidate)
         result = self.publish(api, candidate, bundle)
@@ -603,6 +662,10 @@ class ArtifactTests(HandoffFixture):
         self.assertEqual([w for w in api.writes if w[0] == "UPLOAD"][0][1], "release-evidence.json")
         self.assertEqual(len(result["assets"]), 13)
         evidence = json.loads(api.asset_bytes[api.assets["release-evidence.json"]["id"]])
+        self.assertEqual(
+            evidence["policy"]["bypass_actors_visibility"],
+            "unverified_by_github_token",
+        )
         self.assertEqual(set(evidence["assets"]), set(api.assets) - {"release-evidence.json"})
         self.assertNotIn("release-evidence.json", evidence["assets"])
 
@@ -855,6 +918,10 @@ class ArtifactTests(HandoffFixture):
         dist = os.environ.get("ACME_CARGO_DIST") or os.environ.get("ACME_TEST_DIST") or shutil.which("dist")
         if not dist:
             self.skipTest("set ACME_TEST_DIST to cargo-dist 0.32.0 for native integration")
+        host_match = re.search(r"(?m)^host:\s*(\S+)\s*$", release.run(["rustc", "-vV"]))
+        native_target = host_match[1] if host_match else ""
+        if native_target not in release.TARGETS:
+            self.skipTest(f"unsupported native host target {native_target!r} for cargo-dist integration")
         candidate = self.validate()
         scratch = self.root / ".scratch"
         scratch.mkdir()
@@ -867,7 +934,7 @@ class ArtifactTests(HandoffFixture):
                                          "TMP": str(scratch)}):
                 return release.run(actual, cwd, binary)
 
-        result = release.build(candidate, self.root, "x86_64-unknown-linux-gnu",
+        result = release.build(candidate, self.root, native_target,
                                self.root / "built", command)
         self.assertTrue(result["smoke"]["success"])
         self.assertIn("1.1.0", result["smoke"]["output"])
@@ -881,8 +948,49 @@ class ArtifactTests(HandoffFixture):
         stale["sources"]["Cargo.lock"] = release.digest((self.root / "Cargo.lock").read_bytes())
         with patch.object(release, "verify_checkout"):
             with self.assertRaisesRegex(release.ReleaseError, "lock|Cargo.lock"):
-                release.build(stale, self.root, "x86_64-unknown-linux-gnu",
+                release.build(stale, self.root, native_target,
                               self.root / "stale-built", command)
+
+    def test_real_cargo_dist_generated_dist_workspace_native_build(self):
+        dist = os.environ.get("ACME_CARGO_DIST") or os.environ.get("ACME_TEST_DIST") or shutil.which("dist")
+        if not dist:
+            self.skipTest("set ACME_TEST_DIST to cargo-dist 0.32.0 for native integration")
+        host_match = re.search(r"(?m)^host:\s*(\S+)\s*$", release.run(["rustc", "-vV"]))
+        native_target = host_match[1] if host_match else ""
+        if native_target not in release.TARGETS:
+            self.skipTest(f"unsupported native host target {native_target!r} for cargo-dist integration")
+        template = (ROOT / "modules/github-release-execution/assets/dist-workspace.toml").read_text()
+        rendered_dist = (
+            template.replace("__ACME_DIST_INCLUDE__", json.dumps(["LICENSE"]))
+            .replace("__ACME_DIST_BINARY__", json.dumps("tool"))
+        )
+        (self.root / "factory/factory.toml").write_text(
+            '[acme]\nrepository="owner/project"\nprofile="cli"\nlanguages=["rust"]\n'
+            '[acme.modules.release]\nenabled=true\nimplementation="cargo-dist"\n'
+            'release_label="release"\ndist_config="generated"\nbinary="tool"\ninclude=["LICENSE"]\n'
+        )
+        cargo = (self.root / "Cargo.toml").read_text().replace("[package.metadata.dist]\ndist=true\n", "")
+        (self.root / "Cargo.toml").write_text(cargo)
+        (self.root / "dist-workspace.toml").write_text(rendered_dist)
+        self.git("add", ".")
+        self.git("commit", "--amend", "--quiet", "--no-edit")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        candidate = self.validate()
+        scratch = self.root / ".scratch-generated"
+        scratch.mkdir()
+
+        def command(args, cwd=None, binary=False):
+            actual = [dist, *args[1:]] if args[0] == "dist" else args
+            with patch.dict(os.environ, {"TMPDIR": str(scratch), "TEMP": str(scratch),
+                                         "TMP": str(scratch)}):
+                return release.run(actual, cwd, binary)
+
+        result = release.build(candidate, self.root, native_target,
+                               self.root / "built-generated", command)
+        self.assertTrue(result["smoke"]["success"])
+        self.assertIn("1.1.0", result["smoke"]["output"])
+        self.assertEqual(len(result["assets"]), 2)
 
     def test_cli_help_inactive_outputs_and_read_only_dispatch(self):
         helper = ROOT / "modules/github-release-execution/assets/release.py"

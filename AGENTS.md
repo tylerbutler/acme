@@ -23,18 +23,20 @@ the old record; sync does not promise rollback or protection against concurrent
 checkout writers. Live adoption needs separate owner approval. Outside bootstrap
 mode, render and sync require a concrete version pin that matches the binary
 before writes. `init` prepares a local change set from approved config for a
-supported Rust CLI or Rust library project. It rejects configured projects and
-directs them to sync. It does not activate agent stages or perform remote
-operations. Root-aware `render`, `init`, `sync`, `compile` and read-only
+supported Rust CLI, Rust library or Gleam library project. It rejects configured
+projects and directs them to sync. It does not activate agent stages or perform
+remote operations. Root-aware `render`, `init`, `sync`, `compile` and read-only
 `doctor` support Rust CLI configs (`profile = "cli"`) with existing CI under
-[spec 0018](docs/specs/0018-existing-rust-cli-compatibility.md), and Rust
-library configs (`profile = "library"`) in both CI modes under
-[spec 0014](docs/specs/0014-rust-library-preset.md). Existing-CI configs own no
-CI workflow or setup-action files. Switching from generated to existing CI
-requires a manual handoff. In existing-CI mode, `doctor` reports explicit
+[spec 0018](docs/specs/0018-existing-rust-cli-compatibility.md), Rust library
+configs (`profile = "library"`, `languages = ["rust"]`) in both CI modes under
+[spec 0014](docs/specs/0014-rust-library-preset.md), and Gleam library configs
+(`profile = "library"`, `languages = ["gleam"]`) in `existing` CI mode under
+[spec 0024](docs/specs/0024-gleam-library-existing-ci.md). Existing-CI configs
+own no CI workflow or setup-action files. Switching from generated to existing
+CI requires a manual handoff. In existing-CI mode, `doctor` reports explicit
 `UNVERIFIED` checks instead of claiming authored CI verification. Explicit
 `doctor --fix` repairs supported remote drift for generated-CLI configs after
-plan validation and then runs fresh checks; it rejects Rust library and all
+plan validation and then runs fresh checks; it rejects library presets and all
 existing-CI configs before contacting GitHub.
 Follow the [project-readiness sequence](docs/specs/0001-bootstrap.md#project-readiness-sequence)
 alongside the [manual review pilot](docs/specs/0017-pr-review-handoff.md).
@@ -154,18 +156,6 @@ Each task must link back to the spec and name its prerequisites. Use the
 existing spec and issue links; no dispatch declaration or new approval record
 is required for agent-directed assignment.
 
-Before assigning or building a task, verify the human spec merge through
-pull-request merge metadata, not issue closure or historical status text,
-or verify explicit owner approval under the existing-spec amendment exception
-below. Verify the task's coverage by the accepted spec and any approved amendment,
-and verify its current prerequisites.
-Required implementation PRs must be human-merged; required manual acceptance
-must have recorded evidence.
-A closed issue, completed agent run or green CI alone does not prove a
-prerequisite. Check for an existing builder assignment or implementation PR
-before dispatching to avoid duplicate work. Missing or ambiguous evidence blocks
-the task.
-
 Research proposals, roadmaps and design-only documents must say that they do
 not authorize implementation. Unresolved design decisions, unmet dependencies,
 explicit pauses and human-only tasks block affected work. A tracker, broad
@@ -184,6 +174,50 @@ Build authorization does not authorize code merge, release publication,
 credential provisioning, repository provisioning, live adoption or repairs,
 or automation activation. These operations retain their separate owner consent.
 L3 human review and code merge remain required.
+
+### Dispatch-time verification
+
+Full GitHub PR merge-metadata and prerequisite verification happens at dispatch
+time, performed by Build-cloud and `scripts/check-build-approval.py`, the
+assigning agent, or the owner applying `ready-for-agent` or assigning directly.
+
+Before assigning a task, verify the human spec merge through pull-request merge
+metadata, not issue closure or historical status text, or verify explicit owner
+approval under the existing-spec amendment exception below. Verify the task's
+coverage by the accepted spec and any approved amendment, and verify its current
+prerequisites. Required implementation PRs must be human-merged; required manual
+acceptance must have recorded evidence. A closed issue, completed agent run or
+green CI alone does not prove a prerequisite. Check for an existing builder
+assignment or implementation PR before dispatching to avoid duplicate work.
+Missing or ambiguous evidence blocks dispatch.
+
+### Builder-time checks
+
+For the assigned issue itself, an owner direct assignment (Route 3) or a
+Build-cloud `ready-for-agent` dispatch (Route 2) establishes build authorization
+for that bounded issue. When executing an authorized assignment, verify only
+what is locally verifiable in the repository checkout and visible issue/PR
+context:
+
+- The linked spec file exists on the default branch (unless the issue is an
+  eligible `Task type: spec-authoring` task), or an explicit owner amendment
+  approval and accepted proposal are visible in the issue/PR context.
+- The task scope is bounded to the assigned issue.
+- No active `blocked` or `needs-spec` label, explicit owner stop instruction,
+  or visibly unmet prerequisite in the checkout blocks the work.
+
+Do not block solely because GitHub PR merge metadata cannot be queried from the
+builder sandbox, or because a spec already on the default branch or the issue
+body still contains stale draft or proposed status prose. Note any factual
+status mismatch in the PR handoff instead. Stop and report a blocker if the
+linked spec is missing without a visible amendment or authoring exception, the
+scope is unbounded or ambiguous, an active `blocked`/`needs-spec` label or
+owner stop instruction is present, or required prerequisite code or contracts
+are missing from the checkout.
+
+Never infer authorization from an assignment for additional or out-of-scope
+tasks beyond the assigned issue. Every additional task or scope expansion needs
+its own dispatch-time verification and authorization.
 
 ### Approved amendments to existing specs
 
@@ -229,24 +263,32 @@ Build-cloud and Intake gain no amendment-validation support from this exception.
 
 ## Build routes
 
-These routes dispatch authorized work; none approves a code merge.
+These routes dispatch authorized work; none approves a code merge. Full GitHub
+PR merge-metadata and prerequisite checks happen at dispatch time under
+"Dispatch-time verification"; once dispatched, the assigned builder applies
+"Builder-time checks" for that bounded issue.
 
-1. **Spec merge and agent assignment.** After verifying the authorization and
-   prerequisites above, an agent may assign the bounded task to the configured
-   builder through an available direct-assignment route. No second owner
-   ready-label action or mechanical assignment approval is required.
+1. **Spec merge and agent assignment.** After completing dispatch-time
+   verification of authorization and prerequisites above, an agent may assign
+   the bounded task to the configured builder through an available
+   direct-assignment route. No second owner ready-label action or mechanical
+   assignment approval is required.
 2. **Label.** The owner applies `ready-for-agent`. Build-cloud checks the owner
    identity, both variable gates and spec evidence before it assigns Copilot.
+   That dispatch establishes build authorization for the assigned bounded issue.
    A marked spec-authoring task uses documentation-only eligibility instead of
    existing/merged-spec evidence.
 3. **Owner direct approval.** The owner explicitly approves building a bounded
-   issue, including by assigning Copilot directly. An agent may assign that
-   approved issue without another assignment approval. Verify the owner's
-   approval for the issue's current scope and the prerequisites above.
-   Direct assignment does not run Build-cloud or apply its workflow spec check,
-   variable gates or 5000-credit cap. For implementation, verify merged-spec
-   evidence or the approved existing-spec amendment exception above.
-   Marked authoring approval covers documentation only.
+   issue, including by assigning Copilot directly. Direct assignment does not
+   run Build-cloud or apply its workflow spec check, variable gates or
+   5000-credit cap. When the owner assigns Copilot directly, that assignment
+   establishes build authorization for the assigned bounded issue, and the
+   builder applies only "Builder-time checks" above. When an agent assigns on
+   the owner's behalf, no second assignment approval is required, but the
+   assigning agent must verify at dispatch time the owner's approval for the
+   issue's current scope, the prerequisites above, and merged-spec evidence or
+   the approved existing-spec amendment exception. Marked authoring approval
+   covers documentation only.
 
 The installed Build-cloud workflow still requires an owner-applied ready label;
 this documentation does not add a spec-merge trigger or relax its checks.
@@ -254,8 +296,10 @@ Agents must not apply the owner-only ready label, impersonate the owner or
 bypass workflow checks to dispatch. Report an unavailable assignment route
 instead.
 Automatic dispatch under specs 0010/0011 remains paused. Intake keeps its
-existing triage-only authority and cannot assign work. A builder must verify
-authorization for each additional task rather than infer it from its assignment.
+existing triage-only authority and cannot assign work. Never infer
+authorization from an assignment for additional or out-of-scope tasks beyond
+the assigned issue; each additional task requires its own dispatch-time
+verification and authorization.
 
 ## Writing issues
 

@@ -30,7 +30,7 @@
     {
       "module": "ci",
       "path": ".github/actions/setup-rust/action.yml",
-      "sha256": "2410048c521137a003e0e981005a473d32e51d4db2ff1ed1231ad274081c0377"
+      "sha256": "d66fab8a629f6f59bb1133392d4abeaaa1d97ed1ad8e6398f76c1ee5e808d826"
     },
     {
       "module": "labels",
@@ -55,7 +55,7 @@
     {
       "module": "ci",
       "path": ".github/workflows/ci.yml",
-      "sha256": "bb485d9fc6e2bb9812e794e669574f24d19d78ad43a16cb639a777e1fd1feb7e"
+      "sha256": "f07812b9de51042dd1ef0c0346f8ee2b5eb1cfa3daf0d90df79f68129eb06d70"
     },
     {
       "module": "intake",

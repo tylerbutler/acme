@@ -1,4 +1,6 @@
-use crate::config::CiManagement;
+use crate::config::{
+    BypassActorConfig, CiManagement, ReleaseIntentModuleConfig, RequiredStatusCheckConfig,
+};
 use crate::presets::{LibraryInputs, Preset};
 use crate::{BuiltinModule, ConfigBinding, FactoryConfig, ModuleManifest, builtin_modules};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,11 +21,34 @@ pub use output::{RenderError, render_to_directory, render_to_directory_with_comp
 pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
 };
-pub(crate) use sync::{check_directories, read_regular};
+pub(crate) use sync::{check_directories, checked_root, read_regular};
 
 pub(crate) struct BytePlan {
     pub(crate) acme_version: &'static str,
     pub(crate) outputs: Vec<ByteOutput>,
+}
+
+pub(crate) fn expected_ruleset_bytes(config: &FactoryConfig) -> Result<Vec<u8>, RenderPlanError> {
+    let asset = builtin_modules()
+        .iter()
+        .flat_map(|module| module.assets)
+        .find(|asset| asset.output_path == ".github/rulesets/main.json")
+        .ok_or_else(|| RenderPlanError("missing bundled ruleset template".to_owned()))?;
+    let output = PlannedOutput {
+        module: "ruleset".to_owned(),
+        path: asset.output_path,
+        template: asset.template(),
+        inputs: template_inputs(config, asset.output_path),
+    };
+    render_planned_output(&output, Preset::RustCli, None)
+}
+
+pub(crate) fn expected_ruleset(
+    config: &FactoryConfig,
+) -> Result<serde_json::Value, RenderPlanError> {
+    let bytes = expected_ruleset_bytes(config)?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| RenderPlanError(format!("rendered ruleset is invalid JSON: {error}")))
 }
 
 pub(crate) struct ByteOutput {
@@ -72,13 +97,20 @@ pub(crate) fn m2_byte_plan(
     let preset = validate_config(config)?;
     let plan = build_render_plan(config)?;
     if config.modules.release.enabled {
-        crate::release::preflight(root).map_err(|error| RenderPlanError(error.to_string()))?;
+        crate::release::preflight(config, root)
+            .map_err(|error| RenderPlanError(error.to_string()))?;
     }
+    crate::release_intent::preflight(config, root).map_err(RenderPlanError)?;
     let library_inputs = match preset {
         Preset::RustLibrary => Some(
             crate::presets::preflight_library(root)
                 .map_err(|error| RenderPlanError(error.to_string()))?,
         ),
+        Preset::GleamLibrary => {
+            crate::presets::preflight_gleam(root)
+                .map_err(|error| RenderPlanError(error.to_string()))?;
+            None
+        }
         Preset::RustCli if config.modules.ci.management == CiManagement::Existing => {
             crate::presets::preflight_existing_cli(root)
                 .map_err(|error| RenderPlanError(error.to_string()))?;
@@ -145,14 +177,25 @@ pub enum TemplateInputs {
         repository: String,
         label: crate::config::ReleaseLabel,
     },
+    ReleaseDist {
+        binary: crate::config::ReleaseBinaryName,
+        include: Vec<crate::config::ReleaseIncludePath>,
+    },
     Ci {
         required_check: String,
         steps: Vec<CiStep>,
     },
     Ruleset {
-        required_checks: Vec<String>,
+        name: String,
+        required_checks: Vec<RequiredStatusCheckConfig>,
+        bypass_actors: Vec<BypassActorConfig>,
+        required_linear_history: bool,
+        required_review_thread_resolution: bool,
         required_approvals: u32,
         require_extra_approval_for_unattributed_changes: bool,
+    },
+    ReleaseIntent {
+        config: ReleaseIntentModuleConfig,
     },
 }
 
@@ -229,8 +272,14 @@ pub fn build_render_plan_with_catalog(
         if let Some((module, manifest, true)) = modules.remove(&name) {
             let skip_ci_outputs =
                 name == "ci" && config.modules.ci.management == CiManagement::Existing;
+            let skip_dist_output = name == "github-release-execution"
+                && config.modules.release.dist_config
+                    != Some(crate::config::ReleaseDistConfig::Generated);
             if !skip_ci_outputs {
                 for asset in module.assets {
+                    if skip_dist_output && asset.output_path == "dist-workspace.toml" {
+                        continue;
+                    }
                     plan.outputs.push(PlannedOutput {
                         module: name.clone(),
                         path: asset.output_path,
@@ -244,7 +293,12 @@ pub fn build_render_plan_with_catalog(
     }
     plan.external_stages = external_stages;
     plan.outputs.sort_by_key(|output| output.path);
-    validate_paths(&plan.outputs, &plan.modules, config.modules.ci.management)?;
+    validate_paths(
+        &plan.outputs,
+        &plan.modules,
+        config.modules.ci.management,
+        config.modules.release.dist_config,
+    )?;
     for output in &mut plan.outputs {
         output.inputs = template_inputs(config, output.path);
     }
@@ -277,6 +331,15 @@ fn module_enabled(
             "human-merged-release-pr",
             config.modules.release.enabled,
         ),
+        "release_intent" => (
+            ConfigBinding::ModuleSection("modules.release_intent"),
+            "enabled-release-intent",
+            config
+                .modules
+                .release_intent
+                .as_ref()
+                .is_some_and(|module| module.enabled),
+        ),
         name => return Err(RenderPlanError(format!("unsupported render module {name}"))),
     };
     if module.binding != binding || manifest.gate != gate {
@@ -289,6 +352,7 @@ fn module_enabled(
 }
 
 pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
+    config.validate_github_settings().map_err(RenderPlanError)?;
     if config.modules.release.enabled {
         let valid_segment = |segment: &str| {
             !segment.is_empty()
@@ -440,6 +504,15 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 .clone()
                 .expect("validated enabled release label"),
         },
+        "dist-workspace.toml" => TemplateInputs::ReleaseDist {
+            binary: config
+                .modules
+                .release
+                .binary
+                .clone()
+                .expect("validated generated release binary"),
+            include: config.modules.release.include.clone(),
+        },
         ".github/workflows/ci.yml" => TemplateInputs::Ci {
             required_check: config.modules.ci.required_checks[0].clone(),
             steps: config
@@ -454,14 +527,31 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 })
                 .collect(),
         },
-        ".github/rulesets/main.json" => TemplateInputs::Ruleset {
-            required_checks: config.modules.ci.required_checks.clone(),
-            required_approvals: config.modules.merge.required_approvals,
-            require_extra_approval_for_unattributed_changes: config
-                .modules
-                .merge
-                .require_extra_approval_for_unattributed_changes,
-        },
+        ".github/rulesets/main.json" => {
+            let settings = config.effective_ruleset_settings();
+            TemplateInputs::Ruleset {
+                name: settings.name,
+                required_checks: settings.required_status_checks,
+                bypass_actors: settings.bypass_actors,
+                required_linear_history: settings.required_linear_history,
+                required_review_thread_resolution: settings.required_review_thread_resolution,
+                required_approvals: config.modules.merge.required_approvals,
+                require_extra_approval_for_unattributed_changes: config
+                    .modules
+                    .merge
+                    .require_extra_approval_for_unattributed_changes,
+            }
+        }
+        ".github/workflows/changelog-check.yml" | ".github/workflows/release-intent.yml" => config
+            .modules
+            .release_intent
+            .as_ref()
+            .filter(|module| module.enabled)
+            .map_or(TemplateInputs::Static, |config| {
+                TemplateInputs::ReleaseIntent {
+                    config: config.clone(),
+                }
+            }),
         _ => TemplateInputs::Static,
     }
 }
@@ -500,6 +590,7 @@ fn validate_paths(
     outputs: &[PlannedOutput],
     selected_modules: &[ModuleManifest],
     ci_management: CiManagement,
+    release_dist_config: Option<crate::config::ReleaseDistConfig>,
 ) -> Result<(), RenderPlanError> {
     validate_output_paths(outputs.iter().map(|output| output.path))?;
     let mut inventory = BTreeMap::new();
@@ -524,6 +615,17 @@ fn validate_paths(
             if outputs.iter().any(|output| output.path == path) {
                 return Err(RenderPlanError(format!(
                     "existing CI mode must not emit {path}"
+                )));
+            }
+            continue;
+        }
+        if owner == "github-release-execution"
+            && path == "dist-workspace.toml"
+            && release_dist_config != Some(crate::config::ReleaseDistConfig::Generated)
+        {
+            if outputs.iter().any(|output| output.path == path) {
+                return Err(RenderPlanError(format!(
+                    "existing release dist_config mode must not emit {path}"
                 )));
             }
             continue;

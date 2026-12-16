@@ -43,6 +43,11 @@ pub fn run_doctor_fix(
     run_doctor_fix_with_compiled_inputs(config, root, github, checkout, None)
 }
 
+#[must_use]
+pub fn supports_doctor_fix(config: &FactoryConfig) -> bool {
+    unsupported_fix_reason(config).is_none()
+}
+
 /// Apply only existing settings repairs, then check fresh state with the same review inputs.
 #[must_use]
 pub fn run_doctor_fix_with_compiled_inputs(
@@ -56,14 +61,8 @@ pub fn run_doctor_fix_with_compiled_inputs(
         checks: Vec::new(),
         unverified: Vec::new(),
     };
-    if config.profile == "library"
-        || config.modules.ci.management == crate::config::CiManagement::Existing
-        || config.modules.release.enabled
-    {
-        plan_failure(
-            &mut report,
-            "doctor --fix does not support the Rust library preset, existing CI mode or selected release execution; run read-only acme doctor and apply reviewed settings changes manually.",
-        );
+    if let Some(reason) = unsupported_fix_reason(config) {
+        plan_failure(&mut report, reason);
         return report;
     }
     if split_repository(&config.repository).is_none()
@@ -140,6 +139,38 @@ pub fn run_doctor_fix_with_compiled_inputs(
         "Review the fresh checks and any partial changes before explicitly retrying --fix.",
     );
     report
+}
+
+fn unsupported_fix_reason(config: &FactoryConfig) -> Option<&'static str> {
+    if config.modules.release.enabled {
+        return Some(
+            "doctor --fix does not support enabled release execution; run read-only acme doctor and apply reviewed settings changes manually.",
+        );
+    }
+    if config
+        .modules
+        .release_intent
+        .as_ref()
+        .is_some_and(|module| module.enabled)
+    {
+        return Some(
+            "doctor --fix does not support enabled release_intent; run read-only acme doctor and apply reviewed changes manually.",
+        );
+    }
+    if config.github.is_some() {
+        return Some(
+            "doctor --fix does not support configurable repository or ruleset settings; run read-only acme doctor and apply reviewed settings changes manually.",
+        );
+    }
+    if config.profile == "library"
+        || config.languages != ["rust"]
+        || config.modules.ci.management == crate::config::CiManagement::Existing
+    {
+        return Some(
+            "doctor --fix does not support library presets, non-Rust configs, or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
+        );
+    }
+    None
 }
 
 fn plan_failure(report: &mut DoctorReport, message: &str) {

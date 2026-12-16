@@ -5,6 +5,11 @@ Status: accepted for bootstrap.
 The bootstrap decisions and status below are historical. The current
 [build authorization policy](../../AGENTS.md#build-authorization) permits
 agent assignment after a qualifying human spec merge and prerequisite checks.
+Full PR merge-metadata and prerequisite verification runs at
+[dispatch time](../../AGENTS.md#dispatch-time-verification); for an assigned
+issue dispatched through Build-cloud or owner direct assignment, the builder
+relies on locally verifiable checkout and visible issue/PR context under
+[builder-time checks](../../AGENTS.md#builder-time-checks).
 Its [direct-owner amendment exception](../../AGENTS.md#approved-amendments-to-existing-specs)
 also permits an explicitly approved existing-spec amendment and bounded
 implementation in one PR, without a prior spec-only merge. Scope review remains

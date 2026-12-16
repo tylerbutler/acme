@@ -19,6 +19,9 @@ impl ModuleAsset {
     pub fn template(&self) -> &'static [u8] {
         match self.output_path {
             ".github/workflows/ci.yml" => include_bytes!("../modules/ci/assets/ci.yml.tmpl"),
+            ".github/actions/setup-rust/action.yml" => {
+                include_bytes!("../modules/ci/assets/setup-rust-action.yml.tmpl")
+            }
             ".github/rulesets/main.json" => {
                 include_bytes!("../modules/ruleset/assets/main.json.tmpl")
             }
@@ -40,7 +43,7 @@ impl BuiltinModule {
     }
 }
 
-const MODULES: [BuiltinModule; 5] = [
+const MODULES: [BuiltinModule; 6] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/ci/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.ci"),
@@ -110,6 +113,30 @@ const MODULES: [BuiltinModule; 5] = [
             ModuleAsset {
                 output_path: ".github/acme/release.py",
                 contents: include_bytes!("../modules/github-release-execution/assets/release.py"),
+            },
+            ModuleAsset {
+                output_path: "dist-workspace.toml",
+                contents: include_bytes!(
+                    "../modules/github-release-execution/assets/dist-workspace.toml"
+                ),
+            },
+        ],
+    },
+    BuiltinModule {
+        manifest_toml: include_str!("../modules/release-intent/module.toml"),
+        binding: ConfigBinding::ModuleSection("modules.release_intent"),
+        assets: &[
+            ModuleAsset {
+                output_path: ".github/workflows/changelog-check.yml",
+                contents: include_bytes!(
+                    "../modules/release-intent/assets/changelog-check-changie.yml.tmpl"
+                ),
+            },
+            ModuleAsset {
+                output_path: ".github/workflows/release-intent.yml",
+                contents: include_bytes!(
+                    "../modules/release-intent/assets/release-intent-changie.yml.tmpl"
+                ),
             },
         ],
     },

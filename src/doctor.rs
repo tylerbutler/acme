@@ -7,8 +7,11 @@ use std::path::Path;
 
 mod agents;
 mod release;
+mod release_intent;
 mod repair;
-pub use repair::{checkout_repository, run_doctor_fix, run_doctor_fix_with_compiled_inputs};
+pub use repair::{
+    checkout_repository, run_doctor_fix, run_doctor_fix_with_compiled_inputs, supports_doctor_fix,
+};
 
 pub trait GitHubTransport {
     fn get(&self, endpoint: &str) -> Result<Vec<Value>, GitHubError>;
@@ -137,16 +140,28 @@ pub fn run_doctor_with_compiled_inputs(
         checks: Vec::new(),
         unverified: Vec::new(),
     };
+    if let Err(error) = config.validate_github_settings() {
+        push(
+            &mut report,
+            "local.config",
+            false,
+            "valid configurable GitHub settings",
+            error,
+            "Correct acme.github settings before local checks or GitHub reads.",
+        );
+        return report;
+    }
     if config.modules.release.enabled {
         release::check(config, root, github, &mut report);
     }
     if config.profile == "library"
+        || config.languages != ["rust"]
         || config.modules.ci.management == CiManagement::Existing
         || config.modules.release.enabled
     {
         match crate::render::validate_config(config) {
-            Ok(Preset::RustLibrary) => {
-                run_library_doctor(config, root, github, compiled_inputs, &mut report);
+            Ok(preset @ (Preset::RustLibrary | Preset::GleamLibrary)) => {
+                run_library_doctor(config, root, github, compiled_inputs, preset, &mut report);
                 return report;
             }
             Ok(Preset::RustCli)
@@ -164,7 +179,7 @@ pub fn run_doctor_with_compiled_inputs(
                     false,
                     "supported public command preset",
                     error.to_string(),
-                    "Use an approved supported CLI or Rust library configuration.",
+                    "Use an approved supported CLI, Rust library, or Gleam library configuration.",
                 );
                 return report;
             }
@@ -172,6 +187,7 @@ pub fn run_doctor_with_compiled_inputs(
     }
     check_local(config, root, &mut report);
     agents::check_local(config, root, compiled_inputs, &mut report);
+    release_intent::check_local(config, root, &mut report);
     let Some((owner, repository)) = split_repository(&config.repository) else {
         push(
             &mut report,
@@ -186,10 +202,11 @@ pub fn run_doctor_with_compiled_inputs(
 
     let prefix = format!("repos/{owner}/{repository}");
     check_labels(github, &prefix, &mut report);
-    check_ruleset(github, &prefix, &mut report);
-    check_repository_settings(github, &prefix, &mut report);
+    check_ruleset(config, github, &prefix, &mut report);
+    check_repository_settings(config, github, &prefix, &mut report);
     check_actions_settings(github, &prefix, &mut report);
     agents::check_remote(config, github, &prefix, &mut report);
+    release_intent::check_remote(config, github, &prefix, &mut report);
     report
 }
 
@@ -234,6 +251,7 @@ fn run_existing_cli_doctor(
         expected
     };
     agents::check_local(config, root, compiled_inputs, report);
+    release_intent::check_local(config, root, report);
     let Some((owner, repository)) = split_repository(&config.repository) else {
         push(
             report,
@@ -249,21 +267,13 @@ fn run_existing_cli_doctor(
     if selected_modules.contains("labels") {
         check_labels(github, &prefix, report);
     }
-    match expected_ruleset {
-        Some(expected) => check_ruleset_against(&expected, github, &prefix, report),
-        None if selected_modules.contains("ruleset") => push(
-            report,
-            "github.ruleset.expected",
-            false,
-            "valid planned ruleset data",
-            "invalid planned ruleset data",
-            "Review the ruleset module configuration.",
-        ),
-        None => {}
+    if selected_modules.contains("ruleset") {
+        check_planned_ruleset(config, expected_ruleset, github, &prefix, report);
     }
-    check_repository_settings(github, &prefix, report);
+    check_repository_settings(config, github, &prefix, report);
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
+    release_intent::check_remote(config, github, &prefix, report);
 }
 
 fn check_existing_cli_local(
@@ -341,6 +351,7 @@ fn run_library_doctor(
     root: &Path,
     github: &impl GitHubTransport,
     compiled_inputs: Option<&Path>,
+    preset: Preset,
     report: &mut DoctorReport,
 ) {
     let render_plan = match crate::render::build_render_plan(config) {
@@ -352,7 +363,7 @@ fn run_library_doctor(
                 false,
                 "valid render plan for approved configuration",
                 error.to_string(),
-                "Review factory.toml against the Rust library preset contract.",
+                "Review factory.toml against the library preset contract.",
             );
             return;
         }
@@ -362,9 +373,16 @@ fn run_library_doctor(
         .iter()
         .map(|module| module.name.as_str())
         .collect();
-    let expected_ruleset =
-        check_library_local(config, root, &render_plan, &selected_modules, report);
+    let expected_ruleset = check_library_local(
+        config,
+        root,
+        &render_plan,
+        &selected_modules,
+        preset,
+        report,
+    );
     agents::check_local(config, root, compiled_inputs, report);
+    release_intent::check_local(config, root, report);
 
     let Some((owner, repository)) = split_repository(&config.repository) else {
         push(
@@ -382,20 +400,11 @@ fn run_library_doctor(
     if selected_modules.contains("labels") {
         check_labels(github, &prefix, report);
     }
-    match expected_ruleset {
-        Some(expected) => check_ruleset_against(&expected, github, &prefix, report),
-        None => push(
-            report,
-            "github.ruleset.expected",
-            false,
-            "valid planned ruleset data",
-            "invalid planned ruleset data",
-            "Review the ruleset module configuration.",
-        ),
-    }
-    check_repository_settings(github, &prefix, report);
+    check_planned_ruleset(config, expected_ruleset, github, &prefix, report);
+    check_repository_settings(config, github, &prefix, report);
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
+    release_intent::check_remote(config, github, &prefix, report);
 }
 
 fn check_library_local(
@@ -403,34 +412,40 @@ fn check_library_local(
     root: &Path,
     render_plan: &crate::render::RenderPlan,
     selected_modules: &BTreeSet<&str>,
+    preset: Preset,
     report: &mut DoctorReport,
 ) -> Option<Value> {
-    let library_inputs = match presets::preflight_library(root) {
-        Ok(inputs) => {
-            push(
-                report,
-                "local.library.prerequisites",
-                true,
-                "supported single-package Rust 2024 library layout and toolchain",
-                format!(
-                    "toolchain {} with components {}",
-                    inputs.channel,
-                    inputs.components.join(",")
-                ),
-                "No repair needed.",
-            );
-            Some(inputs)
-        }
-        Err(error) => {
-            push(
-                report,
-                "local.library.prerequisites",
-                false,
-                "supported single-package Rust 2024 library layout and toolchain",
-                error.to_string(),
-                "Fix the local Rust library layout, lockfile, Cargo config, or toolchain pin.",
-            );
-            None
+    let library_inputs = if preset == Preset::GleamLibrary {
+        check_gleam_prerequisites(root, report);
+        None
+    } else {
+        match presets::preflight_library(root) {
+            Ok(inputs) => {
+                push(
+                    report,
+                    "local.library.prerequisites",
+                    true,
+                    "supported single-package Rust 2024 library layout and toolchain",
+                    format!(
+                        "toolchain {} with components {}",
+                        inputs.channel,
+                        inputs.components.join(",")
+                    ),
+                    "No repair needed.",
+                );
+                Some(inputs)
+            }
+            Err(error) => {
+                push(
+                    report,
+                    "local.library.prerequisites",
+                    false,
+                    "supported single-package Rust 2024 library layout and toolchain",
+                    error.to_string(),
+                    "Fix the local Rust library layout, lockfile, Cargo config, or toolchain pin.",
+                );
+                None
+            }
         }
     };
 
@@ -467,7 +482,7 @@ fn check_library_local(
     let expected_ruleset = check_library_assets(
         root,
         &render_plan.outputs,
-        Preset::RustLibrary,
+        preset,
         library_inputs.as_ref(),
         report,
     );
@@ -480,11 +495,19 @@ fn check_library_local(
         CiManagement::Existing => {
             report.unverified.push(UnverifiedCheck {
                 id: "unverified.ci.existing-workflow".to_owned(),
-                detail: "existing CI workflow existence, job names, event coverage, action pins, and toolchain use are not verified by doctor.".to_owned(),
+                detail: if preset == Preset::GleamLibrary {
+                    "existing CI workflow semantics, job names, event coverage, action pins, and toolchain use are not verified by doctor."
+                } else {
+                    "existing CI workflow existence, job names, event coverage, action pins, and toolchain use are not verified by doctor."
+                }.to_owned(),
             });
             report.unverified.push(UnverifiedCheck {
                 id: "unverified.ci.existing-execution".to_owned(),
-                detail: "existing CI MSRV execution, feature coverage, and actual run results are not verified by doctor.".to_owned(),
+                detail: if preset == Preset::GleamLibrary {
+                    "existing CI coverage and actual run results are not verified by doctor."
+                } else {
+                    "existing CI MSRV execution, feature coverage, and actual run results are not verified by doctor."
+                }.to_owned(),
             });
         }
     }
@@ -493,6 +516,21 @@ fn check_library_local(
         check_issue_forms(root, report);
     }
     expected_ruleset
+}
+
+fn check_gleam_prerequisites(root: &Path, report: &mut DoctorReport) {
+    let result = presets::preflight_gleam(root);
+    push(
+        report,
+        "local.library.prerequisites",
+        result.is_ok(),
+        "readable root gleam.toml and authored CI workflow",
+        result.map_or_else(
+            |error| error.to_string(),
+            |()| "authored files are readable regular files".to_owned(),
+        ),
+        "Prepare the authored root files; doctor does not rewrite them.",
+    );
 }
 
 fn check_library_assets(
@@ -504,6 +542,9 @@ fn check_library_assets(
 ) -> Option<Value> {
     let mut expected_ruleset = None;
     for output in outputs {
+        if output.module == "release_intent" {
+            continue;
+        }
         if output.path == ".github/workflows/ci.yml"
             && preset == Preset::RustLibrary
             && library_inputs.is_none()
@@ -567,6 +608,15 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         if name == "github-release-execution" {
             continue;
         }
+        if name == "release_intent"
+            && !config
+                .modules
+                .release_intent
+                .as_ref()
+                .is_some_and(|module| module.enabled)
+        {
+            continue;
+        }
         push(
             report,
             &format!("local.module.{name}"),
@@ -596,31 +646,73 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         );
 
         for asset in module.assets {
-            let path = root.join(asset.output_path);
-            let contents = crate::render::read_regular(&path);
-            let passed = contents
-                .as_ref()
-                .is_ok_and(|actual| actual.as_deref() == Some(asset.contents));
-            push(
-                report,
-                &format!("local.asset.{}", stable_path(asset.output_path)),
-                passed,
-                "matches the bundled module asset",
-                if passed {
-                    "matches the bundled module asset".to_owned()
-                } else if !matches!(&contents, Ok(Some(_))) {
-                    "file is missing or unreadable".to_owned()
-                } else {
-                    "file differs from the bundled module asset".to_owned()
-                },
-                "Review the local change against its module asset; doctor does not rewrite files.",
-            );
+            if name == "release_intent" {
+                continue;
+            }
+            check_local_module_asset(config, root, asset, report);
         }
     }
 
     check_ci_contract(config, root, report);
     check_action_pins(root, report);
     check_issue_forms(root, report);
+}
+
+fn check_local_module_asset(
+    config: &FactoryConfig,
+    root: &Path,
+    asset: &crate::catalog::ModuleAsset,
+    report: &mut DoctorReport,
+) {
+    let path = root.join(asset.output_path);
+    let contents = crate::render::read_regular(&path);
+    let (expected, label, repair): (std::borrow::Cow<'_, [u8]>, &str, &str) = if config
+        .github
+        .is_some()
+        && asset.output_path == ".github/rulesets/main.json"
+    {
+        match crate::render::expected_ruleset_bytes(config) {
+            Ok(bytes) => (
+                std::borrow::Cow::Owned(bytes),
+                "planned module asset",
+                "Review the local change against its planned asset; doctor does not rewrite files.",
+            ),
+            Err(error) => {
+                push(
+                    report,
+                    &format!("local.asset.{}", stable_path(asset.output_path)),
+                    false,
+                    "valid planned module asset",
+                    error.to_string(),
+                    "Review factory.toml and local prerequisites.",
+                );
+                return;
+            }
+        }
+    } else {
+        (
+            std::borrow::Cow::Borrowed(asset.contents),
+            "bundled module asset",
+            "Review the local change against its module asset; doctor does not rewrite files.",
+        )
+    };
+    let passed = contents
+        .as_ref()
+        .is_ok_and(|actual| actual.as_deref() == Some(expected.as_ref()));
+    push(
+        report,
+        &format!("local.asset.{}", stable_path(asset.output_path)),
+        passed,
+        format!("matches the {label}"),
+        if passed {
+            format!("matches the {label}")
+        } else if !matches!(&contents, Ok(Some(_))) {
+            "file is missing or unreadable".to_owned()
+        } else {
+            format!("file differs from the {label}")
+        },
+        repair,
+    );
 }
 
 fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
@@ -673,6 +765,14 @@ fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: 
             name == "ruleset"
                 && config.modules.merge.enabled
                 && config.modules.merge.implementation == "human"
+        }
+        ConfigBinding::ModuleSection("modules.release_intent") => {
+            name == "release_intent"
+                && config
+                    .modules
+                    .release_intent
+                    .as_ref()
+                    .is_some_and(|module| module.enabled)
         }
         ConfigBinding::ModuleSection(_) | ConfigBinding::EnabledDependency(_) => false,
     }
@@ -903,8 +1003,41 @@ fn check_labels(github: &impl GitHubTransport, prefix: &str, report: &mut Doctor
     }
 }
 
-fn check_ruleset(github: &impl GitHubTransport, prefix: &str, report: &mut DoctorReport) {
-    let Ok(expected) = asset_json(".github/rulesets/main.json") else {
+fn check_planned_ruleset(
+    config: &FactoryConfig,
+    expected_ruleset: Option<Value>,
+    github: &impl GitHubTransport,
+    prefix: &str,
+    report: &mut DoctorReport,
+) {
+    match expected_ruleset {
+        Some(expected) if config.github.is_some() => {
+            check_configured_ruleset(config, &expected, github, prefix, report);
+        }
+        Some(expected) => check_ruleset_against(&expected, github, prefix, report),
+        None => push(
+            report,
+            "github.ruleset.expected",
+            false,
+            "valid planned ruleset data",
+            "invalid planned ruleset data",
+            "Review the ruleset module configuration.",
+        ),
+    }
+}
+
+fn check_ruleset(
+    config: &FactoryConfig,
+    github: &impl GitHubTransport,
+    prefix: &str,
+    report: &mut DoctorReport,
+) {
+    let expected = if config.github.is_some() {
+        crate::render::expected_ruleset(config).map_err(|_| ())
+    } else {
+        asset_json(".github/rulesets/main.json")
+    };
+    let Ok(expected) = expected else {
         push(
             report,
             "github.ruleset.expected",
@@ -915,7 +1048,576 @@ fn check_ruleset(github: &impl GitHubTransport, prefix: &str, report: &mut Docto
         );
         return;
     };
-    check_ruleset_against(&expected, github, prefix, report);
+    if config.github.is_some() {
+        check_configured_ruleset(config, &expected, github, prefix, report);
+    } else {
+        check_ruleset_against(&expected, github, prefix, report);
+    }
+}
+
+fn check_configured_ruleset(
+    config: &FactoryConfig,
+    expected: &Value,
+    github: &impl GitHubTransport,
+    prefix: &str,
+    report: &mut DoctorReport,
+) {
+    add_configured_unverified(config, report);
+    let pages = match github.get(&format!("{prefix}/rulesets?per_page=100")) {
+        Ok(pages) => pages,
+        Err(error) => {
+            api_failure(report, "github.ruleset.api", error);
+            return;
+        }
+    };
+    let name = expected["name"].as_str().unwrap_or_default();
+    let Some(id) = configured_ruleset_id(&pages, name, report) else {
+        return;
+    };
+    let pages = match github.get(&format!("{prefix}/rulesets/{id}")) {
+        Ok(pages) => pages,
+        Err(error) => {
+            api_failure(report, "github.ruleset.details", error);
+            return;
+        }
+    };
+    let Some(actual) = single_object(&pages) else {
+        push(
+            report,
+            "github.ruleset.details",
+            false,
+            "one ruleset object",
+            "invalid or ambiguous ruleset response",
+            "Retry the read and review repository permissions if the failure continues.",
+        );
+        return;
+    };
+    compare_configured_ruleset(config, expected, actual, report);
+}
+
+fn configured_ruleset_id(pages: &[Value], name: &str, report: &mut DoctorReport) -> Option<u64> {
+    if pages.is_empty() {
+        push(
+            report,
+            "github.ruleset.list",
+            false,
+            "all pages of ruleset objects",
+            "the API returned no pages",
+            "Retry the read and review repository permissions if the failure continues.",
+        );
+        return None;
+    }
+    let mut rulesets = Vec::new();
+    for page in pages {
+        let Some(items) = page.as_array() else {
+            push(
+                report,
+                "github.ruleset.list",
+                false,
+                "all pages contain ruleset arrays",
+                "a malformed ruleset page was returned",
+                "Retry the read and review repository permissions if the failure continues.",
+            );
+            return None;
+        };
+        if items
+            .iter()
+            .any(|item| !item.is_object() || item.get("name").and_then(Value::as_str).is_none())
+        {
+            push(
+                report,
+                "github.ruleset.list",
+                false,
+                "ruleset list entries with names",
+                "a malformed ruleset entry was returned",
+                "Retry the read and review repository permissions if the failure continues.",
+            );
+            return None;
+        }
+        rulesets.extend(items);
+    }
+    let matches: Vec<_> = rulesets
+        .iter()
+        .filter(|ruleset| ruleset["name"].as_str() == Some(name))
+        .collect();
+    if matches.len() != 1 {
+        push(
+            report,
+            "github.ruleset.unique-name",
+            false,
+            format!("exactly one ruleset named {name:?}"),
+            format!("found {} rulesets named {name:?}", matches.len()),
+            "Resolve duplicate or missing configured rulesets by human-reviewed settings changes.",
+        );
+        return None;
+    }
+    push(
+        report,
+        "github.ruleset.unique-name",
+        true,
+        format!("exactly one ruleset named {name:?}"),
+        format!("found exactly one ruleset named {name:?}"),
+        "No repair needed.",
+    );
+    let Some(id) = matches[0]["id"].as_u64().filter(|id| *id > 0) else {
+        push(
+            report,
+            "github.ruleset.details",
+            false,
+            "a positive numeric ruleset ID",
+            "the configured ruleset has no usable ID",
+            "Review the GitHub API response and repository permissions.",
+        );
+        return None;
+    };
+    Some(id)
+}
+
+fn add_configured_unverified(config: &FactoryConfig, report: &mut DoctorReport) {
+    let settings = config.effective_ruleset_settings();
+    let explicitly_configured = config
+        .github
+        .as_ref()
+        .and_then(|github| github.ruleset.as_ref())
+        .and_then(|ruleset| ruleset.required_status_checks.as_ref());
+    let unpinned: Vec<_> = settings
+        .required_status_checks
+        .iter()
+        .filter(|check| explicitly_configured.is_none() || check.integration_id.is_none())
+        .map(|check| check.context.as_str())
+        .collect();
+    if !settings.required_review_thread_resolution {
+        report.unverified.push(UnverifiedCheck {
+            id: "unverified.ruleset.thread-resolution".to_owned(),
+            detail: "this ruleset does not require thread resolution.".to_owned(),
+        });
+    }
+    if config
+        .effective_repository_settings()
+        .has_projects
+        .is_none()
+    {
+        report.unverified.push(UnverifiedCheck {
+            id: "unverified.repository.has-projects".to_owned(),
+            detail: "the repository setting was not checked.".to_owned(),
+        });
+    }
+    if !unpinned.is_empty() {
+        report.unverified.push(UnverifiedCheck {
+            id: "unverified.ruleset.check-integrations".to_owned(),
+            detail: format!(
+                "check contexts {unpinned:?} use context-only comparison; their app identities were not verified."
+            ),
+        });
+    }
+    report.unverified.push(UnverifiedCheck {
+        id: "unverified.ruleset.unsupported-parameters".to_owned(),
+        detail: "unmodeled parameters and other rulesets' effective protection were not verified."
+            .to_owned(),
+    });
+}
+
+fn compare_configured_ruleset(
+    config: &FactoryConfig,
+    expected: &Value,
+    actual: &Value,
+    report: &mut DoctorReport,
+) {
+    compare_exact_field(
+        report,
+        "github.ruleset.name",
+        &expected["name"],
+        &actual["name"],
+        "Restore the configured ruleset name.",
+    );
+    for field in ["target", "enforcement"] {
+        compare_exact_field(
+            report,
+            &format!("github.ruleset.{field}"),
+            &expected[field],
+            &actual[field],
+            "Restore the configured ruleset field.",
+        );
+    }
+    compare_field(
+        report,
+        "github.ruleset.branch-conditions",
+        &normalized_array(&expected["conditions"]["ref_name"]),
+        &normalized_array(&actual["conditions"]["ref_name"]),
+        "Restore the configured branch conditions.",
+    );
+
+    let Some(expected_rules) = strict_rule_map(&expected["rules"]) else {
+        push(
+            report,
+            "github.ruleset.expected",
+            false,
+            "valid planned ruleset rules",
+            "malformed planned rules",
+            "Review the ruleset module configuration.",
+        );
+        return;
+    };
+    let Some(actual_rules) = strict_rule_map(&actual["rules"]) else {
+        push(
+            report,
+            "github.ruleset.rule-types",
+            false,
+            "unique supported rules with string types",
+            "missing, malformed or duplicate rules",
+            "Restore the configured rules in the named ruleset.",
+        );
+        return;
+    };
+    let expected_types: Vec<_> = expected_rules.keys().copied().collect();
+    let actual_types: Vec<_> = actual_rules.keys().copied().collect();
+    compare_field(
+        report,
+        "github.ruleset.rule-types",
+        &json!(expected_types),
+        &json!(actual_types),
+        "Restore the configured rules in the named ruleset.",
+    );
+
+    compare_rule_parameters(&expected_rules, &actual_rules, "configured", report);
+    compare_configured_bypass_actors(&expected["bypass_actors"], &actual["bypass_actors"], report);
+    compare_configured_status_checks(config, &expected_rules, &actual_rules, report);
+}
+
+fn strict_rule_map(value: &Value) -> Option<BTreeMap<&str, &Value>> {
+    let rules = value.as_array()?;
+    let mut result = BTreeMap::new();
+    for rule in rules {
+        if !rule.is_object() {
+            return None;
+        }
+        let kind = rule["type"].as_str()?;
+        if result.insert(kind, rule).is_some() {
+            return None;
+        }
+    }
+    Some(result)
+}
+
+fn compare_rule_parameters(
+    expected_rules: &BTreeMap<&str, &Value>,
+    actual_rules: &BTreeMap<&str, &Value>,
+    adjective: &str,
+    report: &mut DoctorReport,
+) {
+    if let (Some(expected_pr), Some(actual_pr)) = (
+        expected_rules.get("pull_request"),
+        actual_rules.get("pull_request"),
+    ) {
+        let expected_parameters = &expected_pr["parameters"];
+        let actual_parameters = &actual_pr["parameters"];
+        for field in [
+            "required_approving_review_count",
+            "dismiss_stale_reviews_on_push",
+            "require_code_owner_review",
+            "require_last_push_approval",
+            "require_extra_approval_for_unattributed_changes",
+            "required_review_thread_resolution",
+        ] {
+            compare_field(
+                report,
+                &format!("github.ruleset.pull-request.{field}"),
+                &expected_parameters[field],
+                &actual_parameters[field],
+                &format!("Restore the {adjective} pull-request review setting."),
+            );
+        }
+        compare_field(
+            report,
+            "github.ruleset.pull-request.merge-methods",
+            &normalized_array(&expected_parameters["allowed_merge_methods"]),
+            &normalized_array(&actual_parameters["allowed_merge_methods"]),
+            &format!("Restore the {adjective} allowed merge methods."),
+        );
+    }
+    if let (Some(expected_checks), Some(actual_checks)) = (
+        expected_rules.get("required_status_checks"),
+        actual_rules.get("required_status_checks"),
+    ) {
+        let expected_parameters = &expected_checks["parameters"];
+        let actual_parameters = &actual_checks["parameters"];
+        for field in [
+            "strict_required_status_checks_policy",
+            "do_not_enforce_on_create",
+        ] {
+            compare_field(
+                report,
+                &format!("github.ruleset.status-checks.{field}"),
+                &expected_parameters[field],
+                &actual_parameters[field],
+                &format!("Restore the {adjective} required-status-check setting."),
+            );
+        }
+    }
+}
+
+fn compare_configured_bypass_actors(expected: &Value, actual: &Value, report: &mut DoctorReport) {
+    let expected = bypass_actor_tuples(expected);
+    let actual = bypass_actor_tuples(actual);
+    let passed = expected.is_some() && actual.is_some() && expected == actual;
+    push(
+        report,
+        "github.ruleset.bypass-actors",
+        passed,
+        expected.as_ref().map_or_else(
+            || "valid actor tuples".to_owned(),
+            |tuples| format!("{tuples:?}"),
+        ),
+        actual.as_ref().map_or_else(
+            || "missing or malformed actor tuples".to_owned(),
+            |tuples| format!("{tuples:?}"),
+        ),
+        if passed {
+            "No repair needed."
+        } else {
+            "Restore the configured bypass actor tuples."
+        },
+    );
+}
+
+fn bypass_actor_tuples(value: &Value) -> Option<Vec<(String, i64, String)>> {
+    let mut tuples = Vec::new();
+    let mut identities = BTreeSet::new();
+    for actor in value.as_array()? {
+        let actor_type = actor["actor_type"].as_str()?;
+        let actor_id = actor["actor_id"].as_i64()?;
+        let mode = actor["bypass_mode"].as_str()?;
+        if actor_id <= 0
+            || !matches!(actor_type, "Integration" | "RepositoryRole" | "Team")
+            || !matches!(mode, "always" | "pull_request")
+            || !identities.insert((actor_type.to_owned(), actor_id))
+        {
+            return None;
+        }
+        tuples.push((actor_type.to_owned(), actor_id, mode.to_owned()));
+    }
+    tuples.sort_unstable();
+    Some(tuples)
+}
+
+fn planned_status_contexts<'a>(
+    checks: &'a [Value],
+    report: &mut DoctorReport,
+) -> Option<BTreeMap<&'a str, Option<i64>>> {
+    let mut expected_by_context = BTreeMap::new();
+    for check in checks {
+        let Some(context) = check["context"].as_str() else {
+            push(
+                report,
+                "github.ruleset.required-ci",
+                false,
+                "status entries with string contexts",
+                "malformed planned context",
+                "Review the ruleset module configuration.",
+            );
+            return None;
+        };
+        if expected_by_context
+            .insert(context, check["integration_id"].as_i64())
+            .is_some()
+        {
+            push(
+                report,
+                "github.ruleset.required-ci",
+                false,
+                "unique planned status contexts",
+                format!("duplicate context {context:?}"),
+                "Review the ruleset module configuration.",
+            );
+            return None;
+        }
+    }
+    Some(expected_by_context)
+}
+
+type ObservedStatusContexts<'a> = (BTreeMap<&'a str, Option<Value>>, Vec<(&'a str, Value)>);
+
+fn observed_status_contexts<'a>(
+    checks: &'a [Value],
+    check_integration_ids: bool,
+    report: &mut DoctorReport,
+) -> Option<ObservedStatusContexts<'a>> {
+    let mut actual_by_context = BTreeMap::new();
+    let mut invalid_ids = Vec::new();
+    for check in checks {
+        if !check.is_object() {
+            push(
+                report,
+                "github.ruleset.required-ci",
+                false,
+                "status entries with contexts",
+                "malformed status entry",
+                "Restore well-formed required status check entries.",
+            );
+            return None;
+        }
+        let Some(context) = check["context"].as_str() else {
+            push(
+                report,
+                "github.ruleset.required-ci",
+                false,
+                "status entries with string contexts",
+                "malformed status context",
+                "Restore well-formed required status check entries.",
+            );
+            return None;
+        };
+        let integration_id = check.get("integration_id");
+        if check_integration_ids {
+            if let Some(id) = integration_id {
+                if !id.is_null()
+                    && !id.as_number().is_some_and(|number| {
+                        number.as_i64().is_some() || number.as_u64().is_some()
+                    })
+                {
+                    invalid_ids.push((context, id.clone()));
+                }
+            }
+        }
+        if actual_by_context
+            .insert(context, integration_id.cloned())
+            .is_some()
+        {
+            push(
+                report,
+                "github.ruleset.required-ci",
+                false,
+                "unique observed required status contexts",
+                format!("duplicate context {context:?}"),
+                "Remove duplicate required status check entries.",
+            );
+            return None;
+        }
+    }
+    Some((actual_by_context, invalid_ids))
+}
+
+fn compare_configured_status_checks(
+    config: &FactoryConfig,
+    expected_rules: &BTreeMap<&str, &Value>,
+    actual_rules: &BTreeMap<&str, &Value>,
+    report: &mut DoctorReport,
+) {
+    let explicit = config
+        .github
+        .as_ref()
+        .and_then(|github| github.ruleset.as_ref())
+        .and_then(|ruleset| ruleset.required_status_checks.as_ref());
+    let expected = expected_rules
+        .get("required_status_checks")
+        .and_then(|rule| rule["parameters"]["required_status_checks"].as_array());
+    let actual = actual_rules
+        .get("required_status_checks")
+        .and_then(|rule| rule["parameters"]["required_status_checks"].as_array());
+    let Some((expected, actual)) = expected.zip(actual) else {
+        push(
+            report,
+            "github.ruleset.required-ci",
+            false,
+            "well-formed planned and observed required status checks",
+            "missing or malformed required status checks",
+            "Restore the configured required status checks.",
+        );
+        return;
+    };
+    let Some(expected_by_context) = planned_status_contexts(expected, report) else {
+        return;
+    };
+    let Some((actual_by_context, invalid_ids)) =
+        observed_status_contexts(actual, explicit.is_some(), report)
+    else {
+        return;
+    };
+    let mut expected_contexts: Vec<_> = expected_by_context.keys().copied().collect();
+    let mut actual_contexts: Vec<_> = actual_by_context.keys().copied().collect();
+    expected_contexts.sort_unstable();
+    actual_contexts.sort_unstable();
+    let contexts_match = expected_contexts == actual_contexts;
+    push(
+        report,
+        "github.ruleset.required-ci",
+        contexts_match,
+        format!("{expected_contexts:?}"),
+        format!("{actual_contexts:?}"),
+        if contexts_match {
+            "No repair needed."
+        } else {
+            "Restore the configured required status check contexts."
+        },
+    );
+
+    if explicit.is_some() {
+        compare_configured_integration_ids(
+            &expected_by_context,
+            &actual_by_context,
+            &invalid_ids,
+            report,
+        );
+    }
+}
+
+fn compare_configured_integration_ids(
+    expected_by_context: &BTreeMap<&str, Option<i64>>,
+    actual_by_context: &BTreeMap<&str, Option<Value>>,
+    invalid_ids: &[(&str, Value)],
+    report: &mut DoctorReport,
+) {
+    let pinned: Vec<_> = expected_by_context
+        .iter()
+        .filter_map(|(context, id)| id.map(|id| (*context, id)))
+        .collect();
+    if !pinned.is_empty() {
+        let observed: Vec<_> = pinned
+            .iter()
+            .map(|(context, _)| (*context, actual_by_context.get(context).cloned().flatten()))
+            .collect();
+        let unpinned_invalid: Vec<_> = invalid_ids
+            .iter()
+            .filter(|(context, _)| !pinned.iter().any(|(pinned_ctx, _)| pinned_ctx == context))
+            .collect();
+        let ids_match = invalid_ids.is_empty()
+            && pinned.iter().all(|(context, expected)| {
+                actual_by_context
+                    .get(context)
+                    .is_some_and(|actual| actual.as_ref() == Some(&json!(expected)))
+            });
+        let (expected_detail, observed_detail) = if unpinned_invalid.is_empty() {
+            (format!("{pinned:?}"), format!("{observed:?}"))
+        } else {
+            (
+                format!(
+                    "{pinned:?}; missing, null or integer integration IDs for unpinned contexts"
+                ),
+                format!("{observed:?}; malformed integration IDs: {unpinned_invalid:?}"),
+            )
+        };
+        push(
+            report,
+            "github.ruleset.integration-ids",
+            ids_match,
+            expected_detail,
+            observed_detail,
+            if ids_match {
+                "No repair needed."
+            } else {
+                "Restore the configured GitHub App integration IDs for required checks."
+            },
+        );
+    } else if !invalid_ids.is_empty() {
+        push(
+            report,
+            "github.ruleset.integration-ids",
+            false,
+            "missing, null or integer integration IDs for unpinned contexts",
+            format!("malformed integration IDs: {invalid_ids:?}"),
+            "Use an integer GitHub App ID or omit the integration_id claim.",
+        );
+    }
 }
 
 fn check_ruleset_against(
@@ -1027,56 +1729,15 @@ fn compare_ruleset(expected: &Value, actual: &Value, report: &mut DoctorReport) 
         "Restore the managed rules in the main ruleset.",
     );
 
-    if let (Some(expected_pr), Some(actual_pr)) = (
-        expected_rules.get("pull_request"),
-        actual_rules.get("pull_request"),
-    ) {
-        let expected_parameters = &expected_pr["parameters"];
-        let actual_parameters = &actual_pr["parameters"];
-        for field in [
-            "required_approving_review_count",
-            "dismiss_stale_reviews_on_push",
-            "require_code_owner_review",
-            "require_last_push_approval",
-            "require_extra_approval_for_unattributed_changes",
-            "required_review_thread_resolution",
-        ] {
-            compare_field(
-                report,
-                &format!("github.ruleset.pull-request.{field}"),
-                &expected_parameters[field],
-                &actual_parameters[field],
-                "Restore the managed pull-request review setting.",
-            );
-        }
-        compare_field(
-            report,
-            "github.ruleset.pull-request.merge-methods",
-            &normalized_array(&expected_parameters["allowed_merge_methods"]),
-            &normalized_array(&actual_parameters["allowed_merge_methods"]),
-            "Restore the managed allowed merge methods.",
-        );
-    }
+    compare_rule_parameters(&expected_rules, &actual_rules, "managed", report);
     if let (Some(expected_checks), Some(actual_checks)) = (
         expected_rules.get("required_status_checks"),
         actual_rules.get("required_status_checks"),
     ) {
-        let expected_parameters = &expected_checks["parameters"];
-        let actual_parameters = &actual_checks["parameters"];
-        for field in [
-            "strict_required_status_checks_policy",
-            "do_not_enforce_on_create",
-        ] {
-            compare_field(
-                report,
-                &format!("github.ruleset.status-checks.{field}"),
-                &expected_parameters[field],
-                &actual_parameters[field],
-                "Restore the managed required-status-check setting.",
-            );
-        }
-        let expected_contexts = status_contexts(&expected_parameters["required_status_checks"]);
-        let actual_contexts = status_contexts(&actual_parameters["required_status_checks"]);
+        let expected_contexts =
+            status_contexts(&expected_checks["parameters"]["required_status_checks"]);
+        let actual_contexts =
+            status_contexts(&actual_checks["parameters"]["required_status_checks"]);
         compare_field(
             report,
             "github.ruleset.required-ci",
@@ -1088,6 +1749,7 @@ fn compare_ruleset(expected: &Value, actual: &Value, report: &mut DoctorReport) 
 }
 
 fn check_repository_settings(
+    config: &FactoryConfig,
     github: &impl GitHubTransport,
     prefix: &str,
     report: &mut DoctorReport,
@@ -1110,13 +1772,15 @@ fn check_repository_settings(
         );
         return;
     };
+
+    let expected = config.effective_repository_settings();
     for (field, expected) in [
-        ("allow_auto_merge", false),
-        ("allow_merge_commit", false),
-        ("allow_rebase_merge", false),
-        ("allow_squash_merge", true),
-        ("delete_branch_on_merge", true),
-        ("has_wiki", false),
+        ("allow_auto_merge", expected.allow_auto_merge),
+        ("allow_merge_commit", expected.allow_merge_commit),
+        ("allow_rebase_merge", expected.allow_rebase_merge),
+        ("allow_squash_merge", expected.allow_squash_merge),
+        ("delete_branch_on_merge", expected.delete_branch_on_merge),
+        ("has_wiki", expected.has_wiki),
     ] {
         compare_field(
             report,
@@ -1124,6 +1788,15 @@ fn check_repository_settings(
             &json!(expected),
             &actual[field],
             "Restore the documented repository merge settings.",
+        );
+    }
+    if let Some(expected) = expected.has_projects {
+        compare_field(
+            report,
+            "github.repository.has_projects",
+            &json!(expected),
+            &actual["has_projects"],
+            "Restore the configured has_projects repository setting.",
         );
     }
 }
@@ -1244,6 +1917,24 @@ fn compare_field(
     repair: &str,
 ) {
     let passed = semantic_equal(expected, observed);
+    push(
+        report,
+        id,
+        passed,
+        json_description(expected),
+        json_description(observed),
+        if passed { "No repair needed." } else { repair },
+    );
+}
+
+fn compare_exact_field(
+    report: &mut DoctorReport,
+    id: &str,
+    expected: &Value,
+    observed: &Value,
+    repair: &str,
+) {
+    let passed = expected == observed;
     push(
         report,
         id,

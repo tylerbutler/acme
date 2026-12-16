@@ -21,6 +21,8 @@ pub struct FactoryConfig {
     pub modules: ModulesConfig,
     pub risk: RiskConfig,
     pub bootstrap: BootstrapConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<GitHubConfig>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -41,6 +43,9 @@ struct RawFactoryConfig {
     modules: ModulesConfig,
     risk: RiskConfig,
     bootstrap: BootstrapConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "GitHubConfig")]
+    github: Option<GitHubConfig>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -67,7 +72,16 @@ fn factory_config_schema(
         serde_json::json!({
             "properties": {
                 "profile": {"const": "cli"},
-                "languages": {"const": ["rust"]}
+                "languages": {"const": ["rust"]},
+                "github": {
+                    "properties": {
+                        "ruleset": {
+                            "properties": {
+                                "bypass_actors": {"maxItems": 0}
+                            }
+                        }
+                    }
+                }
             }
         }),
     );
@@ -81,7 +95,60 @@ fn factory_config_schema(
 
 #[must_use]
 pub fn factory_schema() -> schemars::schema::RootSchema {
-    schemars::schema_for!(FactoryDocument)
+    let mut schema = serde_json::to_value(schemars::schema_for!(FactoryDocument))
+        .expect("generated JSON Schema should serialize");
+    let release_intent = &mut schema["definitions"]["ReleaseIntentModuleConfig"];
+    release_intent["oneOf"] = serde_json::json!([
+        {
+            "properties": { "implementation": { "const": "changie" } },
+            "required": ["implementation", "changie"],
+            "not": { "required": ["trellis"] }
+        },
+        {
+            "properties": { "implementation": { "const": "trellis" } },
+            "required": ["implementation", "trellis"],
+            "not": { "required": ["changie"] }
+        }
+    ]);
+
+    for field in ["app_id_secret", "app_private_key_secret"] {
+        let secret = &mut release_intent["properties"][field];
+        secret["pattern"] = serde_json::json!("^[A-Z][A-Z0-9_]*$");
+        secret["not"] = serde_json::json!({ "pattern": "^GITHUB_" });
+    }
+
+    let changie = &mut schema["definitions"]["ChangieReleaseIntentConfig"]["properties"];
+    changie["version_files"]["minItems"] = serde_json::json!(1);
+    changie["version_files"]["items"]["pattern"] = serde_json::json!(
+        "^[A-Za-z0-9._-][A-Za-z0-9._/-]*\\.toml:[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*$"
+    );
+    changie["version_files"]["items"]["not"] = serde_json::json!({
+        "anyOf": [
+            { "pattern": "(^|/)\\.\\.?(/|:)|//|/:" },
+            { "pattern": "\\$\\{\\{" }
+        ]
+    });
+    changie["pr_title_template"]["minLength"] = serde_json::json!(1);
+    changie["pr_title_template"]["pattern"] =
+        serde_json::json!("^(?:[^{}\\x00-\\x1f\\x7f]|\\{version\\})+$");
+    changie["pr_title_template"]["not"] = serde_json::json!({ "pattern": "\\$\\{\\{" });
+    changie["missing_entry_hint"]["pattern"] = serde_json::json!("^[^\\x00-\\x1f\\x7f]*$");
+    changie["missing_entry_hint"]["not"] = serde_json::json!({ "pattern": "\\$\\{\\{" });
+
+    let trellis = &mut schema["definitions"]["TrellisReleaseIntentConfig"]["properties"];
+    for field in ["base_branch", "release_branch"] {
+        let branch = &mut trellis[field];
+        branch["pattern"] = serde_json::json!("^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$");
+        branch["not"] = serde_json::json!({
+            "anyOf": [
+                { "const": "@" },
+                { "pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))" },
+                { "pattern": "\\$\\{\\{" }
+            ]
+        });
+    }
+
+    serde_json::from_value(schema).expect("augmented factory schema should remain valid")
 }
 
 impl FactoryConfig {
@@ -142,7 +209,12 @@ impl FactoryConfig {
             modules: parsed.modules,
             risk: parsed.risk,
             bootstrap: parsed.bootstrap,
+            github: parsed.github,
         };
+
+        config
+            .validate_github_settings()
+            .map_err(ConfigError::InvalidGitHubSettings)?;
 
         for (name, module) in [
             ("review", &config.modules.review),
@@ -157,8 +229,17 @@ impl FactoryConfig {
         config
             .modules
             .release
-            .validate(&config.profile, &config.languages)
+            .validate(
+                &config.profile,
+                &config.languages,
+                config.effective_ruleset_settings().bypass_actors.as_slice(),
+            )
             .map_err(ConfigError::InvalidRelease)?;
+        if let Some(module) = &config.modules.release_intent {
+            module
+                .validate()
+                .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        }
 
         Ok(config)
     }
@@ -184,6 +265,7 @@ pub enum ConfigError {
     UnsupportedSchemaVersion(u32),
     EnabledStubModule(&'static str),
     InvalidRelease(&'static str),
+    InvalidGitHubSettings(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -210,6 +292,9 @@ impl fmt::Display for ConfigError {
                 )
             }
             Self::InvalidRelease(message) => write!(f, "invalid acme.modules.release: {message}"),
+            Self::InvalidGitHubSettings(message) => {
+                write!(f, "invalid factory config at acme.github: {message}")
+            }
         }
     }
 }
@@ -221,9 +306,292 @@ impl Error for ConfigError {
             Self::Parse(source) => Some(source),
             Self::UnsupportedSchemaVersion(_)
             | Self::EnabledStubModule(_)
-            | Self::InvalidRelease(_) => None,
+            | Self::InvalidRelease(_)
+            | Self::InvalidGitHubSettings(_) => None,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "GitHubRepositoryConfig")]
+    pub repository: Option<GitHubRepositoryConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "GitHubRulesetConfig")]
+    pub ruleset: Option<GitHubRulesetConfig>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct GitHubRepositoryConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub allow_auto_merge: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub has_wiki: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub has_projects: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub delete_branch_on_merge: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub allow_merge_commit: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub allow_squash_merge: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub allow_rebase_merge: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubRulesetConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "setting_name_schema")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub required_linear_history: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub required_review_thread_resolution: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<RequiredStatusCheckConfig>")]
+    #[schemars(length(min = 1))]
+    pub required_status_checks: Option<Vec<RequiredStatusCheckConfig>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<BypassActorConfig>")]
+    pub bypass_actors: Option<Vec<BypassActorConfig>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequiredStatusCheckConfig {
+    #[schemars(schema_with = "setting_name_schema")]
+    pub context: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_i64_schema")]
+    pub integration_id: Option<i64>,
+}
+
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, JsonSchema, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "PascalCase")]
+pub enum BypassActorType {
+    Integration,
+    RepositoryRole,
+    Team,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BypassMode {
+    Always,
+    PullRequest,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BypassActorConfig {
+    pub actor_type: BypassActorType,
+    #[schemars(schema_with = "positive_i64_schema")]
+    pub actor_id: i64,
+    pub bypass_mode: BypassMode,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct EffectiveRulesetSettings {
+    pub(crate) name: String,
+    pub(crate) required_linear_history: bool,
+    pub(crate) required_review_thread_resolution: bool,
+    pub(crate) required_status_checks: Vec<RequiredStatusCheckConfig>,
+    pub(crate) bypass_actors: Vec<BypassActorConfig>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct EffectiveRepositorySettings {
+    pub(crate) allow_auto_merge: bool,
+    pub(crate) has_wiki: bool,
+    pub(crate) has_projects: Option<bool>,
+    pub(crate) delete_branch_on_merge: bool,
+    pub(crate) allow_merge_commit: bool,
+    pub(crate) allow_squash_merge: bool,
+    pub(crate) allow_rebase_merge: bool,
+}
+
+impl FactoryConfig {
+    pub(crate) fn effective_ruleset_settings(&self) -> EffectiveRulesetSettings {
+        let configured = self
+            .github
+            .as_ref()
+            .and_then(|github| github.ruleset.as_ref());
+        EffectiveRulesetSettings {
+            name: configured
+                .and_then(|ruleset| ruleset.name.clone())
+                .unwrap_or_else(|| "main".to_owned()),
+            required_linear_history: configured
+                .and_then(|ruleset| ruleset.required_linear_history)
+                .unwrap_or(false),
+            required_review_thread_resolution: configured
+                .and_then(|ruleset| ruleset.required_review_thread_resolution)
+                .unwrap_or(true),
+            required_status_checks: configured
+                .and_then(|ruleset| ruleset.required_status_checks.clone())
+                .unwrap_or_else(|| {
+                    self.modules
+                        .ci
+                        .required_checks
+                        .iter()
+                        .map(|context| RequiredStatusCheckConfig {
+                            context: context.clone(),
+                            integration_id: Some(15368),
+                        })
+                        .collect()
+                }),
+            bypass_actors: configured
+                .and_then(|ruleset| ruleset.bypass_actors.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn effective_repository_settings(&self) -> EffectiveRepositorySettings {
+        let configured = self
+            .github
+            .as_ref()
+            .and_then(|github| github.repository.as_ref());
+        EffectiveRepositorySettings {
+            allow_auto_merge: configured
+                .and_then(|repository| repository.allow_auto_merge)
+                .unwrap_or(false),
+            has_wiki: configured
+                .and_then(|repository| repository.has_wiki)
+                .unwrap_or(false),
+            has_projects: configured.and_then(|repository| repository.has_projects),
+            delete_branch_on_merge: configured
+                .and_then(|repository| repository.delete_branch_on_merge)
+                .unwrap_or(true),
+            allow_merge_commit: configured
+                .and_then(|repository| repository.allow_merge_commit)
+                .unwrap_or(false),
+            allow_squash_merge: configured
+                .and_then(|repository| repository.allow_squash_merge)
+                .unwrap_or(true),
+            allow_rebase_merge: configured
+                .and_then(|repository| repository.allow_rebase_merge)
+                .unwrap_or(false),
+        }
+    }
+
+    pub(crate) fn validate_github_settings(&self) -> Result<(), String> {
+        let Some(github) = &self.github else {
+            return Ok(());
+        };
+        let Some(ruleset) = &github.ruleset else {
+            return Ok(());
+        };
+        if ruleset
+            .name
+            .as_deref()
+            .is_some_and(|name| !valid_setting_name(name))
+        {
+            return Err("ruleset.name must be nonempty and contain no control characters or leading/trailing whitespace".to_owned());
+        }
+        if let Some(checks) = &ruleset.required_status_checks {
+            if checks.is_empty() {
+                return Err(
+                    "ruleset.required_status_checks must not be empty when specified".to_owned(),
+                );
+            }
+            let mut contexts = std::collections::BTreeSet::new();
+            for check in checks {
+                if !valid_setting_name(&check.context) {
+                    return Err("ruleset.required_status_checks contexts must be nonempty and contain no control characters or leading/trailing whitespace".to_owned());
+                }
+                if check
+                    .integration_id
+                    .is_some_and(|integration_id| integration_id <= 0)
+                {
+                    return Err(
+                        "ruleset.required_status_checks integration_id must be positive".to_owned(),
+                    );
+                }
+                if !contexts.insert(check.context.as_str()) {
+                    return Err(format!(
+                        "duplicate required status check context {:?}",
+                        check.context
+                    ));
+                }
+            }
+            let configured_contexts: Vec<_> =
+                checks.iter().map(|check| check.context.as_str()).collect();
+            let ci_contexts: Vec<_> = self
+                .modules
+                .ci
+                .required_checks
+                .iter()
+                .map(String::as_str)
+                .collect();
+            if configured_contexts != ci_contexts {
+                return Err(
+                    "ruleset.required_status_checks contexts must match modules.ci.required_checks in order"
+                        .to_owned(),
+                );
+            }
+        }
+        if let Some(actors) = &ruleset.bypass_actors {
+            let mut identities = std::collections::BTreeSet::new();
+            for actor in actors {
+                if actor.actor_id <= 0 {
+                    return Err("ruleset.bypass_actors actor_id must be positive".to_owned());
+                }
+                if !identities.insert((actor.actor_type, actor.actor_id)) {
+                    return Err(format!(
+                        "duplicate ruleset bypass actor {:?} with ID {}",
+                        actor.actor_type, actor.actor_id
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn valid_setting_name(value: &str) -> bool {
+    !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
+}
+
+fn setting_name_schema(
+    generator: &mut schemars::r#gen::SchemaGenerator,
+) -> schemars::schema::Schema {
+    let mut schema = String::json_schema(generator).into_object();
+    schema.string().min_length = Some(1);
+    schema.string().pattern = Some(
+        r"^(?![\s\S]*[\u0000-\u001f\u007f-\u009f])[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000](?:[\s\S]*[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000])?$"
+            .to_owned(),
+    );
+    schema.into()
+}
+
+fn positive_i64_schema(
+    generator: &mut schemars::r#gen::SchemaGenerator,
+) -> schemars::schema::Schema {
+    let mut schema = i64::json_schema(generator).into_object();
+    schema.number().minimum = Some(1.0);
+    // Excluding 2^63 exactly caps IDs at i64::MAX without f64 rounding it up.
+    schema.extensions.insert(
+        "exclusiveMaximum".to_owned(),
+        serde_json::json!(1_u64 << 63),
+    );
+    schema.into()
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -354,6 +722,275 @@ pub struct ModulesConfig {
     #[schemars(schema_with = "release_module_schema")]
     pub release: ReleaseModuleConfig,
     pub ops: DisabledModuleConfig,
+    #[serde(default, skip_serializing_if = "release_intent_is_disabled")]
+    pub release_intent: Option<ReleaseIntentModuleConfig>,
+}
+
+#[allow(clippy::ref_option)]
+// Serde's `skip_serializing_if` callback receives a reference to the field.
+fn release_intent_is_disabled(module: &Option<ReleaseIntentModuleConfig>) -> bool {
+    module.as_ref().is_none_or(|module| !module.enabled)
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseIntentModuleConfig {
+    pub enabled: bool,
+    pub implementation: ReleaseIntentImplementation,
+    #[serde(default = "default_release_app_id_secret")]
+    pub app_id_secret: String,
+    #[serde(default = "default_release_app_private_key_secret")]
+    pub app_private_key_secret: String,
+    #[serde(default)]
+    pub runs_on: ReleaseRunner,
+    #[serde(default)]
+    pub changie: Option<ChangieReleaseIntentConfig>,
+    #[serde(default)]
+    pub trellis: Option<TrellisReleaseIntentConfig>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleaseIntentImplementation {
+    Changie,
+    Trellis,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub enum ReleaseRunner {
+    #[serde(rename = "ubuntu-26.04")]
+    Ubuntu2604,
+    #[default]
+    #[serde(rename = "ubuntu-24.04")]
+    Ubuntu2404,
+    #[serde(rename = "ubuntu-22.04")]
+    Ubuntu2204,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleaseVersionSource {
+    #[default]
+    Mise,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrellisReleaseMode {
+    Hex,
+    GitOnly,
+    Mixed,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangieReleaseIntentConfig {
+    pub version_files: Vec<String>,
+    #[serde(default = "default_true")]
+    pub update_cargo_lock: bool,
+    #[serde(default = "default_pr_title_template")]
+    pub pr_title_template: String,
+    #[serde(default)]
+    pub missing_entry_hint: Option<String>,
+    #[serde(default)]
+    pub version_source: ReleaseVersionSource,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrellisReleaseIntentConfig {
+    pub release_mode: TrellisReleaseMode,
+    #[serde(default = "default_base_branch")]
+    pub base_branch: String,
+    #[serde(default = "default_release_branch")]
+    pub release_branch: String,
+    #[serde(default)]
+    pub version_source: ReleaseVersionSource,
+}
+
+fn default_release_app_id_secret() -> String {
+    "RELEASE_APP_ID".to_owned()
+}
+
+fn default_release_app_private_key_secret() -> String {
+    "RELEASE_APP_PRIVATE_KEY".to_owned()
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+fn default_pr_title_template() -> String {
+    "Release {version}".to_owned()
+}
+
+fn default_base_branch() -> String {
+    "main".to_owned()
+}
+
+fn default_release_branch() -> String {
+    "release/pending".to_owned()
+}
+
+impl ReleaseIntentModuleConfig {
+    fn validate(&self) -> Result<(), String> {
+        validate_secret_name("app_id_secret", &self.app_id_secret)?;
+        validate_secret_name("app_private_key_secret", &self.app_private_key_secret)?;
+
+        match self.implementation {
+            ReleaseIntentImplementation::Changie => {
+                if self.trellis.is_some() {
+                    return Err("Changie release intent must not define a trellis table".to_owned());
+                }
+                let changie = self
+                    .changie
+                    .as_ref()
+                    .ok_or_else(|| "Changie release intent requires a changie table".to_owned())?;
+                changie.validate()
+            }
+            ReleaseIntentImplementation::Trellis => {
+                if self.changie.is_some() {
+                    return Err("Trellis release intent must not define a changie table".to_owned());
+                }
+                let trellis = self
+                    .trellis
+                    .as_ref()
+                    .ok_or_else(|| "Trellis release intent requires a trellis table".to_owned())?;
+                trellis.validate()
+            }
+        }
+    }
+}
+
+impl ChangieReleaseIntentConfig {
+    fn validate(&self) -> Result<(), String> {
+        if self.version_files.is_empty() {
+            return Err("Changie version_files must not be empty".to_owned());
+        }
+        for path in &self.version_files {
+            validate_version_file(path)?;
+        }
+        validate_plain_string("pr_title_template", &self.pr_title_template)?;
+        if self.pr_title_template.is_empty() || !valid_title_template(&self.pr_title_template) {
+            return Err(
+                "Changie pr_title_template may contain only the {version} placeholder".to_owned(),
+            );
+        }
+        if let Some(hint) = &self.missing_entry_hint {
+            validate_plain_string("missing_entry_hint", hint)?;
+        }
+        Ok(())
+    }
+}
+
+impl TrellisReleaseIntentConfig {
+    fn validate(&self) -> Result<(), String> {
+        validate_branch("base_branch", &self.base_branch)?;
+        validate_branch("release_branch", &self.release_branch)?;
+        if self.base_branch == self.release_branch {
+            return Err("Trellis base_branch and release_branch must be distinct".to_owned());
+        }
+        Ok(())
+    }
+}
+
+fn validate_secret_name(field: &str, value: &str) -> Result<(), String> {
+    if value.starts_with("GITHUB_")
+        || !value.starts_with(|character: char| character.is_ascii_uppercase())
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+    {
+        return Err(format!(
+            "release-intent {field} must match [A-Z][A-Z0-9_]* and must not start with GITHUB_"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_plain_string(field: &str, value: &str) -> Result<(), String> {
+    if value.chars().any(char::is_control) {
+        return Err(format!(
+            "release-intent {field} must not contain control characters"
+        ));
+    }
+    if value.contains("${{") {
+        return Err(format!(
+            "release-intent {field} must not contain GitHub Actions expressions"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_version_file(value: &str) -> Result<(), String> {
+    validate_plain_string("version_files", value)?;
+    let Some((file, key)) = value.split_once(':') else {
+        return Err(format!("invalid Changie version_files entry {value:?}"));
+    };
+    let valid_path_characters = file
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/'));
+    if file.is_empty()
+        || key.is_empty()
+        || value.matches(':').count() != 1
+        || !file.as_bytes().ends_with(b".toml")
+        || !valid_path_characters
+        || Path::new(file).is_absolute()
+        || file
+            .split('/')
+            .any(|component| component.is_empty() || matches!(component, "." | ".."))
+        || file.contains(['\\', '*', '?', '[', ']'])
+        || key
+            .split('.')
+            .any(|component| component.is_empty() || !is_toml_bare_key(component))
+    {
+        return Err(format!("invalid Changie version_files entry {value:?}"));
+    }
+    Ok(())
+}
+
+fn is_toml_bare_key(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn valid_title_template(value: &str) -> bool {
+    let mut remaining = value;
+    while let Some((_, after)) = remaining.split_once('{') {
+        let Some(after) = after.strip_prefix("version}") else {
+            return false;
+        };
+        remaining = after;
+    }
+    !remaining.contains('}')
+}
+
+fn validate_branch(field: &str, value: &str) -> Result<(), String> {
+    if value.contains("${{") {
+        return Err(format!(
+            "release-intent {field} must not contain GitHub Actions expressions"
+        ));
+    }
+    let invalid = value.is_empty()
+        || value == "@"
+        || value.starts_with('/')
+        || value.ends_with(['/', '.'])
+        || value.contains("..")
+        || value.contains("@{")
+        || value.split('/').any(|part| {
+            part.is_empty() || part.starts_with('.') || part.as_bytes().ends_with(b".lock")
+        })
+        || value.chars().any(|character| {
+            character.is_control()
+                || character.is_whitespace()
+                || matches!(character, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        });
+    if invalid {
+        return Err(format!("invalid Trellis {field} Git branch name"));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -446,6 +1083,12 @@ pub struct ReleaseModuleConfig {
     pub implementation: Option<ReleaseImplementation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release_label: Option<ReleaseLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dist_config: Option<ReleaseDistConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary: Option<ReleaseBinaryName>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub include: Vec<ReleaseIncludePath>,
 }
 
 fn release_module_schema(
@@ -453,45 +1096,217 @@ fn release_module_schema(
 ) -> schemars::schema::Schema {
     let mut schema = ReleaseModuleConfig::json_schema(generator).into_object();
     schema.extensions.insert(
-        "if".into(),
-        serde_json::json!({
-            "required": ["enabled"],
-            "properties": {"enabled": {"const": true}}
-        }),
-    );
-    schema.extensions.insert(
-        "then".into(),
-        serde_json::json!({
-            "required": ["implementation", "release_label"],
-            "properties": {
-                "implementation": generator.subschema_for::<ReleaseImplementation>(),
-                "release_label": generator.subschema_for::<ReleaseLabel>()
+        "allOf".into(),
+        serde_json::json!([
+            {
+                "if": {
+                    "required": ["enabled"],
+                    "properties": {"enabled": {"const": true}}
+                },
+                "then": {
+                    "required": ["implementation", "release_label", "dist_config"],
+                    "properties": {
+                        "implementation": generator.subschema_for::<ReleaseImplementation>(),
+                        "release_label": generator.subschema_for::<ReleaseLabel>(),
+                        "dist_config": generator.subschema_for::<ReleaseDistConfig>()
+                    }
+                }
+            },
+            {
+                "if": {
+                    "required": ["enabled", "dist_config"],
+                    "properties": {
+                        "enabled": {"const": true},
+                        "dist_config": {"const": "generated"}
+                    }
+                },
+                "then": {
+                    "required": ["binary", "include"],
+                    "properties": {
+                        "binary": generator.subschema_for::<ReleaseBinaryName>(),
+                        "include": {
+                            "type": "array",
+                            "minItems": 1,
+                            "uniqueItems": true,
+                            "items": generator.subschema_for::<ReleaseIncludePath>()
+                        }
+                    }
+                }
+            },
+            {
+                "if": {
+                    "required": ["enabled", "dist_config"],
+                    "properties": {
+                        "enabled": {"const": true},
+                        "dist_config": {"const": "existing"}
+                    }
+                },
+                "then": {
+                    "properties": {
+                        "binary": {"type": "null"},
+                        "include": {"maxItems": 0}
+                    }
+                }
             }
-        }),
+        ]),
     );
     schema.into()
 }
 
 impl ReleaseModuleConfig {
-    pub(crate) fn validate(&self, profile: &str, languages: &[String]) -> Result<(), &'static str> {
-        if self.enabled
-            && (profile != "cli"
-                || !matches!(languages, [language] if language == "rust")
-                || self.implementation != Some(ReleaseImplementation::CargoDist)
-                || self.release_label.is_none())
+    pub(crate) fn validate(
+        &self,
+        profile: &str,
+        languages: &[String],
+        bypass_actors: &[BypassActorConfig],
+    ) -> Result<(), &'static str> {
+        if !self.enabled {
+            return Ok(());
+        }
+        if profile != "cli"
+            || !matches!(languages, [language] if language == "rust")
+            || self.implementation != Some(ReleaseImplementation::CargoDist)
+            || self.release_label.is_none()
         {
             return Err(
                 "enabled release requires Rust CLI, implementation cargo-dist and a literal release_label",
             );
+        }
+        if !bypass_actors.is_empty() {
+            return Err("enabled release requires empty acme.github.ruleset.bypass_actors");
+        }
+        match self.dist_config {
+            Some(ReleaseDistConfig::Generated) => {
+                if self.binary.is_none() || self.include.is_empty() {
+                    return Err(
+                        "dist_config = \"generated\" requires a literal binary name and nonempty include list",
+                    );
+                }
+                let unique: std::collections::BTreeSet<&str> = self
+                    .include
+                    .iter()
+                    .map(ReleaseIncludePath::as_str)
+                    .collect();
+                if unique.len() != self.include.len() {
+                    return Err("dist_config = \"generated\" include entries must be unique");
+                }
+            }
+            Some(ReleaseDistConfig::Existing) => {
+                if self.binary.is_some() || !self.include.is_empty() {
+                    return Err(
+                        "dist_config = \"existing\" must not set binary or include; configure them in project-owned cargo-dist files",
+                    );
+                }
+            }
+            None => {
+                return Err("enabled release requires dist_config = \"generated\" or \"existing\"");
+            }
         }
         Ok(())
     }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleaseDistConfig {
+    Generated,
+    Existing,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 pub enum ReleaseImplementation {
     #[serde(rename = "cargo-dist")]
     CargoDist,
+}
+
+/// A Cargo binary target name used in generated cargo-dist configuration.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String")]
+pub struct ReleaseBinaryName(String);
+
+impl ReleaseBinaryName {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ReleaseBinaryName {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty()
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+        {
+            return Err("binary must contain only ASCII letters, digits, '-' or '_'");
+        }
+        Ok(Self(value))
+    }
+}
+
+impl JsonSchema for ReleaseBinaryName {
+    fn schema_name() -> String {
+        "ReleaseBinaryName".to_owned()
+    }
+
+    fn json_schema(generator: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut schema = String::json_schema(generator).into_object();
+        let validation = schema.string();
+        validation.min_length = Some(1);
+        validation.pattern = Some("^[A-Za-z0-9_-]+$".to_owned());
+        schema.into()
+    }
+}
+
+/// A safe relative file path included in generated cargo-dist archives.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String")]
+pub struct ReleaseIncludePath(String);
+
+impl ReleaseIncludePath {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ReleaseIncludePath {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty()
+            || value.contains(['\\', ':'])
+            || value.chars().any(char::is_control)
+            || value.split('/').any(|part| {
+                part.is_empty()
+                    || matches!(part, "." | "..")
+                    || part.starts_with('.')
+                    || part.eq_ignore_ascii_case(".git")
+            })
+        {
+            return Err("include entries must be safe relative non-hidden file paths");
+        }
+        Ok(Self(value))
+    }
+}
+
+impl JsonSchema for ReleaseIncludePath {
+    fn schema_name() -> String {
+        "ReleaseIncludePath".to_owned()
+    }
+
+    fn json_schema(generator: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut schema = String::json_schema(generator).into_object();
+        let validation = schema.string();
+        validation.min_length = Some(1);
+        validation.pattern = Some(
+            r"^[^./\\:\x00-\x1f\x7f-\x9f][^/\\:\x00-\x1f\x7f-\x9f]*(/[^./\\:\x00-\x1f\x7f-\x9f][^/\\:\x00-\x1f\x7f-\x9f]*)*$"
+                .to_owned(),
+        );
+        schema.into()
+    }
 }
 
 /// A GitHub label carried as data, never an Actions expression or command.

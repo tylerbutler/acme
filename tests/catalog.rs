@@ -28,6 +28,11 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             "human-merged-release-pr",
             ConfigBinding::ModuleSection("modules.release"),
         ),
+        (
+            "release_intent",
+            "enabled-release-intent",
+            ConfigBinding::ModuleSection("modules.release_intent"),
+        ),
     ];
 
     assert_eq!(modules.len(), expected.len());
@@ -39,14 +44,14 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
         assert_eq!(module.binding, binding);
 
         match module.binding {
-            ConfigBinding::ModuleSection(section) => {
-                if section == "modules.release" {
-                    assert!(!config.modules.release.enabled);
-                } else {
-                    assert_eq!(section, "modules.ci");
-                    assert!(config.modules.ci.enabled);
+            ConfigBinding::ModuleSection(section) => match section {
+                "modules.ci" => assert!(config.modules.ci.enabled),
+                "modules.release" => assert!(!config.modules.release.enabled),
+                "modules.release_intent" => {
+                    assert!(config.modules.release_intent.is_none());
                 }
-            }
+                _ => panic!("unexpected module section: {section}"),
+            },
             ConfigBinding::EnabledDependency(section) => {
                 assert_eq!(section, "modules.intake");
                 assert!(config.modules.intake.enabled);
@@ -114,6 +119,21 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         (
             ".github/acme/release.py",
             include_bytes!("../modules/github-release-execution/assets/release.py").as_slice(),
+        ),
+        (
+            "dist-workspace.toml",
+            include_bytes!("../modules/github-release-execution/assets/dist-workspace.toml")
+                .as_slice(),
+        ),
+        (
+            ".github/workflows/changelog-check.yml",
+            include_bytes!("../modules/release-intent/assets/changelog-check-changie.yml.tmpl")
+                .as_slice(),
+        ),
+        (
+            ".github/workflows/release-intent.yml",
+            include_bytes!("../modules/release-intent/assets/release-intent-changie.yml.tmpl")
+                .as_slice(),
         ),
     ];
     let modules = builtin_modules();

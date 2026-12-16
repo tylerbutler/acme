@@ -10,10 +10,10 @@ in the config. It requires an authenticated `gh` CLI. `render` writes the
 deterministic inventory to a new or empty directory. Enabled agent modules need
 an explicit, validated compiled review directory. `sync` updates only
 validated module inventory paths in the current repository. `init` prepares a
-local change set from approved config for a supported Rust CLI or Rust library
+local change set from approved config for a supported Rust CLI, Rust library or Gleam library
 project. Automatic dispatch is paused.
 
-**Delivery direction:** Rust CLI and Rust library presets are integrated in the
+**Delivery direction:** Rust CLI, Rust library and existing-CI Gleam library presets are integrated in the
 CLI (`generated` and `existing` CI modes for Rust libraries; `doctor --fix`
 remains CLI-only). Preserve existing CI when onboarding `tiny-update-check`
 under a supporting release, then scope existing-CLI compatibility and `trellis`
@@ -64,6 +64,20 @@ template/interview-stub/schema-pin updates remain separate work under
 [#31](https://github.com/tylerbutler/acme/issues/31); older binaries do not
 understand this layout.
 
+Optional `[acme.github.repository]` and `[acme.github.ruleset]` tables describe
+repository settings and one branch ruleset for read-only doctor. When omitted,
+the existing defaults and rendered bytes do not change. The owned ruleset path
+is always `.github/rulesets/main.json`, even when its configured name differs.
+See [spec 0025](docs/specs/0025-configurable-repo-and-ruleset-settings.md) for
+fields, defaults and validation. Older binaries reject these tables; use a
+supporting release and matching pin before adoption.
+
+Doctor does not verify actor eligibility, unmodeled ruleset parameters, the
+effective protection of other rulesets, CI execution, or app identity for
+unpinned checks. When `acme.github` is present, it reports applicable limitations
+as `UNVERIFIED`. Configuring these settings does not grant agents merge
+permission or apply remote settings.
+
 **Proposed scheduled issue management:**
 [Spec 0023](docs/specs/0023-scheduled-issue-management.md) defines a scheduled
 reasoning agent for classification, semantic spec coverage and remaining
@@ -110,6 +124,8 @@ With explicit owner approval, `cargo run -- doctor --fix` repairs supported
 managed labels, the named `main` ruleset, repository merge settings and Actions
 defaults. `--config PATH` and `--compiled-inputs DIR` also work with `--fix`.
 Fix requires authenticated repository-administration access.
+Fix rejects any config containing `[acme.github]`, even an empty table, before
+making GitHub requests. Library and existing-CI configs also remain unsupported.
 All requests use the configured repository.
 A conflicting checkout origin or API repository identity blocks the plan.
 An existing checkout needs an identifiable `github.com` origin.
@@ -163,18 +179,39 @@ Those boundaries still need separate evidence and owner-approved acceptance.
 ### GitHub release execution
 
 The optional `github-release-execution` module separates release publication
-from release-intent tools. Select it in approved configuration:
+from release-intent tools. Select it in approved configuration with an explicit
+`dist_config` mode (`"existing"` for project-owned cargo-dist configuration such
+as `trellis`, or `"generated"` for an acme-managed `dist-workspace.toml` on
+fresh CLI repositories):
 
 ```toml
+# Project-owned cargo-dist configuration
 [acme.modules.release]
 enabled = true
 implementation = "cargo-dist"
 release_label = "release"
+dist_config = "existing"
 ```
 
-It owns only `.github/workflows/acme-release.yml` and
-`.github/acme/release.py`. Cargo metadata, cargo-dist configuration, changelogs,
-licenses, intent automation and Homebrew publishing remain project-owned.
+```toml
+# Acme-managed dist-workspace.toml
+[acme.modules.release]
+enabled = true
+implementation = "cargo-dist"
+release_label = "release"
+dist_config = "generated"
+binary = "acme"
+include = ["LICENSE"]
+```
+
+In `existing` mode, the module owns only `.github/workflows/acme-release.yml`
+and `.github/acme/release.py`; cargo-dist configuration stays project-owned.
+In `generated` mode, it additionally renders and owns `dist-workspace.toml`
+(tracked in `factory/managed-files.json`, adopted only on exact bytes, removed
+cleanly when disabling `modules.release`, and requiring a manual handoff when
+switching from `generated` to `existing`). Cargo metadata (`Cargo.toml`,
+including `[profile.dist] inherits = "release"`), changelogs, licenses, intent
+automation and Homebrew publishing remain project-owned.
 Render/sync do not run Cargo, provision credentials, change the activation
 variable or publish anything. Normal ownership checks protect updates and removal.
 Known overlapping publishers must be handed off, not overwritten.
@@ -182,14 +219,14 @@ Known overlapping publishers must be handed off, not overwritten.
 Execution uses cargo-dist `0.32.0`, a human squash-merged labeled release PR
 and its authenticated merge revision. All five native targets are required:
 Linux x64/ARM64 GNU, macOS Intel/Apple Silicon and Windows x64 MSVC.
-Keep `cargo-dist-version`, the five `targets`, `.tar.xz`/`.zip` archive
-formats, `checksum = "sha256"`, `auto-includes = false`, and explicit regular
-license/man-page `include` paths in project-owned cargo-dist configuration.
-Cargo-dist's `binaries` field is a table: each supported target maps to the
-same single selected binary, for example
-`x86_64-unknown-linux-gnu = ["acme"]`. This excludes developer-only binaries;
-an array-valued `binaries` field is not supported by cargo-dist `0.32.0`.
-Set `[package.metadata.dist] dist = true` for a non-publishing package.
+In `existing` mode, keep `cargo-dist-version`, the five `targets`,
+`.tar.xz`/`.zip` archive formats, `checksum = "sha256"`, `auto-includes = false`,
+and explicit regular license/man-page `include` paths in project-owned
+cargo-dist configuration, with `[dist.binaries]` mapping each target to the
+same single selected binary (for example `x86_64-unknown-linux-gnu = ["acme"]`).
+In `generated` mode, acme renders those pinned settings into
+`dist-workspace.toml` (including `dist = true` for `publish = false` crates)
+and forbids `[package.metadata.dist]` in `Cargo.toml`.
 The package may retain `publish = false`; crates.io credentials and
 `cargo publish` are not part of this path. Optional attestations block
 publication when selected. A separately owned Homebrew integration does not
@@ -202,21 +239,24 @@ Doctor is read-only and cannot prove successful builds or publication.
 See [spec 0020](docs/specs/0020-github-release-execution.md) for the supported
 inputs, permissions, exact-byte retry contract and assurance limits.
 
-**Qualification boundary:** Native matrix execution and live end-to-end
-publication remain unverified. They require a separately approved acme-first
-run, including verification of downloaded assets and a no-write retry.
-Policy visibility is also a blocking qualification gap. Only fully visible
-active branch rulesets are supported. The validator requires an explicit empty
-`bypass_actors` list; GitHub restricts that metadata to ruleset writers, and the
-declared `GITHUB_TOKEN` permissions do not establish that access. Missing evidence
-blocks publication. Classic branch-protection
-reads need Administration permission that `GITHUB_TOKEN` cannot receive;
-the module does not seek stronger credentials or infer that hidden actors do
-not exist. Resolve insufficient policy visibility with the owner before activation.
-Acme's own cargo-dist configuration is not installed by this change; its current
-`--version` command also needs to satisfy the native smoke contract before qualification.
-External target adoption, operational activation and credentials are not
-authorized by selecting this module.
+**Ruleset `bypass_actors` boundary (Option A) and qualification status:**
+Enabled release configs require empty `acme.github.ruleset.bypass_actors`.
+`acme doctor` (running with authenticated repository-administration `gh` access)
+is the authoritative enforcement point for ruleset bypass policy via
+`github.release.ruleset-bypass`, requiring explicit empty `bypass_actors: []` on
+every active default-branch ruleset. Runtime `.github/acme/release.py` (using
+`GITHUB_TOKEN` only) verifies active branch rulesets for PR-only squash
+protection, required status checks (Actions app `15368`), `non_fast_forward`
+and `deletion`, rejects any explicitly non-empty `bypass_actors`, and records
+`bypass_actors_visibility: "unverified_by_github_token"` in candidate and
+publication evidence when GitHub omits `bypass_actors` for `GITHUB_TOKEN`.
+Native matrix execution and live end-to-end publication remain unverified until
+a separately approved acme-first qualification run completes, including
+verification of downloaded assets and a no-write retry. Acme's own release
+module remains disabled in `factory/factory.toml`; its `--version` command also
+needs to satisfy the native smoke contract before qualification. External target
+adoption, operational activation and credentials are not authorized by selecting
+this module.
 
 ### Local init
 
@@ -236,7 +276,7 @@ Without `--config`, init reads `factory/factory.toml`. With a separate approved
 file, it copies the exact config bytes to `factory/factory.toml`. An existing
 config must match; init never replaces a different config.
 
-Init requires a supported Rust CLI or Rust library preset, L3 autonomy, a
+Init requires a supported Rust CLI, Rust library or Gleam library preset, L3 autonomy, a
 non-bootstrap acme pin that matches the running binary, and supported local
 project inputs. Agent stages, workflow/assignment flags and automatic dispatch
 must remain off. Init uses M1 validation and the M3 render plan and ownership
@@ -281,6 +321,29 @@ Review untracked files too. Do not stage unrelated authored files.
 Init does not execute configured CI commands, call an LLM, read secret values,
 contact GitHub, provision settings, activate agent workflows, create a branch or
 PR, or start paid work. Repository administration needs separate owner approval.
+
+### Optional release intent
+
+The built-in `release_intent` module can own changelog-check and release-PR
+preparation workflows for either Changie or Trellis. It is disabled unless
+explicitly configured; Acme never edits the changelog configuration, fragments,
+toolchain files or release-execution workflows.
+
+The selected tool must have an exact version in the single root `mise.toml` or
+`.mise.toml`. Changie also needs `.changie.yaml` and the configured version
+files; Trellis needs `gleam.toml` and its native changelog configuration. Local
+render, init and sync preflight these authored files without executing the
+tools. Trellis PR checks load mise only from the trusted base revision and
+resolve absolute tool paths before checking out PR content.
+
+Read-only doctor checks owned workflow bytes, action pins and configured
+repository secret-name presence. It never reads secret values; unavailable
+GitHub permission is reported as unverified. `doctor --fix` refuses to run
+when this module is enabled. Rendering, init and sync do not activate workflows
+or perform release operations. Release-PR workflows may propose version and
+changelog changes but do not merge or publish; activation and live operations
+require separate owner approval. See [Spec 0026](docs/specs/0026-release-intent-module.md)
+and [issue #208](https://github.com/tylerbutler/acme/issues/208).
 
 ### Rust CLI and library presets
 
@@ -329,13 +392,33 @@ authored CI files.
 
 Read-only `acme doctor` checks local prerequisites, selected module assets,
 enabled M5 compiled agent inputs, and remote GitHub settings (including all
-configured `required_checks` contexts in the `main` ruleset). In `existing` CI
-mode, doctor does not inspect authored CI files and reports explicit
+configured `required_checks` contexts in the configured ruleset). In `existing`
+CI mode, doctor does not inspect authored CI files and reports explicit
 `UNVERIFIED` entries for workflow structure and CI execution evidence.
 `acme doctor --fix` rejects Rust library and existing-CI configs before making
 any GitHub API calls. Workspaces, proc-macro crates, build-script execution,
 authored workflow changes, release automation and other language presets
 remain out of scope.
+
+### Gleam library with existing CI
+
+Select `acme.profile = "library"`, `acme.languages = ["gleam"]` and
+`acme.modules.ci.management = "existing"`. CI must be enabled with the
+`required-status-check` gate, distinct literal `required_checks` copied from
+the repository, and empty `commands` and `step_names`. Generated Gleam CI and
+Gleam CLI are unsupported. The same L3 and human-merge library guardrails apply.
+
+At the checkout root, init, render, sync, sync --check, compile and read-only
+doctor require readable regular `gleam.toml` and `.github/workflows/ci.yml`;
+symlinks and unsafe ancestors are rejected. The checks do not parse or execute
+either file. No Rust inputs are required. Existing CI owns no CI outputs:
+authored workflow and setup files stay untouched. Switching from generated CI
+requires the same manual ownership handoff described above.
+
+Doctor checks selected assets and configured GitHub settings but reports
+workflow semantics and execution as `UNVERIFIED`; readable files and matching
+contexts do not prove CI runs. `doctor --fix` rejects this preset before GitHub
+access; review settings changes manually.
 
 ### Local sync
 
@@ -589,6 +672,12 @@ The owner may explicitly approve a fixed amendment to an existing spec and
 its bounded implementation through the direct route, allowing both in one PR.
 See the [amendment exception](AGENTS.md#approved-amendments-to-existing-specs);
 this adds no amendment validation to Build-cloud.
+Full PR merge-metadata and prerequisite verification runs at
+[dispatch time](AGENTS.md#dispatch-time-verification). For an assigned issue
+dispatched through Build-cloud or owner direct assignment, the builder runs
+only local [builder-time checks](AGENTS.md#builder-time-checks) on the checkout
+and visible issue/PR context rather than re-querying GitHub PR merge metadata;
+additional tasks still need separate authorization.
 
 Code merge remains human-controlled. Release publication, credential
 provisioning, live target operations and automation activation retain separate

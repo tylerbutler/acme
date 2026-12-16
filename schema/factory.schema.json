@@ -17,14 +17,14 @@
               "modules": {
                 "properties": {
                   "release": {
+                    "required": [
+                      "enabled"
+                    ],
                     "properties": {
                       "enabled": {
                         "const": true
                       }
-                    },
-                    "required": [
-                      "enabled"
-                    ]
+                    }
                   }
                 }
               }
@@ -32,6 +32,17 @@
           },
           "then": {
             "properties": {
+              "github": {
+                "properties": {
+                  "ruleset": {
+                    "properties": {
+                      "bypass_actors": {
+                        "maxItems": 0
+                      }
+                    }
+                  }
+                }
+              },
               "languages": {
                 "const": [
                   "rust"
@@ -228,6 +239,103 @@
       },
       "additionalProperties": false
     },
+    "BypassActorConfig": {
+      "type": "object",
+      "required": [
+        "actor_id",
+        "actor_type",
+        "bypass_mode"
+      ],
+      "properties": {
+        "actor_id": {
+          "type": "integer",
+          "format": "int64",
+          "exclusiveMaximum": 9.223372036854776e+18,
+          "minimum": 1.0
+        },
+        "actor_type": {
+          "$ref": "#/definitions/BypassActorType"
+        },
+        "bypass_mode": {
+          "$ref": "#/definitions/BypassMode"
+        }
+      },
+      "additionalProperties": false
+    },
+    "BypassActorType": {
+      "type": "string",
+      "enum": [
+        "Integration",
+        "RepositoryRole",
+        "Team"
+      ]
+    },
+    "BypassMode": {
+      "type": "string",
+      "enum": [
+        "always",
+        "pull_request"
+      ]
+    },
+    "ChangieReleaseIntentConfig": {
+      "type": "object",
+      "required": [
+        "version_files"
+      ],
+      "properties": {
+        "missing_entry_hint": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ],
+          "not": {
+            "pattern": "\\$\\{\\{"
+          },
+          "pattern": "^[^\\x00-\\x1f\\x7f]*$"
+        },
+        "pr_title_template": {
+          "default": "Release {version}",
+          "type": "string",
+          "not": {
+            "pattern": "\\$\\{\\{"
+          },
+          "minLength": 1,
+          "pattern": "^(?:[^{}\\x00-\\x1f\\x7f]|\\{version\\})+$"
+        },
+        "update_cargo_lock": {
+          "default": true,
+          "type": "boolean"
+        },
+        "version_files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "(^|/)\\.\\.?(/|:)|//|/:"
+                },
+                {
+                  "pattern": "\\$\\{\\{"
+                }
+              ]
+            },
+            "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*\\.toml:[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*$"
+          },
+          "minItems": 1
+        },
+        "version_source": {
+          "default": "mise",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReleaseVersionSource"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "CiManagement": {
       "type": "string",
       "enum": [
@@ -395,6 +503,75 @@
       },
       "additionalProperties": false
     },
+    "GitHubConfig": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "$ref": "#/definitions/GitHubRepositoryConfig"
+        },
+        "ruleset": {
+          "$ref": "#/definitions/GitHubRulesetConfig"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GitHubRepositoryConfig": {
+      "type": "object",
+      "properties": {
+        "allow_auto_merge": {
+          "type": "boolean"
+        },
+        "allow_merge_commit": {
+          "type": "boolean"
+        },
+        "allow_rebase_merge": {
+          "type": "boolean"
+        },
+        "allow_squash_merge": {
+          "type": "boolean"
+        },
+        "delete_branch_on_merge": {
+          "type": "boolean"
+        },
+        "has_projects": {
+          "type": "boolean"
+        },
+        "has_wiki": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GitHubRulesetConfig": {
+      "type": "object",
+      "properties": {
+        "bypass_actors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BypassActorConfig"
+          }
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f])[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028-\\u2029\\u202f\\u205f\\u3000](?:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028-\\u2029\\u202f\\u205f\\u3000])?$"
+        },
+        "required_linear_history": {
+          "type": "boolean"
+        },
+        "required_review_thread_resolution": {
+          "type": "boolean"
+        },
+        "required_status_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RequiredStatusCheckConfig"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "IntakeModuleConfig": {
       "type": "object",
       "required": [
@@ -532,7 +709,120 @@
         },
         "release": {
           "type": "object",
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "dist_config",
+                  "implementation",
+                  "release_label"
+                ],
+                "properties": {
+                  "dist_config": {
+                    "$ref": "#/definitions/ReleaseDistConfig"
+                  },
+                  "implementation": {
+                    "$ref": "#/definitions/ReleaseImplementation"
+                  },
+                  "release_label": {
+                    "$ref": "#/definitions/ReleaseLabel"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "dist_config",
+                  "enabled"
+                ],
+                "properties": {
+                  "dist_config": {
+                    "const": "generated"
+                  },
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "binary",
+                  "include"
+                ],
+                "properties": {
+                  "binary": {
+                    "$ref": "#/definitions/ReleaseBinaryName"
+                  },
+                  "include": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/definitions/ReleaseIncludePath"
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "dist_config",
+                  "enabled"
+                ],
+                "properties": {
+                  "dist_config": {
+                    "const": "existing"
+                  },
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "binary": {
+                    "type": "null"
+                  },
+                  "include": {
+                    "maxItems": 0
+                  }
+                }
+              }
+            }
+          ],
           "properties": {
+            "binary": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ReleaseBinaryName"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dist_config": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ReleaseDistConfig"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": false,
               "type": "boolean"
@@ -547,6 +837,12 @@
                 }
               ]
             },
+            "include": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/ReleaseIncludePath"
+              }
+            },
             "release_label": {
               "anyOf": [
                 {
@@ -558,31 +854,17 @@
               ]
             }
           },
-          "additionalProperties": false,
-          "if": {
-            "properties": {
-              "enabled": {
-                "const": true
-              }
+          "additionalProperties": false
+        },
+        "release_intent": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReleaseIntentModuleConfig"
             },
-            "required": [
-              "enabled"
-            ]
-          },
-          "then": {
-            "properties": {
-              "implementation": {
-                "$ref": "#/definitions/ReleaseImplementation"
-              },
-              "release_label": {
-                "$ref": "#/definitions/ReleaseLabel"
-              }
-            },
-            "required": [
-              "implementation",
-              "release_label"
-            ]
-          }
+            {
+              "type": "null"
+            }
+          ]
         },
         "review": {
           "$ref": "#/definitions/DisabledModuleConfig"
@@ -635,6 +917,9 @@
         "engines": {
           "$ref": "#/definitions/EnginesConfig"
         },
+        "github": {
+          "$ref": "#/definitions/GitHubConfig"
+        },
         "languages": {
           "type": "array",
           "items": {
@@ -668,17 +953,171 @@
       },
       "additionalProperties": false
     },
+    "ReleaseBinaryName": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "ReleaseDistConfig": {
+      "type": "string",
+      "enum": [
+        "generated",
+        "existing"
+      ]
+    },
     "ReleaseImplementation": {
       "type": "string",
       "enum": [
         "cargo-dist"
       ]
     },
+    "ReleaseIncludePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^./\\\\:\\x00-\\x1f\\x7f-\\x9f][^/\\\\:\\x00-\\x1f\\x7f-\\x9f]*(/[^./\\\\:\\x00-\\x1f\\x7f-\\x9f][^/\\\\:\\x00-\\x1f\\x7f-\\x9f]*)*$"
+    },
+    "ReleaseIntentImplementation": {
+      "type": "string",
+      "enum": [
+        "changie",
+        "trellis"
+      ]
+    },
+    "ReleaseIntentModuleConfig": {
+      "type": "object",
+      "oneOf": [
+        {
+          "not": {
+            "required": [
+              "trellis"
+            ]
+          },
+          "required": [
+            "changie",
+            "implementation"
+          ],
+          "properties": {
+            "implementation": {
+              "const": "changie"
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "changie"
+            ]
+          },
+          "required": [
+            "implementation",
+            "trellis"
+          ],
+          "properties": {
+            "implementation": {
+              "const": "trellis"
+            }
+          }
+        }
+      ],
+      "required": [
+        "enabled",
+        "implementation"
+      ],
+      "properties": {
+        "app_id_secret": {
+          "default": "RELEASE_APP_ID",
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "app_private_key_secret": {
+          "default": "RELEASE_APP_PRIVATE_KEY",
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "changie": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ChangieReleaseIntentConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "implementation": {
+          "$ref": "#/definitions/ReleaseIntentImplementation"
+        },
+        "runs_on": {
+          "default": "ubuntu-24.04",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReleaseRunner"
+            }
+          ]
+        },
+        "trellis": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TrellisReleaseIntentConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "ReleaseLabel": {
       "type": "string",
       "maxLength": 50,
       "minLength": 1,
       "pattern": "^[^\\s${}`\\x00-\\x1f\\x7f-\\x9f]([^\\r\\n${}`\\x00-\\x1f\\x7f-\\x9f]*[^\\s${}`\\x00-\\x1f\\x7f-\\x9f])?$"
+    },
+    "ReleaseRunner": {
+      "type": "string",
+      "enum": [
+        "ubuntu-26.04",
+        "ubuntu-24.04",
+        "ubuntu-22.04"
+      ]
+    },
+    "ReleaseVersionSource": {
+      "type": "string",
+      "enum": [
+        "mise"
+      ]
+    },
+    "RequiredStatusCheckConfig": {
+      "type": "object",
+      "required": [
+        "context"
+      ],
+      "properties": {
+        "context": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f])[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028-\\u2029\\u202f\\u205f\\u3000](?:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028-\\u2029\\u202f\\u205f\\u3000])?$"
+        },
+        "integration_id": {
+          "type": "integer",
+          "format": "int64",
+          "exclusiveMaximum": 9.223372036854776e+18,
+          "minimum": 1.0
+        }
+      },
+      "additionalProperties": false
     },
     "ReviewEngineConfig": {
       "type": "object",
@@ -786,6 +1225,70 @@
         }
       },
       "additionalProperties": false
+    },
+    "TrellisReleaseIntentConfig": {
+      "type": "object",
+      "required": [
+        "release_mode"
+      ],
+      "properties": {
+        "base_branch": {
+          "default": "main",
+          "type": "string",
+          "not": {
+            "anyOf": [
+              {
+                "const": "@"
+              },
+              {
+                "pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))"
+              },
+              {
+                "pattern": "\\$\\{\\{"
+              }
+            ]
+          },
+          "pattern": "^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$"
+        },
+        "release_branch": {
+          "default": "release/pending",
+          "type": "string",
+          "not": {
+            "anyOf": [
+              {
+                "const": "@"
+              },
+              {
+                "pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))"
+              },
+              {
+                "pattern": "\\$\\{\\{"
+              }
+            ]
+          },
+          "pattern": "^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$"
+        },
+        "release_mode": {
+          "$ref": "#/definitions/TrellisReleaseMode"
+        },
+        "version_source": {
+          "default": "mise",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReleaseVersionSource"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "TrellisReleaseMode": {
+      "type": "string",
+      "enum": [
+        "hex",
+        "git_only",
+        "mixed"
+      ]
     }
   }
 }
