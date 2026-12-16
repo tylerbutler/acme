@@ -12,6 +12,7 @@ pub mod doctor;
 pub mod github_state;
 pub mod manifest;
 mod presets;
+mod release;
 pub(crate) mod release_intent;
 pub mod render;
 

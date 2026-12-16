@@ -50,7 +50,47 @@ struct RawFactoryConfig {
 
 #[derive(Deserialize, JsonSchema)]
 struct FactoryDocument {
+    #[schemars(schema_with = "factory_config_schema")]
     acme: RawFactoryConfig,
+}
+
+fn factory_config_schema(
+    generator: &mut schemars::r#gen::SchemaGenerator,
+) -> schemars::schema::Schema {
+    let mut conditional = schemars::schema::SchemaObject::default();
+    conditional.extensions.insert(
+        "if".into(),
+        serde_json::json!({
+            "properties": {"modules": {"properties": {"release": {
+                "required": ["enabled"],
+                "properties": {"enabled": {"const": true}}
+            }}}}
+        }),
+    );
+    conditional.extensions.insert(
+        "then".into(),
+        serde_json::json!({
+            "properties": {
+                "profile": {"const": "cli"},
+                "languages": {"const": ["rust"]},
+                "github": {
+                    "properties": {
+                        "ruleset": {
+                            "properties": {
+                                "bypass_actors": {"maxItems": 0}
+                            }
+                        }
+                    }
+                }
+            }
+        }),
+    );
+    let mut schema = schemars::schema::SchemaObject::default();
+    schema.subschemas().all_of = Some(vec![
+        generator.subschema_for::<RawFactoryConfig>(),
+        conditional.into(),
+    ]);
+    schema.into()
 }
 
 #[must_use]
@@ -180,13 +220,21 @@ impl FactoryConfig {
             ("review", &config.modules.review),
             ("holdout", &config.modules.holdout),
             ("build_local", &config.modules.build_local),
-            ("release", &config.modules.release),
             ("ops", &config.modules.ops),
         ] {
             if module.enabled {
                 return Err(ConfigError::EnabledStubModule(name));
             }
         }
+        config
+            .modules
+            .release
+            .validate(
+                &config.profile,
+                &config.languages,
+                config.effective_ruleset_settings().bypass_actors.as_slice(),
+            )
+            .map_err(ConfigError::InvalidRelease)?;
         if let Some(module) = &config.modules.release_intent {
             module
                 .validate()
@@ -216,6 +264,7 @@ pub enum ConfigError {
     Parse(toml::de::Error),
     UnsupportedSchemaVersion(u32),
     EnabledStubModule(&'static str),
+    InvalidRelease(&'static str),
     InvalidGitHubSettings(String),
 }
 
@@ -242,6 +291,7 @@ impl fmt::Display for ConfigError {
                     "module {name} has no enabled configuration at acme.modules.{name}.enabled"
                 )
             }
+            Self::InvalidRelease(message) => write!(f, "invalid acme.modules.release: {message}"),
             Self::InvalidGitHubSettings(message) => {
                 write!(f, "invalid factory config at acme.github: {message}")
             }
@@ -256,6 +306,7 @@ impl Error for ConfigError {
             Self::Parse(source) => Some(source),
             Self::UnsupportedSchemaVersion(_)
             | Self::EnabledStubModule(_)
+            | Self::InvalidRelease(_)
             | Self::InvalidGitHubSettings(_) => None,
         }
     }
@@ -668,7 +719,8 @@ pub struct ModulesConfig {
     pub review: DisabledModuleConfig,
     pub holdout: DisabledModuleConfig,
     pub build_local: DisabledModuleConfig,
-    pub release: DisabledModuleConfig,
+    #[schemars(schema_with = "release_module_schema")]
+    pub release: ReleaseModuleConfig,
     pub ops: DisabledModuleConfig,
     #[serde(default, skip_serializing_if = "release_intent_is_disabled")]
     pub release_intent: Option<ReleaseIntentModuleConfig>,
@@ -1020,6 +1072,290 @@ pub struct MergeModuleConfig {
 #[serde(deny_unknown_fields)]
 pub struct DisabledModuleConfig {
     pub enabled: bool,
+}
+
+#[derive(Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseModuleConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub implementation: Option<ReleaseImplementation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_label: Option<ReleaseLabel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dist_config: Option<ReleaseDistConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary: Option<ReleaseBinaryName>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub include: Vec<ReleaseIncludePath>,
+}
+
+fn release_module_schema(
+    generator: &mut schemars::r#gen::SchemaGenerator,
+) -> schemars::schema::Schema {
+    let mut schema = ReleaseModuleConfig::json_schema(generator).into_object();
+    schema.extensions.insert(
+        "allOf".into(),
+        serde_json::json!([
+            {
+                "if": {
+                    "required": ["enabled"],
+                    "properties": {"enabled": {"const": true}}
+                },
+                "then": {
+                    "required": ["implementation", "release_label", "dist_config"],
+                    "properties": {
+                        "implementation": generator.subschema_for::<ReleaseImplementation>(),
+                        "release_label": generator.subschema_for::<ReleaseLabel>(),
+                        "dist_config": generator.subschema_for::<ReleaseDistConfig>()
+                    }
+                }
+            },
+            {
+                "if": {
+                    "required": ["enabled", "dist_config"],
+                    "properties": {
+                        "enabled": {"const": true},
+                        "dist_config": {"const": "generated"}
+                    }
+                },
+                "then": {
+                    "required": ["binary", "include"],
+                    "properties": {
+                        "binary": generator.subschema_for::<ReleaseBinaryName>(),
+                        "include": {
+                            "type": "array",
+                            "minItems": 1,
+                            "uniqueItems": true,
+                            "items": generator.subschema_for::<ReleaseIncludePath>()
+                        }
+                    }
+                }
+            },
+            {
+                "if": {
+                    "required": ["enabled", "dist_config"],
+                    "properties": {
+                        "enabled": {"const": true},
+                        "dist_config": {"const": "existing"}
+                    }
+                },
+                "then": {
+                    "properties": {
+                        "binary": {"type": "null"},
+                        "include": {"maxItems": 0}
+                    }
+                }
+            }
+        ]),
+    );
+    schema.into()
+}
+
+impl ReleaseModuleConfig {
+    pub(crate) fn validate(
+        &self,
+        profile: &str,
+        languages: &[String],
+        bypass_actors: &[BypassActorConfig],
+    ) -> Result<(), &'static str> {
+        if !self.enabled {
+            return Ok(());
+        }
+        if profile != "cli"
+            || !matches!(languages, [language] if language == "rust")
+            || self.implementation != Some(ReleaseImplementation::CargoDist)
+            || self.release_label.is_none()
+        {
+            return Err(
+                "enabled release requires Rust CLI, implementation cargo-dist and a literal release_label",
+            );
+        }
+        if !bypass_actors.is_empty() {
+            return Err("enabled release requires empty acme.github.ruleset.bypass_actors");
+        }
+        match self.dist_config {
+            Some(ReleaseDistConfig::Generated) => {
+                if self.binary.is_none() || self.include.is_empty() {
+                    return Err(
+                        "dist_config = \"generated\" requires a literal binary name and nonempty include list",
+                    );
+                }
+                let unique: std::collections::BTreeSet<&str> = self
+                    .include
+                    .iter()
+                    .map(ReleaseIncludePath::as_str)
+                    .collect();
+                if unique.len() != self.include.len() {
+                    return Err("dist_config = \"generated\" include entries must be unique");
+                }
+            }
+            Some(ReleaseDistConfig::Existing) => {
+                if self.binary.is_some() || !self.include.is_empty() {
+                    return Err(
+                        "dist_config = \"existing\" must not set binary or include; configure them in project-owned cargo-dist files",
+                    );
+                }
+            }
+            None => {
+                return Err("enabled release requires dist_config = \"generated\" or \"existing\"");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleaseDistConfig {
+    Generated,
+    Existing,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub enum ReleaseImplementation {
+    #[serde(rename = "cargo-dist")]
+    CargoDist,
+}
+
+/// A Cargo binary target name used in generated cargo-dist configuration.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String")]
+pub struct ReleaseBinaryName(String);
+
+impl ReleaseBinaryName {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ReleaseBinaryName {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty()
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+        {
+            return Err("binary must contain only ASCII letters, digits, '-' or '_'");
+        }
+        Ok(Self(value))
+    }
+}
+
+impl JsonSchema for ReleaseBinaryName {
+    fn schema_name() -> String {
+        "ReleaseBinaryName".to_owned()
+    }
+
+    fn json_schema(generator: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut schema = String::json_schema(generator).into_object();
+        let validation = schema.string();
+        validation.min_length = Some(1);
+        validation.pattern = Some("^[A-Za-z0-9_-]+$".to_owned());
+        schema.into()
+    }
+}
+
+/// A safe relative file path included in generated cargo-dist archives.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String")]
+pub struct ReleaseIncludePath(String);
+
+impl ReleaseIncludePath {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ReleaseIncludePath {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty()
+            || value.contains(['\\', ':'])
+            || value.chars().any(char::is_control)
+            || value.split('/').any(|part| {
+                part.is_empty()
+                    || matches!(part, "." | "..")
+                    || part.starts_with('.')
+                    || part.eq_ignore_ascii_case(".git")
+            })
+        {
+            return Err("include entries must be safe relative non-hidden file paths");
+        }
+        Ok(Self(value))
+    }
+}
+
+impl JsonSchema for ReleaseIncludePath {
+    fn schema_name() -> String {
+        "ReleaseIncludePath".to_owned()
+    }
+
+    fn json_schema(generator: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut schema = String::json_schema(generator).into_object();
+        let validation = schema.string();
+        validation.min_length = Some(1);
+        validation.pattern = Some(
+            r"^[^./\\:\x00-\x1f\x7f-\x9f][^/\\:\x00-\x1f\x7f-\x9f]*(/[^./\\:\x00-\x1f\x7f-\x9f][^/\\:\x00-\x1f\x7f-\x9f]*)*$"
+                .to_owned(),
+        );
+        schema.into()
+    }
+}
+
+/// A GitHub label carried as data, never an Actions expression or command.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String")]
+pub struct ReleaseLabel(String);
+
+impl ReleaseLabel {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ReleaseLabel {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty()
+            || value.chars().count() > 50
+            || value.trim() != value
+            || value
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '$' | '`' | '{' | '}'))
+        {
+            return Err(
+                "release_label must be 1..50 literal characters without expressions or control characters",
+            );
+        }
+        Ok(Self(value))
+    }
+}
+
+impl JsonSchema for ReleaseLabel {
+    fn schema_name() -> String {
+        "ReleaseLabel".to_owned()
+    }
+
+    fn json_schema(generator: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut schema = String::json_schema(generator).into_object();
+        let validation = schema.string();
+        validation.min_length = Some(1);
+        validation.max_length = Some(50);
+        validation.pattern = Some(
+            r"^[^\s${}`\x00-\x1f\x7f-\x9f]([^\r\n${}`\x00-\x1f\x7f-\x9f]*[^\s${}`\x00-\x1f\x7f-\x9f])?$"
+                .to_owned(),
+        );
+        schema.into()
+    }
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]

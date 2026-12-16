@@ -24,6 +24,11 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             ConfigBinding::EnabledDependency("modules.intake"),
         ),
         (
+            "github-release-execution",
+            "human-merged-release-pr",
+            ConfigBinding::ModuleSection("modules.release"),
+        ),
+        (
             "release_intent",
             "enabled-release-intent",
             ConfigBinding::ModuleSection("modules.release_intent"),
@@ -41,6 +46,7 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
         match module.binding {
             ConfigBinding::ModuleSection(section) => match section {
                 "modules.ci" => assert!(config.modules.ci.enabled),
+                "modules.release" => assert!(!config.modules.release.enabled),
                 "modules.release_intent" => {
                     assert!(config.modules.release_intent.is_none());
                 }
@@ -104,6 +110,20 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         (
             ".github/ISSUE_TEMPLATE/config.yml",
             include_bytes!("../.github/ISSUE_TEMPLATE/config.yml").as_slice(),
+        ),
+        (
+            ".github/workflows/acme-release.yml",
+            include_bytes!("../modules/github-release-execution/assets/acme-release.yml")
+                .as_slice(),
+        ),
+        (
+            ".github/acme/release.py",
+            include_bytes!("../modules/github-release-execution/assets/release.py").as_slice(),
+        ),
+        (
+            "dist-workspace.toml",
+            include_bytes!("../modules/github-release-execution/assets/dist-workspace.toml")
+                .as_slice(),
         ),
         (
             ".github/workflows/changelog-check.yml",

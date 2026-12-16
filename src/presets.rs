@@ -27,7 +27,6 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
         ("review", config.modules.review.enabled),
         ("holdout", config.modules.holdout.enabled),
         ("build_local", config.modules.build_local.enabled),
-        ("release", config.modules.release.enabled),
         ("ops", config.modules.ops.enabled),
     ] {
         if enabled {
@@ -36,6 +35,15 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
             )));
         }
     }
+    config
+        .modules
+        .release
+        .validate(
+            &config.profile,
+            &config.languages,
+            &config.effective_ruleset_settings().bypass_actors,
+        )
+        .map_err(|message| RenderPlanError(message.to_owned()))?;
     let ci = &config.modules.ci;
     match ci.management {
         CiManagement::Generated => {

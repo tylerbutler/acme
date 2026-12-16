@@ -96,6 +96,10 @@ pub(crate) fn m2_byte_plan(
 ) -> Result<BytePlan, RenderPlanError> {
     let preset = validate_config(config)?;
     let plan = build_render_plan(config)?;
+    if config.modules.release.enabled {
+        crate::release::preflight(config, root)
+            .map_err(|error| RenderPlanError(error.to_string()))?;
+    }
     crate::release_intent::preflight(config, root).map_err(RenderPlanError)?;
     let library_inputs = match preset {
         Preset::RustLibrary => Some(
@@ -169,6 +173,14 @@ pub struct PlannedOutput {
 #[derive(Debug, Eq, PartialEq)]
 pub enum TemplateInputs {
     Static,
+    Release {
+        repository: String,
+        label: crate::config::ReleaseLabel,
+    },
+    ReleaseDist {
+        binary: crate::config::ReleaseBinaryName,
+        include: Vec<crate::config::ReleaseIncludePath>,
+    },
     Ci {
         required_check: String,
         steps: Vec<CiStep>,
@@ -260,8 +272,14 @@ pub fn build_render_plan_with_catalog(
         if let Some((module, manifest, true)) = modules.remove(&name) {
             let skip_ci_outputs =
                 name == "ci" && config.modules.ci.management == CiManagement::Existing;
+            let skip_dist_output = name == "github-release-execution"
+                && config.modules.release.dist_config
+                    != Some(crate::config::ReleaseDistConfig::Generated);
             if !skip_ci_outputs {
                 for asset in module.assets {
+                    if skip_dist_output && asset.output_path == "dist-workspace.toml" {
+                        continue;
+                    }
                     plan.outputs.push(PlannedOutput {
                         module: name.clone(),
                         path: asset.output_path,
@@ -275,7 +293,12 @@ pub fn build_render_plan_with_catalog(
     }
     plan.external_stages = external_stages;
     plan.outputs.sort_by_key(|output| output.path);
-    validate_paths(&plan.outputs, &plan.modules, config.modules.ci.management)?;
+    validate_paths(
+        &plan.outputs,
+        &plan.modules,
+        config.modules.ci.management,
+        config.modules.release.dist_config,
+    )?;
     for output in &mut plan.outputs {
         output.inputs = template_inputs(config, output.path);
     }
@@ -303,6 +326,11 @@ fn module_enabled(
             "human-merge",
             config.modules.merge.enabled,
         ),
+        "github-release-execution" => (
+            ConfigBinding::ModuleSection("modules.release"),
+            "human-merged-release-pr",
+            config.modules.release.enabled,
+        ),
         "release_intent" => (
             ConfigBinding::ModuleSection("modules.release_intent"),
             "enabled-release-intent",
@@ -325,6 +353,22 @@ fn module_enabled(
 
 pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     config.validate_github_settings().map_err(RenderPlanError)?;
+    if config.modules.release.enabled {
+        let valid_segment = |segment: &str| {
+            !segment.is_empty()
+                && !matches!(segment, "." | "..")
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        };
+        if !matches!(config.repository.split('/').collect::<Vec<_>>().as_slice(),
+            [owner, repository] if valid_segment(owner) && valid_segment(repository))
+        {
+            return Err(RenderPlanError(
+                "release requires a literal owner/repository identity".into(),
+            ));
+        }
+    }
     let acme = &config.toolchain.acme;
     if !acme.bootstrap && acme.target_version != env!("CARGO_PKG_VERSION") {
         return Err(RenderPlanError(format!(
@@ -451,6 +495,24 @@ fn dependency_order(
 
 fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     match path {
+        ".github/workflows/acme-release.yml" => TemplateInputs::Release {
+            repository: config.repository.clone(),
+            label: config
+                .modules
+                .release
+                .release_label
+                .clone()
+                .expect("validated enabled release label"),
+        },
+        "dist-workspace.toml" => TemplateInputs::ReleaseDist {
+            binary: config
+                .modules
+                .release
+                .binary
+                .clone()
+                .expect("validated generated release binary"),
+            include: config.modules.release.include.clone(),
+        },
         ".github/workflows/ci.yml" => TemplateInputs::Ci {
             required_check: config.modules.ci.required_checks[0].clone(),
             steps: config
@@ -528,6 +590,7 @@ fn validate_paths(
     outputs: &[PlannedOutput],
     selected_modules: &[ModuleManifest],
     ci_management: CiManagement,
+    release_dist_config: Option<crate::config::ReleaseDistConfig>,
 ) -> Result<(), RenderPlanError> {
     validate_output_paths(outputs.iter().map(|output| output.path))?;
     let mut inventory = BTreeMap::new();
@@ -552,6 +615,17 @@ fn validate_paths(
             if outputs.iter().any(|output| output.path == path) {
                 return Err(RenderPlanError(format!(
                     "existing CI mode must not emit {path}"
+                )));
+            }
+            continue;
+        }
+        if owner == "github-release-execution"
+            && path == "dist-workspace.toml"
+            && release_dist_config != Some(crate::config::ReleaseDistConfig::Generated)
+        {
+            if outputs.iter().any(|output| output.path == path) {
+                return Err(RenderPlanError(format!(
+                    "existing release dist_config mode must not emit {path}"
                 )));
             }
             continue;

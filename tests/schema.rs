@@ -3,6 +3,77 @@ use serde_json::Value;
 
 const FACTORY: &str = include_str!("../factory/factory.toml");
 
+#[test]
+fn release_fields_are_optional_typed_and_deny_unknown_in_rust_and_schema() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    for settings in [
+        "",
+        "enabled = false",
+        "enabled = true",
+        "enabled = true\nimplementation = \"cargo-dist\"",
+        "enabled = true\nrelease_label = \"release\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"existing\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"existing\"\nbinary = \"demo\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"existing\"\ninclude = [\"LICENSE\"]",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = []",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\"]",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\", \"LICENSE\"]",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"../outside\"]",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\".hidden\"]",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"bad name\"\ninclude = [\"LICENSE\"]",
+        "enabled = false\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\"]",
+        "enabled = false\nimplementation = \"unknown\"",
+        "enabled = false\nrelease_label = \"${{ github.token }}\"",
+        "enabled = false\nrelease_label = \"\"",
+        "enabled = false\nrelease_label = \"trailing \"",
+        "enabled = false\nrelease_label = \"line\\nfeed\"",
+        "enabled = false\nrelease_label = \"c1\\u0085control\"",
+        "enabled = false\nunknown = true",
+    ] {
+        let input = FACTORY.replace(
+            "[acme.modules.release]\nenabled = false",
+            &format!("[acme.modules.release]\n{settings}"),
+        );
+        assert_schema_and_rust_agree(&schema, &input);
+    }
+    let selected = FACTORY.replace(
+        "[acme.modules.release]\nenabled = false",
+        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"\ndist_config = \"existing\"",
+    );
+    for (profile, languages) in [
+        ("cli", vec!["rust"]),
+        ("library", vec!["rust"]),
+        ("cli", vec!["rust", "rust"]),
+        ("cli", vec!["gleam"]),
+        ("cli", vec![]),
+    ] {
+        let mut input: toml::Value = toml::from_str(&selected).unwrap();
+        input["acme"]["profile"] = toml::Value::String(profile.into());
+        input["acme"]["languages"] = toml::Value::Array(
+            languages
+                .into_iter()
+                .map(|language| toml::Value::String(language.into()))
+                .collect(),
+        );
+        assert_schema_and_rust_agree(&schema, &toml::to_string(&input).unwrap());
+    }
+    let with_bypass = selected.replace(
+        "[acme.bootstrap]",
+        "[acme.github.ruleset]\nbypass_actors = [{ actor_type = \"Team\", actor_id = 1, bypass_mode = \"always\" }]\n\n[acme.bootstrap]",
+    );
+    assert_schema_and_rust_agree(&schema, &with_bypass);
+    assert!(FactoryConfig::from_toml(&with_bypass).is_err());
+    let with_empty_bypass = selected.replace(
+        "[acme.bootstrap]",
+        "[acme.github.ruleset]\nbypass_actors = []\n\n[acme.bootstrap]",
+    );
+    assert_schema_and_rust_agree(&schema, &with_empty_bypass);
+    assert!(FactoryConfig::from_toml(&with_empty_bypass).is_ok());
+}
+
 fn assert_schema_and_rust_agree(schema: &Value, input: &str) {
     let toml_value: toml::Value = toml::from_str(input).expect("test case should be valid TOML");
     let json_value = serde_json::to_value(toml_value).expect("TOML value should convert to JSON");

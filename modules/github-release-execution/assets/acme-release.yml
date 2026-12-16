@@ -1,0 +1,362 @@
+name: Acme GitHub release
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+env:
+  ACME_RELEASE_REPOSITORY: __ACME_REPOSITORY__
+  ACME_RELEASE_LABEL: __ACME_RELEASE_LABEL__
+  ACME_GITHUB_RELEASE_ENABLED: ${{ vars.ACME_GITHUB_RELEASE_ENABLED }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  validate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      release: ${{ steps.candidate.outputs.release }}
+      revision: ${{ steps.candidate.outputs.revision }}
+      matrix: ${{ steps.candidate.outputs.matrix }}
+      toolchain: ${{ steps.candidate.outputs.toolchain }}
+      attest: ${{ steps.candidate.outputs.attest }}
+      published: ${{ steps.candidate.outputs.published }}
+      candidate_id: ${{ steps.capture.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # ratchet:actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate authenticated release handoff
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: >-
+          python .github/acme/release.py validate
+          --repository "$ACME_RELEASE_REPOSITORY" --pr "$PR_NUMBER"
+          --config factory/factory.toml --output candidate.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # ratchet:actions/upload-artifact@v4
+        if: steps.candidate.outputs.release == 'true'
+        id: capture
+        with:
+          name: release-candidate-${{ github.run_attempt }}
+          path: candidate.json
+          if-no-files-found: error
+          retention-days: 30
+
+  build:
+    needs: validate
+    if: >-
+      needs.validate.outputs.release == 'true' &&
+      needs.validate.outputs.published != 'true' &&
+      vars.ACME_GITHUB_RELEASE_ENABLED == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.validate.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # ratchet:actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.candidate_id }}
+          path: release-input
+          merge-multiple: true
+      - name: Install exact packaging tool and approved compiler
+        env:
+          TOOLCHAIN: ${{ needs.validate.outputs.toolchain }}
+        run: |
+          cargo +stable install cargo-dist --version 0.32.0 --locked --root "$RUNNER_TEMP/acme-dist"
+          echo "$RUNNER_TEMP/acme-dist/bin" >> "$GITHUB_PATH"
+          rustup toolchain install "$TOOLCHAIN" --profile minimal
+      - name: Build and smoke-test native download
+        env:
+          TARGET: ${{ matrix.target }}
+          RUSTUP_TOOLCHAIN: ${{ needs.validate.outputs.toolchain }}
+        run: >-
+          python .github/acme/release.py build
+          --candidate release-input/candidate.json
+          --target "$TARGET" --output captured
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # ratchet:actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}-${{ github.run_attempt }}
+          path: captured/
+          if-no-files-found: error
+          retention-days: 30
+
+  native-inputs:
+    needs: [validate, build]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact_ids: ${{ steps.artifacts.outputs.artifact_ids }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # ratchet:actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.candidate_id }}
+          path: release-input
+          merge-multiple: true
+      - name: Resolve native artifact IDs from this run
+        id: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python .github/acme/release.py artifact-ids
+          --candidate release-input/candidate.json --native-only
+
+  global:
+    needs: [validate, native-inputs]
+    if: needs.validate.outputs.release == 'true' && vars.ACME_GITHUB_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # ratchet:actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.candidate_id }}
+          path: release-input
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.native-inputs.outputs.artifact_ids }}
+          path: native-input
+      - name: Install exact packaging tool and approved compiler
+        env:
+          TOOLCHAIN: ${{ needs.validate.outputs.toolchain }}
+        run: |
+          cargo +stable install cargo-dist --version 0.32.0 --locked --root "$RUNNER_TEMP/acme-dist"
+          echo "$RUNNER_TEMP/acme-dist/bin" >> "$GITHUB_PATH"
+          rustup toolchain install "$TOOLCHAIN" --profile minimal
+      - name: Generate selected installers and source downloads
+        env:
+          RUSTUP_TOOLCHAIN: ${{ needs.validate.outputs.toolchain }}
+        run: >-
+          python .github/acme/release.py build
+          --candidate release-input/candidate.json
+          --target global --input native-input --output captured
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # ratchet:actions/upload-artifact@v4
+        with:
+          name: release-global-${{ github.run_attempt }}
+          path: captured/
+          if-no-files-found: error
+          retention-days: 30
+
+  collect:
+    needs: [validate, build, global]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      bundle_id: ${{ steps.capture.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # ratchet:actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.candidate_id }}
+          path: release-input
+          merge-multiple: true
+      - name: Resolve captured artifact IDs from this run
+        id: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python .github/acme/release.py artifact-ids
+          --candidate release-input/candidate.json
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.artifacts.outputs.artifact_ids }}
+          path: captured
+      - name: Validate captured bytes without running package code
+        run: >-
+          python .github/acme/release.py collect
+          --candidate release-input/candidate.json
+          --input captured --output bundle
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # ratchet:actions/upload-artifact@v4
+        id: capture
+        with:
+          name: release-bundle-${{ github.run_attempt }}
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 30
+
+  attest:
+    needs: [validate, collect]
+    if: needs.validate.outputs.attest == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      attestation_id: ${{ steps.capture.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # ratchet:actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.candidate_id }}
+          path: release-input
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.collect.outputs.bundle_id }}
+          path: bundle
+          merge-multiple: true
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # ratchet:actions/attest-build-provenance@v2
+        with:
+          subject-path: bundle/files/*
+      - name: Verify attestation identity and subjects
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python .github/acme/release.py attest-check
+          --candidate release-input/candidate.json
+          --input bundle --output attestation.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # ratchet:actions/upload-artifact@v4
+        id: capture
+        with:
+          name: release-attestation-${{ github.run_attempt }}
+          path: attestation.json
+          if-no-files-found: error
+          retention-days: 30
+
+  verify-published:
+    needs: validate
+    if: >-
+      needs.validate.outputs.release == 'true' &&
+      needs.validate.outputs.published == 'true' &&
+      vars.ACME_GITHUB_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # ratchet:actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.candidate_id }}
+          path: release-input
+          merge-multiple: true
+      - name: Verify published bytes without rebuilding or writing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python .github/acme/release.py verify-published
+          --candidate release-input/candidate.json
+
+  publish:
+    needs: [validate, collect, attest]
+    if: >-
+      !cancelled() && needs.validate.outputs.release == 'true' &&
+      needs.collect.result == 'success' &&
+      (needs.attest.result == 'success' ||
+      (needs.validate.outputs.attest == 'false' && needs.attest.result == 'skipped')) &&
+      vars.ACME_GITHUB_RELEASE_ENABLED == 'true'
+    concurrency:
+      group: acme-github-release-publication
+      cancel-in-progress: false
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: read
+      checks: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # ratchet:actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.candidate_id }}
+          path: release-input
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.collect.outputs.bundle_id }}
+          path: bundle
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
+        if: needs.validate.outputs.attest == 'true'
+        with:
+          artifact-ids: ${{ needs.attest.outputs.attestation_id }}
+          path: bundle
+          merge-multiple: true
+      - name: Reconcile, publish and verify exact captured bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python .github/acme/release.py publish
+          --candidate release-input/candidate.json
+          --input bundle --attestations bundle/attestation.json

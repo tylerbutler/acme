@@ -104,6 +104,12 @@ pub(super) fn render_output(
     preset: Preset,
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Vec<u8>, RenderError> {
+    if let TemplateInputs::Release { repository, label } = &output.inputs {
+        return render_release(output.template, repository, label.as_str());
+    }
+    if let TemplateInputs::ReleaseDist { binary, include } = &output.inputs {
+        return render_release_dist(output.template, binary.as_str(), include);
+    }
     let substitutions = output_substitutions(output, preset, library_inputs)?;
     let pin_substitutions = crate::action_pins::substitutions().map_err(RenderError)?;
     let template_bytes = match (&output.inputs, output.path) {
@@ -165,13 +171,76 @@ pub(super) fn render_output(
     Ok(rendered.into_bytes())
 }
 
+fn render_release(template: &[u8], repository: &str, label: &str) -> Result<Vec<u8>, RenderError> {
+    let template = std::str::from_utf8(template)
+        .map_err(|error| RenderError(format!("invalid release template: {error}")))?;
+    // Use one pass to prevent the renderer from treating inserted data as a token.
+    let mut rendered = String::new();
+    let mut remaining = template;
+    while let Some((before, after)) = remaining.split_once("__ACME_") {
+        rendered.push_str(before);
+        let (key, rest) = after
+            .split_once("__")
+            .ok_or_else(|| RenderError("unclosed release placeholder".to_owned()))?;
+        rendered.push_str(&match key {
+            "REPOSITORY" => json_string(repository),
+            "RELEASE_LABEL" => json_string(label),
+            _ => return Err(RenderError(format!("unknown release placeholder {key}"))),
+        });
+        remaining = rest;
+    }
+    rendered.push_str(remaining);
+    Ok(rendered.into_bytes())
+}
+
+fn render_release_dist(
+    template: &[u8],
+    binary: &str,
+    include: &[crate::config::ReleaseIncludePath],
+) -> Result<Vec<u8>, RenderError> {
+    let template = std::str::from_utf8(template)
+        .map_err(|error| RenderError(format!("invalid release dist template: {error}")))?;
+    let rendered_include = format!(
+        "[{}]",
+        include
+            .iter()
+            .map(|entry| json_string(entry.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let rendered_binary = json_string(binary);
+    // Use one pass so inserted values cannot expand into additional placeholders.
+    let mut rendered = String::new();
+    let mut remaining = template;
+    while let Some((before, after)) = remaining.split_once("__ACME_") {
+        rendered.push_str(before);
+        let (key, rest) = after
+            .split_once("__")
+            .ok_or_else(|| RenderError("unclosed release dist placeholder".to_owned()))?;
+        rendered.push_str(match key {
+            "DIST_INCLUDE" => &rendered_include,
+            "DIST_BINARY" => &rendered_binary,
+            _ => {
+                return Err(RenderError(format!(
+                    "unknown release dist placeholder {key}"
+                )));
+            }
+        });
+        remaining = rest;
+    }
+    rendered.push_str(remaining);
+    Ok(rendered.into_bytes())
+}
+
 fn output_substitutions(
     output: &PlannedOutput,
     preset: Preset,
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
     match &output.inputs {
-        TemplateInputs::Static => Ok(Vec::new()),
+        TemplateInputs::Static
+        | TemplateInputs::Release { .. }
+        | TemplateInputs::ReleaseDist { .. } => Ok(Vec::new()),
         TemplateInputs::Ci {
             required_check,
             steps,

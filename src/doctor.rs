@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 mod agents;
+mod release;
 mod release_intent;
 mod repair;
 pub use repair::{
@@ -150,16 +151,23 @@ pub fn run_doctor_with_compiled_inputs(
         );
         return report;
     }
+    if config.modules.release.enabled {
+        release::check(config, root, github, &mut report);
+    }
     if config.profile == "library"
         || config.languages != ["rust"]
         || config.modules.ci.management == CiManagement::Existing
+        || config.modules.release.enabled
     {
         match crate::render::validate_config(config) {
             Ok(preset @ (Preset::RustLibrary | Preset::GleamLibrary)) => {
                 run_library_doctor(config, root, github, compiled_inputs, preset, &mut report);
                 return report;
             }
-            Ok(Preset::RustCli) if config.modules.ci.management == CiManagement::Existing => {
+            Ok(Preset::RustCli)
+                if config.modules.ci.management == CiManagement::Existing
+                    || config.modules.release.enabled =>
+            {
                 run_existing_cli_doctor(config, root, github, compiled_inputs, &mut report);
                 return report;
             }
@@ -228,8 +236,20 @@ fn run_existing_cli_doctor(
         .iter()
         .map(|module| module.name.as_str())
         .collect();
-    let expected_ruleset =
-        check_existing_cli_local(config, root, &render_plan, &selected_modules, report);
+    let expected_ruleset = if config.modules.ci.management == CiManagement::Existing {
+        check_existing_cli_local(config, root, &render_plan, &selected_modules, report)
+    } else {
+        let expected =
+            check_library_assets(root, &render_plan.outputs, Preset::RustCli, None, report);
+        if selected_modules.contains("ci") {
+            check_ci_contract(config, root, report);
+            check_action_pins(root, report);
+        }
+        if selected_modules.contains("issue-forms") {
+            check_issue_forms(root, report);
+        }
+        expected
+    };
     agents::check_local(config, root, compiled_inputs, report);
     release_intent::check_local(config, root, report);
     let Some((owner, repository)) = split_repository(&config.repository) else {
@@ -247,7 +267,9 @@ fn run_existing_cli_doctor(
     if selected_modules.contains("labels") {
         check_labels(github, &prefix, report);
     }
-    check_planned_ruleset(config, expected_ruleset, github, &prefix, report);
+    if selected_modules.contains("ruleset") {
+        check_planned_ruleset(config, expected_ruleset, github, &prefix, report);
+    }
     check_repository_settings(config, github, &prefix, report);
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
@@ -523,7 +545,10 @@ fn check_library_assets(
         if output.module == "release_intent" {
             continue;
         }
-        if output.path == ".github/workflows/ci.yml" && library_inputs.is_none() {
+        if output.path == ".github/workflows/ci.yml"
+            && preset == Preset::RustLibrary
+            && library_inputs.is_none()
+        {
             push(
                 report,
                 &format!("local.asset.{}", stable_path(output.path)),
@@ -579,6 +604,10 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         let name = manifest
             .as_ref()
             .map_or("invalid-manifest", |value| value.name.as_str());
+        // The release doctor checks typed templates only when the release module is selected.
+        if name == "github-release-execution" {
+            continue;
+        }
         if name == "release_intent"
             && !config
                 .modules
@@ -620,61 +649,70 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
             if name == "release_intent" {
                 continue;
             }
-            let path = root.join(asset.output_path);
-            let contents = crate::render::read_regular(&path);
-            let (expected, label, repair): (std::borrow::Cow<'_, [u8]>, &str, &str) = if config
-                .github
-                .is_some()
-                && asset.output_path == ".github/rulesets/main.json"
-            {
-                match crate::render::expected_ruleset_bytes(config) {
-                    Ok(bytes) => (
-                        std::borrow::Cow::Owned(bytes),
-                        "planned module asset",
-                        "Review the local change against its planned asset; doctor does not rewrite files.",
-                    ),
-                    Err(error) => {
-                        push(
-                            report,
-                            &format!("local.asset.{}", stable_path(asset.output_path)),
-                            false,
-                            "valid planned module asset",
-                            error.to_string(),
-                            "Review factory.toml and local prerequisites.",
-                        );
-                        continue;
-                    }
-                }
-            } else {
-                (
-                    std::borrow::Cow::Borrowed(asset.contents),
-                    "bundled module asset",
-                    "Review the local change against its module asset; doctor does not rewrite files.",
-                )
-            };
-            let passed = contents
-                .as_ref()
-                .is_ok_and(|actual| actual.as_deref() == Some(expected.as_ref()));
-            push(
-                report,
-                &format!("local.asset.{}", stable_path(asset.output_path)),
-                passed,
-                format!("matches the {label}"),
-                if passed {
-                    format!("matches the {label}")
-                } else if !matches!(&contents, Ok(Some(_))) {
-                    "file is missing or unreadable".to_owned()
-                } else {
-                    format!("file differs from the {label}")
-                },
-                repair,
-            );
+            check_local_module_asset(config, root, asset, report);
         }
     }
 
     check_ci_contract(config, root, report);
     check_action_pins(root, report);
     check_issue_forms(root, report);
+}
+
+fn check_local_module_asset(
+    config: &FactoryConfig,
+    root: &Path,
+    asset: &crate::catalog::ModuleAsset,
+    report: &mut DoctorReport,
+) {
+    let path = root.join(asset.output_path);
+    let contents = crate::render::read_regular(&path);
+    let (expected, label, repair): (std::borrow::Cow<'_, [u8]>, &str, &str) = if config
+        .github
+        .is_some()
+        && asset.output_path == ".github/rulesets/main.json"
+    {
+        match crate::render::expected_ruleset_bytes(config) {
+            Ok(bytes) => (
+                std::borrow::Cow::Owned(bytes),
+                "planned module asset",
+                "Review the local change against its planned asset; doctor does not rewrite files.",
+            ),
+            Err(error) => {
+                push(
+                    report,
+                    &format!("local.asset.{}", stable_path(asset.output_path)),
+                    false,
+                    "valid planned module asset",
+                    error.to_string(),
+                    "Review factory.toml and local prerequisites.",
+                );
+                return;
+            }
+        }
+    } else {
+        (
+            std::borrow::Cow::Borrowed(asset.contents),
+            "bundled module asset",
+            "Review the local change against its module asset; doctor does not rewrite files.",
+        )
+    };
+    let passed = contents
+        .as_ref()
+        .is_ok_and(|actual| actual.as_deref() == Some(expected.as_ref()));
+    push(
+        report,
+        &format!("local.asset.{}", stable_path(asset.output_path)),
+        passed,
+        format!("matches the {label}"),
+        if passed {
+            format!("matches the {label}")
+        } else if !matches!(&contents, Ok(Some(_))) {
+            "file is missing or unreadable".to_owned()
+        } else {
+            format!("file differs from the {label}")
+        },
+        repair,
+    );
 }
 
 fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
@@ -716,6 +754,9 @@ fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorRep
 fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: &str) -> bool {
     match binding {
         ConfigBinding::ModuleSection("modules.ci") => name == "ci" && config.modules.ci.enabled,
+        ConfigBinding::ModuleSection("modules.release") => {
+            name == "github-release-execution" && config.modules.release.enabled
+        }
         ConfigBinding::EnabledDependency("modules.intake") => {
             config.modules.intake.enabled
                 && config.modules.intake.needs.iter().any(|need| need == name)

@@ -205,6 +205,88 @@ It does not prove controller compliance, real token scopes, concurrent-run
 exclusion, a builder's draft-PR behavior or the live human-merge boundary.
 Those boundaries still need separate evidence and owner-approved acceptance.
 
+### GitHub release execution
+
+The optional `github-release-execution` module separates release publication
+from release-intent tools. Select it in approved configuration with an explicit
+`dist_config` mode (`"existing"` for project-owned cargo-dist configuration such
+as `trellis`, or `"generated"` for an acme-managed `dist-workspace.toml` on
+fresh CLI repositories):
+
+```toml
+# Project-owned cargo-dist configuration
+[acme.modules.release]
+enabled = true
+implementation = "cargo-dist"
+release_label = "release"
+dist_config = "existing"
+```
+
+```toml
+# Acme-managed dist-workspace.toml
+[acme.modules.release]
+enabled = true
+implementation = "cargo-dist"
+release_label = "release"
+dist_config = "generated"
+binary = "acme"
+include = ["LICENSE"]
+```
+
+In `existing` mode, the module owns only `.github/workflows/acme-release.yml`
+and `.github/acme/release.py`; cargo-dist configuration stays project-owned.
+In `generated` mode, it additionally renders and owns `dist-workspace.toml`
+(tracked in `factory/managed-files.json`, adopted only on exact bytes, removed
+cleanly when disabling `modules.release`, and requiring a manual handoff when
+switching from `generated` to `existing`). Cargo metadata (`Cargo.toml`,
+including `[profile.dist] inherits = "release"`), changelogs, licenses, intent
+automation and Homebrew publishing remain project-owned.
+Render/sync do not run Cargo, provision credentials, change the activation
+variable or publish anything. Normal ownership checks protect updates and removal.
+Known overlapping publishers must be handed off, not overwritten.
+
+Execution uses cargo-dist `0.32.0`, a human squash-merged labeled release PR
+and its authenticated merge revision. All five native targets are required:
+Linux x64/ARM64 GNU, macOS Intel/Apple Silicon and Windows x64 MSVC.
+In `existing` mode, keep `cargo-dist-version`, the five `targets`,
+`.tar.xz`/`.zip` archive formats, `checksum = "sha256"`, `auto-includes = false`,
+and explicit regular license/man-page `include` paths in project-owned
+cargo-dist configuration, with `[dist.binaries]` mapping each target to the
+same single selected binary (for example `x86_64-unknown-linux-gnu = ["acme"]`).
+In `generated` mode, acme renders those pinned settings into
+`dist-workspace.toml` (including `dist = true` for `publish = false` crates)
+and forbids `[package.metadata.dist]` in `Cargo.toml`.
+The package may retain `publish = false`; crates.io credentials and
+`cargo publish` are not part of this path. Optional attestations block
+publication when selected. A separately owned Homebrew integration does not
+change the GitHub publication result.
+
+Publication requires the separately approved repository variable
+`ACME_GITHUB_RELEASE_ENABLED=true`. An absent variable means off; a pre-existing
+true value requires an owner-reviewed activation handoff before installation.
+Doctor is read-only and cannot prove successful builds or publication.
+See [spec 0020](docs/specs/0020-github-release-execution.md) for the supported
+inputs, permissions, exact-byte retry contract and assurance limits.
+
+**Ruleset `bypass_actors` boundary (Option A) and qualification status:**
+Enabled release configs require empty `acme.github.ruleset.bypass_actors`.
+`acme doctor` (running with authenticated repository-administration `gh` access)
+is the authoritative enforcement point for ruleset bypass policy via
+`github.release.ruleset-bypass`, requiring explicit empty `bypass_actors: []` on
+every active default-branch ruleset. Runtime `.github/acme/release.py` (using
+`GITHUB_TOKEN` only) verifies active branch rulesets for PR-only squash
+protection, required status checks (Actions app `15368`), `non_fast_forward`
+and `deletion`, rejects any explicitly non-empty `bypass_actors`, and records
+`bypass_actors_visibility: "unverified_by_github_token"` in candidate and
+publication evidence when GitHub omits `bypass_actors` for `GITHUB_TOKEN`.
+Native matrix execution and live end-to-end publication remain unverified until
+a separately approved acme-first qualification run completes, including
+verification of downloaded assets and a no-write retry. Acme's own release
+module remains disabled in `factory/factory.toml`; its `--version` command also
+needs to satisfy the native smoke contract before qualification. External target
+adoption, operational activation and credentials are not authorized by selecting
+this module.
+
 ### Local init
 
 Init is included in the `0.2.0` release candidate, not the adopted `v0.1.0`

@@ -116,6 +116,7 @@ pub fn sync_repository_with_compiled_inputs(
 ) -> Result<SyncReport, SyncError> {
     let root = checked_root(root, "sync")?;
     reject_existing_ci_handoff(config, &root)?;
+    reject_existing_release_dist_handoff(config, &root)?;
     let plan = final_byte_plan(config, &root, compiled_inputs)
         .map_err(|error| SyncError(error.to_string()))?;
     synchronize_with_changes(&root, check, BTreeMap::new(), plan)
@@ -142,6 +143,9 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     let render_plan = build_render_plan(&config).map_err(|error| SyncError(error.to_string()))?;
     let preset = presets::select(&config).map_err(|error| SyncError(error.to_string()))?;
     let root = checked_root(root, "sync")?;
+    if config.modules.release.enabled {
+        crate::release::preflight(&config, &root)?;
+    }
     let mut changes = BTreeMap::new();
     let library_inputs = prepare_init(&config, preset, &root, &bytes, &mut changes)?;
     let plan = m2_byte_plan_with_inputs(&render_plan, preset, library_inputs.as_ref())
@@ -277,6 +281,25 @@ fn reject_existing_ci_handoff(config: &FactoryConfig, root: &Path) -> Result<(),
         return Err(SyncError(format!(
             "cannot switch acme.modules.ci.management from generated to existing while ownership record owns generated CI files ({}); hand off or remove owned CI files and update {RECORD} manually before running acme sync",
             owned_ci.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+fn reject_existing_release_dist_handoff(
+    config: &FactoryConfig,
+    root: &Path,
+) -> Result<(), SyncError> {
+    if !config.modules.release.enabled
+        || config.modules.release.dist_config != Some(crate::config::ReleaseDistConfig::Existing)
+    {
+        return Ok(());
+    }
+    let record_path = root.join(RECORD);
+    let old = read_record(read_regular(&record_path)?.as_deref())?;
+    if old.iter().any(|entry| entry.path == "dist-workspace.toml") {
+        return Err(SyncError(format!(
+            "cannot switch acme.modules.release.dist_config from generated to existing while ownership record owns dist-workspace.toml; hand off or remove dist-workspace.toml and update {RECORD} manually before running acme sync"
         )));
     }
     Ok(())

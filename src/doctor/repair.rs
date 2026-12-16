@@ -142,6 +142,11 @@ pub fn run_doctor_fix_with_compiled_inputs(
 }
 
 fn unsupported_fix_reason(config: &FactoryConfig) -> Option<&'static str> {
+    if config.modules.release.enabled {
+        return Some(
+            "doctor --fix does not support enabled release execution; run read-only acme doctor and apply reviewed settings changes manually.",
+        );
+    }
     if config
         .modules
         .release_intent
