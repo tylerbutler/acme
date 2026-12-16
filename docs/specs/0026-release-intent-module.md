@@ -23,9 +23,11 @@ Rust CLI project that happens to be named trellis.
 
 ## Configuration
 
-The optional table is absent by default. Omission has exactly the old meaning:
-no new outputs, requirements or checks, and existing rendered bytes remain
-identical. An explicitly disabled table also selects no outputs. Preserve the
+The optional table is absent by default. For a project that has never enabled
+the module, omission has exactly the old meaning: no new outputs, requirements
+or checks, and existing rendered bytes remain identical. Removing the table
+after it was enabled selects no outputs and follows the owned-file removal
+rules below. An explicitly disabled table also selects no outputs. Preserve the
 schema version, strict unknown-field rejection under `acme`, and foreign root
 content under [spec 0019](0019-namespaced-factory-config.md).
 
@@ -59,7 +61,9 @@ presets and their currently supported CI modes; it does not make an otherwise
 unsupported project valid. Selecting Trellis does not add a Gleam preset.
 The target must separately maintain valid tool inputs: Changie needs its
 project-owned `.changie.yaml` and configured change files; Trellis needs a
-valid Gleam workspace and its native changelog configuration and fragments.
+valid Gleam workspace at the checkout root and its native changelog
+configuration and fragments. A supported Rust project may contain this
+separately maintained workspace; selecting Trellis does not guarantee one exists.
 These inputs are not owned, created, migrated or validated by acme. Their
 absence or invalidity makes the workflow fail, not produce a success-shaped
 preview. In particular, changing definitions does not convert change formats.
@@ -110,11 +114,14 @@ Each workflow has the following fixed behavior:
   checkout root and print its JSON result to the job log. A nonzero exit
   fails the job. Do not invoke `batch`, `merge`, `version apply`, `release pr`,
   tagging or publication commands. Do not post comments or create artifacts.
+  For an empty change set, retain the pinned tool's output and exit status:
+  zero succeeds and nonzero fails. The guide must not treat a printed version
+  or a successful job as proof that unreleased changes exist.
 
-| Definition | Fixed archive URL | SHA-256 |
-| --- | --- | --- |
-| Changie 1.27.0 | `https://github.com/miniscruff/changie/releases/download/v1.27.0/changie_1.27.0_linux_amd64.tar.gz` | `c913a4147606a1a4e692ae232b99af5b8c539416f5110d7e94cff431d0b3d685` |
-| Trellis 1.8.2 | `https://github.com/tylerbutler/trellis/releases/download/v1.8.2/trellis-gleam-x86_64-unknown-linux-gnu.tar.xz` | `c1558472913d472ffcbcf3de4ff7155873cfc0a40fd8d3bc44f9d81909d8c2ce` |
+| Definition | Fixed archive URL | Executable member | SHA-256 |
+| --- | --- | --- | --- |
+| Changie 1.27.0 | `https://github.com/miniscruff/changie/releases/download/v1.27.0/changie_1.27.0_linux_amd64.tar.gz` | `changie` | `c913a4147606a1a4e692ae232b99af5b8c539416f5110d7e94cff431d0b3d685` |
+| Trellis 1.8.2 | `https://github.com/tylerbutler/trellis/releases/download/v1.8.2/trellis-gleam-x86_64-unknown-linux-gnu.tar.xz` | `trellis-gleam-x86_64-unknown-linux-gnu/trellis` | `c1558472913d472ffcbcf3de4ff7155873cfc0a40fd8d3bc44f9d81909d8c2ce` |
 
 These are executable supply-chain inputs, not an assertion of upstream
 authenticity. The implementation must verify the archive layouts and digest
@@ -149,7 +156,8 @@ No rollback or protection against concurrent checkout writers is promised.
   unsafe target or overlap blocks the entire preflight before writes. An
   unowned existing file is adopted only if it matches the desired bytes.
   Disabling or omitting the module removes only its recorded, unedited files;
-  an absent obsolete file needs no deletion. Never delete unowned lookalikes.
+  an edited owned file blocks removal before writes, and an absent obsolete
+  file needs no deletion. Never delete unowned lookalikes.
   `sync --check` reports creates, updates, removals and metadata drift without
   writing; a repeat sync is clean.
 - **Doctor:** read-only doctor validates config and compares the two selected
@@ -163,11 +171,14 @@ No rollback or protection against concurrent checkout writers is promised.
 
 For a Release N to N+1 upgrade, a human approves the new config pin and
 explicitly installs the matching acme binary before sync. Starting with an N
-checkout that omits the module, N+1 must preserve every prior rendered byte;
+checkout that uses the spec 0019 namespace and has never enabled the module,
+N+1 must preserve every prior rendered byte;
 enabling this module adds only its two outputs and corresponding ownership
 entries. A later definition swap follows the same hash-checked path. Test this
-with controlled versioned fixtures; do not imply that either release exists
-or perform a live adoption.
+with controlled versioned fixture pins, without requiring an actual published
+binary or live stage0 adoption. Pre-0019 root-only configs remain rejected,
+not preserved. Do not imply that either fixture release exists or perform a
+live adoption.
 
 ## Bounded implementation and acceptance
 
@@ -177,13 +188,16 @@ sync, read-only doctor, focused tests and directly related user guidance for
 this contract. Its acceptance scenarios are:
 
 1. Parse and schema-check omission, both enabled definitions and the invalid
-   combinations above. Compare omitted-config N and N+1 golden output bytes and
-   existing compiled-review binding; preserve all other supported behavior.
+   combinations above. Compare never-enabled namespaced N and N+1 golden
+   output bytes and existing compiled-review binding; preserve all other
+   supported behavior.
 2. Render both definitions twice and compare exact golden bytes. Run
    `actionlint` on both rendered workflows. Verify pins, fixed archive digests,
    triggers, read-only permissions, no credentials and no publication or
    checkout-owned executable; exercise each pinned binary against a matching
-   local fixture and test failure on missing or invalid tool inputs.
+   local fixture and test failure on missing or invalid tool inputs. Exercise
+   an empty change set and verify the actual output and exit status. Use a
+   hostile project hook fixture and prove the preview does not execute it.
 3. Exercise init and sync for each definition, both swap directions, disable,
    re-enable, missing owned files, exact adoption, edited files, unowned
    conflicts, unsafe records and symlinks. Assert unchanged authored workflows
@@ -194,8 +208,9 @@ this contract. Its acceptance scenarios are:
    Run `just check` and the focused cases. Record unavailable actionlint,
    tool-download or execution checks as gaps, not passes.
 5. Test the controlled N-to-N+1 upgrade and a later swap with a matching
-   non-bootstrap pin; reject mismatched pins before writes. Inspect the diff
-   and ownership record, not only command exit codes.
+   non-bootstrap fixture pin; reject mismatched pins before writes. Inspect
+   the diff and ownership record, not only command exit codes. A real release
+   and live adoption remain separate owner-approved work, not test prerequisites.
 
 Before building, a maintainer must create and link the bounded implementation
 issue, with this spec and its prerequisites; no such issue is identified by
