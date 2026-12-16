@@ -274,6 +274,15 @@ fn make_record(
         let manifest = module
             .manifest()
             .map_err(|source| error(source.to_string()))?;
+        if manifest.name == "release_intent"
+            && !config
+                .modules
+                .release_intent
+                .as_ref()
+                .is_some_and(|module| module.enabled)
+        {
+            continue;
+        }
         assets.insert(
             format!("module:{}", manifest.name),
             hash(module.manifest_toml.as_bytes()),
@@ -286,6 +295,20 @@ fn make_record(
                     hash(asset.template()),
                 );
             }
+        }
+        if manifest.name == "release_intent" {
+            assets.insert(
+                "template:trellis:.github/workflows/changelog-check.yml".to_owned(),
+                hash(include_bytes!(
+                    "../../modules/release-intent/assets/changelog-check-trellis.yml.tmpl"
+                )),
+            );
+            assets.insert(
+                "template:trellis:.github/workflows/release-intent.yml".to_owned(),
+                hash(include_bytes!(
+                    "../../modules/release-intent/assets/release-intent-trellis.yml.tmpl"
+                )),
+            );
         }
     }
     for module in agent_modules() {

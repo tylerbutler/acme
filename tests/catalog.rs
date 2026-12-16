@@ -23,6 +23,11 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             "enabled-intake",
             ConfigBinding::EnabledDependency("modules.intake"),
         ),
+        (
+            "release_intent",
+            "enabled-release-intent",
+            ConfigBinding::ModuleSection("modules.release_intent"),
+        ),
     ];
 
     assert_eq!(modules.len(), expected.len());
@@ -34,10 +39,13 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
         assert_eq!(module.binding, binding);
 
         match module.binding {
-            ConfigBinding::ModuleSection(section) => {
-                assert_eq!(section, "modules.ci");
-                assert!(config.modules.ci.enabled);
-            }
+            ConfigBinding::ModuleSection(section) => match section {
+                "modules.ci" => assert!(config.modules.ci.enabled),
+                "modules.release_intent" => {
+                    assert!(config.modules.release_intent.is_none());
+                }
+                _ => panic!("unexpected module section: {section}"),
+            },
             ConfigBinding::EnabledDependency(section) => {
                 assert_eq!(section, "modules.intake");
                 assert!(config.modules.intake.enabled);
@@ -96,6 +104,16 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         (
             ".github/ISSUE_TEMPLATE/config.yml",
             include_bytes!("../.github/ISSUE_TEMPLATE/config.yml").as_slice(),
+        ),
+        (
+            ".github/workflows/changelog-check.yml",
+            include_bytes!("../modules/release-intent/assets/changelog-check-changie.yml.tmpl")
+                .as_slice(),
+        ),
+        (
+            ".github/workflows/release-intent.yml",
+            include_bytes!("../modules/release-intent/assets/release-intent-changie.yml.tmpl")
+                .as_slice(),
         ),
     ];
     let modules = builtin_modules();

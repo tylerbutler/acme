@@ -946,6 +946,73 @@ fn unlocked_cargo_check_does_not_require_a_lockfile() {
 }
 
 #[test]
+fn changie_init_preflights_and_records_both_stable_release_intent_outputs() {
+    let workspace = Workspace::new();
+    workspace.change(|config| {
+        let release_intent: toml::Value = toml::from_str(
+            "[modules.release_intent]\nenabled = true\nimplementation = \"changie\"\n\
+             [modules.release_intent.changie]\nversion_files = [\"Cargo.toml:package.version\"]\n\
+             update_cargo_lock = false\n",
+        )
+        .unwrap();
+        config["modules"].as_table_mut().unwrap().insert(
+            "release_intent".to_owned(),
+            release_intent["modules"]["release_intent"].clone(),
+        );
+    });
+    workspace.write(".changie.yaml", "changesDir: .changes\n");
+    workspace.write(".mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+
+    succeeds(&workspace.run(&["init"]));
+
+    for path in [
+        ".github/workflows/changelog-check.yml",
+        ".github/workflows/release-intent.yml",
+    ] {
+        assert!(workspace.0.join(path).is_file(), "missing {path}");
+    }
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(workspace.0.join(RECORD)).unwrap()).unwrap();
+    let entries = record["entries"].as_array().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry["module"] == "release_intent")
+            .count(),
+        2
+    );
+    assert!(workspace.run(&["sync", "--check"]).status.success());
+}
+
+#[test]
+fn invalid_release_intent_prerequisite_blocks_init_before_writes() {
+    let workspace = Workspace::new();
+    workspace.change(|config| {
+        let release_intent: toml::Value = toml::from_str(
+            "[modules.release_intent]\nenabled = true\nimplementation = \"changie\"\n\
+             [modules.release_intent.changie]\nversion_files = [\"Cargo.toml:package.version\"]\n\
+             update_cargo_lock = false\n",
+        )
+        .unwrap();
+        config["modules"].as_table_mut().unwrap().insert(
+            "release_intent".to_owned(),
+            release_intent["modules"]["release_intent"].clone(),
+        );
+    });
+    workspace.write(".changie.yaml", "changesDir: .changes\n");
+    workspace.write(".mise.toml", "[tools]\nchangie = \"latest\"\n");
+
+    workspace.rejects(&["init"], "exact pinned version");
+    assert!(!workspace.0.join(RECORD).exists());
+    assert!(
+        !workspace
+            .0
+            .join(".github/workflows/changelog-check.yml")
+            .exists()
+    );
+}
+
+#[test]
 fn declared_bin_targets_need_explicit_paths() {
     let workspace = Workspace::new();
     workspace.write(

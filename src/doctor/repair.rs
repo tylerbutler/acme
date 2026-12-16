@@ -56,20 +56,8 @@ pub fn run_doctor_fix_with_compiled_inputs(
         checks: Vec::new(),
         unverified: Vec::new(),
     };
-    if config.github.is_some() {
-        plan_failure(
-            &mut report,
-            "doctor --fix does not support configurable repository or ruleset settings; run read-only acme doctor and apply reviewed settings changes manually.",
-        );
-        return report;
-    }
-    if config.profile == "library"
-        || config.modules.ci.management == crate::config::CiManagement::Existing
-    {
-        plan_failure(
-            &mut report,
-            "doctor --fix does not support the Rust library preset or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
-        );
+    if let Some(reason) = unsupported_fix_reason(config) {
+        plan_failure(&mut report, reason);
         return report;
     }
     if split_repository(&config.repository).is_none()
@@ -146,6 +134,32 @@ pub fn run_doctor_fix_with_compiled_inputs(
         "Review the fresh checks and any partial changes before explicitly retrying --fix.",
     );
     report
+}
+
+fn unsupported_fix_reason(config: &FactoryConfig) -> Option<&'static str> {
+    if config
+        .modules
+        .release_intent
+        .as_ref()
+        .is_some_and(|module| module.enabled)
+    {
+        return Some(
+            "doctor --fix does not support enabled release_intent; run read-only acme doctor and apply reviewed changes manually.",
+        );
+    }
+    if config.github.is_some() {
+        return Some(
+            "doctor --fix does not support configurable repository or ruleset settings; run read-only acme doctor and apply reviewed settings changes manually.",
+        );
+    }
+    if config.profile == "library"
+        || config.modules.ci.management == crate::config::CiManagement::Existing
+    {
+        return Some(
+            "doctor --fix does not support the Rust library preset or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
+        );
+    }
+    None
 }
 
 fn plan_failure(report: &mut DoctorReport, message: &str) {
