@@ -14,6 +14,8 @@ precedent in [spec 0018](0018-existing-rust-cli-compatibility.md), and the
 namespaced configuration in [spec 0019](0019-namespaced-factory-config.md).
 Spec 0019's implementation was human-merged in
 [#184](https://github.com/tylerbutler/acme/pull/184).
+Gleam remains deferred by [spec 0013](0013-builtin-factory-presets.md) and
+the standing preset pause. This proposal does not lift that pause.
 
 Add one built-in combination rather than a new preset field or an external
 package. Reuse shared existing-CI handling instead of copying a Rust preset or
@@ -43,7 +45,8 @@ provides = ["ci"]
 
 This is an excerpt, not a complete configuration. The owner must use the
 literal required-check contexts from the target repository, not infer them from
-workflow or job names.
+workflow or job names. The issue's `ci.mode` refers to
+`acme.modules.ci.management` in the current namespaced contract.
 
 - Accept exactly `profile = "library"`, `languages = ["gleam"]` and
   `acme.modules.ci.management = "existing"` with enabled CI. Apply the same
@@ -51,7 +54,7 @@ workflow or job names.
   capability and other library guardrails as the Rust library preset.
 - In existing mode, require `gate = "required-status-check"`, one or more
   distinct, nonempty literal required-check names without leading or trailing
-  whitespace or control characters, and empty `commands` and `step_names`.
+  whitespace or any control characters, and empty `commands` and `step_names`.
   Preserve names and their order exactly in ruleset contexts.
 - Reject Gleam library with `management = "generated"`, including the default
   when the field is omitted. The error must say that Gleam generated CI is
@@ -78,11 +81,17 @@ the render or compile destination:
 
 Use `render::read_regular` or the same safety contract for each input:
 reject symlink files, symlink directory components, non-regular files,
-non-directory ancestors and read errors. A missing input is an error naming
-the path and telling the user to prepare the authored file. Check both before
-creating outputs or changing the checkout; `sync --check` never writes.
+non-directory ancestors and read errors. Treat a missing input, including
+`read_regular` returning `None`, as an error naming the path and telling the
+user to prepare the authored file. Check both before creating outputs or
+changing the checkout; `sync --check` never writes.
 Read-only doctor reports a failed local preflight. `doctor --fix` rejects as
 specified below regardless of whether the files exist.
+
+Unlike Rust library existing CI in spec 0014, this preset requires a safe
+read of the fixed workflow path. A project with CI only at another path must
+prepare `.github/workflows/ci.yml` before using this preset; arbitrary workflow
+path configuration is outside this scope.
 
 These are presence and safe-read checks only. Do not parse `gleam.toml`, infer
 package or compiler settings, validate YAML or workflow semantics, execute
@@ -138,8 +147,9 @@ verification of its coverage, the human-merged
 authorization and duplicate-work checks in
 [AGENTS.md](../../AGENTS.md#build-authorization). No separate implementation
 issue currently exists. A maintainer must identify and link the bounded
-implementation issue and establish an applicable build route before work
-starts. Spec merge alone does not waive the standing linked-task requirement.
+implementation issue, obtain an owner decision lifting the preset pause for
+this slice, and establish an applicable build route before work starts. Spec
+merge alone does not waive the pause or the standing linked-task requirement.
 The proposed lifecycle in [spec 0022](0022-spec-implementation-issue-lifecycle.md)
 is not an installed handoff and does not create that issue.
 
@@ -156,9 +166,10 @@ is not an installed handoff and does not create that issue.
    check mode writes nothing. Existing partial-I/O and concurrent-writer limits
    still apply after preflight.
 3. Render, init, sync and repeat sync/check preserve authored CI bytes and
-   record no CI-owned files. Tests cover generated-to-existing handoff,
-   cross-preset existing-CI transitions, conflicts and unsafe ownership records
-   without deleting or adopting authored CI.
+   record no CI-owned files. A Rust-library generated-to-Gleam existing change
+   with recorded CI ownership fails before writes with handoff guidance. Tests
+   also cover cross-preset existing-CI transitions, conflicts and unsafe
+   ownership records without deleting or adopting authored CI.
 4. Fake-remote doctor tests verify selected assets and exact ruleset contexts,
    both `UNVERIFIED` reports, and failure on preflight, settings drift or API
    errors. A transport that rejects all calls proves `doctor --fix` rejects
