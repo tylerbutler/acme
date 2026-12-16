@@ -57,6 +57,54 @@ fn selects_only_supported_combinations_and_preserves_legacy_cli_commands() {
 }
 
 #[test]
+fn gleam_library_requires_existing_ci_and_library_guardrails() {
+    let omitted_management = FACTORY
+        .replace("profile = \"cli\"", "profile = \"library\"")
+        .replace("languages = [\"rust\"]", "languages = [\"gleam\"]");
+    let omitted = FactoryConfig::from_toml(&omitted_management).unwrap();
+    assert!(
+        select(&omitted)
+            .unwrap_err()
+            .to_string()
+            .contains("existing")
+    );
+    let mut input = config("library", CiManagement::Existing);
+    input.languages = vec!["gleam".into()];
+    assert!(select(&input).is_ok());
+    input.modules.ci.management = CiManagement::Generated;
+    let message = select(&input).unwrap_err().to_string();
+    assert!(message.contains("Gleam") && message.contains("existing"));
+    input.profile = "cli".into();
+    let message = select(&input).unwrap_err().to_string();
+    assert!(message.contains("Gleam") && message.contains("library"));
+    input.profile = "library".into();
+    input.modules.ci.management = CiManagement::Existing;
+    for edit in [
+        |c: &mut FactoryConfig| c.modules.ci.required_checks = vec![],
+        |c: &mut FactoryConfig| c.modules.ci.required_checks = vec![" CI".into()],
+        |c: &mut FactoryConfig| c.modules.ci.required_checks = vec!["CI".into(), "CI".into()],
+        |c: &mut FactoryConfig| c.modules.ci.required_checks = vec!["CI\n".into()],
+        |c: &mut FactoryConfig| c.modules.ci.commands.push("gleam test".into()),
+        |c: &mut FactoryConfig| c.modules.ci.step_names.push("test".into()),
+        |c: &mut FactoryConfig| c.modules.ci.enabled = false,
+        |c: &mut FactoryConfig| c.modules.ci.gate = "other".into(),
+        |c: &mut FactoryConfig| c.autonomy = "L4".into(),
+        |c: &mut FactoryConfig| c.coordinator.automatic_dispatch = true,
+        |c: &mut FactoryConfig| c.modules.merge.enabled = false,
+        |c: &mut FactoryConfig| c.engines.review.enabled = true,
+    ] {
+        let mut invalid = config("library", CiManagement::Existing);
+        invalid.languages = vec!["gleam".into()];
+        edit(&mut invalid);
+        assert!(select(&invalid).is_err());
+    }
+    input.languages.push("rust".into());
+    assert!(select(&input).is_err());
+    input.languages = vec!["gleam".into(), "gleam".into()];
+    assert!(select(&input).is_err());
+}
+
+#[test]
 fn validates_library_mode_and_exact_command_contract() {
     assert!(select(&config("library", CiManagement::Existing)).is_ok());
     assert!(select(&config("cli", CiManagement::Existing)).is_err());

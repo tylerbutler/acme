@@ -136,10 +136,13 @@ pub fn run_doctor_with_compiled_inputs(
         checks: Vec::new(),
         unverified: Vec::new(),
     };
-    if config.profile == "library" || config.modules.ci.management == CiManagement::Existing {
+    if config.profile == "library"
+        || config.languages != ["rust"]
+        || config.modules.ci.management == CiManagement::Existing
+    {
         match crate::render::validate_config(config) {
-            Ok(Preset::RustLibrary) => {
-                run_library_doctor(config, root, github, compiled_inputs, &mut report);
+            Ok(preset @ (Preset::RustLibrary | Preset::GleamLibrary)) => {
+                run_library_doctor(config, root, github, compiled_inputs, preset, &mut report);
                 return report;
             }
             Ok(Preset::RustCli) => {}
@@ -184,6 +187,7 @@ fn run_library_doctor(
     root: &Path,
     github: &impl GitHubTransport,
     compiled_inputs: Option<&Path>,
+    preset: Preset,
     report: &mut DoctorReport,
 ) {
     let render_plan = match crate::render::build_render_plan(config) {
@@ -205,8 +209,14 @@ fn run_library_doctor(
         .iter()
         .map(|module| module.name.as_str())
         .collect();
-    let expected_ruleset =
-        check_library_local(config, root, &render_plan, &selected_modules, report);
+    let expected_ruleset = check_library_local(
+        config,
+        root,
+        &render_plan,
+        &selected_modules,
+        preset,
+        report,
+    );
     agents::check_local(config, root, compiled_inputs, report);
 
     let Some((owner, repository)) = split_repository(&config.repository) else {
@@ -246,34 +256,40 @@ fn check_library_local(
     root: &Path,
     render_plan: &crate::render::RenderPlan,
     selected_modules: &BTreeSet<&str>,
+    preset: Preset,
     report: &mut DoctorReport,
 ) -> Option<Value> {
-    let library_inputs = match presets::preflight_library(root) {
-        Ok(inputs) => {
-            push(
-                report,
-                "local.library.prerequisites",
-                true,
-                "supported single-package Rust 2024 library layout and toolchain",
-                format!(
-                    "toolchain {} with components {}",
-                    inputs.channel,
-                    inputs.components.join(",")
-                ),
-                "No repair needed.",
-            );
-            Some(inputs)
-        }
-        Err(error) => {
-            push(
-                report,
-                "local.library.prerequisites",
-                false,
-                "supported single-package Rust 2024 library layout and toolchain",
-                error.to_string(),
-                "Fix the local Rust library layout, lockfile, Cargo config, or toolchain pin.",
-            );
-            None
+    let library_inputs = if preset == Preset::GleamLibrary {
+        check_gleam_prerequisites(root, report);
+        None
+    } else {
+        match presets::preflight_library(root) {
+            Ok(inputs) => {
+                push(
+                    report,
+                    "local.library.prerequisites",
+                    true,
+                    "supported single-package Rust 2024 library layout and toolchain",
+                    format!(
+                        "toolchain {} with components {}",
+                        inputs.channel,
+                        inputs.components.join(",")
+                    ),
+                    "No repair needed.",
+                );
+                Some(inputs)
+            }
+            Err(error) => {
+                push(
+                    report,
+                    "local.library.prerequisites",
+                    false,
+                    "supported single-package Rust 2024 library layout and toolchain",
+                    error.to_string(),
+                    "Fix the local Rust library layout, lockfile, Cargo config, or toolchain pin.",
+                );
+                None
+            }
         }
     };
 
@@ -318,11 +334,19 @@ fn check_library_local(
         CiManagement::Existing => {
             report.unverified.push(UnverifiedCheck {
                 id: "unverified.ci.existing-workflow".to_owned(),
-                detail: "existing CI workflow existence, job names, event coverage, action pins, and toolchain use are not verified by doctor.".to_owned(),
+                detail: if preset == Preset::GleamLibrary {
+                    "existing CI workflow semantics, job names, event coverage, action pins, and toolchain use are not verified by doctor."
+                } else {
+                    "existing CI workflow existence, job names, event coverage, action pins, and toolchain use are not verified by doctor."
+                }.to_owned(),
             });
             report.unverified.push(UnverifiedCheck {
                 id: "unverified.ci.existing-execution".to_owned(),
-                detail: "existing CI MSRV execution, feature coverage, and actual run results are not verified by doctor.".to_owned(),
+                detail: if preset == Preset::GleamLibrary {
+                    "existing CI coverage and actual run results are not verified by doctor."
+                } else {
+                    "existing CI MSRV execution, feature coverage, and actual run results are not verified by doctor."
+                }.to_owned(),
             });
         }
     }
@@ -331,6 +355,21 @@ fn check_library_local(
         check_issue_forms(root, report);
     }
     expected_ruleset
+}
+
+fn check_gleam_prerequisites(root: &Path, report: &mut DoctorReport) {
+    let result = presets::preflight_gleam(root);
+    push(
+        report,
+        "local.library.prerequisites",
+        result.is_ok(),
+        "readable root gleam.toml and authored CI workflow",
+        result.map_or_else(
+            |error| error.to_string(),
+            |()| "authored files are readable regular files".to_owned(),
+        ),
+        "Prepare the authored root files; doctor does not rewrite them.",
+    );
 }
 
 fn check_library_assets(

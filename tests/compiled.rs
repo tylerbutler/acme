@@ -1372,6 +1372,7 @@ fn library_compile_enforces_prerequisites_before_tools_and_supports_both_ci_mode
             config.modules.ci.commands.clear();
             config.modules.ci.step_names.clear();
         }
+
         workspace.write_config(&config);
 
         // Missing library files fail before executing the fake compiler or creating output.
@@ -1400,4 +1401,49 @@ fn library_compile_enforces_prerequisites_before_tools_and_supports_both_ci_mode
             .to_string();
         assert!(error.contains("binary"), "{management}: {error}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn gleam_compile_uses_checkout_root_and_compiles_without_rust_inputs() {
+    let workspace = Workspace::new();
+    let mut config = workspace.config();
+    config.profile = "library".into();
+    config.languages = vec!["gleam".into()];
+    config.modules.ci.management = acme::config::CiManagement::Existing;
+    config.modules.ci.required_checks = vec!["CI".into()];
+    config.modules.ci.commands.clear();
+    config.modules.ci.step_names.clear();
+    workspace.write_config(&config);
+    fs::create_dir(workspace.0.join("alternate")).unwrap();
+    fs::rename(
+        workspace.0.join("factory.toml"),
+        workspace.0.join("alternate/config.toml"),
+    )
+    .unwrap();
+    fs::write(workspace.0.join("alternate/gleam.toml"), "").unwrap();
+    fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
+    fs::write(workspace.0.join(".github/workflows/ci.yml"), "").unwrap();
+    let run = |destination: &str, behavior: &str| {
+        compiled_fixture::compile_fixture(
+            &workspace.0,
+            Path::new("alternate/config.toml"),
+            &workspace.0.join(destination),
+            &workspace.0.join("bin"),
+            behavior,
+        )
+    };
+    let blocked = run("alternate/blocked", "exit 123");
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("gleam.toml"));
+    assert!(!workspace.0.join("alternate/blocked").exists());
+    fs::write(workspace.0.join("gleam.toml"), "").unwrap();
+    succeeds(&run("alternate/review", ""));
+    assert_eq!(
+        validate_compiled_inputs(&config, &workspace.0, &workspace.0.join("alternate/review"))
+            .unwrap()
+            .outputs
+            .len(),
+        5
+    );
 }

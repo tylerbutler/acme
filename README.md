@@ -10,10 +10,10 @@ in the config. It requires an authenticated `gh` CLI. `render` writes the
 deterministic inventory to a new or empty directory. Enabled agent modules need
 an explicit, validated compiled review directory. `sync` updates only
 validated module inventory paths in the current repository. `init` prepares a
-local change set from approved config for a supported Rust CLI or Rust library
+local change set from approved config for a supported Rust CLI, Rust library or Gleam library
 project. Automatic dispatch is paused.
 
-**Delivery direction:** Rust CLI and Rust library presets are integrated in the
+**Delivery direction:** Rust CLI, Rust library and existing-CI Gleam library presets are integrated in the
 CLI (`generated` and `existing` CI modes for Rust libraries; `doctor --fix`
 remains CLI-only). Preserve existing CI when onboarding `tiny-update-check`
 under a supporting release, then scope existing-CLI compatibility and `trellis`
@@ -178,7 +178,7 @@ Without `--config`, init reads `factory/factory.toml`. With a separate approved
 file, it copies the exact config bytes to `factory/factory.toml`. An existing
 config must match; init never replaces a different config.
 
-Init requires a supported Rust CLI or Rust library preset, L3 autonomy, a
+Init requires a supported Rust CLI, Rust library or Gleam library preset, L3 autonomy, a
 non-bootstrap acme pin that matches the running binary, and supported local
 project inputs. Agent stages, workflow/assignment flags and automatic dispatch
 must remain off. Init uses M1 validation and the M3 render plan and ownership
@@ -264,6 +264,26 @@ CI mode, doctor does not inspect authored CI files and reports explicit
 `acme doctor --fix` rejects library and existing-CI configs before making any
 GitHub API calls. Workspaces, hybrid crates, source conversion, release
 automation, and other language presets remain out of scope.
+
+### Gleam library with existing CI
+
+Select `acme.profile = "library"`, `acme.languages = ["gleam"]` and
+`acme.modules.ci.management = "existing"`. CI must be enabled with the
+`required-status-check` gate, distinct literal `required_checks` copied from
+the repository, and empty `commands` and `step_names`. Generated Gleam CI and
+Gleam CLI are unsupported. The same L3 and human-merge library guardrails apply.
+
+At the checkout root, init, render, sync, sync --check, compile and read-only
+doctor require readable regular `gleam.toml` and `.github/workflows/ci.yml`;
+symlinks and unsafe ancestors are rejected. The checks do not parse or execute
+either file. No Rust inputs are required. Existing CI owns no CI outputs:
+authored workflow and setup files stay untouched. Switching from generated CI
+requires the same manual ownership handoff described above.
+
+Doctor checks selected assets and configured GitHub settings but reports
+workflow semantics and execution as `UNVERIFIED`; readable files and matching
+contexts do not prove CI runs. `doctor --fix` rejects this preset before GitHub
+access; review settings changes manually.
 
 ### Local sync
 

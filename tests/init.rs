@@ -152,6 +152,128 @@ fn library_init_rejects_failed_prerequisites_without_writing_outputs() {
     }
 }
 
+#[test]
+fn gleam_init_uses_checkout_root_with_alternate_config_and_no_rust_inputs() {
+    let workspace = library_workspace("existing");
+    for path in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
+        fs::remove_file(workspace.0.join(path)).unwrap();
+    }
+    fs::remove_dir_all(workspace.0.join("src")).unwrap();
+    workspace.change(|config| config["languages"] = vec!["gleam"].into());
+    workspace.write("gleam.toml", "");
+    workspace.write(CI, "# authored\n");
+    let approved = fs::read(workspace.0.join(CONFIG)).unwrap();
+    workspace.write(
+        "alternate/approved.toml",
+        std::str::from_utf8(&approved).unwrap(),
+    );
+    fs::remove_file(workspace.0.join(CONFIG)).unwrap();
+    succeeds(&workspace.run(&["init", "--config", "alternate/approved.toml"]));
+    assert_eq!(fs::read(workspace.0.join(CONFIG)).unwrap(), approved);
+    assert_eq!(fs::read(workspace.0.join(CI)).unwrap(), b"# authored\n");
+    succeeds(&workspace.run(&["sync", "--check"]));
+}
+
+#[cfg(unix)]
+#[test]
+fn gleam_unsafe_inputs_are_rejected_before_any_command_writes() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    for kind in [
+        "missing-manifest",
+        "missing-workflow",
+        "manifest-link",
+        "workflow-link",
+        "manifest-dir",
+        "workflow-dir",
+        "ancestor-link",
+        "ancestor-file",
+        "unreadable-manifest",
+        "unreadable-workflow",
+    ] {
+        let workspace = library_workspace("existing");
+        workspace.change(|config| config["languages"] = vec!["gleam"].into());
+        workspace.write("gleam.toml", "");
+        workspace.write(CI, "");
+        match kind {
+            "missing-manifest" => fs::remove_file(workspace.0.join("gleam.toml")).unwrap(),
+            "missing-workflow" => fs::remove_file(workspace.0.join(CI)).unwrap(),
+            "manifest-link" => {
+                fs::remove_file(workspace.0.join("gleam.toml")).unwrap();
+                symlink("Cargo.toml", workspace.0.join("gleam.toml")).unwrap();
+            }
+            "workflow-link" => {
+                fs::remove_file(workspace.0.join(CI)).unwrap();
+                symlink("../../Cargo.toml", workspace.0.join(CI)).unwrap();
+            }
+            "manifest-dir" => {
+                fs::remove_file(workspace.0.join("gleam.toml")).unwrap();
+                fs::create_dir(workspace.0.join("gleam.toml")).unwrap();
+            }
+            "workflow-dir" => {
+                fs::remove_file(workspace.0.join(CI)).unwrap();
+                fs::create_dir(workspace.0.join(CI)).unwrap();
+            }
+            "unreadable-manifest" | "unreadable-workflow" => {
+                let path = workspace.0.join(if kind == "unreadable-manifest" {
+                    "gleam.toml"
+                } else {
+                    CI
+                });
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
+                if fs::read(&path).is_ok() {
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+                    continue;
+                }
+            }
+            "ancestor-link" | "ancestor-file" => {
+                fs::remove_dir_all(workspace.0.join(".github/workflows")).unwrap();
+                if kind == "ancestor-link" {
+                    symlink("../src", workspace.0.join(".github/workflows")).unwrap();
+                } else {
+                    fs::write(workspace.0.join(".github/workflows"), "").unwrap();
+                }
+            }
+            _ => unreachable!(),
+        }
+        if kind.starts_with("unreadable-") {
+            for args in [
+                &["init"][..],
+                &["render", "--output", "rendered"][..],
+                &["sync"][..],
+                &["sync", "--check"][..],
+                &["compile", "--output", "compiled"][..],
+            ] {
+                assert!(!workspace.run(args).status.success(), "{kind} {args:?}");
+            }
+            assert!(!workspace.0.join(RECORD).exists());
+            assert!(!workspace.0.join("rendered").exists());
+            assert!(!workspace.0.join("compiled").exists());
+            continue;
+        }
+        let before = tree(&workspace.0);
+        for args in [
+            &["init"][..],
+            &["render", "--output", "rendered"][..],
+            &["sync"][..],
+            &["sync", "--check"][..],
+            &["compile", "--output", "compiled"][..],
+        ] {
+            let result = workspace.run(args);
+            assert!(!result.status.success(), "{kind} {args:?}");
+            assert_eq!(tree(&workspace.0), before, "{kind} {args:?}");
+        }
+    }
+}
+
+#[test]
+fn gleam_doctor_fix_cli_rejects_without_git_or_gh_and_without_inputs() {
+    let workspace = library_workspace("existing");
+    workspace.change(|config| config["languages"] = vec!["gleam"].into());
+    let output = workspace.run(&["doctor", "--fix"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("read-only acme doctor"));
+}
+
 struct Workspace(PathBuf);
 
 impl Workspace {

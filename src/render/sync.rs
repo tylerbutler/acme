@@ -294,6 +294,10 @@ fn prepare_init(
             None
         }
         Preset::RustLibrary => Some(presets::preflight_library(root)?),
+        Preset::GleamLibrary => {
+            presets::preflight_gleam(root)?;
+            None
+        }
     };
     let before = read_regular(&root.join("factory/factory.toml"))?;
     if before.as_deref().is_some_and(|existing| existing != bytes) {

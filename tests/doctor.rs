@@ -61,6 +61,22 @@ fn doctor_rejects_cli_with_existing_ci_before_github_reads() {
     assert!(!check(&report, "repair.plan").passed);
 }
 
+#[test]
+fn gleam_cli_doctor_rejects_unsupported_preset_before_github_reads() {
+    struct NoGitHub;
+    impl GitHubTransport for NoGitHub {
+        fn get(&self, _: &str) -> Result<Vec<Value>, GitHubError> {
+            panic!("unsupported config must fail before GitHub reads");
+        }
+    }
+    let mut config = agent_config();
+    config.profile = "cli".into();
+    config.languages = vec!["gleam".into()];
+    let report = run_doctor(&config, Path::new(ROOT), &NoGitHub);
+    assert!(!report.is_success());
+    assert!(check(&report, "local.preset").observed.contains("Gleam"));
+}
+
 fn copy_dir(source: &Path, destination: &Path) {
     fs::create_dir_all(destination).unwrap();
     for entry in fs::read_dir(source).unwrap() {
@@ -230,6 +246,74 @@ fn library_existing_doctor_checks_ruleset_contexts_skips_authored_ci_and_reports
         fs::read(root.join("approved.toml")).unwrap(),
         approved.as_bytes()
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn gleam_doctor_checks_root_and_reports_only_semantic_uncertainty() {
+    let mut config = library_config(acme::config::CiManagement::Existing, false);
+    config.languages = vec!["gleam".into()];
+    let root = temporary_root();
+    fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    fs::write(root.join(".github/workflows/ci.yml"), "").unwrap();
+    fs::write(root.join("gleam.toml"), "").unwrap();
+    acme::render::sync_repository(&config, &root, false).unwrap();
+    let mut github = FakeGitHub::matching();
+    github.responses.insert(
+        RULESET.to_owned(),
+        vec![ruleset_with_checks(&["CI / test", "CI / msrv"])],
+    );
+    let report = run_doctor(&config, &root, &github);
+    assert!(report.is_success(), "{report}");
+    assert!(
+        report
+            .to_string()
+            .contains("UNVERIFIED unverified.ci.existing-workflow:")
+    );
+    assert!(
+        report
+            .to_string()
+            .contains("UNVERIFIED unverified.ci.existing-execution:")
+    );
+    assert!(!report.to_string().contains("workflow existence"));
+    assert!(check(&report, "github.ruleset.required-ci").passed);
+    fs::remove_file(root.join("gleam.toml")).unwrap();
+    assert!(!run_doctor(&config, &root, &github).is_success());
+    github.responses.insert(
+        RULESET.to_owned(),
+        vec![ruleset_with_checks(&["CI / test"])],
+    );
+    fs::write(root.join("gleam.toml"), "").unwrap();
+    assert!(
+        !check(
+            &run_doctor(&config, &root, &github),
+            "github.ruleset.required-ci"
+        )
+        .passed
+    );
+    github.error = Some(GitHubError::ApiFailure);
+    assert!(!run_doctor(&config, &root, &github).is_success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn gleam_doctor_fix_rejects_before_github_even_with_missing_inputs() {
+    struct NoGitHub;
+    impl GitHubTransport for NoGitHub {
+        fn get(&self, _: &str) -> Result<Vec<Value>, GitHubError> {
+            panic!("unexpected GitHub read")
+        }
+        fn write(&self, _: GitHubMethod, _: &str, _: &Value) -> Result<(), GitHubError> {
+            panic!("unexpected GitHub write")
+        }
+    }
+    let mut config = library_config(acme::config::CiManagement::Existing, false);
+    config.languages = vec!["gleam".into()];
+    let root = temporary_root();
+    fs::create_dir(&root).unwrap();
+    let report = run_doctor_fix(&config, &root, &NoGitHub, None);
+    assert!(!report.is_success());
+    assert!(report.to_string().contains("read-only acme doctor"));
     fs::remove_dir_all(root).unwrap();
 }
 

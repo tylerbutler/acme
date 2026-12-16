@@ -19,11 +19,17 @@ impl std::error::Error for RenderError {}
 
 /// Render M2-only CLI configurations; library presets and enabled agents need root-aware APIs.
 pub fn render_to_directory(config: &FactoryConfig, destination: &Path) -> Result<(), RenderError> {
-    if crate::presets::select(config) == Ok(Preset::RustLibrary) {
-        return Err(RenderError(
-            "Rust library rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
-                .to_owned(),
-        ));
+    if let Ok(preset @ (Preset::RustLibrary | Preset::GleamLibrary)) =
+        crate::presets::select(config)
+    {
+        let name = if preset == Preset::RustLibrary {
+            "Rust"
+        } else {
+            "Gleam"
+        };
+        return Err(RenderError(format!(
+            "{name} library rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
+        )));
     }
     render_to_directory_with_compiled_inputs(config, Path::new("."), destination, None)
 }
@@ -102,6 +108,9 @@ pub(super) fn render_output(
                         )
                     })?;
                     (inputs.channel.clone(), inputs.components.join(","))
+                }
+                Preset::GleamLibrary => {
+                    return Err(RenderError("Gleam generated CI is unsupported".to_owned()));
                 }
             };
             let rendered_steps = steps

@@ -717,6 +717,42 @@ fn library_existing_render_emits_only_selected_assets_with_multiple_ruleset_cont
 }
 
 #[test]
+fn gleam_render_uses_checkout_root_not_alternate_config_or_output() {
+    let workspace = Workspace::new();
+    let mut config = library_config("existing");
+    config["acme"]["languages"] = vec!["gleam"].into();
+    fs::create_dir_all(workspace.0.join("alternate")).unwrap();
+    fs::write(
+        workspace.0.join("alternate/config.toml"),
+        toml::to_string(&config).unwrap(),
+    )
+    .unwrap();
+    fs::write(workspace.0.join("alternate/gleam.toml"), "").unwrap();
+    fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
+    fs::write(workspace.0.join(CI), "# authored\n").unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_acme"))
+            .current_dir(&workspace.0)
+            .args([
+                "render",
+                "--config",
+                "alternate/config.toml",
+                "--output",
+                "alternate/output",
+            ])
+            .output()
+            .unwrap()
+    };
+    let blocked = run();
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("gleam.toml"));
+    assert!(!workspace.0.join("alternate/output").exists());
+    fs::write(workspace.0.join("gleam.toml"), "").unwrap();
+    succeeds(&run());
+    assert!(!workspace.0.join("alternate/output").join(CI).exists());
+}
+
+#[test]
 fn library_render_validates_prerequisites_from_checkout_root_before_creating_destination() {
     let workspace = library_workspace("generated");
     let external = Workspace::new();

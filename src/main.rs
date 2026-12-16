@@ -69,7 +69,11 @@ fn run() -> Result<(), String> {
     let root =
         env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
     let report = if fix {
-        let checkout = checkout_repository(&root)?;
+        let checkout = if config.profile == "library" && config.languages == ["gleam"] {
+            None
+        } else {
+            checkout_repository(&root)?
+        };
         run_doctor_fix_with_compiled_inputs(
             &config,
             &root,

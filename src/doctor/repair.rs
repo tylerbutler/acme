@@ -61,7 +61,7 @@ pub fn run_doctor_fix_with_compiled_inputs(
     {
         plan_failure(
             &mut report,
-            "doctor --fix does not support the Rust library preset or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
+            "doctor --fix does not support library presets or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
         );
         return report;
     }
