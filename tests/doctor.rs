@@ -276,14 +276,64 @@ fn gleam_doctor_checks_root_and_reports_only_semantic_uncertainty() {
             .contains("UNVERIFIED unverified.ci.existing-execution:")
     );
     assert!(!report.to_string().contains("workflow existence"));
+    assert!(!report.checks.iter().any(|check| {
+        check.id.starts_with("local.ci.")
+            || check.id == "local.asset._github_workflows_ci_yml"
+            || check.id == "local.asset._github_actions_setup_rust_action_yml"
+    }));
     assert!(check(&report, "github.ruleset.required-ci").passed);
+
     fs::remove_file(root.join("gleam.toml")).unwrap();
-    assert!(!run_doctor(&config, &root, &github).is_success());
+    let missing_manifest = run_doctor(&config, &root, &github);
+    assert!(!check(&missing_manifest, "local.library.prerequisites").passed);
+    fs::write(root.join("gleam.toml"), "").unwrap();
+    fs::remove_file(root.join(".github/workflows/ci.yml")).unwrap();
+    let missing_workflow = run_doctor(&config, &root, &github);
+    assert!(!check(&missing_workflow, "local.library.prerequisites").passed);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("../../gleam.toml", root.join(".github/workflows/ci.yml")).unwrap();
+        assert!(
+            !check(
+                &run_doctor(&config, &root, &github),
+                "local.library.prerequisites"
+            )
+            .passed
+        );
+        fs::remove_file(root.join(".github/workflows/ci.yml")).unwrap();
+        fs::create_dir(root.join(".github/workflows/ci.yml")).unwrap();
+        assert!(
+            !check(
+                &run_doctor(&config, &root, &github),
+                "local.library.prerequisites"
+            )
+            .passed
+        );
+        fs::create_dir_all(root.join("alternate/.github/workflows")).unwrap();
+        fs::write(root.join("alternate/.github/workflows/ci.yml"), "").unwrap();
+        fs::remove_dir_all(root.join(".github/workflows")).unwrap();
+        symlink(
+            "../alternate/.github/workflows",
+            root.join(".github/workflows"),
+        )
+        .unwrap();
+        assert!(
+            !check(
+                &run_doctor(&config, &root, &github),
+                "local.library.prerequisites"
+            )
+            .passed
+        );
+        fs::remove_file(root.join(".github/workflows")).unwrap();
+        fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    }
+    fs::write(root.join(".github/workflows/ci.yml"), "").unwrap();
+
     github.responses.insert(
         RULESET.to_owned(),
         vec![ruleset_with_checks(&["CI / test"])],
     );
-    fs::write(root.join("gleam.toml"), "").unwrap();
     assert!(
         !check(
             &run_doctor(&config, &root, &github),

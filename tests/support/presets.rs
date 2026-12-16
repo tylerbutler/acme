@@ -571,3 +571,46 @@ fn rejects_unsafe_directories_and_nonregular_inputs() {
     let _socket = std::os::unix::net::UnixListener::bind(workspace.0.join("Cargo.lock")).unwrap();
     workspace.check(false, "non-regular input");
 }
+
+#[test]
+fn gleam_preflight_validates_and_normalizes_root() {
+    let workspace = Workspace::new();
+    workspace.write("gleam.toml", "");
+    workspace.write(".github/workflows/ci.yml", "");
+    assert!(preflight_gleam(&workspace.0).is_ok());
+    assert!(
+        preflight_gleam(Path::new(""))
+            .unwrap_err()
+            .to_string()
+            .contains("existing directory")
+    );
+    assert!(
+        preflight_gleam(&workspace.0.join("sub/.."))
+            .unwrap_err()
+            .to_string()
+            .contains("parent (..)")
+    );
+    assert!(
+        preflight_gleam(&workspace.0.join("gleam.toml"))
+            .unwrap_err()
+            .to_string()
+            .contains("not a real directory")
+    );
+    assert!(
+        preflight_gleam(&workspace.0.join("missing"))
+            .unwrap_err()
+            .to_string()
+            .contains("existing directory")
+    );
+    #[cfg(unix)]
+    {
+        let link = workspace.0.join("linked-root");
+        std::os::unix::fs::symlink(&workspace.0, &link).unwrap();
+        assert!(
+            preflight_gleam(&link)
+                .unwrap_err()
+                .to_string()
+                .contains("symlink directory component")
+        );
+    }
+}

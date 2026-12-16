@@ -153,7 +153,7 @@ pub fn run_doctor_with_compiled_inputs(
                     false,
                     "supported public command preset",
                     error.to_string(),
-                    "Use an approved supported CLI or Rust library configuration.",
+                    "Use an approved supported CLI, Rust library, or Gleam library configuration.",
                 );
                 return report;
             }
@@ -199,7 +199,7 @@ fn run_library_doctor(
                 false,
                 "valid render plan for approved configuration",
                 error.to_string(),
-                "Review factory.toml against the Rust library preset contract.",
+                "Review factory.toml against the library preset contract.",
             );
             return;
         }
@@ -323,8 +323,13 @@ fn check_library_local(
         );
     }
 
-    let expected_ruleset =
-        check_library_assets(root, &render_plan.outputs, library_inputs.as_ref(), report);
+    let expected_ruleset = check_library_assets(
+        root,
+        &render_plan.outputs,
+        preset,
+        library_inputs.as_ref(),
+        report,
+    );
 
     match config.modules.ci.management {
         CiManagement::Generated => {
@@ -375,6 +380,7 @@ fn check_gleam_prerequisites(root: &Path, report: &mut DoctorReport) {
 fn check_library_assets(
     root: &Path,
     outputs: &[crate::render::PlannedOutput],
+    preset: Preset,
     library_inputs: Option<&presets::LibraryInputs>,
     report: &mut DoctorReport,
 ) -> Option<Value> {
@@ -391,22 +397,20 @@ fn check_library_assets(
             );
             continue;
         }
-        let expected =
-            match crate::render::render_planned_output(output, Preset::RustLibrary, library_inputs)
-            {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    push(
-                        report,
-                        &format!("local.asset.{}", stable_path(output.path)),
-                        false,
-                        "valid planned module asset",
-                        error.to_string(),
-                        "Review factory.toml and local prerequisites.",
-                    );
-                    continue;
-                }
-            };
+        let expected = match crate::render::render_planned_output(output, preset, library_inputs) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                push(
+                    report,
+                    &format!("local.asset.{}", stable_path(output.path)),
+                    false,
+                    "valid planned module asset",
+                    error.to_string(),
+                    "Review factory.toml and local prerequisites.",
+                );
+                continue;
+            }
+        };
         if output.path == ".github/rulesets/main.json" {
             expected_ruleset = serde_json::from_slice::<Value>(&expected).ok();
         }

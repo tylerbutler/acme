@@ -145,6 +145,7 @@ fn select_combination(config: &FactoryConfig) -> Result<Preset, RenderPlanError>
     reason = "preflight is an internal contract"
 )]
 pub(crate) fn preflight_gleam(root: &std::path::Path) -> Result<(), crate::render::SyncError> {
+    let root = library::checked_root(root)?;
     for path in ["gleam.toml", ".github/workflows/ci.yml"] {
         crate::render::read_regular(&root.join(path))?.ok_or_else(|| {
             crate::render::SyncError(format!("missing {path}; prepare the authored file"))

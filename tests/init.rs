@@ -235,22 +235,19 @@ fn gleam_unsafe_inputs_are_rejected_before_any_command_writes() {
             }
             _ => unreachable!(),
         }
-        if kind.starts_with("unreadable-") {
-            for args in [
-                &["init"][..],
-                &["render", "--output", "rendered"][..],
-                &["sync"][..],
-                &["sync", "--check"][..],
-                &["compile", "--output", "compiled"][..],
-            ] {
-                assert!(!workspace.run(args).status.success(), "{kind} {args:?}");
-            }
-            assert!(!workspace.0.join(RECORD).exists());
-            assert!(!workspace.0.join("rendered").exists());
-            assert!(!workspace.0.join("compiled").exists());
-            continue;
-        }
-        let before = tree(&workspace.0);
+        let expected_error = match kind {
+            "missing-manifest" => "missing gleam.toml",
+            "missing-workflow" => "missing .github/workflows/ci.yml",
+            "manifest-link" | "workflow-link" => "symlink file:",
+            "manifest-dir" | "workflow-dir" => "not a regular file:",
+            "ancestor-link" => "symlink directory component:",
+            "ancestor-file" => "not a real directory:",
+            "unreadable-manifest" => "gleam.toml",
+            "unreadable-workflow" => CI,
+            _ => unreachable!(),
+        };
+        let unreadable = kind.starts_with("unreadable-");
+        let before = (!unreadable).then(|| tree(&workspace.0));
         for args in [
             &["init"][..],
             &["render", "--output", "rendered"][..],
@@ -260,18 +257,55 @@ fn gleam_unsafe_inputs_are_rejected_before_any_command_writes() {
         ] {
             let result = workspace.run(args);
             assert!(!result.status.success(), "{kind} {args:?}");
-            assert_eq!(tree(&workspace.0), before, "{kind} {args:?}");
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                stderr.contains(expected_error),
+                "{kind} {args:?}: expected `{expected_error}` in `{stderr}`"
+            );
+            if let Some(before) = &before {
+                assert_eq!(tree(&workspace.0), *before, "{kind} {args:?}");
+            }
+        }
+        if unreadable {
+            assert!(!workspace.0.join(RECORD).exists());
+            assert!(!workspace.0.join("rendered").exists());
+            assert!(!workspace.0.join("compiled").exists());
         }
     }
 }
 
 #[test]
 fn gleam_doctor_fix_cli_rejects_without_git_or_gh_and_without_inputs() {
+    for language in ["gleam", "rust"] {
+        let workspace = library_workspace("existing");
+        workspace.change(|config| config["languages"] = vec![language].into());
+        let output = workspace.run(&["doctor", "--fix"]);
+        assert!(!output.status.success(), "{language}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("read-only acme doctor"),
+            "{language}"
+        );
+    }
+}
+
+#[test]
+fn gleam_doctor_cli_uses_checkout_root_with_alternate_config() {
     let workspace = library_workspace("existing");
     workspace.change(|config| config["languages"] = vec!["gleam"].into());
-    let output = workspace.run(&["doctor", "--fix"]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("read-only acme doctor"));
+    let config = fs::read_to_string(workspace.0.join("factory/factory.toml")).unwrap();
+    workspace.write("alternate/config.toml", &config);
+    workspace.write("alternate/gleam.toml", "");
+    workspace.write("alternate/.github/workflows/ci.yml", "");
+    let missing = workspace.run(&["doctor", "--config", "alternate/config.toml"]);
+    assert!(
+        String::from_utf8_lossy(&missing.stdout).contains("FAIL local.library.prerequisites |")
+    );
+    workspace.write("gleam.toml", "");
+    workspace.write(CI, "");
+    let present = workspace.run(&["doctor", "--config", "alternate/config.toml"]);
+    assert!(
+        String::from_utf8_lossy(&present.stdout).contains("PASS local.library.prerequisites |")
+    );
 }
 
 struct Workspace(PathBuf);

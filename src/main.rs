@@ -69,7 +69,9 @@ fn run() -> Result<(), String> {
     let root =
         env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
     let report = if fix {
-        let checkout = if config.profile == "library" && config.languages == ["gleam"] {
+        let checkout = if config.profile == "library"
+            || config.modules.ci.management == acme::config::CiManagement::Existing
+        {
             None
         } else {
             checkout_repository(&root)?

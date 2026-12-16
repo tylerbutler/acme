@@ -750,6 +750,25 @@ fn gleam_render_uses_checkout_root_not_alternate_config_or_output() {
     fs::write(workspace.0.join("gleam.toml"), "").unwrap();
     succeeds(&run());
     assert!(!workspace.0.join("alternate/output").join(CI).exists());
+
+    let parsed = acme::FactoryConfig::from_toml(&toml::to_string(&config).unwrap()).unwrap();
+    let api_destination = workspace.0.join("api-output");
+    let no_root = acme::render::render_to_directory(&parsed, &api_destination).unwrap_err();
+    assert!(
+        no_root
+            .to_string()
+            .contains("render_to_directory_with_compiled_inputs")
+    );
+    assert!(!api_destination.exists());
+    let unsafe_root = acme::render::render_to_directory_with_compiled_inputs(
+        &parsed,
+        &workspace.0.join("alternate/.."),
+        &api_destination,
+        None,
+    )
+    .unwrap_err();
+    assert!(unsafe_root.to_string().contains("parent (..)"));
+    assert!(!api_destination.exists());
 }
 
 #[test]

@@ -23,17 +23,19 @@ the old record; sync does not promise rollback or protection against concurrent
 checkout writers. Live adoption needs separate owner approval. Outside bootstrap
 mode, render and sync require a concrete version pin that matches the binary
 before writes. `init` prepares a local change set from approved config for a
-supported Rust CLI or Rust library project. It rejects configured projects and
-directs them to sync. It does not activate agent stages or perform remote
-operations. `render`, `sync`, `compile` and read-only `doctor` support the Rust
-library preset (`profile = "library"`, `languages = ["rust"]`) in both
+supported Rust CLI, Rust library or Gleam library project. It rejects configured
+projects and directs them to sync. It does not activate agent stages or perform
+remote operations. `render`, `sync`, `compile` and read-only `doctor` support
+the Rust library preset (`profile = "library"`, `languages = ["rust"]`) in both
 `generated` and `existing` CI modes per
-[spec 0014](docs/specs/0014-rust-library-preset.md). Switching a library from
-`generated` to `existing` CI requires a manual handoff. In `existing` CI mode,
-`doctor` reports explicit `UNVERIFIED` checks instead of claiming authored CI
-verification. Explicit `doctor --fix` repairs supported remote drift for CLI
-configs after plan validation and then runs fresh checks; it rejects Rust
-library and `existing` CI configs before contacting GitHub.
+[spec 0014](docs/specs/0014-rust-library-preset.md), and the Gleam library
+preset (`profile = "library"`, `languages = ["gleam"]`) in `existing` CI mode
+per [spec 0024](docs/specs/0024-gleam-library-existing-ci.md). Switching a
+library from `generated` to `existing` CI requires a manual handoff. In
+`existing` CI mode, `doctor` reports explicit `UNVERIFIED` checks instead of
+claiming authored CI verification. Explicit `doctor --fix` repairs supported
+remote drift for CLI configs after plan validation and then runs fresh checks;
+it rejects library presets and `existing` CI configs before contacting GitHub.
 Follow the [project-readiness sequence](docs/specs/0001-bootstrap.md#project-readiness-sequence)
 alongside the [manual review pilot](docs/specs/0017-pr-review-handoff.md).
 The library contract merged in #161, slice A (#116) merged in #163, and
