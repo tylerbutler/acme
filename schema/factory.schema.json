@@ -192,6 +192,44 @@
       },
       "additionalProperties": false
     },
+    "BypassActorConfig": {
+      "type": "object",
+      "required": [
+        "actor_id",
+        "actor_type",
+        "bypass_mode"
+      ],
+      "properties": {
+        "actor_id": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1.0,
+          "exclusiveMaximum": 9223372036854775808
+        },
+        "actor_type": {
+          "$ref": "#/definitions/BypassActorType"
+        },
+        "bypass_mode": {
+          "$ref": "#/definitions/BypassMode"
+        }
+      },
+      "additionalProperties": false
+    },
+    "BypassActorType": {
+      "type": "string",
+      "enum": [
+        "Integration",
+        "RepositoryRole",
+        "Team"
+      ]
+    },
+    "BypassMode": {
+      "type": "string",
+      "enum": [
+        "always",
+        "pull_request"
+      ]
+    },
     "CiManagement": {
       "type": "string",
       "enum": [
@@ -355,6 +393,75 @@
       "properties": {
         "version": {
           "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GitHubConfig": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "$ref": "#/definitions/GitHubRepositoryConfig"
+        },
+        "ruleset": {
+          "$ref": "#/definitions/GitHubRulesetConfig"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GitHubRepositoryConfig": {
+      "type": "object",
+      "properties": {
+        "allow_auto_merge": {
+          "type": "boolean"
+        },
+        "allow_merge_commit": {
+          "type": "boolean"
+        },
+        "allow_rebase_merge": {
+          "type": "boolean"
+        },
+        "allow_squash_merge": {
+          "type": "boolean"
+        },
+        "delete_branch_on_merge": {
+          "type": "boolean"
+        },
+        "has_projects": {
+          "type": "boolean"
+        },
+        "has_wiki": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GitHubRulesetConfig": {
+      "type": "object",
+      "properties": {
+        "bypass_actors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BypassActorConfig"
+          }
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f])[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028-\\u2029\\u202f\\u205f\\u3000](?:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028-\\u2029\\u202f\\u205f\\u3000])?$"
+        },
+        "required_linear_history": {
+          "type": "boolean"
+        },
+        "required_review_thread_resolution": {
+          "type": "boolean"
+        },
+        "required_status_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RequiredStatusCheckConfig"
+          },
+          "minItems": 1
         }
       },
       "additionalProperties": false
@@ -548,6 +655,9 @@
         "engines": {
           "$ref": "#/definitions/EnginesConfig"
         },
+        "github": {
+          "$ref": "#/definitions/GitHubConfig"
+        },
         "languages": {
           "type": "array",
           "items": {
@@ -577,6 +687,26 @@
         },
         "toolchain": {
           "$ref": "#/definitions/ToolchainConfig"
+        }
+      },
+      "additionalProperties": false
+    },
+    "RequiredStatusCheckConfig": {
+      "type": "object",
+      "required": [
+        "context"
+      ],
+      "properties": {
+        "context": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?![\\s\\S]*[\\u0000-\\u001f\\u007f-\\u009f])[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028-\\u2029\\u202f\\u205f\\u3000](?:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028-\\u2029\\u202f\\u205f\\u3000])?$"
+        },
+        "integration_id": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1.0,
+          "exclusiveMaximum": 9223372036854775808
         }
       },
       "additionalProperties": false

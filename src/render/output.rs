@@ -1,5 +1,6 @@
 use super::{PlannedOutput, TemplateInputs, final_byte_plan};
 use crate::FactoryConfig;
+use crate::config::{BypassActorConfig, BypassActorType, BypassMode, RequiredStatusCheckConfig};
 use crate::presets::{LibraryInputs, Preset};
 use std::fmt::{self, Write as _};
 use std::fs::{self, OpenOptions};
@@ -132,29 +133,22 @@ pub(super) fn render_output(
             ]
         }
         TemplateInputs::Ruleset {
+            name,
             required_checks,
+            bypass_actors,
+            required_linear_history,
+            required_review_thread_resolution,
             required_approvals,
             require_extra_approval_for_unattributed_changes,
-        } => {
-            let checks = required_checks
-                .iter()
-                .map(|check| {
-                    format!(
-                        "          {{\"context\": {}, \"integration_id\": 15368}}",
-                        json_string(check)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(",\n");
-            vec![
-                ("REQUIRED_CHECKS", checks),
-                ("REQUIRED_APPROVALS", required_approvals.to_string()),
-                (
-                    "EXTRA_APPROVAL",
-                    require_extra_approval_for_unattributed_changes.to_string(),
-                ),
-            ]
-        }
+        } => ruleset_substitutions(
+            name,
+            required_checks,
+            bypass_actors,
+            *required_linear_history,
+            *required_review_thread_resolution,
+            *required_approvals,
+            *require_extra_approval_for_unattributed_changes,
+        ),
     };
     let template = std::str::from_utf8(output.template)
         .map_err(|error| RenderError(format!("invalid template for {}: {error}", output.path)))?;
@@ -178,6 +172,84 @@ pub(super) fn render_output(
     }
     rendered.push_str(remaining);
     Ok(rendered.into_bytes())
+}
+
+fn ruleset_substitutions(
+    name: &str,
+    required_checks: &[RequiredStatusCheckConfig],
+    bypass_actors: &[BypassActorConfig],
+    required_linear_history: bool,
+    required_review_thread_resolution: bool,
+    required_approvals: u32,
+    require_extra_approval_for_unattributed_changes: bool,
+) -> Vec<(&'static str, String)> {
+    let checks = required_checks
+        .iter()
+        .map(|check| {
+            check.integration_id.map_or_else(
+                || format!("          {{\"context\": {}}}", json_string(&check.context)),
+                |integration_id| {
+                    format!(
+                        "          {{\"context\": {}, \"integration_id\": {integration_id}}}",
+                        json_string(&check.context)
+                    )
+                },
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",\n");
+    let bypass_actors = if bypass_actors.is_empty() {
+        "[]".to_owned()
+    } else {
+        format!(
+            "[\n{}\n  ]",
+            bypass_actors
+                .iter()
+                .map(render_bypass_actor)
+                .collect::<Vec<_>>()
+                .join(",\n")
+        )
+    };
+    vec![
+        ("RULESET_NAME", json_string(name)),
+        ("BYPASS_ACTORS", bypass_actors),
+        (
+            "LINEAR_HISTORY",
+            if required_linear_history {
+                ",\n    {\"type\": \"required_linear_history\"}".to_owned()
+            } else {
+                String::new()
+            },
+        ),
+        ("REQUIRED_CHECKS", checks),
+        (
+            "REQUIRED_REVIEW_THREAD_RESOLUTION",
+            required_review_thread_resolution.to_string(),
+        ),
+        ("REQUIRED_APPROVALS", required_approvals.to_string()),
+        (
+            "EXTRA_APPROVAL",
+            require_extra_approval_for_unattributed_changes.to_string(),
+        ),
+    ]
+}
+
+fn render_bypass_actor(actor: &BypassActorConfig) -> String {
+    let actor_type = match actor.actor_type {
+        BypassActorType::Integration => "Integration",
+        BypassActorType::RepositoryRole => "RepositoryRole",
+        BypassActorType::Team => "Team",
+    };
+    let bypass_mode = match actor.bypass_mode {
+        BypassMode::Always => "always",
+        BypassMode::PullRequest => "pull_request",
+    };
+    format!(
+        "    {{\"actor_type\": {}, \"actor_id\": {}, \"bypass_mode\": {}}}",
+        json_string(actor_type),
+        actor.actor_id,
+        json_string(bypass_mode)
+    )
 }
 
 fn yaml_scalar(value: &str) -> String {

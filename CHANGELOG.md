@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+- Support optional GitHub repository and ruleset expectations in rendering and
+  read-only doctor. Reject `doctor --fix` when these settings are present.
 - Require acme settings under `[acme]` in the shared factory document, with a
   matching whole-document schema. Root-only configs are no longer supported.
   Preserve foreign settings and source bytes; compiled binding uses only
