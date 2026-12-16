@@ -2,6 +2,9 @@
 
 **Design proposal | 2026-12-16 | No implementation or operational authorization**
 
+Start with the [architecture and validation overview](factory-architecture.md)
+for diagrams, established proof points and the recommended initial boundary.
+
 ## Recommendation
 
 Reuse Acme's current modules and human responsibilities across the eight
