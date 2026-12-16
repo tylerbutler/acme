@@ -117,5 +117,17 @@ a goal, acceptance scenarios and non-goals. If any item is missing, do not
 assign an agent. Report the missing gate in the run summary. Never infer
 approval from another label or a comment.
 
+If an API error, permission failure or integrity filter prevents a required
+check, do not assign an agent. Name the failed check and distinguish unavailable
+evidence from a confirmed missing gate. Do not retry a denied read through
+another tool, endpoint or credential. Do not use approval-job evidence or
+filtered listings as a substitute for the required live issue checks.
+
+Use `noop` to report a completed decision not to assign, including missing
+gates or unavailable evidence. State that no assignment was submitted and what
+the owner must resolve before another attempt. A `noop` does not confirm
+eligibility or successful assignment. Use `report_incomplete` only when you
+cannot complete the assessment or submit its required safe output.
+
 Use `assign-to-agent` once, only for the triggering issue. Do not change labels,
 create a different issue or PR, merge, or edit repository settings.

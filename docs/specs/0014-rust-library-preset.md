@@ -1,5 +1,9 @@
 # Built-in Rust library preset
 
+For current document paths, use [spec 0019](0019-namespaced-factory-config.md):
+acme fields are under `[acme]`. Preset behavior and historical acceptance
+evidence below are unchanged.
+
 **Status: revision proposed for #113; pending review and merge.**
 
 The original contract merged in #115. This revision resumes Rust-library

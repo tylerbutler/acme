@@ -1,0 +1,384 @@
+# Built-in release intent: Changie and Trellis
+
+**Status: proposed for human review. Specification only; no implementation,
+workflow activation, target adoption or publication approval.**
+
+## Goal and boundary
+
+Define one optional built-in `release_intent` owner with two interchangeable
+implementations. It owns a PR changelog check and release-PR preparation
+workflow, but it does not own the files those workflows update in a proposed
+release PR. A human reviews and merges that PR; a separate repo-owned workflow
+performs release execution and publication. Follow [ADR 0002](../adr/0002-modular-factory-composition.md)
+and keep release execution separate from [spec 0020](0020-github-release-execution.md).
+
+This contract addresses [#199](https://github.com/tylerbutler/acme/issues/199).
+Spec 0019's namespaced configuration is implemented in
+[#184](https://github.com/tylerbutler/acme/pull/184), human-merged into `main`.
+The existing-CLI work [#180](https://github.com/tylerbutler/acme/issues/180)
+and prospective specs 0024 and 0025 are coordination points, not prerequisites
+for this module. Trellis here means the Gleam workspace tool, not the Rust CLI
+project that happens to be named trellis. This spec does not authorize changes
+to the Trellis repository.
+
+## Configuration
+
+The optional table is omitted by default. Omission or `enabled = false` adds
+no outputs, requirements or checks, preserves existing golden bytes, and does
+not change normalized configuration or compiled-input binding. When the table
+is present, require `enabled`, `implementation` and exactly one matching
+definition table, even when disabled. Disabled settings are validated but
+excluded from rendering and normalized compiled-input binding. Require all
+non-optional fields of the matching definition table when disabled as well;
+optional fields use their documented defaults. Preserve the
+schema version, strict unknown-field rejection under `acme`, and foreign root
+content under [spec 0019](0019-namespaced-factory-config.md).
+
+```toml
+[acme.modules.release_intent]
+enabled = true
+implementation = "changie"
+app_id_secret = "RELEASE_APP_ID"
+app_private_key_secret = "RELEASE_APP_PRIVATE_KEY"
+
+[acme.modules.release_intent.changie]
+version_files = ["Cargo.toml:package.version"]
+update_cargo_lock = true
+```
+
+`enabled` is a boolean. `implementation` is exactly `changie` or `trellis`.
+`app_id_secret` and `app_private_key_secret` are optional secret *names*;
+their defaults are `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY`. Validate
+each against `^[A-Z][A-Z0-9_]*$` and reject the reserved `GITHUB_` prefix;
+never read, render or log secret values.
+All configured strings must be valid UTF-8 without control characters or
+newlines. Serialize them as YAML-safe scalar values, never as workflow source,
+shell source or expression fragments.
+
+The matching `[acme.modules.release_intent.changie]` table requires a
+nonempty `version_files` array of `<relative TOML file>:<dotted key path>`
+strings. Reject absolute paths, `..`, empty components, control characters
+and unsupported syntax. Optional `pr_title_template` allows only the
+`{version}` placeholder and defaults to `Release {version}`.
+`update_cargo_lock` is a boolean and defaults to `true`; it selects only the
+fixed lock-refresh command defined below. Optional `missing_entry_hint` is
+plain comment text used in the sticky missing-entry comment, not executable
+input. Optional `runs_on` defaults to
+`ubuntu-24.04` and may select only `ubuntu-24.04` or `ubuntu-22.04`.
+
+The matching `[acme.modules.release_intent.trellis]` table requires
+`release_mode`, exactly `hex`, `git_only` or `mixed`. `base_branch` defaults
+to `main`; `release_branch` defaults to `release/pending`. Both must be
+valid distinct Git branch names. `version_source` defaults to `mise` and
+accepts no other value. It reads the exact Trellis version from `.mise.toml`
+`[tools].trellis`; reject moving versions and unsupported formats.
+
+Reject unknown definitions, unknown fields, missing or mismatched definition
+tables, wrong types, invalid enum values, unsafe paths and every control
+character/newline. When disabled, still reject malformed input. No arbitrary
+commands, templates, URLs or action references are configurable. `runs_on` is
+the only runner setting and accepts only its two listed values.
+The changie check and release workflows use Changie `v1.27.0`;
+Trellis uses the exact version in `.mise.toml`.
+
+The module is selectable with existing supported Rust CLI and library presets
+and their supported CI modes; it does not make an otherwise unsupported
+project valid. The selected tools require separately maintained authored
+inputs: `.changie.yaml` and change fragments for Changie; `gleam.toml` with
+`[tools.trellis]`, `.mise.toml` with `[tools].trellis`, and native changelog
+configuration for Trellis. A Rust project can separately contain the Gleam
+workspace required by Trellis. Acme never creates, migrates or owns these
+inputs. Definition swaps do not convert configuration or fragments.
+
+## Owned outputs and workflow contract
+
+One stable ownership identity, `release_intent`, owns exactly:
+
+1. `.github/workflows/changelog-check.yml`
+2. `.github/workflows/release-intent.yml`
+
+Both implementations use the same owner and paths; the ownership record must
+not use the selected implementation as owner. No other module may own either
+path. Existing status checks and rulesets remain unchanged. The changelog
+workflow has exactly one job with `name: Changelog`; do not rename, replace or
+remove existing jobs such as `tiny-update-check` or `shelf`.
+
+Acme owns only the two workflow files. It never owns, edits or migrates
+`.changie.yaml`, `.changes/`, `CHANGELOG.md`, `gleam.toml`, `.mise.toml`,
+`Cargo.toml`, `Cargo.lock`, or release-execution/bespoke workflows such as
+`release.yml`, `auto-tag.yml`, `publish.yml`, `release-plz.yml` or `metrics/`.
+Release preparation deliberately proposes changes to the selected tool's
+release files (including version files and, when configured, the lockfile) in
+the release PR. Those workflow changes do not make those files factory-owned.
+Acme does not alter them during render, init or sync.
+
+Render both workflows as deterministic UTF-8, LF, final-newline bytes with no
+timestamps, environment-dependent values or network access. All `uses:`
+references in generated workflows use a reviewed full 40-hex commit SHA and
+matching `# ratchet:` comment. Use these reviewed pins, updating them only with
+a reviewed template change:
+
+| Action or reusable workflow | SHA | Ratchet |
+| --- | --- | --- |
+| `tylerbutler/actions/changie-check`, `changie-release`, `mise-setup`, and `.github/workflows/trellis-release.yml` | `b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112` | `@main` |
+| `actions/checkout` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | `@v4` |
+| `actions/create-github-app-token` | `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` | `@v3` |
+| `marocchino/sticky-pull-request-comment` | `5770ad5eb8f42dd2c4f34da00c94c5381e49af88` | `@v3.0.5` |
+| `jdx/mise-action` (pinned inside `tylerbutler/actions/mise-setup`) | `b44d12e7d0d8ee7461bb893e1b1993500433185b` | `@v5` |
+
+Pass fixed tool versions explicitly; never use `latest`. Verify both rendered
+workflows with actionlint.
+
+### Pull-request changelog check
+
+Both implementations generate `.github/workflows/changelog-check.yml`:
+
+- Trigger only on `pull_request` and use the exact job name `Changelog`.
+  Filter Changie PRs to `main` and Trellis PRs to its configured base branch.
+  Do not add a `paths` filter. Use `fetch-depth: 0` for the PR base/head
+  comparison. Use
+  `permissions: contents: read` and `pull-requests: write` for sticky comments;
+  declare no secrets, environments, App token or other write permissions.
+  Run on `ubuntu-24.04` and use `actions/checkout` with
+  `persist-credentials: false`.
+- **Changie:** call the pinned
+  `tylerbutler/actions/changie-check` composite action with the fixed Changie
+  version `v1.27.0`, PR base/head SHAs, and the repository root. Post or update
+  the sticky comment before a final step fails the job when `needs-entry` is
+  true. The comment step must run with `if: always()` so it can report failure.
+  Its `preview` output may be included in the sticky comment; use
+  `missing_entry_hint` when the action reports that an entry is required but
+  none was added.
+- **Trellis:** check out the PR base SHA and copy its `.mise.toml` to a
+  runner-temporary trusted path. Set `MISE_CONFIG_FILE` in the mise setup
+  environment to that copy, install mise tools from it, and resolve the
+  absolute Trellis binary path before checking out the PR head SHA. Use
+  `fetch-depth: 0`. Keep the copied config and `MISE_CONFIG_FILE` setting in
+  job or step environment after checkout. Run the absolute binary path, not a
+  mise shim, against the PR tree; never load the PR's `.mise.toml`. Run
+  `<absolute Trellis binary> doctor --no-update-check` and
+  `<absolute Trellis binary> changelog check --base <base SHA> --head <head SHA> --format json --no-update-check`
+  against the PR tree. A nonzero doctor/check result fails the required check;
+  preserve the result while posting its report before the final failure step.
+  If either command runs project-defined hooks or tasks, stop implementation
+  until the workflow can prevent that execution.
+- Post or update one stable sticky comment using the pinned
+  `marocchino/sticky-pull-request-comment` action. Build the comment from
+  step outputs via environment variables or a file; never interpolate
+  untrusted PR text into shell or JavaScript source. Skip the comment step for
+  fork PRs, where the token has no write permission, but still run the check.
+  Do not execute project-defined hooks, scripts or tasks in this workflow.
+  Treat fragment and preview text as untrusted Markdown. Escape Markdown and
+  HTML in comments and neutralize `@` mentions in configured hint text.
+
+### Release-PR preparation
+
+Both implementations generate `.github/workflows/release-intent.yml` with
+`push` on `main` and `workflow_dispatch`. Do not make the push branch
+configurable or trigger on pull requests. For Changie dispatch, reject or skip
+any ref other than `main`; for Trellis, require its configured `base_branch`.
+For Trellis, skip the `push` run when `base_branch` is not `main`; manual
+dispatch on its configured base remains available. Check the ref before
+obtaining or using an App token. Use least privilege for each job. Set
+workflow-level `permissions: contents: read` and
+`persist-credentials: false` on checkouts.
+
+- **Changie:** mint a repository-scoped GitHub App token with the configured
+  ID and private-key secret names using the pinned
+  `actions/create-github-app-token` action, requesting only
+  `contents: write` and `pull-requests: write`. The installed App must have
+  those permissions. The job's `GITHUB_TOKEN` has only `contents: read`.
+  Call the pinned
+  `tylerbutler/actions/changie-release` action with fixed Changie version
+  `v1.27.0`, `version: auto`, configured `version_files`,
+  `pr_title_template` (or its default),
+  `base: main`, `branch-template: release/next`, `labels: ''`, the validated
+  `runs_on` runner for this job only, and the App token as `token:`. Grant the
+  job only `contents: read`; the App token supplies the requested write
+  permissions. Render `version_files` as a literal YAML scalar containing one
+  validated entry per line. The action may batch
+  fragments, update `CHANGELOG.md` and
+  the configured version files, then create or update the release PR. If
+  `update_cargo_lock` is true, set
+  `post-batch-command` only to the fixed `cargo update --workspace` command;
+  if false, omit it. Never accept a command string from configuration because
+  this action evaluates that input as shell. Do not pass `post-batch-command`
+  any other value. The checked-out repository's `Cargo.toml` and pinned
+  `rust-toolchain.toml` are required when lock updates are enabled. Do not
+  assume a `Cargo.lock` already exists; the fixed command may create one.
+- **Trellis:** resolve the exact `trellis_version` from trusted `.mise.toml`
+  `[tools].trellis` and call the pinned
+  `tylerbutler/actions/.github/workflows/trellis-release.yml` reusable
+  workflow with `phase: prepare`, configured `base`, `release_branch` and
+  `release_mode`. Map only the two configured App secret names to the callee's
+  `app_id` and `app_private_key` secrets. Never pass `HEXPM_API_KEY` or other
+  secrets. The caller job grants exactly `contents: write`,
+  `pull-requests: read` and `statuses: write`, as required by the callee; do
+  not broaden permissions. The configured App must have `contents: write` and
+  `pull-requests: write` to update the release PR. Verify `phase: prepare`
+  with the callee's other
+  inputs omitted, using their declared defaults. Its runner remains the
+  callee's fixed `ubuntu-latest`; `runs_on` does not apply. Keep `phase:
+  select` and `phase: publish` in the repository-owned release workflow;
+  preparation does not publish.
+
+These workflows may write the fixed `release/next` or configured
+`release_branch` using the App identity and create/update a release PR. They do
+not merge it, publish crates/Hex/Homebrew/GitHub Releases, tag, or change
+release-execution workflows. A created PR is the human review handoff, not
+proof that its contents are correct or that a release happened. Before
+enabling either definition, the owner must verify that no other automation
+writes the same release branch. Doctor reports that broader coexistence check
+as `UNVERIFIED`.
+
+## Read-only prerequisite preflight
+
+When enabled, use the existing safe `render::read_regular` mechanism for
+authored-file preflight. Before planning writes in render, init or sync,
+validate the selected implementation's prerequisites without executing a
+project tool:
+
+- **Changie:** `.changie.yaml` exists as a regular, nonempty UTF-8 file. Each
+  configured `version_files` path must also be a regular UTF-8 file.
+  `Cargo.toml` and a pinned `rust-toolchain.toml` must be regular UTF-8 files
+  when lock updates are enabled.
+- **Trellis:** `gleam.toml` is a regular UTF-8 TOML file containing
+  `[tools.trellis]`; `.mise.toml` is a regular UTF-8 TOML file containing
+  `[tools]` with an exact `trellis` version.
+
+Reject symlinks, non-regular files, invalid UTF-8/TOML, missing tables and
+missing or moving Trellis versions before any write. Do not attempt to validate
+all tool-specific changelog semantics or execute mise, Changie, Trellis, Gleam
+or project hooks during local preflight.
+
+## Command lifecycle
+
+Apply the existing [M3 safety and version contract](0004-m3-render-sync-contract.md)
+and [init contract](0005-m4-init-template-contract.md), including exact-byte
+adoption, finite shipped-inventory validation, safe ancestors and targets,
+preflight before mutation, staged replacements and record-last behavior.
+No rollback or protection against concurrent checkout writers is promised.
+
+- **Render:** validate the complete plan before writing to a new or empty
+  destination. Enabled selects exactly the two workflow outputs and runs
+  read-only prerequisite preflight. Absent or disabled selects neither and
+  adds no config binding.
+- **Init:** use the approved config and the same plan and ownership checks;
+  include the two workflow files and record when enabled. Preserve approved
+  config bytes and project files, reject configured projects as before, and do
+  not install tools, contact GitHub, read secret values or activate workflows.
+- **Sync:** retain record format 1 and stable owner `release_intent`. A swap
+  verifies the recorded hash of each present owned file, updates the same two
+  paths in place and updates their hashes. A missing owned output is recreated.
+  An edited owned output, conflicting unowned destination, invalid record,
+  unsafe target or overlap blocks the entire preflight before writes. An
+  unowned existing file is adopted only if it matches the desired bytes.
+  Disabling or omitting the module removes only its recorded, unedited files;
+  an edited owned file blocks removal before writes, and an absent obsolete
+  file needs no deletion. Never delete unowned lookalikes.
+  `sync --check` reports creates, updates, removals and metadata drift without
+  writing; a repeat sync is clean.
+- **Doctor:** read-only doctor verifies selected authored prerequisites, both
+  owned workflow bytes, and every `uses` SHA plus its ratchet comment using
+  safe file reads. When enabled, use the existing read-only
+  `GET /repos/{owner}/{repo}/actions/secrets?per_page=100` endpoint and follow
+  pagination with repository `Secrets: read` permission to check configured
+  repository-level `app_id_secret` and `app_private_key_secret` names. The
+  module does not support organization-level secrets for these two values. A
+  missing name is a failed check; a 403 or API failure is
+  `UNVERIFIED`, not evidence that a name is absent. Never read secret values
+  or claim that presence proves App scope or permission. Report tool-specific
+  authored configuration semantics, comment delivery, release-PR execution
+  and absence of other release-PR writers as explicit `UNVERIFIED`; matching
+  files and secret names do not prove execution. If
+  absent or disabled, add no release-intent checks. `doctor --fix` must reject
+  the entire invocation when `release_intent` is enabled, before making any
+  GitHub request; it never repairs or activates this module.
+
+For a Release N to N+1 upgrade, a human approves the new config pin and
+explicitly installs the matching acme binary before sync. Starting with an N
+checkout that uses the spec 0019 namespace and has never enabled the module,
+N+1 must preserve every prior rendered byte;
+enabling this module adds only its two outputs and corresponding ownership
+entries. A later definition swap follows the same hash-checked path. Test this
+with controlled versioned fixture pins, without requiring an actual published
+binary or live stage0 adoption. Pre-0019 root-only configs remain rejected,
+not preserved. Do not imply that either fixture release exists or perform a
+live adoption.
+
+## Bounded implementation and acceptance
+
+The intended implementation is **one bounded task**: extend typed config and
+schema, the built-in inventory and deterministic templates, planning, init,
+sync, read-only doctor, focused tests and directly related user guidance for
+this contract. Its acceptance scenarios are:
+
+1. Parse and schema-check omission, both enabled definitions and the invalid
+   combinations above, including bad secret names and reserved `GITHUB_`
+   prefixes, required definition-table fields when disabled, Git refs,
+   version-file paths, templates, runner labels, types, control characters
+   and newlines.
+   Compare omitted and disabled namespaced configs with existing golden bytes
+   and compiled-input bindings.
+2. Render each definition twice and compare exact workflow bytes. Check the
+   exact owned two-path inventory, triggers, job name `Changelog`, sticky
+   comment header, permissions, configured secret-name expressions, fixed
+   action SHAs and ratchet comments. Run actionlint on both workflows.
+3. Use fake PR events to verify Changie uses `changie-check` with base/head
+   SHAs and a fixed tool version, posts or updates its sticky comment before
+   failing when a changelog entry is required, and posts comments only for
+   same-repository PRs. Verify fork PRs still check without a comment or
+   secret access. Test untrusted preview text cannot execute shell or
+   JavaScript and cannot inject a workflow command.
+4. Verify Trellis PR checks set `MISE_CONFIG_FILE` to the trusted base
+   `.mise.toml`, resolve the absolute Trellis binary before checkout, then run
+   it on the PR head tree. Preserve failure status while posting the report and
+   skip comment writes on forks. Exercise hostile PR `.mise.toml`, mise shims,
+   Gleam hooks and project tasks; assert none runs during untrusted checks.
+5. With fake Actions events and API state, verify release jobs run only for
+   `push` on `main`, Changie dispatch on `main` and Trellis dispatch on its
+   configured base; test no-change handling, App token
+   secret-name mapping, and that absent secrets fail without logging values.
+   Verify Changie creates/updates only its release PR, passes only the fixed
+   lock refresh command when enabled, and never executes a config-provided
+   command. Verify Trellis calls the pinned reusable
+   workflow with
+   `phase: prepare`, derives the version from mise, passes only the two App
+   secrets, grants only the declared caller permissions, works with the other
+   callee inputs omitted, and never passes `HEXPM_API_KEY` or runs
+   select/publish phases.
+6. Exercise read-only prerequisite checks and init/sync for both definitions,
+   both swap directions, disable, re-enable, missing owned outputs, exact
+   adoption, edited files, unowned conflicts, unsafe records and symlinks.
+   Assert authored tool files and repo-owned workflows are unchanged by these
+   commands; only the separate release-PR workflow may propose their updates.
+   Verify preflight-before-write, no-write check mode and clean repeat sync.
+7. With fake GitHub state, test paginated
+   `GET /repos/{owner}/{repo}/actions/secrets?per_page=100` secret-name
+   presence and absence. Report 403 and API failures as `UNVERIFIED`, not as
+   absence. Test owned-workflow byte and pin drift, explicit `UNVERIFIED`
+   results, and that the entire `doctor --fix` invocation rejects before
+   any GitHub request when the module is enabled. Test the controlled
+   namespaced Release N to N+1 upgrade and definition swap with matching
+   fixture pins; reject mismatched pins before writes. Run focused tests and
+   `just check`. Record unavailable actionlint, Actions or API checks as gaps.
+
+Before building, a maintainer must create and link the bounded implementation
+issue, with this spec and its prerequisites; no such issue is identified by
+#199. Human merge of this implementation-ready spec can authorize that named
+issue only after the issue is linked in the merged spec and prerequisites are
+verified under the repository's build-authorization policy. Until then this
+proposal authorizes no implementation. Human review and merge of any code
+remain required; target onboarding, workflow activation, remote writes and
+paid or live tests retain separate owner approval.
+
+## Non-goals
+
+No crate or Hex publication, Homebrew, tags, GitHub Releases, release-PR
+merge, changes to repo-owned release-execution/bespoke workflows, migrations of
+tool configuration or fragments, external module registry, arbitrary
+templates or user-provided executable commands, new preset, dispatch changes
+or automatic activation. The release workflow may propose changes to authored
+tool files only in the release PR; render/init/sync never own or alter them.
+This spec does not implement [spec 0020](0020-github-release-execution.md) or
+claim that a changelog check or prepared PR verifies publication.

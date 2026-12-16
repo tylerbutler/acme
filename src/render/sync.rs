@@ -187,7 +187,7 @@ fn synchronize_with_changes(
             .collect();
         if !owned_ci.is_empty() {
             return Err(SyncError(format!(
-                "cannot switch modules.ci.management from generated to existing while ownership record owns generated CI files ({}); hand off or remove owned CI files and update {RECORD} manually before running acme sync",
+                "cannot switch acme.modules.ci.management from generated to existing while ownership record owns generated CI files ({}); hand off or remove owned CI files and update {RECORD} manually before running acme sync",
                 owned_ci.join(", ")
             )));
         }

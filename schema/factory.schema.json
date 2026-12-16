@@ -1,79 +1,15 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "RawFactoryConfig",
+  "title": "FactoryDocument",
   "type": "object",
   "required": [
-    "autonomy",
-    "bootstrap",
-    "budget",
-    "engines",
-    "languages",
-    "modules",
-    "profile",
-    "repository",
-    "risk",
-    "schema_version",
-    "solo",
-    "toolchain"
+    "acme"
   ],
   "properties": {
-    "autonomy": {
-      "type": "string"
-    },
-    "bootstrap": {
-      "$ref": "#/definitions/BootstrapConfig"
-    },
-    "budget": {
-      "$ref": "#/definitions/BudgetConfig"
-    },
-    "coordinator": {
-      "default": {
-        "automatic_dispatch": false,
-        "max_active_tasks": 0,
-        "max_assignments_per_reconciliation": 0,
-        "max_attempts": 0
-      },
-      "allOf": [
-        {
-          "$ref": "#/definitions/CoordinatorConfig"
-        }
-      ]
-    },
-    "engines": {
-      "$ref": "#/definitions/EnginesConfig"
-    },
-    "languages": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "modules": {
-      "$ref": "#/definitions/ModulesConfig"
-    },
-    "profile": {
-      "type": "string"
-    },
-    "repository": {
-      "type": "string"
-    },
-    "risk": {
-      "$ref": "#/definitions/RiskConfig"
-    },
-    "schema_version": {
-      "type": "integer",
-      "format": "uint32",
-      "maximum": 0.0,
-      "minimum": 0.0
-    },
-    "solo": {
-      "type": "boolean"
-    },
-    "toolchain": {
-      "$ref": "#/definitions/ToolchainConfig"
+    "acme": {
+      "$ref": "#/definitions/RawFactoryConfig"
     }
   },
-  "additionalProperties": false,
   "definitions": {
     "AcmeToolchainConfig": {
       "type": "object",
@@ -566,6 +502,81 @@
         },
         "spec": {
           "$ref": "#/definitions/SpecModuleConfig"
+        }
+      },
+      "additionalProperties": false
+    },
+    "RawFactoryConfig": {
+      "type": "object",
+      "required": [
+        "autonomy",
+        "bootstrap",
+        "budget",
+        "engines",
+        "languages",
+        "modules",
+        "profile",
+        "repository",
+        "risk",
+        "schema_version",
+        "solo",
+        "toolchain"
+      ],
+      "properties": {
+        "autonomy": {
+          "type": "string"
+        },
+        "bootstrap": {
+          "$ref": "#/definitions/BootstrapConfig"
+        },
+        "budget": {
+          "$ref": "#/definitions/BudgetConfig"
+        },
+        "coordinator": {
+          "default": {
+            "automatic_dispatch": false,
+            "max_active_tasks": 0,
+            "max_assignments_per_reconciliation": 0,
+            "max_attempts": 0
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/CoordinatorConfig"
+            }
+          ]
+        },
+        "engines": {
+          "$ref": "#/definitions/EnginesConfig"
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "modules": {
+          "$ref": "#/definitions/ModulesConfig"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "risk": {
+          "$ref": "#/definitions/RiskConfig"
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 0.0,
+          "minimum": 0.0
+        },
+        "solo": {
+          "type": "boolean"
+        },
+        "toolchain": {
+          "$ref": "#/definitions/ToolchainConfig"
         }
       },
       "additionalProperties": false

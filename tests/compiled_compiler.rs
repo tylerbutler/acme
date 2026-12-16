@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "support/shared_config.rs"]
+pub mod shared_config;
+
 const CONTROLLER_DEFAULT: &str =
     "${{ vars.GH_AW_MODEL_AGENT_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'auto' }}";
 const DETECTION_DEFAULT: &str =
@@ -179,7 +182,7 @@ fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
             detection.map(|id| ModelId::try_from(id.to_owned()).unwrap());
         fs::write(
             repository.0.join("factory.toml"),
-            toml::to_string(&config).unwrap(),
+            shared_config::document(&config),
         )
         .unwrap();
         let before = files(&repository.0);

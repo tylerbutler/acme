@@ -30,6 +30,9 @@ const DETECTION_FALLBACK: &str =
     "${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'auto' }}";
 type ConfigMutation = fn(&mut FactoryConfig);
 
+#[path = "support/shared_config.rs"]
+pub mod shared_config;
+
 #[test]
 fn doctor_rejects_cli_with_existing_ci_before_github_reads() {
     struct NoGitHub;
@@ -126,6 +129,11 @@ fn library_generated_doctor_checks_prerequisites_planned_assets_and_remote_setti
     let config = library_config(acme::config::CiManagement::Generated, false);
     let root = temporary_root();
     copy_dir(&Path::new(ROOT).join("tests/fixtures/rust-library"), &root);
+    let approved = shared_config::with_foreign(&shared_config::document(&config));
+    fs::write(root.join("approved.toml"), &approved).unwrap();
+    let loaded = FactoryConfig::load(root.join("approved.toml")).unwrap();
+    assert_eq!(loaded, config);
+    let config = loaded;
     acme::render::sync_repository(&config, &root, false).unwrap();
 
     let github = FakeGitHub::matching();
@@ -161,6 +169,10 @@ fn library_generated_doctor_checks_prerequisites_planned_assets_and_remote_setti
     assert!(!check(&failed, "local.library.prerequisites").passed);
     assert!(!check(&failed, "local.asset._github_workflows_ci_yml").passed);
 
+    assert_eq!(
+        fs::read(root.join("approved.toml")).unwrap(),
+        approved.as_bytes()
+    );
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -169,6 +181,11 @@ fn library_existing_doctor_checks_ruleset_contexts_skips_authored_ci_and_reports
     let config = library_config(acme::config::CiManagement::Existing, false);
     let root = temporary_root();
     copy_dir(&Path::new(ROOT).join("tests/fixtures/rust-library"), &root);
+    let approved = shared_config::with_foreign(&shared_config::document(&config));
+    fs::write(root.join("approved.toml"), &approved).unwrap();
+    let loaded = FactoryConfig::load(root.join("approved.toml")).unwrap();
+    assert_eq!(loaded, config);
+    let config = loaded;
     fs::create_dir_all(root.join(".github/workflows")).unwrap();
     fs::write(
         root.join(".github/workflows/ci.yml"),
@@ -209,6 +226,10 @@ fn library_existing_doctor_checks_ruleset_contexts_skips_authored_ci_and_reports
     let missing_context = run_doctor(&config, &root, &github);
     assert!(!check(&missing_context, "github.ruleset.required-ci").passed);
 
+    assert_eq!(
+        fs::read(root.join("approved.toml")).unwrap(),
+        approved.as_bytes()
+    );
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -227,7 +248,7 @@ fn library_doctor_with_enabled_agents_checks_m5_compiled_inputs_and_labels() {
     fs::create_dir_all(root.join("factory")).unwrap();
     fs::write(
         root.join("factory/factory.toml"),
-        toml::to_string(&config).unwrap(),
+        shared_config::document(&config),
     )
     .unwrap();
     let review = compiled_fixture::ReviewFixture::new();
@@ -298,7 +319,7 @@ impl AgentFixture {
             root.join("commit-types.json"),
         )
         .unwrap();
-        fs::write(root.join("factory.toml"), toml::to_string(config).unwrap()).unwrap();
+        fs::write(root.join("factory.toml"), shared_config::document(config)).unwrap();
         Self {
             root,
             review: compiled_fixture::ReviewFixture::new(),
@@ -2712,6 +2733,10 @@ fn cli_uses_explicit_bounded_writes_and_verifies_with_a_fake_gh_process() {
 
     let config = agent_config();
     let fixture = AgentFixture::new(&config);
+    let approved = shared_config::with_foreign(&shared_config::document(&config));
+    fs::write(fixture.root.join("factory.toml"), &approved).unwrap();
+    fs::create_dir_all(fixture.root.join("factory")).unwrap();
+    fs::write(fixture.root.join("factory/factory.toml"), &approved).unwrap();
     let compiled = fixture.compiled();
     fixture.adopt(&config, &compiled);
     let root = fixture.root.clone();
@@ -2738,26 +2763,28 @@ fn cli_uses_explicit_bounded_writes_and_verifies_with_a_fake_gh_process() {
         &std::env::var_os("PATH").expect("PATH"),
     )))
     .expect("test PATH");
-    let invoke = |fix: bool| {
+    let invoke = |fix: bool, explicit: bool| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_acme"));
         command
             .current_dir(&root)
             .env("PATH", &paths)
             .env("ACME_TEST_STATE", &state_path)
-            .args(["doctor", "--config"])
-            .arg(root.join("factory.toml"))
+            .arg("doctor")
             .arg("--compiled-inputs")
             .arg(&compiled);
+        if explicit {
+            command.arg("--config").arg(root.join("factory.toml"));
+        }
         if fix {
             command.arg("--fix");
         }
         command.output().expect("acme should start")
     };
-    let output = invoke(false);
+    let output = invoke(false, true);
     assert!(!output.status.success());
     assert!(!root.join("state.json.writes").exists());
     for _ in 0..2 {
-        let output = invoke(true);
+        let output = invoke(true, true);
         assert!(
             output.status.success(),
             "{}\n{}",
@@ -2766,12 +2793,18 @@ fn cli_uses_explicit_bounded_writes_and_verifies_with_a_fake_gh_process() {
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("PASS github.label.needs_spec"));
     }
-    let output = invoke(false);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    for explicit in [false, true] {
+        let output = invoke(false, explicit);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("foreign-only-marker"));
+        for path in ["factory.toml", "factory/factory.toml"] {
+            assert_eq!(fs::read(root.join(path)).unwrap(), approved.as_bytes());
+        }
+    }
     assert!(!root.join("state.json.compiler-called").exists());
     assert_eq!(
         fs::read_to_string(root.join("state.json.writes"))
@@ -2790,7 +2823,7 @@ fn cli_uses_explicit_bounded_writes_and_verifies_with_a_fake_gh_process() {
             "https://github.com/other/repo",
         ],
     );
-    let output = invoke(true);
+    let output = invoke(true, true);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("conflicts with the checkout"));
 }

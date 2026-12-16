@@ -1,5 +1,9 @@
 # M5: rendered Intake and Build-cloud
 
+For current document paths, use [spec 0019](0019-namespaced-factory-config.md):
+acme fields are under `[acme]`. Compiled hashes still bind normalized typed
+acme settings, not the document wrapper or foreign content.
+
 **Status: owner-selected design decisions; pending spec merge, not
 implementation or rollout approval.**
 

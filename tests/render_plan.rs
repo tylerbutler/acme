@@ -49,7 +49,10 @@ fn non_bootstrap_pin_must_match_the_running_version_in_both_planners() {
             build_render_plan_with_catalog(&config, builtin_modules()),
         ] {
             let error = result.unwrap_err().to_string();
-            assert!(error.contains("toolchain.acme.target_version"), "{error}");
+            assert!(
+                error.contains("acme.toolchain.acme.target_version"),
+                "{error}"
+            );
             assert!(error.contains(env!("CARGO_PKG_VERSION")), "{error}");
         }
     }
@@ -71,7 +74,10 @@ fn bootstrap_keeps_treating_the_pin_as_a_build_target() {
 #[test]
 fn explicit_generated_management_preserves_the_cli_plan() {
     let omitted = config();
-    let explicit = FACTORY.replace("[modules.ci]", "[modules.ci]\nmanagement = \"generated\"");
+    let explicit = FACTORY.replace(
+        "[acme.modules.ci]",
+        "[acme.modules.ci]\nmanagement = \"generated\"",
+    );
     let mut explicit = FactoryConfig::from_toml(&explicit).unwrap();
     explicit.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
     assert_eq!(

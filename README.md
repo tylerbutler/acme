@@ -24,12 +24,45 @@ approved work.
 capabilities, implementations, asset ownership and evidence; other presets and
 deferred automation stay off.
 
+See the [architecture and validation overview](docs/factory-architecture.md)
+for diagrams, recorded proof and the recommended first slice, and the
+[SDLC module proposal](docs/sdlc-factory-module-proposal.md) for module contracts.
+
 **Proposed issue lifecycle:**
 [Spec 0022](docs/specs/0022-spec-implementation-issue-lifecycle.md) separates
 spec-authoring completion from implementation tracking. It proposes a linked,
 duplicate-safe implementation issue after spec acceptance, with build
 authorization and prerequisites checked before execution. The handoff is not
 implemented or activated; existing issues retain their current lifecycle.
+
+## Shared factory configuration
+
+Acme reads only the case-sensitive `[acme]` namespace in
+`factory/factory.toml`, or the file selected by `--config PATH`. The generated
+[`factory.schema.json`](schema/factory.schema.json) validates the whole document:
+`acme` is required and strict; other root settings belong to other tools.
+Foreign settings can include scalars, arrays, tables and TOML dates/times.
+The complete document must be valid TOML.
+
+This is a breaking layout change under
+[spec 0019](docs/specs/0019-namespaced-factory-config.md). Root-only configs are
+rejected. For a human-reviewed migration, move existing acme root fields into
+`[acme]` and prefix every acme table path with `acme.`. For example,
+`[toolchain.acme]` becomes `[acme.toolchain.acme]`, and `[modules.ci]` becomes
+`[acme.modules.ci]`. Keep `acme.schema_version = 0`, all approved values,
+list order and optional-field omissions. The
+[canonical fixture](factory/factory.toml) shows the complete layout.
+Root keys such as `repository`, `schema_version` and `modules` are foreign;
+they never supply or override acme settings.
+
+Commands do not migrate or rewrite this shared document. Init copies the
+complete approved bytes, including comments and foreign content, and rejects
+any different destination bytes. Config loading, render, compile, sync/check
+and doctor leave source bytes unchanged. No config editor or migration command
+is provided. A supporting release, manual target adoption and coordinated
+template/interview-stub/schema-pin updates remain separate work under
+[#31](https://github.com/tylerbutler/acme/issues/31); older binaries do not
+understand this layout.
 
 **Proposed scheduled issue management:**
 [Spec 0023](docs/specs/0023-scheduled-issue-management.md) defines a scheduled
@@ -193,7 +226,7 @@ PR, or start paid work. Repository administration needs separate owner approval.
 
 ### Rust library preset
 
-The Rust library preset (`profile = "library"`, `languages = ["rust"]`) works
+The Rust library preset (`acme.profile = "library"`, `acme.languages = ["rust"]`) works
 across `init`, `render`, `sync`, `compile` and read-only `doctor` under
 [spec 0014](docs/specs/0014-rust-library-preset.md). It supports single-package
 Rust 2024 libraries with a library target (`src/lib.rs` or `[lib]`), no Cargo
@@ -201,7 +234,7 @@ workspace, no binary targets (`src/main.rs`, `src/bin/`, or `[[bin]]`), no
 custom `.cargo/config.toml` or `.cargo/config`, and a valid `Cargo.lock` when
 locked commands are used.
 
-`modules.ci.management` selects how CI is owned for library configs (`"existing"`
+`acme.modules.ci.management` selects how CI is owned for library configs (`"existing"`
 is rejected for CLI configs):
 
 - `"generated"` (default): requires a concrete `rust-toolchain.toml` channel
@@ -258,7 +291,7 @@ with concurrent checkout writers: these checks are not a race-proof filesystem
 sandbox. Sync is local; it does not run doctor, provision settings or compile
 agent workflows.
 
-Outside `[toolchain.acme]` bootstrap mode, render and sync require a concrete
+Outside `[acme.toolchain.acme]` bootstrap mode, render and sync require a concrete
 `target_version` that exactly matches the running binary. Use the version without
 the release tag's `v` prefix. Moving references and ranges are not pins.
 Validation fails before writes, including in sync check mode. Bootstrap mode
@@ -310,9 +343,10 @@ compiler-output bytes. The separate compilation command supplies compiler-output
 bytes for review. Full render and sync consume these bytes after validation;
 source planning alone does not compile, synchronize or activate workflows.
 
-Both `engines.intake` and `engines.build_cloud` accept optional `controller_model`
-and `detection_model` fields. The existing `engines.build_cloud.model` selects only
-the assigned builder. Overrides are literal identifiers: 1–128 ASCII letters,
+Both `acme.engines.intake` and `acme.engines.build_cloud` accept optional
+`controller_model` and `detection_model` fields. The existing
+`acme.engines.build_cloud.model` selects only the assigned builder.
+Overrides are literal identifiers: 1–128 ASCII letters,
 digits, dots, underscores or hyphens, starting with a letter or digit. Expressions
 are rejected; there is no model allowlist or availability check. Omission preserves
 the reviewed source bytes. A controller-only override adds the trusted detection
@@ -345,8 +379,9 @@ Do not compile or validate with concurrent filesystem writers.
 `compiled-workflows.json` uses format version `1`. It records:
 
 - `acme_version` and `compiler_version`;
-- `config_sha256`, the SHA-256 hash of the typed config serialized as
-  two-space-indented JSON with one trailing newline;
+- `config_sha256`, the SHA-256 hash of the normalized typed acme config serialized
+  as two-space-indented JSON with one trailing newline, without the document
+  wrapper or foreign settings;
 - `assets`, a sorted map of bundled source, template and manifest hashes,
   including M2 capability providers;
 - `compiler_options`, `validator_options` and `action_cache_sha256`;
@@ -354,8 +389,9 @@ Do not compile or validate with concurrent filesystem writers.
   `sha256`.
 
 The JSON record has no timestamps, absolute host paths or credential values.
-Config formatting does not affect its hash. Changes to approved config values,
-bundled assets, compiler options or output bytes invalidate the record.
+Config formatting and foreign-only edits do not affect its hash. Changes to
+approved acme values, bundled assets, compiler options or output bytes invalidate
+the record.
 Compilation uses an isolated workspace and a cleared process environment, with
 only fixed settings and the local tool search path restored. Ambient model,
 compiler, Git and credential settings do not select generated workflow behavior.
@@ -477,6 +513,10 @@ second build or assignment approval. Follow the
 evidence and prerequisite checks. Research/design-only documents and roadmaps
 must state that they do not authorize implementation. This policy does not
 reauthorize historical specs or start pending work.
+The owner may explicitly approve a fixed amendment to an existing spec and
+its bounded implementation through the direct route, allowing both in one PR.
+See the [amendment exception](AGENTS.md#approved-amendments-to-existing-specs);
+this adds no amendment validation to Build-cloud.
 
 Code merge remains human-controlled. Release publication, credential
 provisioning, live target operations and automation activation retain separate

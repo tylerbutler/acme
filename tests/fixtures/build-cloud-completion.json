@@ -1,0 +1,16 @@
+{
+  "missing_assignment_gate": [
+    "If any item is missing, do not assign an agent.",
+    "Use `noop` to report a completed decision not to assign, including missing gates or unavailable evidence."
+  ],
+  "unavailable_issue_evidence": [
+    "If an API error, permission failure or integrity filter prevents a required check, do not assign an agent.",
+    "Name the failed check and distinguish unavailable evidence from a confirmed missing gate.",
+    "Do not retry a denied read through another tool, endpoint or credential.",
+    "Do not use approval-job evidence or filtered listings as a substitute for the required live issue checks."
+  ],
+  "unfinished_assessment_or_output_failure": [
+    "Use `report_incomplete` only when you cannot complete the assessment or submit its required safe output.",
+    "A `noop` does not confirm eligibility or successful assignment."
+  ]
+}

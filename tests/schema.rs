@@ -27,11 +27,11 @@ fn generated_schema_declares_a_dialect_and_validates_raw_factory_toml() {
     assert!(validator.is_valid(&json_value));
 
     assert!(
-        schema["properties"]["coordinator"].is_object(),
+        schema["definitions"]["RawFactoryConfig"]["properties"]["coordinator"].is_object(),
         "schema should support optional coordinator settings"
     );
     assert!(
-        !schema["required"]
+        !schema["definitions"]["RawFactoryConfig"]["required"]
             .as_array()
             .expect("required fields should be an array")
             .iter()
@@ -45,8 +45,8 @@ fn schema_and_rust_reject_the_same_parsed_toml_contract_errors() {
     let schema = serde_json::to_value(factory_schema()).expect("schema should serialize");
 
     let coordinator = FACTORY.replace(
-        "[bootstrap]",
-        "[coordinator]\nautomatic_dispatch = true\nmax_active_tasks = 2\nmax_assignments_per_reconciliation = 1\nmax_attempts = 3\n\n[bootstrap]",
+        "[acme.bootstrap]",
+        "[acme.coordinator]\nautomatic_dispatch = true\nmax_active_tasks = 2\nmax_assignments_per_reconciliation = 1\nmax_attempts = 3\n\n[acme.bootstrap]",
     );
     assert_schema_and_rust_agree(&schema, &coordinator);
 
@@ -55,8 +55,8 @@ fn schema_and_rust_reject_the_same_parsed_toml_contract_errors() {
     assert!(FactoryConfig::from_toml(&unsupported_version).is_err());
 
     let unknown_nested_field = FACTORY.replace(
-        "[modules.review]\nenabled = false",
-        "[modules.review]\nenabled = false\nunknown = true",
+        "[acme.modules.review]\nenabled = false",
+        "[acme.modules.review]\nenabled = false\nunknown = true",
     );
     assert_schema_and_rust_agree(&schema, &unknown_nested_field);
     assert!(FactoryConfig::from_toml(&unknown_nested_field).is_err());
@@ -85,7 +85,7 @@ fn malformed_toml_remains_a_toml_parser_error() {
 fn ci_step_names_are_required_strings_in_rust_and_schema() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
-    raw["modules"]["ci"]
+    raw["acme"]["modules"]["ci"]
         .as_table_mut()
         .unwrap()
         .remove("step_names");
@@ -93,7 +93,7 @@ fn ci_step_names_are_required_strings_in_rust_and_schema() {
     assert_schema_and_rust_agree(&schema, &missing);
     assert!(FactoryConfig::from_toml(&missing).is_err());
 
-    raw["modules"]["ci"].as_table_mut().unwrap().insert(
+    raw["acme"]["modules"]["ci"].as_table_mut().unwrap().insert(
         "step_names".to_owned(),
         toml::Value::Array(vec![toml::Value::Integer(1)]),
     );
@@ -112,7 +112,7 @@ fn ci_management_is_optional_and_typed_in_rust_and_schema() {
         (toml::Value::Boolean(false), false),
     ] {
         let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
-        raw["modules"]["ci"]
+        raw["acme"]["modules"]["ci"]
             .as_table_mut()
             .unwrap()
             .insert("management".into(), mode);
@@ -120,7 +120,10 @@ fn ci_management_is_optional_and_typed_in_rust_and_schema() {
         assert_schema_and_rust_agree(&schema, &input);
         assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid);
     }
-    let explicit = FACTORY.replace("[modules.ci]", "[modules.ci]\nmanagement = \"generated\"");
+    let explicit = FACTORY.replace(
+        "[acme.modules.ci]",
+        "[acme.modules.ci]\nmanagement = \"generated\"",
+    );
     assert_eq!(
         FactoryConfig::from_toml(FACTORY).unwrap(),
         FactoryConfig::from_toml(&explicit).unwrap()
@@ -150,7 +153,7 @@ fn optional_agent_models_are_safe_identifiers_in_rust_and_schema() {
                 ("model\u{7f}", false),
             ] {
                 let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
-                raw["engines"][engine]
+                raw["acme"]["engines"][engine]
                     .as_table_mut()
                     .unwrap()
                     .insert(field.to_owned(), toml::Value::String(model.to_owned()));
@@ -184,7 +187,7 @@ fn optional_models_preserve_omission_types_and_length_limits() {
                 toml::Value::String("a".repeat(129)),
             ] {
                 let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
-                raw["engines"][engine]
+                raw["acme"]["engines"][engine]
                     .as_table_mut()
                     .unwrap()
                     .insert(field.to_owned(), value);
@@ -193,7 +196,7 @@ fn optional_models_preserve_omission_types_and_length_limits() {
                 assert!(FactoryConfig::from_toml(&input).is_err());
             }
             let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
-            raw["engines"][engine]
+            raw["acme"]["engines"][engine]
                 .as_table_mut()
                 .unwrap()
                 .insert(field.to_owned(), toml::Value::String("a".repeat(128)));
@@ -202,4 +205,88 @@ fn optional_models_preserve_omission_types_and_length_limits() {
             assert!(FactoryConfig::from_toml(&input).is_ok());
         }
     }
+}
+
+#[test]
+fn whole_document_schema_requires_acme_and_allows_any_foreign_values() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert_eq!(schema["required"], serde_json::json!(["acme"]));
+    for input in [
+        "",
+        "[acme]",
+        "acme = false",
+        "acme = []",
+        "[[acme]]",
+        "[acme.modules.ci]\nenabled = true",
+    ] {
+        assert_schema_and_rust_agree(&schema, input);
+        let raw: toml::Value = toml::from_str(input).unwrap();
+        assert!(!validator.is_valid(&serde_json::to_value(raw).unwrap()));
+    }
+    let legacy = FACTORY.replace("[acme]\n", "").replace("[acme.", "[");
+    assert_schema_and_rust_agree(&schema, &legacy);
+    assert!(FactoryConfig::from_toml(&legacy).is_err());
+    let foreign = format!(
+        "schema_version = 'foreign'\nrepository = false\nmodules = [1, 2]\ntoolchain = 2026-12-14T12:34:56Z\ndate = 2026-12-14\ntime = 12:34:56\nAcme = 3\n[other]\nunknown = {{ nested = true }}\n[[other.items]]\nvalue = 'foreign'\n{FACTORY}"
+    );
+    assert_schema_and_rust_agree(&schema, &foreign);
+    assert!(FactoryConfig::from_toml(&foreign).is_ok());
+}
+
+#[test]
+fn schema_and_rust_reject_acme_version_and_nested_contract_errors() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    for version in ["-1", "'0'", "1", "false"] {
+        let input = format!(
+            "schema_version = 0\n{}",
+            FACTORY.replace("schema_version = 0", &format!("schema_version = {version}"))
+        );
+        assert_schema_and_rust_agree(&schema, &input);
+        assert!(FactoryConfig::from_toml(&input).is_err());
+    }
+
+    for input in [
+        format!(
+            "schema_version = 0\n{}",
+            FACTORY.replace("schema_version = 0\n", "")
+        ),
+        FACTORY.replace("[acme]", "[acme]\nunknown = true"),
+        FACTORY.replace("[acme.modules.ci]", "[acme.modules.ci]\nenabeld = true"),
+        format!("{FACTORY}\n[acme.modules.unknown]\nenabled = false"),
+        format!("{FACTORY}\n[acme.modules.ops.extra]\nvalue = true"),
+        format!(
+            "{legacy}\n[acme]\nschema_version = 0",
+            legacy = FACTORY.replace("[acme]\n", "").replace("[acme.", "[")
+        ),
+    ] {
+        assert_schema_and_rust_agree(&schema, &input);
+        assert!(FactoryConfig::from_toml(&input).is_err());
+    }
+}
+
+#[test]
+fn acme_string_fields_reject_toml_datetime_types_in_rust_and_schema() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    for datetime in ["2026-12-14", "12:34:56", "2026-12-14T12:34:56Z"] {
+        let input = FACTORY.replace(
+            "repository = \"tylerbutler/acme\"",
+            &format!("repository = {datetime}"),
+        );
+        assert_schema_and_rust_agree(&schema, &input);
+        assert!(FactoryConfig::from_toml(&input).is_err());
+    }
+}
+
+#[test]
+fn foreign_private_serde_keys_are_unconstrained_in_the_document_schema() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    let raw: toml::Value = toml::from_str(FACTORY).unwrap();
+    let mut document = serde_json::to_value(raw).unwrap();
+    document["other"] = serde_json::json!({ "$__toml_private_datetime": "anything" });
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(validator.is_valid(&document));
+
+    let input = format!("other = {{ \"$__toml_private_datetime\" = 'anything' }}\n{FACTORY}");
+    assert!(FactoryConfig::from_toml(&input).is_ok());
 }

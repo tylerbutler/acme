@@ -254,7 +254,7 @@ pub fn validate_compiled_inputs(
 fn source_plan(config: &FactoryConfig, repository: &Path) -> Result<AgentSourcePlan, CompileError> {
     if config.toolchain.gh_aw.version != COMPILER {
         return Err(error(format!(
-            "compile requires toolchain.gh_aw.version = {COMPILER}"
+            "compile requires acme.toolchain.gh_aw.version = {COMPILER}"
         )));
     }
     let repository = safe_absolute(repository)?;
