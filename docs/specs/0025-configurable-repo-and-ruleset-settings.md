@@ -197,9 +197,11 @@ No new path is owned and no remote setting is applied by render or sync.
 ## Read-only doctor
 
 Validate config before local checks or API requests. If `acme.github` is
-present, use the planned ruleset as expected data. If it is absent, retain the
-existing preset-specific expected-data selection, including the bundled CLI
-fixture. Use `GET /repos/{owner}/{repo}` for repository fields.
+present, use the rendered ruleset values as expected data. If the ruleset
+module is not selected, construct the same expected JSON in memory without
+adding an owned output or changing module selection. If `acme.github` is
+absent, retain the existing preset-specific expected-data selection, including
+the bundled CLI fixture. Use `GET /repos/{owner}/{repo}` for repository fields.
 Compare each of the six legacy booleans to its effective value. Compare
 `has_projects` only when explicitly configured. A missing, null or non-boolean
 checked field fails; API and permission failures remain failures.
