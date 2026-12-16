@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+- Require acme settings under `[acme]` in the shared factory document, with a
+  matching whole-document schema. Root-only configs are no longer supported.
+  Preserve foreign settings and source bytes; compiled binding uses only
+  normalized acme settings.
 - Allow explicitly marked, owner-approved spec-authoring tasks without an
   existing or merged spec, restricted to documentation-only authoring.
 - Add Rust library preset (`profile = "library"`, `languages = ["rust"]`)

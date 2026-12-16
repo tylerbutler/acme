@@ -165,7 +165,7 @@ pub fn run_doctor_with_compiled_inputs(
             false,
             "owner/repository",
             &config.repository,
-            "Set repository to a GitHub owner/repository name in factory.toml.",
+            "Set acme.repository to a GitHub owner/repository name in factory.toml.",
         );
         return report;
     };
@@ -216,7 +216,7 @@ fn run_library_doctor(
             false,
             "owner/repository",
             &config.repository,
-            "Set repository to a GitHub owner/repository name in factory.toml.",
+            "Set acme.repository to a GitHub owner/repository name in factory.toml.",
         );
         return;
     };
@@ -469,7 +469,7 @@ fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorRep
         checks_valid,
         "configured required checks appear in the CI workflow",
         format!("{checks:?}"),
-        "Review the CI workflow and modules.ci.required_checks together.",
+        "Review the CI workflow and acme.modules.ci.required_checks together.",
     );
 
     let commands = &config.modules.ci.commands;
@@ -487,7 +487,7 @@ fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorRep
         } else {
             "one or more configured CI commands are missing".to_owned()
         },
-        "Review the CI workflow and modules.ci.commands together.",
+        "Review the CI workflow and acme.modules.ci.commands together.",
     );
 }
 

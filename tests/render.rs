@@ -65,7 +65,7 @@ const GOLDENS: &[(&str, &[u8])] = &[
 
 fn config() -> toml::Value {
     let mut config: toml::Value = toml::from_str(FACTORY).unwrap();
-    config["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
+    config["acme"]["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
     config
 }
 
@@ -111,7 +111,7 @@ impl Workspace {
 
     fn changed(&self, change: impl FnOnce(&mut toml::Value)) -> BTreeMap<String, Vec<u8>> {
         let mut config = config();
-        change(&mut config);
+        change(&mut config["acme"]);
         fs::write(
             self.0.join("factory/factory.toml"),
             toml::to_string(&config).unwrap(),
@@ -212,8 +212,8 @@ fn rejected_version_pins_leave_missing_and_empty_destinations_untouched() {
         for exists in [false, true] {
             let workspace = Workspace::new();
             let mut config: toml::Value = toml::from_str(FACTORY).unwrap();
-            config["toolchain"]["acme"]["bootstrap"] = false.into();
-            config["toolchain"]["acme"]["target_version"] = pin.into();
+            config["acme"]["toolchain"]["acme"]["bootstrap"] = false.into();
+            config["acme"]["toolchain"]["acme"]["target_version"] = pin.into();
             fs::write(
                 workspace.0.join("factory/factory.toml"),
                 toml::to_string(&config).unwrap(),
@@ -227,7 +227,8 @@ fn rejected_version_pins_leave_missing_and_empty_destinations_untouched() {
             let output = workspace.render(&destination);
             assert!(!output.status.success(), "accepted {pin:?}");
             assert!(
-                String::from_utf8_lossy(&output.stderr).contains("toolchain.acme.target_version")
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("acme.toolchain.acme.target_version")
             );
             assert_eq!(tree(&workspace.0), before);
             assert_eq!(destination.exists(), exists);
@@ -588,7 +589,8 @@ fn copy_dir_all(source: &Path, destination: &Path) {
 }
 
 fn library_config(mode: &str) -> toml::Value {
-    let mut config = config();
+    let mut document = config();
+    let config = &mut document["acme"];
     config["profile"] = "library".into();
     config["toolchain"]["acme"]["bootstrap"] = false.into();
     config["modules"]["intake"]["enabled"] = false.into();
@@ -614,7 +616,7 @@ fn library_config(mode: &str) -> toml::Value {
         config["modules"]["ci"]["step_names"] =
             vec!["Check formatting", "Run clippy", "Run tests", "Build docs"].into();
     }
-    config
+    document
 }
 
 fn library_workspace(mode: &str) -> Workspace {

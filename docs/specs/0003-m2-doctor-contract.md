@@ -1,5 +1,9 @@
 # M2: deterministic modules and doctor
 
+For current document paths, use [spec 0019](0019-namespaced-factory-config.md):
+acme fields are under `[acme]`. Logical module bindings and historical
+acceptance evidence below are unchanged.
+
 ## Goal and basis
 
 Describe the installed deterministic factory modules and detect and repair

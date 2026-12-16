@@ -318,7 +318,7 @@ fn agent_sources_require_the_single_supported_compiler_version() {
         config.toolchain.gh_aw.version = version.to_owned();
         let error = workspace.plan(&config).unwrap_err().to_string();
         assert!(
-            error.contains("toolchain.gh_aw.version = v1.4.8"),
+            error.contains("acme.toolchain.gh_aw.version = v1.4.8"),
             "{version}: {error}"
         );
     }

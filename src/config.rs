@@ -43,9 +43,14 @@ struct RawFactoryConfig {
     bootstrap: BootstrapConfig,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct FactoryDocument {
+    acme: RawFactoryConfig,
+}
+
 #[must_use]
 pub fn factory_schema() -> schemars::schema::RootSchema {
-    schemars::schema_for!(RawFactoryConfig)
+    schemars::schema_for!(FactoryDocument)
 }
 
 impl FactoryConfig {
@@ -59,7 +64,36 @@ impl FactoryConfig {
     }
 
     pub fn from_toml(input: &str) -> Result<Self, ConfigError> {
-        let parsed: RawFactoryConfig = toml::from_str(input).map_err(ConfigError::Parse)?;
+        // Keep native TOML types without interpreting foreign serde marker keys.
+        // Parser errors can contain foreign keys and source excerpts, so retain
+        // only the byte location.
+        let mut document = toml::de::DeTable::parse(input).map_err(|error: toml::de::Error| {
+            let message = error.span().map_or_else(
+                || "invalid TOML document".to_owned(),
+                |span| format!("invalid TOML document at byte {}", span.start),
+            );
+            ConfigError::Parse(serde::de::Error::custom(message))
+        })?;
+        let namespace = match document.get_mut().remove_entry("acme") {
+            None => {
+                return Err(ConfigError::Parse(serde::de::Error::custom(
+                    "missing [acme] configuration; move approved settings under [acme]",
+                )));
+            }
+            Some(namespace) if matches!(namespace.1.get_ref(), toml::de::DeValue::Table(_)) => {
+                namespace
+            }
+            Some(_) => {
+                return Err(ConfigError::Parse(serde::de::Error::custom(
+                    "acme must be a table",
+                )));
+            }
+        };
+        document.get_mut().clear();
+        document.get_mut().insert(namespace.0, namespace.1);
+        let parsed = FactoryDocument::deserialize(toml::de::Deserializer::from(document))
+            .map_err(ConfigError::Parse)?;
+        let parsed = parsed.acme;
         if parsed.schema_version != 0 {
             return Err(ConfigError::UnsupportedSchemaVersion(parsed.schema_version));
         }
@@ -128,10 +162,16 @@ impl fmt::Display for ConfigError {
             }
             Self::Parse(source) => write!(f, "failed to parse factory TOML: {source}"),
             Self::UnsupportedSchemaVersion(version) => {
-                write!(f, "unsupported factory schema version {version}")
+                write!(
+                    f,
+                    "unsupported factory schema version {version} at acme.schema_version"
+                )
             }
             Self::EnabledStubModule(name) => {
-                write!(f, "module {name} has no enabled configuration")
+                write!(
+                    f,
+                    "module {name} has no enabled configuration at acme.modules.{name}.enabled"
+                )
             }
         }
     }

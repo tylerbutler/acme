@@ -175,7 +175,7 @@ fn fixture() -> Fake {
         fake.responses.insert(endpoint, value);
     }
     let config = include_str!("../factory/factory.toml").replace("tylerbutler/acme", "owner/acme")
-        + "\n[coordinator]\nautomatic_dispatch = true\nmax_active_tasks = 4\nmax_assignments_per_reconciliation = 1\nmax_attempts = 2\n";
+        + "\n[acme.coordinator]\nautomatic_dispatch = true\nmax_active_tasks = 4\nmax_assignments_per_reconciliation = 1\nmax_attempts = 2\n";
     for (path, content) in [
         (PATH, contract()),
         (SPEC_PATH, SPEC.to_owned()),

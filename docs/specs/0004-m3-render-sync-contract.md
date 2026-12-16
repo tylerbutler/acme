@@ -1,5 +1,9 @@
 # M3: deterministic render, sync and version pins
 
+For current document paths, use [spec 0019](0019-namespaced-factory-config.md):
+acme fields are under `[acme]`. Ownership rules and historical acceptance
+evidence below are unchanged.
+
 ## Goal and basis
 
 Generate the M2 modules from approved config, synchronize only owned files,

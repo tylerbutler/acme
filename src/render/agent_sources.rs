@@ -137,7 +137,7 @@ fn validate_agent_config(config: &FactoryConfig) -> Result<(), RenderPlanError> 
     }
     if config.toolchain.gh_aw.version != COMPILER_VERSION {
         return Err(error(format!(
-            "agent sources require toolchain.gh_aw.version = {COMPILER_VERSION}"
+            "agent sources require acme.toolchain.gh_aw.version = {COMPILER_VERSION}"
         )));
     }
     if config.autonomy != "L3" || config.engines.review.enabled {
@@ -171,7 +171,7 @@ fn validate_agent_config(config: &FactoryConfig) -> Result<(), RenderPlanError> 
     }
     if intake.enabled {
         validate_engine(
-            "engines.intake",
+            "acme.engines.intake",
             &config.engines.intake.engine,
             &config.engines.intake.token_secret,
         )?;
@@ -185,19 +185,19 @@ fn validate_agent_config(config: &FactoryConfig) -> Result<(), RenderPlanError> 
             })
         {
             return Err(error(
-                "modules.intake.roles must contain 1..50 repository roles: admin, maintainer, maintain, write, triage or read",
+                "acme.modules.intake.roles must contain 1..50 repository roles: admin, maintainer, maintain, write, triage or read",
             ));
         }
     }
     if build.enabled {
         validate_engine(
-            "engines.build_cloud",
+            "acme.engines.build_cloud",
             &config.engines.build_cloud.engine,
             &config.engines.build_cloud.token_secret,
         )?;
-        validate_secret("modules.build_cloud.token_secret", &build.token_secret)?;
+        validate_secret("acme.modules.build_cloud.token_secret", &build.token_secret)?;
         ModelId::validate(&config.engines.build_cloud.model)
-            .map_err(|message| error(format!("engines.build_cloud.model: {message}")))?;
+            .map_err(|message| error(format!("acme.engines.build_cloud.model: {message}")))?;
         if build.max_repositories != 1
             || build.max_pull_requests != 1
             || !(1..=59).contains(&build.target_minutes)

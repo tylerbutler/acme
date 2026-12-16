@@ -1,5 +1,11 @@
 # Bootstrap operations
 
+This source revision requires acme settings under `[acme]`, as specified in
+[spec 0019](specs/0019-namespaced-factory-config.md). Historical acceptance
+records below retain their original config paths and release evidence.
+Use the [current config guidance](../README.md#shared-factory-configuration)
+for reviewed migration; release and target adoption remain separate approvals.
+
 ## What is installed
 
 This is the M0 hand-built factory. Files in `.github/`, `AGENTS.md` and the
@@ -449,10 +455,10 @@ bootstrap flag. A tag alone does not prove adoption.
    Changes after stage0 require a new version and tag. There is no release
    automation, self-update or automatic download.
 3. Install that exact binary explicitly. In a reviewed config change, set
-   `[toolchain.acme]` to `bootstrap = false` and set `target_version` to its
-   package version, without `v`. Keep `schema_version = 0` and all unrelated
-   settings unchanged. For example, a binary built as `0.1.0` uses the real
-   tag `v0.1.0` and pin `"0.1.0"`, not HEAD, `latest` or a range.
+   `[acme.toolchain.acme]` to `bootstrap = false` and set `target_version` to its
+   package version, without `v`. Keep `acme.schema_version = 0` and all unrelated
+   settings unchanged. Use the supporting binary's exact version and matching
+   tag, not HEAD, `latest` or a range.
 4. With the installed binary, render the approved config into a fresh temporary
    directory:
 

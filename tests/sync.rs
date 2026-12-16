@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[path = "support/compiled_fixture.rs"]
 pub mod compiled_fixture;
 
+#[path = "support/shared_config.rs"]
+pub mod shared_config;
+
 const FACTORY: &str = include_str!("../factory/factory.toml");
 const RECORD: &str = "factory/managed-files.json";
 const CI: &str = ".github/workflows/ci.yml";
@@ -34,7 +37,7 @@ impl Workspace {
         .unwrap();
         fs::create_dir(path.join("factory")).unwrap();
         let mut config: toml::Value = toml::from_str(FACTORY).unwrap();
-        config["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
+        config["acme"]["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
         fs::write(
             path.join("factory/factory.toml"),
             toml::to_string(&config).unwrap(),
@@ -71,7 +74,7 @@ impl Workspace {
         let mut config: toml::Value =
             toml::from_str(&fs::read_to_string(self.0.join("factory/factory.toml")).unwrap())
                 .unwrap();
-        change(&mut config);
+        change(&mut config["acme"]);
         fs::write(
             self.0.join("factory/factory.toml"),
             toml::to_string(&config).unwrap(),
@@ -199,7 +202,7 @@ fn rejected_version_pins_block_sync_and_check_without_writes() {
             });
             let before = tree(&workspace.0);
             for args in [&["sync"][..], &["sync", "--check"][..]] {
-                fails(&workspace.run(args), "toolchain.acme.target_version");
+                fails(&workspace.run(args), "acme.toolchain.acme.target_version");
                 assert_eq!(tree(&workspace.0), before);
                 assert_eq!(workspace.0.join(".github").exists(), owned);
             }
@@ -258,7 +261,10 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
             }
         });
         let old_tree = tree(&workspace.0);
-        fails(&workspace.run(&["sync"]), "toolchain.acme.target_version");
+        fails(
+            &workspace.run(&["sync"]),
+            "acme.toolchain.acme.target_version",
+        );
         assert_eq!(tree(&workspace.0), old_tree);
 
         workspace.change(|config| {
@@ -995,6 +1001,72 @@ fn library_workspace(management: &str) -> Workspace {
     );
     workspace.change(|config| configure_library(config, management));
     workspace
+}
+
+#[test]
+fn shared_documents_preserve_complete_bytes_and_output_for_default_and_explicit_paths() {
+    for preset in ["cli", "library-generated", "library-existing"] {
+        for explicit in [false, true] {
+            let workspace = match preset {
+                "cli" => Workspace::new(),
+                "library-generated" => library_workspace("generated"),
+                "library-existing" => library_workspace("existing"),
+                _ => unreachable!(),
+            };
+            let canonical = workspace.0.join("factory/factory.toml");
+            let original = fs::read_to_string(&canonical).unwrap();
+            succeeds(&workspace.run(&["render", "--output", "baseline"]));
+            let baseline = tree(&workspace.0.join("baseline"));
+            let approved = shared_config::with_foreign(&original);
+            let config_path = if explicit {
+                fs::remove_file(&canonical).unwrap();
+                "approved.toml"
+            } else {
+                "factory/factory.toml"
+            };
+            fs::write(workspace.0.join(config_path), &approved).unwrap();
+            let config = acme::FactoryConfig::from_toml(&approved).unwrap();
+            assert_eq!(config, acme::FactoryConfig::from_toml(&original).unwrap());
+            let options = if explicit {
+                vec!["--config", config_path]
+            } else {
+                Vec::new()
+            };
+            let render_args = [&["render", "--output", "rendered"][..], &options].concat();
+            succeeds(&workspace.run(&render_args));
+            assert_eq!(
+                fs::read(workspace.0.join(config_path)).unwrap(),
+                approved.as_bytes()
+            );
+            let rendered = tree(&workspace.0.join("rendered"));
+            assert_eq!(rendered, baseline);
+            let sync_args = [&["sync"][..], &options].concat();
+            succeeds(&workspace.run(&sync_args));
+            for (path, bytes) in &rendered {
+                assert_eq!(fs::read(workspace.0.join(path)).unwrap(), *bytes);
+                assert!(
+                    !String::from_utf8_lossy(bytes).contains("foreign-only-marker"),
+                    "foreign content leaked into {path:?}"
+                );
+            }
+            assert_eq!(
+                fs::read(workspace.0.join(config_path)).unwrap(),
+                approved.as_bytes()
+            );
+            let before = tree(&workspace.0);
+            succeeds(&workspace.run(&sync_args));
+            assert_eq!(tree(&workspace.0), before);
+            succeeds(&workspace.run(&[sync_args.as_slice(), &["--check"]].concat()));
+            assert_eq!(tree(&workspace.0), before);
+            assert!(
+                workspace.record()["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|entry| entry["path"] != config_path)
+            );
+        }
+    }
 }
 
 #[test]
