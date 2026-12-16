@@ -142,6 +142,10 @@ pub fn run_doctor_with_compiled_inputs(
                 run_library_doctor(config, root, github, compiled_inputs, &mut report);
                 return report;
             }
+            Ok(Preset::RustCli) if config.modules.ci.management == CiManagement::Existing => {
+                run_existing_cli_doctor(config, root, github, compiled_inputs, &mut report);
+                return report;
+            }
             Ok(Preset::RustCli) => {}
             Err(error) => {
                 push(
@@ -177,6 +181,135 @@ pub fn run_doctor_with_compiled_inputs(
     check_actions_settings(github, &prefix, &mut report);
     agents::check_remote(config, github, &prefix, &mut report);
     report
+}
+
+fn run_existing_cli_doctor(
+    config: &FactoryConfig,
+    root: &Path,
+    github: &impl GitHubTransport,
+    compiled_inputs: Option<&Path>,
+    report: &mut DoctorReport,
+) {
+    let render_plan = match crate::render::build_render_plan(config) {
+        Ok(plan) => plan,
+        Err(error) => {
+            push(
+                report,
+                "local.plan",
+                false,
+                "valid render plan for approved configuration",
+                error.to_string(),
+                "Review factory.toml against the existing Rust CLI contract.",
+            );
+            return;
+        }
+    };
+    let selected_modules: BTreeSet<&str> = render_plan
+        .modules
+        .iter()
+        .map(|module| module.name.as_str())
+        .collect();
+    let expected_ruleset =
+        check_existing_cli_local(config, root, &render_plan, &selected_modules, report);
+    agents::check_local(config, root, compiled_inputs, report);
+    let Some((owner, repository)) = split_repository(&config.repository) else {
+        push(
+            report,
+            "github.repository-identity",
+            false,
+            "owner/repository",
+            &config.repository,
+            "Set acme.repository to a GitHub owner/repository name in factory.toml.",
+        );
+        return;
+    };
+    let prefix = format!("repos/{owner}/{repository}");
+    if selected_modules.contains("labels") {
+        check_labels(github, &prefix, report);
+    }
+    match expected_ruleset {
+        Some(expected) => check_ruleset_against(&expected, github, &prefix, report),
+        None => push(
+            report,
+            "github.ruleset.expected",
+            false,
+            "valid planned ruleset data",
+            "invalid planned ruleset data",
+            "Review the ruleset module configuration.",
+        ),
+    }
+    check_repository_settings(github, &prefix, report);
+    check_actions_settings(github, &prefix, report);
+    agents::check_remote(config, github, &prefix, report);
+}
+
+fn check_existing_cli_local(
+    config: &FactoryConfig,
+    root: &Path,
+    render_plan: &crate::render::RenderPlan,
+    selected_modules: &BTreeSet<&str>,
+    report: &mut DoctorReport,
+) -> Option<Value> {
+    match presets::preflight_existing_cli(root) {
+        Ok(()) => push(
+            report,
+            "local.cli.prerequisites",
+            true,
+            "supported single-package Rust 2024 CLI layout",
+            "supported single-package Rust 2024 CLI layout",
+            "No repair needed.",
+        ),
+        Err(error) => push(
+            report,
+            "local.cli.prerequisites",
+            false,
+            "supported single-package Rust 2024 CLI layout",
+            error.to_string(),
+            "Fix the local Rust CLI manifest, targets, lockfile, toolchain or Cargo config.",
+        ),
+    }
+    for module in builtin_modules() {
+        let Ok(manifest) = module.manifest() else {
+            continue;
+        };
+        if !selected_modules.contains(manifest.name.as_str()) {
+            continue;
+        }
+        push(
+            report,
+            &format!("local.module.{}", manifest.name),
+            true,
+            "valid built-in module manifest",
+            "valid built-in module manifest",
+            "No repair needed.",
+        );
+        let binding_valid = module_binding_matches(config, module.binding, &manifest.name);
+        push(
+            report,
+            &format!("local.module.{}.config-binding", manifest.name),
+            binding_valid,
+            "module configuration enables its declared binding",
+            if binding_valid {
+                "module configuration matches its manifest"
+            } else {
+                "module configuration does not match its manifest"
+            },
+            "Review the module configuration and manifest together.",
+        );
+    }
+    let expected_ruleset = check_library_assets(root, &render_plan.outputs, None, report);
+    report.unverified.push(UnverifiedCheck {
+        id: "unverified.ci.existing-workflow".to_owned(),
+        detail: "existing CI workflow existence, job names, event coverage, action pins, and toolchain use are not verified by doctor.".to_owned(),
+    });
+    report.unverified.push(UnverifiedCheck {
+        id: "unverified.ci.existing-execution".to_owned(),
+        detail: "existing CI MSRV execution, feature coverage, and actual run results are not verified by doctor.".to_owned(),
+    });
+    if selected_modules.contains("issue-forms") {
+        check_issue_forms(root, report);
+    }
+    expected_ruleset
 }
 
 fn run_library_doctor(
