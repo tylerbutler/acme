@@ -43,7 +43,7 @@ struct RawFactoryConfig {
     modules: ModulesConfig,
     risk: RiskConfig,
     bootstrap: BootstrapConfig,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "GitHubConfig")]
     github: Option<GitHubConfig>,
 }
@@ -279,7 +279,7 @@ pub struct RequiredStatusCheckConfig {
     )]
     pub context: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "integration_id_schema")]
+    #[schemars(schema_with = "positive_i64_schema")]
     pub integration_id: Option<i64>,
 }
 
@@ -304,7 +304,7 @@ pub enum BypassMode {
 #[serde(deny_unknown_fields)]
 pub struct BypassActorConfig {
     pub actor_type: BypassActorType,
-    #[schemars(range(min = 1))]
+    #[schemars(schema_with = "positive_i64_schema")]
     pub actor_id: i64,
     pub bypass_mode: BypassMode,
 }
@@ -471,7 +471,7 @@ fn valid_setting_name(value: &str) -> bool {
     !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
 }
 
-fn integration_id_schema(
+fn positive_i64_schema(
     generator: &mut schemars::r#gen::SchemaGenerator,
 ) -> schemars::schema::Schema {
     let mut schema = i64::json_schema(generator).into_object();

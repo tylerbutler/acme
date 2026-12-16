@@ -1777,7 +1777,7 @@ fn opt_in_doctor_checks_all_repository_booleans_and_rejects_missing_or_malformed
             "github.repository.allow_auto_merge",
         ),
         ("has_wiki", false, "github.repository.has_wiki"),
-        ("has_projects", false, "github.repository.has-projects"),
+        ("has_projects", false, "github.repository.has_projects"),
         (
             "delete_branch_on_merge",
             true,
@@ -1923,7 +1923,14 @@ fn opt_in_doctor_treats_unpinned_app_ids_as_unverified_but_checks_integer_shape(
         [0]["integration_id"] = json!("not-an-integer");
     let report = run_doctor(&config, Path::new(ROOT), &malformed);
     assert!(
-        !check(&report, "github.ruleset.required-ci").passed,
+        check(&report, "github.ruleset.required-ci").passed,
+        "{report}"
+    );
+    let malformed_check = check(&report, "github.ruleset.integration-ids");
+    assert!(!malformed_check.passed, "{report}");
+    assert!(
+        malformed_check.observed.contains("CI")
+            && malformed_check.observed.contains("not-an-integer"),
         "{report}"
     );
 
@@ -1955,6 +1962,37 @@ fn opt_in_doctor_treats_unpinned_app_ids_as_unverified_but_checks_integer_shape(
             "{field}\n{report}"
         );
     }
+}
+
+#[test]
+fn opt_in_doctor_reports_malformed_unpinned_id_alongside_pinned_checks() {
+    let mixed_input = FACTORY
+        .replace(
+            r#"required_checks = ["CI"]"#,
+            r#"required_checks = ["CI", "external/check"]"#,
+        )
+        .replace(
+            "[acme.bootstrap]",
+            "[acme.github.ruleset]\nrequired_status_checks = [{ context = \"CI\", integration_id = 15368 }, { context = \"external/check\" }]\n\n[acme.bootstrap]",
+        );
+    let mixed_config = FactoryConfig::from_toml(&mixed_input).unwrap();
+    let mut mixed_malformed = FakeGitHub::matching();
+    mixed_malformed.responses.get_mut(RULESET).unwrap()[0]["rules"][3]["parameters"]["required_status_checks"] = json!([
+        {"context": "CI", "integration_id": 15368},
+        {"context": "external/check", "integration_id": "not-an-integer"}
+    ]);
+    let mixed_report = run_doctor(&mixed_config, Path::new(ROOT), &mixed_malformed);
+    assert!(
+        check(&mixed_report, "github.ruleset.required-ci").passed,
+        "{mixed_report}"
+    );
+    let mixed_ids = check(&mixed_report, "github.ruleset.integration-ids");
+    assert!(!mixed_ids.passed, "{mixed_report}");
+    assert!(
+        mixed_ids.observed.contains("external/check")
+            && mixed_ids.observed.contains("not-an-integer"),
+        "{mixed_report}"
+    );
 }
 
 #[test]
@@ -2005,6 +2043,188 @@ bypass_actors = []
         assert!(!report.is_success());
         assert!(!check(&report, "repair.plan").passed);
     }
+}
+
+#[test]
+fn cli_opt_in_doctor_checks_local_ruleset_against_planned_output() {
+    let mut config = with_github_settings(
+        r#"[acme.github.repository]
+allow_auto_merge = true
+has_projects = false
+
+[acme.github.ruleset]
+name = "protected-main"
+required_linear_history = true
+required_review_thread_resolution = false
+required_status_checks = [{ context = "CI", integration_id = 15368 }]
+bypass_actors = [{ actor_type = "Integration", actor_id = 123, bypass_mode = "pull_request" }]"#,
+    );
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
+    let fixture = AgentFixture::new(&config);
+    let compiled = fixture.compiled();
+    fixture.adopt(&config, &compiled);
+
+    let mut github = FakeGitHub::matching();
+    github.responses.get_mut(REPOSITORY).unwrap()[0]["allow_auto_merge"] = json!(true);
+    github.responses.get_mut(REPOSITORY).unwrap()[0]["has_projects"] = json!(false);
+    github.responses.insert(
+        RULESETS.to_owned(),
+        vec![json!([{"id": 7, "name": "protected-main"}])],
+    );
+
+    let stale_ruleset_path = fixture.root.join(".github/rulesets/main.json");
+    let stale_ruleset = fs::read(&stale_ruleset_path).unwrap();
+    fs::remove_file(&stale_ruleset_path).unwrap();
+    acme::render::sync_repository_with_compiled_inputs(
+        &config,
+        &fixture.root,
+        false,
+        Some(&compiled),
+    )
+    .unwrap();
+    let planned_ruleset = fs::read(&stale_ruleset_path).unwrap();
+    let planned_json: Value = serde_json::from_slice(&planned_ruleset).unwrap();
+    github
+        .responses
+        .insert(RULESET.to_owned(), vec![planned_json]);
+
+    let synced = run_doctor_with_compiled_inputs(&config, &fixture.root, &github, Some(&compiled));
+    assert!(synced.is_success(), "{synced}");
+    assert!(check(&synced, "local.asset._github_rulesets_main_json").passed);
+    assert!(check(&synced, "github.repository.has_projects").passed);
+
+    fs::write(&stale_ruleset_path, &stale_ruleset).unwrap();
+    let stale = run_doctor_with_compiled_inputs(&config, &fixture.root, &github, Some(&compiled));
+    assert!(!stale.is_success(), "{stale}");
+    assert!(
+        !check(&stale, "local.asset._github_rulesets_main_json").passed,
+        "{stale}"
+    );
+}
+
+fn library_existing_opt_in_config() -> FactoryConfig {
+    let mut config = library_config(acme::config::CiManagement::Existing, false);
+    config.modules.ci.required_checks = vec!["CI".into(), "external/check".into()];
+    config.github = Some(acme::config::GitHubConfig {
+        repository: Some(acme::config::GitHubRepositoryConfig {
+            allow_auto_merge: Some(true),
+            ..Default::default()
+        }),
+        ruleset: Some(acme::config::GitHubRulesetConfig {
+            name: Some("protected-main".into()),
+            required_linear_history: Some(true),
+            required_review_thread_resolution: Some(false),
+            required_status_checks: Some(vec![
+                acme::config::RequiredStatusCheckConfig {
+                    context: "CI".into(),
+                    integration_id: Some(15368),
+                },
+                acme::config::RequiredStatusCheckConfig {
+                    context: "external/check".into(),
+                    integration_id: None,
+                },
+            ]),
+            bypass_actors: Some(vec![
+                acme::config::BypassActorConfig {
+                    actor_type: acme::config::BypassActorType::Team,
+                    actor_id: 1,
+                    bypass_mode: acme::config::BypassMode::Always,
+                },
+                acme::config::BypassActorConfig {
+                    actor_type: acme::config::BypassActorType::Integration,
+                    actor_id: 123,
+                    bypass_mode: acme::config::BypassMode::PullRequest,
+                },
+            ]),
+        }),
+    });
+    config
+}
+
+#[test]
+fn library_existing_ci_opt_in_doctor_matches_unordered_sets_and_keeps_both_unverified_groups() {
+    let config = library_existing_opt_in_config();
+    let root = temporary_root();
+    copy_dir(&Path::new(ROOT).join("tests/fixtures/rust-library"), &root);
+    acme::render::sync_repository(&config, &root, false).unwrap();
+
+    let mut ruleset: Value =
+        serde_json::from_slice(&fs::read(root.join(".github/rulesets/main.json")).unwrap())
+            .unwrap();
+    ruleset["bypass_actors"].as_array_mut().unwrap().reverse();
+    for rule in ruleset["rules"].as_array_mut().unwrap() {
+        if rule["type"] == "required_status_checks" {
+            rule["parameters"]["required_status_checks"]
+                .as_array_mut()
+                .unwrap()
+                .reverse();
+        }
+    }
+
+    let mut github = FakeGitHub::matching();
+    github.responses.get_mut(REPOSITORY).unwrap()[0]["allow_auto_merge"] = json!(true);
+    github.responses.insert(
+        RULESETS.to_owned(),
+        vec![json!([{"id": 7, "name": "protected-main"}])],
+    );
+    github
+        .responses
+        .insert(RULESET.to_owned(), vec![ruleset.clone()]);
+
+    let report = run_doctor(&config, &root, &github);
+    assert!(report.is_success(), "{report}");
+    for id in [
+        "unverified.ci.existing-workflow",
+        "unverified.ci.existing-execution",
+        "unverified.ruleset.thread-resolution",
+        "unverified.repository.has-projects",
+        "unverified.ruleset.check-integrations",
+        "unverified.ruleset.unsupported-parameters",
+    ] {
+        assert!(
+            report.unverified.iter().any(|item| item.id == id),
+            "missing {id}\n{report}"
+        );
+    }
+    let integrations = report
+        .unverified
+        .iter()
+        .find(|item| item.id == "unverified.ruleset.check-integrations")
+        .unwrap();
+    assert!(integrations.detail.contains("external/check"));
+    assert!(!integrations.detail.contains("CI"));
+
+    let mut wrong_case_name = github.clone();
+    wrong_case_name.responses.insert(
+        RULESETS.to_owned(),
+        vec![json!([{"id": 7, "name": "Protected-Main"}])],
+    );
+    let wrong_name_report = run_doctor(&config, &root, &wrong_case_name);
+    assert!(
+        !check(&wrong_name_report, "github.ruleset.unique-name").passed,
+        "{wrong_name_report}"
+    );
+
+    let mut wrong_case_context = github;
+    let mut wrong_ruleset = ruleset;
+    for rule in wrong_ruleset["rules"].as_array_mut().unwrap() {
+        if rule["type"] == "required_status_checks" {
+            rule["parameters"]["required_status_checks"] = json!([
+                {"context": "ci", "integration_id": 15368},
+                {"context": "external/check"}
+            ]);
+        }
+    }
+    wrong_case_context
+        .responses
+        .insert(RULESET.to_owned(), vec![wrong_ruleset]);
+    let wrong_context_report = run_doctor(&config, &root, &wrong_case_context);
+    assert!(
+        !check(&wrong_context_report, "github.ruleset.required-ci").passed,
+        "{wrong_context_report}"
+    );
+
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

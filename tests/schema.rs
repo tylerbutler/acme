@@ -195,25 +195,55 @@ fn github_string_schema_matches_rust_unicode_edges_and_limits_integer_ids() {
     let maximum = FACTORY.replace(
         "[acme.bootstrap]",
         &format!(
-            "[acme.github.ruleset]\nrequired_status_checks = [{{ context = \"CI\", integration_id = {} }}]\n\n[acme.bootstrap]",
+            "[acme.github.ruleset]\nrequired_status_checks = [{{ context = \"CI\", integration_id = {} }}]\nbypass_actors = [{{ actor_type = \"Integration\", actor_id = {}, bypass_mode = \"pull_request\" }}]\n\n[acme.bootstrap]",
+            i64::MAX,
             i64::MAX
         ),
     );
     assert_schema_and_rust_agree(&schema, &maximum);
     assert!(FactoryConfig::from_toml(&maximum).is_ok());
 
-    let mut document =
+    let zero_actor_id = FACTORY.replace(
+        "[acme.bootstrap]",
+        "[acme.github.ruleset]\nbypass_actors = [{ actor_type = \"Integration\", actor_id = 0, bypass_mode = \"pull_request\" }]\n\n[acme.bootstrap]",
+    );
+    assert_schema_and_rust_agree(&schema, &zero_actor_id);
+    assert!(FactoryConfig::from_toml(&zero_actor_id).is_err());
+
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let mut overflow_integration_id =
         serde_json::to_value(toml::from_str::<toml::Value>(FACTORY).unwrap()).unwrap();
-    document["acme"]["github"]["ruleset"]["required_status_checks"] = serde_json::json!([
+    overflow_integration_id["acme"]["github"]["ruleset"]["required_status_checks"] = serde_json::json!([
         {
             "context": "CI",
             "integration_id": 9_223_372_036_854_775_808u64
         }
     ]);
-    let validator = jsonschema::validator_for(&schema).unwrap();
     assert!(
-        !validator.is_valid(&document),
-        "schema must reject values larger than i64::MAX"
+        !validator.is_valid(&overflow_integration_id),
+        "schema must reject integration_id values larger than i64::MAX"
+    );
+
+    let mut overflow_actor_id =
+        serde_json::to_value(toml::from_str::<toml::Value>(FACTORY).unwrap()).unwrap();
+    overflow_actor_id["acme"]["github"]["ruleset"]["bypass_actors"] = serde_json::json!([
+        {
+            "actor_type": "Integration",
+            "actor_id": 9_223_372_036_854_775_808u64,
+            "bypass_mode": "pull_request"
+        }
+    ]);
+    assert!(
+        !validator.is_valid(&overflow_actor_id),
+        "schema must reject actor_id values larger than i64::MAX"
+    );
+
+    let mut null_github =
+        serde_json::to_value(toml::from_str::<toml::Value>(FACTORY).unwrap()).unwrap();
+    null_github["acme"]["github"] = serde_json::Value::Null;
+    assert!(
+        !validator.is_valid(&null_github),
+        "schema must reject null acme.github"
     );
 }
 

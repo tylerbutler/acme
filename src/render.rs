@@ -27,9 +27,7 @@ pub(crate) struct BytePlan {
     pub(crate) outputs: Vec<ByteOutput>,
 }
 
-pub(crate) fn expected_ruleset(
-    config: &FactoryConfig,
-) -> Result<serde_json::Value, RenderPlanError> {
+pub(crate) fn expected_ruleset_bytes(config: &FactoryConfig) -> Result<Vec<u8>, RenderPlanError> {
     let asset = builtin_modules()
         .iter()
         .flat_map(|module| module.assets)
@@ -41,7 +39,13 @@ pub(crate) fn expected_ruleset(
         template: asset.template(),
         inputs: template_inputs(config, asset.output_path),
     };
-    let bytes = render_planned_output(&output, Preset::RustCli, None)?;
+    render_planned_output(&output, Preset::RustCli, None)
+}
+
+pub(crate) fn expected_ruleset(
+    config: &FactoryConfig,
+) -> Result<serde_json::Value, RenderPlanError> {
+    let bytes = expected_ruleset_bytes(config)?;
     serde_json::from_slice(&bytes)
         .map_err(|error| RenderPlanError(format!("rendered ruleset is invalid JSON: {error}")))
 }

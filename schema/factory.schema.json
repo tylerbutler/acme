@@ -203,7 +203,8 @@
         "actor_id": {
           "type": "integer",
           "format": "int64",
-          "minimum": 1.0
+          "minimum": 1.0,
+          "exclusiveMaximum": 9223372036854775808
         },
         "actor_type": {
           "$ref": "#/definitions/BypassActorType"
@@ -655,12 +656,7 @@
           "$ref": "#/definitions/EnginesConfig"
         },
         "github": {
-          "default": null,
-          "allOf": [
-            {
-              "$ref": "#/definitions/GitHubConfig"
-            }
-          ]
+          "$ref": "#/definitions/GitHubConfig"
         },
         "languages": {
           "type": "array",

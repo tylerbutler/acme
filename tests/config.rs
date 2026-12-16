@@ -108,6 +108,12 @@ required_status_checks = [{ context = "CI" }, { context = "CI", integration_id =
         r#"[acme.github.ruleset]
 required_status_checks = [{ context = "not-CI" }]"#,
         r#"[acme.github.ruleset]
+required_status_checks = [{ context = "ci" }]"#,
+        r#"[acme.github.ruleset]
+required_status_checks = [{ context = "CI", integration_id = 0 }]"#,
+        r#"[acme.github.ruleset]
+required_status_checks = [{ context = "CI", integration_id = -1 }]"#,
+        r#"[acme.github.ruleset]
 bypass_actors = [
   { actor_type = "Team", actor_id = 4, bypass_mode = "always" },
   { actor_type = "Team", actor_id = 4, bypass_mode = "pull_request" }
@@ -118,6 +124,8 @@ bypass_actors = [{ actor_type = "User", actor_id = 1, bypass_mode = "always" }]"
 bypass_actors = [{ actor_type = "Team", actor_id = 1, bypass_mode = "sometimes" }]"#,
         r#"[acme.github.ruleset]
 bypass_actors = [{ actor_type = "Team", actor_id = 0, bypass_mode = "always" }]"#,
+        r#"[acme.github.ruleset]
+bypass_actors = [{ actor_type = "Team", actor_id = -1, bypass_mode = "always" }]"#,
         r#"[acme.github.ruleset]
 name = " protected-main""#,
         r#"[acme.github.ruleset]
@@ -138,6 +146,20 @@ unknown = true",
             "invalid GitHub config was accepted: {settings}"
         );
     }
+
+    let wrong_order = FACTORY
+        .replace(
+            r#"required_checks = ["CI"]"#,
+            r#"required_checks = ["CI", "external/check"]"#,
+        )
+        .replace(
+            "[acme.bootstrap]",
+            "[acme.github.ruleset]\nrequired_status_checks = [{ context = \"external/check\" }, { context = \"CI\" }]\n\n[acme.bootstrap]",
+        );
+    assert!(
+        FactoryConfig::from_toml(&wrong_order).is_err(),
+        "reordered required_status_checks must be rejected"
+    );
 }
 
 #[test]

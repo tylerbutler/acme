@@ -275,6 +275,99 @@ fn configured_ruleset_render_is_escaped_ordered_and_deterministic() {
 }
 
 #[test]
+fn configured_existing_ci_library_ruleset_matches_spec_example() {
+    let workspace = library_workspace("existing");
+    let mut document = library_config("existing");
+    document["acme"]["modules"]["ci"]["required_checks"] = vec!["CI", "external/check"].into();
+    document["acme"].as_table_mut().unwrap().insert(
+        "github".into(),
+        toml::Value::try_from(serde_json::json!({
+            "repository": {
+                "allow_auto_merge": true,
+                "has_projects": false
+            },
+            "ruleset": {
+                "name": "protected-main",
+                "required_linear_history": true,
+                "required_review_thread_resolution": false,
+                "required_status_checks": [
+                    {"context": "CI", "integration_id": 15368},
+                    {"context": "external/check"}
+                ],
+                "bypass_actors": [
+                    {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
+                ]
+            }
+        }))
+        .unwrap(),
+    );
+    fs::write(
+        workspace.0.join("factory/factory.toml"),
+        toml::to_string(&document).unwrap(),
+    )
+    .unwrap();
+
+    let destination = workspace.0.join("rendered");
+    let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&workspace.0)
+        .args(["render", "--output"])
+        .arg(&destination)
+        .env("PATH", workspace.0.join("no-programs"))
+        .output()
+        .unwrap();
+    succeeds(&output);
+
+    let files = tree(&destination);
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        files[RULESET],
+        br#"{
+  "name": "protected-main",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [
+    {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
+  ],
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/main"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {"type": "required_linear_history"},
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "require_extra_approval_for_unattributed_changes": false,
+        "required_review_thread_resolution": false,
+        "allowed_merge_methods": ["squash"]
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {"context": "CI", "integration_id": 15368},
+          {"context": "external/check"}
+        ]
+      }
+    }
+  ]
+}
+"#
+    );
+}
+
+#[test]
 fn rejected_version_pins_leave_missing_and_empty_destinations_untouched() {
     for pin in [
         "0.0.1", "0.1.0", "HEAD", "latest", "^0.1.0", "v0.1.0", "0.1.0 ",

@@ -444,6 +444,40 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         for asset in module.assets {
             let path = root.join(asset.output_path);
             let contents = crate::render::read_regular(&path);
+            if config.github.is_some() && asset.output_path == ".github/rulesets/main.json" {
+                let expected = match crate::render::expected_ruleset_bytes(config) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        push(
+                            report,
+                            &format!("local.asset.{}", stable_path(asset.output_path)),
+                            false,
+                            "valid planned module asset",
+                            error.to_string(),
+                            "Review factory.toml and local prerequisites.",
+                        );
+                        continue;
+                    }
+                };
+                let passed = contents
+                    .as_ref()
+                    .is_ok_and(|actual| actual.as_deref() == Some(expected.as_slice()));
+                push(
+                    report,
+                    &format!("local.asset.{}", stable_path(asset.output_path)),
+                    passed,
+                    "matches the planned module asset",
+                    if passed {
+                        "matches the planned module asset".to_owned()
+                    } else if !matches!(&contents, Ok(Some(_))) {
+                        "file is missing or unreadable".to_owned()
+                    } else {
+                        "file differs from the planned module asset".to_owned()
+                    },
+                    "Review the local change against its planned asset; doctor does not rewrite files.",
+                );
+                continue;
+            }
             let passed = contents
                 .as_ref()
                 .is_ok_and(|actual| actual.as_deref() == Some(asset.contents));
@@ -1154,13 +1188,15 @@ fn planned_status_contexts<'a>(
     Some(expected_by_context)
 }
 
+type ObservedStatusContexts<'a> = (BTreeMap<&'a str, Option<Value>>, Vec<(&'a str, Value)>);
+
 fn observed_status_contexts<'a>(
     checks: &'a [Value],
     check_integration_ids: bool,
     report: &mut DoctorReport,
-) -> Option<(BTreeMap<&'a str, Option<Value>>, bool)> {
+) -> Option<ObservedStatusContexts<'a>> {
     let mut actual_by_context = BTreeMap::new();
-    let mut invalid_ids = false;
+    let mut invalid_ids = Vec::new();
     for check in checks {
         if !check.is_object() {
             push(
@@ -1185,15 +1221,16 @@ fn observed_status_contexts<'a>(
             return None;
         };
         let integration_id = check.get("integration_id");
-        if check_integration_ids
-            && integration_id.is_some_and(|id| {
-                !id.is_null()
+        if check_integration_ids {
+            if let Some(id) = integration_id {
+                if !id.is_null()
                     && !id.as_number().is_some_and(|number| {
                         number.as_i64().is_some() || number.as_u64().is_some()
                     })
-            })
-        {
-            invalid_ids = true;
+                {
+                    invalid_ids.push((context, id.clone()));
+                }
+            }
         }
         if actual_by_context
             .insert(context, integration_id.cloned())
@@ -1253,7 +1290,7 @@ fn compare_configured_status_checks(
     let mut actual_contexts: Vec<_> = actual_by_context.keys().copied().collect();
     expected_contexts.sort_unstable();
     actual_contexts.sort_unstable();
-    let contexts_match = expected_contexts == actual_contexts && !invalid_ids;
+    let contexts_match = expected_contexts == actual_contexts;
     push(
         report,
         "github.ruleset.required-ci",
@@ -1267,44 +1304,70 @@ fn compare_configured_status_checks(
         },
     );
 
-    let pinned: Vec<_> = if explicit.is_some() {
-        expected_by_context
-            .iter()
-            .filter_map(|(context, id)| id.map(|id| (*context, id)))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    if explicit.is_some() {
+        compare_configured_integration_ids(
+            &expected_by_context,
+            &actual_by_context,
+            &invalid_ids,
+            report,
+        );
+    }
+}
+
+fn compare_configured_integration_ids(
+    expected_by_context: &BTreeMap<&str, Option<i64>>,
+    actual_by_context: &BTreeMap<&str, Option<Value>>,
+    invalid_ids: &[(&str, Value)],
+    report: &mut DoctorReport,
+) {
+    let pinned: Vec<_> = expected_by_context
+        .iter()
+        .filter_map(|(context, id)| id.map(|id| (*context, id)))
+        .collect();
     if !pinned.is_empty() {
         let observed: Vec<_> = pinned
             .iter()
             .map(|(context, _)| (*context, actual_by_context.get(context).cloned().flatten()))
             .collect();
-        let ids_match = !invalid_ids
+        let unpinned_invalid: Vec<_> = invalid_ids
+            .iter()
+            .filter(|(context, _)| !pinned.iter().any(|(pinned_ctx, _)| pinned_ctx == context))
+            .collect();
+        let ids_match = invalid_ids.is_empty()
             && pinned.iter().all(|(context, expected)| {
                 actual_by_context
                     .get(context)
                     .is_some_and(|actual| actual.as_ref() == Some(&json!(expected)))
             });
+        let (expected_detail, observed_detail) = if unpinned_invalid.is_empty() {
+            (format!("{pinned:?}"), format!("{observed:?}"))
+        } else {
+            (
+                format!(
+                    "{pinned:?}; missing, null or integer integration IDs for unpinned contexts"
+                ),
+                format!("{observed:?}; malformed integration IDs: {unpinned_invalid:?}"),
+            )
+        };
         push(
             report,
             "github.ruleset.integration-ids",
             ids_match,
-            format!("{pinned:?}"),
-            format!("{observed:?}"),
+            expected_detail,
+            observed_detail,
             if ids_match {
                 "No repair needed."
             } else {
                 "Restore the configured GitHub App integration IDs for required checks."
             },
         );
-    } else if invalid_ids {
+    } else if !invalid_ids.is_empty() {
         push(
             report,
             "github.ruleset.integration-ids",
             false,
             "missing, null or integer integration IDs for unpinned contexts",
-            "one or more integration IDs are malformed",
+            format!("malformed integration IDs: {invalid_ids:?}"),
             "Use an integer GitHub App ID or omit the integration_id claim.",
         );
     }
@@ -1543,7 +1606,7 @@ fn check_repository_settings(
     if let Some(expected) = expected.has_projects {
         compare_field(
             report,
-            "github.repository.has-projects",
+            "github.repository.has_projects",
             &json!(expected),
             &actual["has_projects"],
             "Restore the configured has_projects repository setting.",
