@@ -42,9 +42,20 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
         }
     }
     let ci = &config.modules.ci;
-    if ci.management == CiManagement::Existing && (preset != Preset::RustLibrary || !ci.enabled) {
+    if ci.management == CiManagement::Existing && !ci.enabled {
         return Err(RenderPlanError(
-            "existing CI requires enabled CI and the Rust library preset".into(),
+            "existing CI requires enabled CI".into(),
+        ));
+    }
+    if ci.management == CiManagement::Existing
+        && (config.autonomy != "L3"
+            || config.coordinator.automatic_dispatch
+            || !config.modules.merge.enabled
+            || config.engines.review.enabled)
+    {
+        return Err(RenderPlanError(
+            "existing CI requires L3, disabled automatic dispatch and review, and human merge"
+                .into(),
         ));
     }
     if preset == Preset::RustLibrary

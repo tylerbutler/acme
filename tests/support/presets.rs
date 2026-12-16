@@ -59,7 +59,19 @@ fn selects_only_supported_combinations_and_preserves_legacy_cli_commands() {
 #[test]
 fn validates_library_mode_and_exact_command_contract() {
     assert!(select(&config("library", CiManagement::Existing)).is_ok());
-    assert!(select(&config("cli", CiManagement::Existing)).is_err());
+    assert!(select(&config("cli", CiManagement::Existing)).is_ok());
+    for edit in [
+        |c: &mut FactoryConfig| c.modules.ci.enabled = false,
+        |c: &mut FactoryConfig| c.autonomy = "L4".into(),
+        |c: &mut FactoryConfig| c.coordinator.automatic_dispatch = true,
+        |c: &mut FactoryConfig| c.modules.merge.enabled = false,
+        |c: &mut FactoryConfig| c.modules.merge.auto_merge = true,
+        |c: &mut FactoryConfig| c.engines.review.enabled = true,
+    ] {
+        let mut input = config("cli", CiManagement::Existing);
+        edit(&mut input);
+        assert!(select(&input).is_err());
+    }
     for edit in [
         |c: &mut FactoryConfig| c.modules.ci.enabled = false,
         |c: &mut FactoryConfig| c.autonomy = "L4".into(),
