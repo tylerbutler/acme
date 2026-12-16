@@ -590,6 +590,12 @@ The owner may explicitly approve a fixed amendment to an existing spec and
 its bounded implementation through the direct route, allowing both in one PR.
 See the [amendment exception](AGENTS.md#approved-amendments-to-existing-specs);
 this adds no amendment validation to Build-cloud.
+Full PR merge-metadata and prerequisite verification runs at
+[dispatch time](AGENTS.md#dispatch-time-verification). For an assigned issue
+dispatched through Build-cloud or owner direct assignment, the builder runs
+only local [builder-time checks](AGENTS.md#builder-time-checks) on the checkout
+and visible issue/PR context rather than re-querying GitHub PR merge metadata;
+additional tasks still need separate authorization.
 
 Code merge remains human-controlled. Release publication, credential
 provisioning, live target operations and automation activation retain separate
