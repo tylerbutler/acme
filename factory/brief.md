@@ -21,8 +21,12 @@ Direct owner approval may cover a concrete existing-spec amendment and its
 bounded implementation in one PR under the
 [amendment exception](../AGENTS.md#approved-amendments-to-existing-specs).
 Agents may assign spec-authorized tasks after verifying prerequisites, without
-a second approval. A human reviews changes and merges. The schema, modules and
-renderer always need human merge.
+a second approval. PR merge-metadata and prerequisite verification runs at
+[dispatch time](../AGENTS.md#dispatch-time-verification); for an assigned issue
+dispatched through Build-cloud or owner direct assignment, the builder verifies
+only locally inspectable checkout and visible issue/PR context under
+[builder-time checks](../AGENTS.md#builder-time-checks). A human reviews
+changes and merges. The schema, modules and renderer always need human merge.
 Secrets and private holdout scenarios must never be changed or exposed by agents.
 
 Use a 5000-AI-credit cap per main agent run. Do not configure monthly or daily

@@ -42,6 +42,16 @@ The owner may also explicitly approve a concrete existing-spec amendment and
 its bounded implementation through the direct route described below. That
 accepted amendment need not merge separately before implementation.
 
+Full GitHub PR merge-metadata and prerequisite verification runs at
+[dispatch time](../AGENTS.md#dispatch-time-verification), performed by
+Build-cloud and `scripts/check-build-approval.py`, the assigning agent, or the
+owner. For the assigned issue itself, a Build-cloud `ready-for-agent` dispatch
+or an owner direct assignment establishes build authorization; the builder
+runs only the local [builder-time checks](../AGENTS.md#builder-time-checks) on
+the checkout and visible issue/PR context rather than blocking because PR merge
+metadata cannot be queried from the builder sandbox. Additional or out-of-scope
+tasks still require their own dispatch-time verification and authorization.
+
 Keep human code merge and separate owner consent for release publication,
 credential provisioning, live target operations and automation activation.
 Automatic dispatch remains paused. The following describes the installed
@@ -125,12 +135,13 @@ means an already-merged spec PR. Link the combined amendment/implementation PR
 as ordinary implementation work; describe its amendment as approved but not
 yet merged. Do not remove or disguise failed evidence to make preflight pass.
 
-Before assignment and implementation, compare the live task and spec delta
-with the accepted proposal and verify prerequisites and duplicate-work checks.
-Stop for renewed approval before expanding scope. At handoff, cite the approval
-and compare both the amended spec and implementation with it; refresh this
-comparison after relevant revisions. These are assigning-agent, builder and
-human-review obligations, not a mechanical scope or changed-path gate.
+Verify prerequisites and duplicate-work checks at dispatch time. Before
+assignment and implementation, compare the live task and spec delta with the
+accepted proposal. Stop for renewed approval before expanding scope. At
+handoff, cite the approval and compare both the amended spec and implementation
+with it; refresh this comparison after relevant revisions. These are
+assigning-agent, builder and human-review obligations, not a mechanical scope
+or changed-path gate.
 
 Use the direct route only. Build-cloud does not capture or validate amendment
 approval, even when its base-spec check passes. Its actor, ready-label and
@@ -168,7 +179,7 @@ Unmarked tasks keep their existing spec checks and role convention.
 
 ### Enforcement gaps and follow-up
 
-The exceptions above do not expand installed enforcement. These limits still apply:
+The dispatch/builder split and exceptions above do not expand installed enforcement. These limits still apply:
 
 | Asset | Current limit and follow-up |
 | --- | --- |
