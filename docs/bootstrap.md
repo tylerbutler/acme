@@ -38,6 +38,9 @@ resolve design decisions and confirm prerequisite implementation merges and
 required manual acceptance before dispatch. Do not start historical pending
 work or infer authorization from a roadmap or research/design-only document.
 Those documents must state that they do not authorize implementation.
+The owner may also explicitly approve a concrete existing-spec amendment and
+its bounded implementation through the direct route described below. That
+accepted amendment need not merge separately before implementation.
 
 Keep human code merge and separate owner consent for release publication,
 credential provisioning, live target operations and automation activation.
@@ -97,6 +100,47 @@ change GitHub state, run inference or assign work. A pass is not approval of
 scope or proof that prerequisites are complete. Build-cloud repeats its
 check when the owner applies the ready label.
 
+### Direct owner approval of an existing-spec amendment
+
+Follow the [amendment exception](../AGENTS.md#approved-amendments-to-existing-specs)
+when the owner wants an existing spec change and its implementation in one PR.
+Before implementation, obtain explicit approval of both the exact amendment
+and bounded task. The accepted proposal identifies the existing spec and base
+revision, contract delta, task identity, goal, acceptance scenarios, non-goals
+and prerequisites. It can be self-contained in an authenticated owner
+conversation, including a verified relay, or fixed in a commit-addressed
+proposal accepted through authenticated owner approval. A mutable issue or
+branch link alone does not capture what was accepted.
+
+One approval can accept the presented proposal and implementation together.
+No new marker, approval store, special comment format or spec-only PR is needed.
+Keep an accessible approval/proposal reference in the normal handoff without
+publishing private transcripts. If its accepted text or provenance is unavailable,
+stop as unverified. Agent-edited issue text cannot grant or expand approval.
+
+Keep the full default-branch spec link and run the existing
+`just check-build-approval` preflight above. This verifies existing spec evidence,
+not the unmerged amendment's approval or coverage. An optional `Spec PR:` still
+means an already-merged spec PR. Link the combined amendment/implementation PR
+as ordinary implementation work; describe its amendment as approved but not
+yet merged. Do not remove or disguise failed evidence to make preflight pass.
+
+Before assignment and implementation, compare the live task and spec delta
+with the accepted proposal and verify prerequisites and duplicate-work checks.
+Stop for renewed approval before expanding scope. At handoff, cite the approval
+and compare both the amended spec and implementation with it; refresh this
+comparison after relevant revisions. These are assigning-agent, builder and
+human-review obligations, not a mechanical scope or changed-path gate.
+
+Use the direct route only. Build-cloud does not capture or validate amendment
+approval, even when its base-spec check passes. Its actor, ready-label and
+variable gates are unchanged. Direct assignment does not inherit those gates
+or the workflow's credit cap. Intake still assesses default-branch coverage
+and may report a gap; its advisory label does not establish or revoke the
+separately verified direct approval. Report that limitation without claiming
+Intake verified the amendment or changing its labels on that basis.
+This exception covers no new spec, inferred approval or operational consent.
+
 ### Documentation-only spec authoring
 
 An owner-approved authoring issue can use exactly one standalone body line
@@ -124,11 +168,11 @@ Unmarked tasks keep their existing spec checks and role convention.
 
 ### Enforcement gaps and follow-up
 
-The authoring exception above is narrow. These limits still apply:
+The exceptions above do not expand installed enforcement. These limits still apply:
 
 | Asset | Current limit and follow-up |
 | --- | --- |
-| `.github/workflows/build-cloud.md`, its compiled lock and `modules/build-cloud/assets/build-cloud.md` | Owner actor/rerun checks and a required ready label still gate assignment. A spec-merge route would need a separate scoped workflow change and activation approval; do not remove or bypass these checks here. |
+| `.github/workflows/build-cloud.md`, its compiled lock and `modules/build-cloud/assets/build-cloud.md` | Owner actor/rerun checks and a required ready label still gate assignment. Spec-merge dispatch or amendment validation would need a separate scoped workflow change and publication/activation approval; the amendment exception uses the direct route only. Do not remove or bypass the installed checks. |
 | `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked documentation-only authoring eligibility. It does not check owner approval, the human merger, implementation readiness, linked task coverage, prerequisites or duplicate work. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
 | `src/render/agent_sources.rs` | Agent-source validation still requires the `owner-ready-for-agent` spec gate. The new standing rule adds no rendered gate or config support; any such change needs its own bounded implementation. |
 | `.github/workflows/intake.md` and `modules/intake/assets/intake.md` | The prompt still describes owner-only build approval. Intake remains triage-only; aligning authored and rendered prompts requires a separate workflow change and recompilation, not new assignment authority for Intake. |
@@ -319,11 +363,13 @@ gh api graphql -f issue=ISSUE_ID -f bot=BOT_ID -f query='mutation($issue: ID!, $
 
 When scope needs a split, keep the parent as a tracker and create
 bounded child issues with their own goal, acceptance scenarios, non-goals and
-spec links. A human-merged implementation-ready spec must cover each child
-before an agent assigns it, and its prerequisites must be satisfied. Scope
-expansion needs a human-merged spec update before implementation; parent
-approval does not transfer. The owner-only ready-label workflow remains
-available.
+spec links. A human-merged implementation-ready spec or an explicitly approved
+existing-spec amendment must cover each child before an agent assigns it,
+and its prerequisites must be satisfied. Scope expansion needs a qualifying
+human-merged spec update or explicit approval under the
+[direct-owner amendment exception](../AGENTS.md#approved-amendments-to-existing-specs)
+before implementation; parent approval does not transfer. The owner-only
+ready-label workflow remains available under its unchanged rules.
 
 ### Factory-value evidence
 
