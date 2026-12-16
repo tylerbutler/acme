@@ -24,6 +24,10 @@ approved work.
 capabilities, implementations, asset ownership and evidence; other presets and
 deferred automation stay off.
 
+See the [architecture and validation overview](docs/factory-architecture.md)
+for diagrams, recorded proof and the recommended first slice, and the
+[SDLC module proposal](docs/sdlc-factory-module-proposal.md) for module contracts.
+
 **Proposed issue lifecycle:**
 [Spec 0022](docs/specs/0022-spec-implementation-issue-lifecycle.md) separates
 spec-authoring completion from implementation tracking. It proposes a linked,
