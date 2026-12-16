@@ -1,8 +1,8 @@
 {
-  "name": "main",
+  "name": @@ACME_RULESET_NAME@@,
   "target": "branch",
   "enforcement": "active",
-  "bypass_actors": [],
+  "bypass_actors": @@ACME_BYPASS_ACTORS@@,
   "conditions": {
     "ref_name": {
       "include": ["refs/heads/main"],
@@ -11,7 +11,7 @@
   },
   "rules": [
     {"type": "deletion"},
-    {"type": "non_fast_forward"},
+    {"type": "non_fast_forward"}@@ACME_LINEAR_HISTORY@@,
     {
       "type": "pull_request",
       "parameters": {
@@ -20,7 +20,7 @@
         "require_code_owner_review": false,
         "require_last_push_approval": false,
         "require_extra_approval_for_unattributed_changes": @@ACME_EXTRA_APPROVAL@@,
-        "required_review_thread_resolution": true,
+        "required_review_thread_resolution": @@ACME_REQUIRED_REVIEW_THREAD_RESOLUTION@@,
         "allowed_merge_methods": ["squash"]
       }
     },

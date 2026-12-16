@@ -186,6 +186,39 @@ fn sync_creates_sorted_hashed_inventory_and_second_sync_is_a_noop() {
 }
 
 #[test]
+fn configured_ruleset_is_owned_and_check_mode_reports_drift_without_writes() {
+    let workspace = Workspace::new();
+    workspace.sync();
+    workspace.change(|config| {
+        config.as_table_mut().unwrap().insert(
+            "github".into(),
+            toml::Value::try_from(serde_json::json!({
+                "ruleset": {"name": "protected-main"}
+            }))
+            .unwrap(),
+        );
+    });
+    let before = tree(&workspace.0);
+
+    let check = workspace.run(&["sync", "--check"]);
+    fails(&check, "drift");
+    assert_eq!(tree(&workspace.0), before, "check mode must not write");
+
+    succeeds(&workspace.run(&["sync"]));
+    let ruleset: Value =
+        serde_json::from_slice(&fs::read(workspace.0.join(".github/rulesets/main.json")).unwrap())
+            .unwrap();
+    assert_eq!(ruleset["name"], "protected-main");
+    assert!(
+        workspace.record()["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == ".github/rulesets/main.json")
+    );
+}
+
+#[test]
 fn rejected_version_pins_block_sync_and_check_without_writes() {
     for owned in [false, true] {
         let workspace = Workspace::new();

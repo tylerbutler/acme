@@ -205,6 +205,76 @@ fn matching_pin_and_bootstrap_bypass_render_the_golden_inventory() {
 }
 
 #[test]
+fn configured_ruleset_render_is_escaped_ordered_and_deterministic() {
+    let workspace = Workspace::new();
+    let actual = workspace.changed(|config| {
+        config.as_table_mut().unwrap().insert(
+            "github".into(),
+            toml::Value::try_from(serde_json::json!({
+                "ruleset": {
+                    "name": "protected \"main\"",
+                    "required_linear_history": true,
+                    "required_review_thread_resolution": false,
+                    "required_status_checks": [{"context": "CI"}],
+                    "bypass_actors": [
+                        {"actor_type": "Team", "actor_id": 1, "bypass_mode": "always"},
+                        {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
+                    ]
+                }
+            }))
+            .unwrap(),
+        );
+    });
+
+    assert_eq!(
+        actual[RULESET],
+        br#"{
+  "name": "protected \"main\"",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [
+    {"actor_type": "Team", "actor_id": 1, "bypass_mode": "always"},
+    {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
+  ],
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/main"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {"type": "required_linear_history"},
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "require_extra_approval_for_unattributed_changes": false,
+        "required_review_thread_resolution": false,
+        "allowed_merge_methods": ["squash"]
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {"context": "CI"}
+        ]
+      }
+    }
+  ]
+}
+"#
+    );
+}
+
+#[test]
 fn rejected_version_pins_leave_missing_and_empty_destinations_untouched() {
     for pin in [
         "0.0.1", "0.1.0", "HEAD", "latest", "^0.1.0", "v0.1.0", "0.1.0 ",

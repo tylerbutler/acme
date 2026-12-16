@@ -1,4 +1,5 @@
 use crate::config::CiManagement;
+use crate::config::{BypassActorConfig, RequiredStatusCheckConfig};
 use crate::presets::{LibraryInputs, Preset};
 use crate::{BuiltinModule, ConfigBinding, FactoryConfig, ModuleManifest, builtin_modules};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +25,25 @@ pub(crate) use sync::{check_directories, read_regular};
 pub(crate) struct BytePlan {
     pub(crate) acme_version: &'static str,
     pub(crate) outputs: Vec<ByteOutput>,
+}
+
+pub(crate) fn expected_ruleset(
+    config: &FactoryConfig,
+) -> Result<serde_json::Value, RenderPlanError> {
+    let asset = builtin_modules()
+        .iter()
+        .flat_map(|module| module.assets)
+        .find(|asset| asset.output_path == ".github/rulesets/main.json")
+        .ok_or_else(|| RenderPlanError("missing bundled ruleset template".to_owned()))?;
+    let output = PlannedOutput {
+        module: "ruleset".to_owned(),
+        path: asset.output_path,
+        template: asset.template(),
+        inputs: template_inputs(config, asset.output_path),
+    };
+    let bytes = render_planned_output(&output, Preset::RustCli, None)?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| RenderPlanError(format!("rendered ruleset is invalid JSON: {error}")))
 }
 
 pub(crate) struct ByteOutput {
@@ -139,7 +159,11 @@ pub enum TemplateInputs {
         steps: Vec<CiStep>,
     },
     Ruleset {
-        required_checks: Vec<String>,
+        name: String,
+        required_checks: Vec<RequiredStatusCheckConfig>,
+        bypass_actors: Vec<BypassActorConfig>,
+        required_linear_history: bool,
+        required_review_thread_resolution: bool,
         required_approvals: u32,
         require_extra_approval_for_unattributed_changes: bool,
     },
@@ -273,6 +297,7 @@ fn module_enabled(
 }
 
 pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
+    config.validate_github_settings().map_err(RenderPlanError)?;
     let acme = &config.toolchain.acme;
     if !acme.bootstrap && acme.target_version != env!("CARGO_PKG_VERSION") {
         return Err(RenderPlanError(format!(
@@ -413,14 +438,21 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 })
                 .collect(),
         },
-        ".github/rulesets/main.json" => TemplateInputs::Ruleset {
-            required_checks: config.modules.ci.required_checks.clone(),
-            required_approvals: config.modules.merge.required_approvals,
-            require_extra_approval_for_unattributed_changes: config
-                .modules
-                .merge
-                .require_extra_approval_for_unattributed_changes,
-        },
+        ".github/rulesets/main.json" => {
+            let settings = config.effective_ruleset_settings();
+            TemplateInputs::Ruleset {
+                name: settings.name,
+                required_checks: settings.required_status_checks,
+                bypass_actors: settings.bypass_actors,
+                required_linear_history: settings.required_linear_history,
+                required_review_thread_resolution: settings.required_review_thread_resolution,
+                required_approvals: config.modules.merge.required_approvals,
+                require_extra_approval_for_unattributed_changes: config
+                    .modules
+                    .merge
+                    .require_extra_approval_for_unattributed_changes,
+            }
+        }
         _ => TemplateInputs::Static,
     }
 }

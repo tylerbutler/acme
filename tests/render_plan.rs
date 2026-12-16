@@ -160,7 +160,17 @@ fn library_existing_mode_selects_ci_with_empty_output_inventory_and_multiple_che
     assert_eq!(
         plan.outputs[0].inputs,
         TemplateInputs::Ruleset {
-            required_checks: vec!["CI".to_owned(), "MSRV".to_owned(), "Docs".to_owned()],
+            name: "main".to_owned(),
+            required_checks: ["CI", "MSRV", "Docs"]
+                .into_iter()
+                .map(|context| acme::config::RequiredStatusCheckConfig {
+                    context: context.to_owned(),
+                    integration_id: Some(15368),
+                })
+                .collect(),
+            bypass_actors: Vec::new(),
+            required_linear_history: false,
+            required_review_thread_resolution: true,
             required_approvals: 0,
             require_extra_approval_for_unattributed_changes: false,
         }
@@ -282,7 +292,14 @@ fn mapped_fields_reach_only_their_template_inputs() {
     assert_eq!(
         ruleset.inputs,
         TemplateInputs::Ruleset {
-            required_checks: vec!["Quality".to_owned()],
+            name: "main".to_owned(),
+            required_checks: vec![acme::config::RequiredStatusCheckConfig {
+                context: "Quality".to_owned(),
+                integration_id: Some(15368),
+            }],
+            bypass_actors: Vec::new(),
+            required_linear_history: false,
+            required_review_thread_resolution: true,
             required_approvals: 2,
             require_extra_approval_for_unattributed_changes: true,
         }
@@ -554,7 +571,13 @@ fn external_ci_provider_preserves_required_checks_in_ruleset_inputs() {
     else {
         panic!("missing ruleset inputs");
     };
-    assert_eq!(required_checks, &["CI"]);
+    assert_eq!(
+        required_checks
+            .iter()
+            .map(|check| check.context.as_str())
+            .collect::<Vec<_>>(),
+        ["CI"]
+    );
 
     config.modules.ci.required_checks.clear();
     assert!(build_render_plan(&config).is_err());
