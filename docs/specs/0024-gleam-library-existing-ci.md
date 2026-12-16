@@ -152,8 +152,9 @@ is not an installed handoff and does not create that issue.
 2. With the two regular files at the checkout root, all six root-aware commands
    pass the Gleam preflight without Rust inputs. Alternate config and output
    paths do not change the root. Missing, unreadable, symlinked and non-regular
-   inputs or unsafe ancestors fail safely; failed write commands leave no new
-   output or checkout changes, and check mode writes nothing.
+   inputs or unsafe ancestors fail before any output or checkout changes, and
+   check mode writes nothing. Existing partial-I/O and concurrent-writer limits
+   still apply after preflight.
 3. Render, init, sync and repeat sync/check preserve authored CI bytes and
    record no CI-owned files. Tests cover generated-to-existing handoff,
    cross-preset existing-CI transitions, conflicts and unsafe ownership records
