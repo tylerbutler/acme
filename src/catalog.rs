@@ -40,7 +40,7 @@ impl BuiltinModule {
     }
 }
 
-const MODULES: [BuiltinModule; 4] = [
+const MODULES: [BuiltinModule; 5] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/ci/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.ci"),
@@ -94,6 +94,22 @@ const MODULES: [BuiltinModule; 4] = [
             ModuleAsset {
                 output_path: ".github/ISSUE_TEMPLATE/config.yml",
                 contents: include_bytes!("../modules/issue-forms/assets/config.yml"),
+            },
+        ],
+    },
+    BuiltinModule {
+        manifest_toml: include_str!("../modules/github-release-execution/module.toml"),
+        binding: ConfigBinding::ModuleSection("modules.release"),
+        assets: &[
+            ModuleAsset {
+                output_path: ".github/workflows/acme-release.yml",
+                contents: include_bytes!(
+                    "../modules/github-release-execution/assets/acme-release.yml"
+                ),
+            },
+            ModuleAsset {
+                output_path: ".github/acme/release.py",
+                contents: include_bytes!("../modules/github-release-execution/assets/release.py"),
             },
         ],
     },

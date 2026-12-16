@@ -58,10 +58,11 @@ pub fn run_doctor_fix_with_compiled_inputs(
     };
     if config.profile == "library"
         || config.modules.ci.management == crate::config::CiManagement::Existing
+        || config.modules.release.enabled
     {
         plan_failure(
             &mut report,
-            "doctor --fix does not support the Rust library preset or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
+            "doctor --fix does not support the Rust library preset, existing CI mode or selected release execution; run read-only acme doctor and apply reviewed settings changes manually.",
         );
         return report;
     }

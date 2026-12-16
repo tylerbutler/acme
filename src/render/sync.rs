@@ -142,6 +142,9 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     let render_plan = build_render_plan(&config).map_err(|error| SyncError(error.to_string()))?;
     let preset = presets::select(&config).map_err(|error| SyncError(error.to_string()))?;
     let root = checked_sync_root(root)?;
+    if config.modules.release.enabled {
+        crate::release::preflight(&root)?;
+    }
     let mut changes = BTreeMap::new();
     let library_inputs = prepare_init(&config, preset, &root, &bytes, &mut changes)?;
     let plan = m2_byte_plan_with_inputs(&render_plan, preset, library_inputs.as_ref())

@@ -71,6 +71,9 @@ pub(crate) fn m2_byte_plan(
 ) -> Result<BytePlan, RenderPlanError> {
     let preset = validate_config(config)?;
     let plan = build_render_plan(config)?;
+    if config.modules.release.enabled {
+        crate::release::preflight(root).map_err(|error| RenderPlanError(error.to_string()))?;
+    }
     let library_inputs = match preset {
         Preset::RustLibrary => Some(
             crate::presets::preflight_library(root)
@@ -138,6 +141,10 @@ pub struct PlannedOutput {
 #[derive(Debug, Eq, PartialEq)]
 pub enum TemplateInputs {
     Static,
+    Release {
+        repository: String,
+        label: crate::config::ReleaseLabel,
+    },
     Ci {
         required_check: String,
         steps: Vec<CiStep>,
@@ -265,6 +272,11 @@ fn module_enabled(
             "human-merge",
             config.modules.merge.enabled,
         ),
+        "github-release-execution" => (
+            ConfigBinding::ModuleSection("modules.release"),
+            "human-merged-release-pr",
+            config.modules.release.enabled,
+        ),
         name => return Err(RenderPlanError(format!("unsupported render module {name}"))),
     };
     if module.binding != binding || manifest.gate != gate {
@@ -277,6 +289,22 @@ fn module_enabled(
 }
 
 pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
+    if config.modules.release.enabled {
+        let valid_segment = |segment: &str| {
+            !segment.is_empty()
+                && !matches!(segment, "." | "..")
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        };
+        if !matches!(config.repository.split('/').collect::<Vec<_>>().as_slice(),
+            [owner, repository] if valid_segment(owner) && valid_segment(repository))
+        {
+            return Err(RenderPlanError(
+                "release requires a literal owner/repository identity".into(),
+            ));
+        }
+    }
     let acme = &config.toolchain.acme;
     if !acme.bootstrap && acme.target_version != env!("CARGO_PKG_VERSION") {
         return Err(RenderPlanError(format!(
@@ -403,6 +431,15 @@ fn dependency_order(
 
 fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     match path {
+        ".github/workflows/acme-release.yml" => TemplateInputs::Release {
+            repository: config.repository.clone(),
+            label: config
+                .modules
+                .release
+                .release_label
+                .clone()
+                .expect("validated enabled release label"),
+        },
         ".github/workflows/ci.yml" => TemplateInputs::Ci {
             required_check: config.modules.ci.required_checks[0].clone(),
             steps: config

@@ -34,7 +34,6 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
         ("review", config.modules.review.enabled),
         ("holdout", config.modules.holdout.enabled),
         ("build_local", config.modules.build_local.enabled),
-        ("release", config.modules.release.enabled),
         ("ops", config.modules.ops.enabled),
     ] {
         if enabled {
@@ -43,6 +42,11 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
             )));
         }
     }
+    config
+        .modules
+        .release
+        .validate(&config.profile, &config.languages)
+        .map_err(|message| RenderPlanError(message.to_owned()))?;
     let ci = &config.modules.ci;
     if ci.management == CiManagement::Existing {
         validate_existing_ci(config)?;

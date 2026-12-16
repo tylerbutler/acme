@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 mod agents;
+mod release;
 mod repair;
 pub use repair::{checkout_repository, run_doctor_fix, run_doctor_fix_with_compiled_inputs};
 
@@ -136,13 +137,22 @@ pub fn run_doctor_with_compiled_inputs(
         checks: Vec::new(),
         unverified: Vec::new(),
     };
-    if config.profile == "library" || config.modules.ci.management == CiManagement::Existing {
+    if config.modules.release.enabled {
+        release::check(config, root, github, &mut report);
+    }
+    if config.profile == "library"
+        || config.modules.ci.management == CiManagement::Existing
+        || config.modules.release.enabled
+    {
         match crate::render::validate_config(config) {
             Ok(Preset::RustLibrary) => {
                 run_library_doctor(config, root, github, compiled_inputs, &mut report);
                 return report;
             }
-            Ok(Preset::RustCli) if config.modules.ci.management == CiManagement::Existing => {
+            Ok(Preset::RustCli)
+                if config.modules.ci.management == CiManagement::Existing
+                    || config.modules.release.enabled =>
+            {
                 run_existing_cli_doctor(config, root, github, compiled_inputs, &mut report);
                 return report;
             }
@@ -209,8 +219,20 @@ fn run_existing_cli_doctor(
         .iter()
         .map(|module| module.name.as_str())
         .collect();
-    let expected_ruleset =
-        check_existing_cli_local(config, root, &render_plan, &selected_modules, report);
+    let expected_ruleset = if config.modules.ci.management == CiManagement::Existing {
+        check_existing_cli_local(config, root, &render_plan, &selected_modules, report)
+    } else {
+        let expected =
+            check_library_assets(root, &render_plan.outputs, Preset::RustCli, None, report);
+        if selected_modules.contains("ci") {
+            check_ci_contract(config, root, report);
+            check_action_pins(root, report);
+        }
+        if selected_modules.contains("issue-forms") {
+            check_issue_forms(root, report);
+        }
+        expected
+    };
     agents::check_local(config, root, compiled_inputs, report);
     let Some((owner, repository)) = split_repository(&config.repository) else {
         push(
@@ -229,7 +251,7 @@ fn run_existing_cli_doctor(
     }
     match expected_ruleset {
         Some(expected) => check_ruleset_against(&expected, github, &prefix, report),
-        None => push(
+        None if selected_modules.contains("ruleset") => push(
             report,
             "github.ruleset.expected",
             false,
@@ -237,6 +259,7 @@ fn run_existing_cli_doctor(
             "invalid planned ruleset data",
             "Review the ruleset module configuration.",
         ),
+        None => {}
     }
     check_repository_settings(github, &prefix, report);
     check_actions_settings(github, &prefix, report);
@@ -297,7 +320,8 @@ fn check_existing_cli_local(
             "Review the module configuration and manifest together.",
         );
     }
-    let expected_ruleset = check_library_assets(root, &render_plan.outputs, None, report);
+    let expected_ruleset =
+        check_library_assets(root, &render_plan.outputs, Preset::RustCli, None, report);
     report.unverified.push(UnverifiedCheck {
         id: "unverified.ci.existing-workflow".to_owned(),
         detail: "existing CI workflow existence, job names, event coverage, action pins, and toolchain use are not verified by doctor.".to_owned(),
@@ -440,8 +464,13 @@ fn check_library_local(
         );
     }
 
-    let expected_ruleset =
-        check_library_assets(root, &render_plan.outputs, library_inputs.as_ref(), report);
+    let expected_ruleset = check_library_assets(
+        root,
+        &render_plan.outputs,
+        Preset::RustLibrary,
+        library_inputs.as_ref(),
+        report,
+    );
 
     match config.modules.ci.management {
         CiManagement::Generated => {
@@ -469,12 +498,16 @@ fn check_library_local(
 fn check_library_assets(
     root: &Path,
     outputs: &[crate::render::PlannedOutput],
+    preset: Preset,
     library_inputs: Option<&presets::LibraryInputs>,
     report: &mut DoctorReport,
 ) -> Option<Value> {
     let mut expected_ruleset = None;
     for output in outputs {
-        if output.path == ".github/workflows/ci.yml" && library_inputs.is_none() {
+        if output.path == ".github/workflows/ci.yml"
+            && preset == Preset::RustLibrary
+            && library_inputs.is_none()
+        {
             push(
                 report,
                 &format!("local.asset.{}", stable_path(output.path)),
@@ -485,22 +518,20 @@ fn check_library_assets(
             );
             continue;
         }
-        let expected =
-            match crate::render::render_planned_output(output, Preset::RustLibrary, library_inputs)
-            {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    push(
-                        report,
-                        &format!("local.asset.{}", stable_path(output.path)),
-                        false,
-                        "valid planned module asset",
-                        error.to_string(),
-                        "Review factory.toml and local prerequisites.",
-                    );
-                    continue;
-                }
-            };
+        let expected = match crate::render::render_planned_output(output, preset, library_inputs) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                push(
+                    report,
+                    &format!("local.asset.{}", stable_path(output.path)),
+                    false,
+                    "valid planned module asset",
+                    error.to_string(),
+                    "Review factory.toml and local prerequisites.",
+                );
+                continue;
+            }
+        };
         if output.path == ".github/rulesets/main.json" {
             expected_ruleset = serde_json::from_slice::<Value>(&expected).ok();
         }
@@ -532,6 +563,10 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         let name = manifest
             .as_ref()
             .map_or("invalid-manifest", |value| value.name.as_str());
+        // Release has typed template inputs and is checked separately only when selected.
+        if name == "github-release-execution" {
+            continue;
+        }
         push(
             report,
             &format!("local.module.{name}"),
@@ -627,6 +662,9 @@ fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorRep
 fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: &str) -> bool {
     match binding {
         ConfigBinding::ModuleSection("modules.ci") => name == "ci" && config.modules.ci.enabled,
+        ConfigBinding::ModuleSection("modules.release") => {
+            name == "github-release-execution" && config.modules.release.enabled
+        }
         ConfigBinding::EnabledDependency("modules.intake") => {
             config.modules.intake.enabled
                 && config.modules.intake.needs.iter().any(|need| need == name)

@@ -3,6 +3,53 @@ use serde_json::Value;
 
 const FACTORY: &str = include_str!("../factory/factory.toml");
 
+#[test]
+fn release_fields_are_optional_typed_and_deny_unknown_in_rust_and_schema() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    for settings in [
+        "",
+        "enabled = false",
+        "enabled = true",
+        "enabled = true\nimplementation = \"cargo-dist\"",
+        "enabled = true\nrelease_label = \"release\"",
+        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"",
+        "enabled = false\nimplementation = \"unknown\"",
+        "enabled = false\nrelease_label = \"${{ github.token }}\"",
+        "enabled = false\nrelease_label = \"\"",
+        "enabled = false\nrelease_label = \"trailing \"",
+        "enabled = false\nrelease_label = \"line\\nfeed\"",
+        "enabled = false\nrelease_label = \"c1\\u0085control\"",
+        "enabled = false\nunknown = true",
+    ] {
+        let input = FACTORY.replace(
+            "[acme.modules.release]\nenabled = false",
+            &format!("[acme.modules.release]\n{settings}"),
+        );
+        assert_schema_and_rust_agree(&schema, &input);
+    }
+    let selected = FACTORY.replace(
+        "[acme.modules.release]\nenabled = false",
+        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"",
+    );
+    for (profile, languages) in [
+        ("cli", vec!["rust"]),
+        ("library", vec!["rust"]),
+        ("cli", vec!["rust", "rust"]),
+        ("cli", vec!["gleam"]),
+        ("cli", vec![]),
+    ] {
+        let mut input: toml::Value = toml::from_str(&selected).unwrap();
+        input["acme"]["profile"] = toml::Value::String(profile.into());
+        input["acme"]["languages"] = toml::Value::Array(
+            languages
+                .into_iter()
+                .map(|language| toml::Value::String(language.into()))
+                .collect(),
+        );
+        assert_schema_and_rust_agree(&schema, &toml::to_string(&input).unwrap());
+    }
+}
+
 fn assert_schema_and_rust_agree(schema: &Value, input: &str) {
     let toml_value: toml::Value = toml::from_str(input).expect("test case should be valid TOML");
     let json_value = serde_json::to_value(toml_value).expect("TOML value should convert to JSON");

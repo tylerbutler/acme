@@ -88,6 +88,9 @@ pub(super) fn render_output(
 ) -> Result<Vec<u8>, RenderError> {
     let substitutions = match &output.inputs {
         TemplateInputs::Static => Vec::new(),
+        TemplateInputs::Release { repository, label } => {
+            return render_release(output.template, repository, label.as_str());
+        }
         TemplateInputs::Ci {
             required_check,
             steps,
@@ -165,6 +168,28 @@ pub(super) fn render_output(
             .find(|(name, _)| *name == key)
             .ok_or_else(|| RenderError(format!("unknown placeholder {key} in {}", output.path)))?;
         rendered.push_str(value);
+        remaining = rest;
+    }
+    rendered.push_str(remaining);
+    Ok(rendered.into_bytes())
+}
+
+fn render_release(template: &[u8], repository: &str, label: &str) -> Result<Vec<u8>, RenderError> {
+    let template = std::str::from_utf8(template)
+        .map_err(|error| RenderError(format!("invalid release template: {error}")))?;
+    // Use one pass to prevent the renderer from treating inserted data as a token.
+    let mut rendered = String::new();
+    let mut remaining = template;
+    while let Some((before, after)) = remaining.split_once("__ACME_") {
+        rendered.push_str(before);
+        let (key, rest) = after
+            .split_once("__")
+            .ok_or_else(|| RenderError("unclosed release placeholder".to_owned()))?;
+        rendered.push_str(&match key {
+            "REPOSITORY" => json_string(repository),
+            "RELEASE_LABEL" => json_string(label),
+            _ => return Err(RenderError(format!("unknown release placeholder {key}"))),
+        });
         remaining = rest;
     }
     rendered.push_str(remaining);

@@ -7,7 +7,43 @@
   ],
   "properties": {
     "acme": {
-      "$ref": "#/definitions/RawFactoryConfig"
+      "allOf": [
+        {
+          "$ref": "#/definitions/RawFactoryConfig"
+        },
+        {
+          "if": {
+            "properties": {
+              "modules": {
+                "properties": {
+                  "release": {
+                    "properties": {
+                      "enabled": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "languages": {
+                "const": [
+                  "rust"
+                ]
+              },
+              "profile": {
+                "const": "cli"
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "definitions": {
@@ -495,7 +531,58 @@
           "$ref": "#/definitions/DisabledModuleConfig"
         },
         "release": {
-          "$ref": "#/definitions/DisabledModuleConfig"
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "implementation": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ReleaseImplementation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "release_label": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ReleaseLabel"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "then": {
+            "properties": {
+              "implementation": {
+                "$ref": "#/definitions/ReleaseImplementation"
+              },
+              "release_label": {
+                "$ref": "#/definitions/ReleaseLabel"
+              }
+            },
+            "required": [
+              "implementation",
+              "release_label"
+            ]
+          }
         },
         "review": {
           "$ref": "#/definitions/DisabledModuleConfig"
@@ -580,6 +667,18 @@
         }
       },
       "additionalProperties": false
+    },
+    "ReleaseImplementation": {
+      "type": "string",
+      "enum": [
+        "cargo-dist"
+      ]
+    },
+    "ReleaseLabel": {
+      "type": "string",
+      "maxLength": 50,
+      "minLength": 1,
+      "pattern": "^[^\\s${}`\\x00-\\x1f\\x7f-\\x9f]([^\\r\\n${}`\\x00-\\x1f\\x7f-\\x9f]*[^\\s${}`\\x00-\\x1f\\x7f-\\x9f])?$"
     },
     "ReviewEngineConfig": {
       "type": "object",

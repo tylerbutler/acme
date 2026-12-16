@@ -23,6 +23,11 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             "enabled-intake",
             ConfigBinding::EnabledDependency("modules.intake"),
         ),
+        (
+            "github-release-execution",
+            "human-merged-release-pr",
+            ConfigBinding::ModuleSection("modules.release"),
+        ),
     ];
 
     assert_eq!(modules.len(), expected.len());
@@ -35,8 +40,12 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
 
         match module.binding {
             ConfigBinding::ModuleSection(section) => {
-                assert_eq!(section, "modules.ci");
-                assert!(config.modules.ci.enabled);
+                if section == "modules.release" {
+                    assert!(!config.modules.release.enabled);
+                } else {
+                    assert_eq!(section, "modules.ci");
+                    assert!(config.modules.ci.enabled);
+                }
             }
             ConfigBinding::EnabledDependency(section) => {
                 assert_eq!(section, "modules.intake");
@@ -96,6 +105,15 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         (
             ".github/ISSUE_TEMPLATE/config.yml",
             include_bytes!("../.github/ISSUE_TEMPLATE/config.yml").as_slice(),
+        ),
+        (
+            ".github/workflows/acme-release.yml",
+            include_bytes!("../modules/github-release-execution/assets/acme-release.yml")
+                .as_slice(),
+        ),
+        (
+            ".github/acme/release.py",
+            include_bytes!("../modules/github-release-execution/assets/release.py").as_slice(),
         ),
     ];
     let modules = builtin_modules();

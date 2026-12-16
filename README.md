@@ -160,6 +160,56 @@ It does not prove controller compliance, real token scopes, concurrent-run
 exclusion, a builder's draft-PR behavior or the live human-merge boundary.
 Those boundaries still need separate evidence and owner-approved acceptance.
 
+### GitHub release execution
+
+The optional `github-release-execution` module separates release publication
+from release-intent tools. Select it in approved configuration:
+
+```toml
+[acme.modules.release]
+enabled = true
+implementation = "cargo-dist"
+release_label = "release"
+```
+
+It owns only `.github/workflows/acme-release.yml` and
+`.github/acme/release.py`. Cargo metadata, cargo-dist configuration, changelogs,
+licenses, intent automation and Homebrew publishing remain project-owned.
+Render/sync do not run Cargo, provision credentials, change the activation
+variable or publish anything. Normal ownership checks protect updates and removal.
+Known overlapping publishers must be handed off, not overwritten.
+
+Execution uses cargo-dist `0.32.0`, a human squash-merged labeled release PR
+and its authenticated merge revision. All five native targets are required:
+Linux x64/ARM64 GNU, macOS Intel/Apple Silicon and Windows x64 MSVC.
+Keep `cargo-dist-version`, the five `targets`, `.tar.xz`/`.zip` archive
+formats, `checksum = "sha256"`, `auto-includes = false`, and explicit regular
+license/man-page `include` paths in project-owned cargo-dist configuration.
+Cargo-dist's `binaries` field is a table: each supported target maps to the
+same single selected binary, for example
+`x86_64-unknown-linux-gnu = ["acme"]`. This excludes developer-only binaries;
+an array-valued `binaries` field is not supported by cargo-dist `0.32.0`.
+Set `[package.metadata.dist] dist = true` for a non-publishing package.
+The package may retain `publish = false`; crates.io credentials and
+`cargo publish` are not part of this path. Optional attestations block
+publication when selected. A separately owned Homebrew integration does not
+change the GitHub publication result.
+
+Publication requires the separately approved repository variable
+`ACME_GITHUB_RELEASE_ENABLED=true`. An absent variable means off; a pre-existing
+true value requires an owner-reviewed activation handoff before installation.
+Doctor is read-only and cannot prove successful builds or publication.
+See [spec 0020](docs/specs/0020-github-release-execution.md) for the supported
+inputs, permissions, exact-byte retry contract and assurance limits.
+
+**Qualification boundary:** Native matrix execution and live end-to-end
+publication remain unverified. They require a separately approved acme-first
+run, including verification of downloaded assets and a no-write retry.
+Acme's own cargo-dist configuration is not installed by this change; its current
+`--version` command also needs to satisfy the native smoke contract before qualification.
+External target adoption, operational activation and credentials are not
+authorized by selecting this module.
+
 ### Local init
 
 Init is included in the `0.2.0` release candidate, not the adopted `v0.1.0`

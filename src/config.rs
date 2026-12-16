@@ -45,7 +45,38 @@ struct RawFactoryConfig {
 
 #[derive(Deserialize, JsonSchema)]
 struct FactoryDocument {
+    #[schemars(schema_with = "factory_config_schema")]
     acme: RawFactoryConfig,
+}
+
+fn factory_config_schema(
+    generator: &mut schemars::r#gen::SchemaGenerator,
+) -> schemars::schema::Schema {
+    let mut conditional = schemars::schema::SchemaObject::default();
+    conditional.extensions.insert(
+        "if".into(),
+        serde_json::json!({
+            "properties": {"modules": {"properties": {"release": {
+                "required": ["enabled"],
+                "properties": {"enabled": {"const": true}}
+            }}}}
+        }),
+    );
+    conditional.extensions.insert(
+        "then".into(),
+        serde_json::json!({
+            "properties": {
+                "profile": {"const": "cli"},
+                "languages": {"const": ["rust"]}
+            }
+        }),
+    );
+    let mut schema = schemars::schema::SchemaObject::default();
+    schema.subschemas().all_of = Some(vec![
+        generator.subschema_for::<RawFactoryConfig>(),
+        conditional.into(),
+    ]);
+    schema.into()
 }
 
 #[must_use]
@@ -117,13 +148,17 @@ impl FactoryConfig {
             ("review", &config.modules.review),
             ("holdout", &config.modules.holdout),
             ("build_local", &config.modules.build_local),
-            ("release", &config.modules.release),
             ("ops", &config.modules.ops),
         ] {
             if module.enabled {
                 return Err(ConfigError::EnabledStubModule(name));
             }
         }
+        config
+            .modules
+            .release
+            .validate(&config.profile, &config.languages)
+            .map_err(ConfigError::InvalidRelease)?;
 
         Ok(config)
     }
@@ -148,6 +183,7 @@ pub enum ConfigError {
     Parse(toml::de::Error),
     UnsupportedSchemaVersion(u32),
     EnabledStubModule(&'static str),
+    InvalidRelease(&'static str),
 }
 
 impl fmt::Display for ConfigError {
@@ -173,6 +209,7 @@ impl fmt::Display for ConfigError {
                     "module {name} has no enabled configuration at acme.modules.{name}.enabled"
                 )
             }
+            Self::InvalidRelease(message) => write!(f, "invalid acme.modules.release: {message}"),
         }
     }
 }
@@ -182,7 +219,9 @@ impl Error for ConfigError {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Parse(source) => Some(source),
-            Self::UnsupportedSchemaVersion(_) | Self::EnabledStubModule(_) => None,
+            Self::UnsupportedSchemaVersion(_)
+            | Self::EnabledStubModule(_)
+            | Self::InvalidRelease(_) => None,
         }
     }
 }
@@ -312,7 +351,8 @@ pub struct ModulesConfig {
     pub review: DisabledModuleConfig,
     pub holdout: DisabledModuleConfig,
     pub build_local: DisabledModuleConfig,
-    pub release: DisabledModuleConfig,
+    #[schemars(schema_with = "release_module_schema")]
+    pub release: ReleaseModuleConfig,
     pub ops: DisabledModuleConfig,
 }
 
@@ -395,6 +435,112 @@ pub struct MergeModuleConfig {
 #[serde(deny_unknown_fields)]
 pub struct DisabledModuleConfig {
     pub enabled: bool,
+}
+
+#[derive(Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseModuleConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub implementation: Option<ReleaseImplementation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_label: Option<ReleaseLabel>,
+}
+
+fn release_module_schema(
+    generator: &mut schemars::r#gen::SchemaGenerator,
+) -> schemars::schema::Schema {
+    let mut schema = ReleaseModuleConfig::json_schema(generator).into_object();
+    schema.extensions.insert(
+        "if".into(),
+        serde_json::json!({
+            "required": ["enabled"],
+            "properties": {"enabled": {"const": true}}
+        }),
+    );
+    schema.extensions.insert(
+        "then".into(),
+        serde_json::json!({
+            "required": ["implementation", "release_label"],
+            "properties": {
+                "implementation": generator.subschema_for::<ReleaseImplementation>(),
+                "release_label": generator.subschema_for::<ReleaseLabel>()
+            }
+        }),
+    );
+    schema.into()
+}
+
+impl ReleaseModuleConfig {
+    pub(crate) fn validate(&self, profile: &str, languages: &[String]) -> Result<(), &'static str> {
+        if self.enabled
+            && (profile != "cli"
+                || !matches!(languages, [language] if language == "rust")
+                || self.implementation != Some(ReleaseImplementation::CargoDist)
+                || self.release_label.is_none())
+        {
+            return Err(
+                "enabled release requires Rust CLI, implementation cargo-dist and a literal release_label",
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub enum ReleaseImplementation {
+    #[serde(rename = "cargo-dist")]
+    CargoDist,
+}
+
+/// A GitHub label carried as data, never an Actions expression or command.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String")]
+pub struct ReleaseLabel(String);
+
+impl ReleaseLabel {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ReleaseLabel {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty()
+            || value.chars().count() > 50
+            || value.trim() != value
+            || value
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '$' | '`' | '{' | '}'))
+        {
+            return Err(
+                "release_label must be 1..50 literal characters without expressions or control characters",
+            );
+        }
+        Ok(Self(value))
+    }
+}
+
+impl JsonSchema for ReleaseLabel {
+    fn schema_name() -> String {
+        "ReleaseLabel".to_owned()
+    }
+
+    fn json_schema(generator: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut schema = String::json_schema(generator).into_object();
+        let validation = schema.string();
+        validation.min_length = Some(1);
+        validation.max_length = Some(50);
+        validation.pattern = Some(
+            r"^[^\s${}`\x00-\x1f\x7f-\x9f]([^\r\n${}`\x00-\x1f\x7f-\x9f]*[^\s${}`\x00-\x1f\x7f-\x9f])?$"
+                .to_owned(),
+        );
+        schema.into()
+    }
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]

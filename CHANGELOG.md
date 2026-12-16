@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+- Add opt-in GitHub release execution with project-owned cargo-dist inputs,
+  five native binary targets, and revision-bound publication without crates.io.
+  Selection does not activate publication.
 - Require acme settings under `[acme]` in the shared factory document, with a
   matching whole-document schema. Root-only configs are no longer supported.
   Preserve foreign settings and source bytes; compiled binding uses only
