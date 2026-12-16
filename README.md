@@ -64,6 +64,20 @@ template/interview-stub/schema-pin updates remain separate work under
 [#31](https://github.com/tylerbutler/acme/issues/31); older binaries do not
 understand this layout.
 
+Optional `[acme.github.repository]` and `[acme.github.ruleset]` tables describe
+repository settings and one branch ruleset for read-only doctor. When omitted,
+the existing defaults and rendered bytes do not change. The owned ruleset path
+is always `.github/rulesets/main.json`, even when its configured name differs.
+See [spec 0025](docs/specs/0025-configurable-repo-and-ruleset-settings.md) for
+fields, defaults and validation. Older binaries reject these tables; use a
+supporting release and matching pin before adoption.
+
+Doctor does not verify actor eligibility, unmodeled ruleset parameters, the
+effective protection of other rulesets, CI execution, or app identity for
+unpinned checks. When `acme.github` is present, it reports applicable limitations
+as `UNVERIFIED`. Configuring these settings does not grant agents merge
+permission or apply remote settings.
+
 **Proposed scheduled issue management:**
 [Spec 0023](docs/specs/0023-scheduled-issue-management.md) defines a scheduled
 reasoning agent for classification, semantic spec coverage and remaining
@@ -110,6 +124,8 @@ With explicit owner approval, `cargo run -- doctor --fix` repairs supported
 managed labels, the named `main` ruleset, repository merge settings and Actions
 defaults. `--config PATH` and `--compiled-inputs DIR` also work with `--fix`.
 Fix requires authenticated repository-administration access.
+Fix rejects any config containing `[acme.github]`, even an empty table, before
+making GitHub requests. Library and existing-CI configs also remain unsupported.
 All requests use the configured repository.
 A conflicting checkout origin or API repository identity blocks the plan.
 An existing checkout needs an identifiable `github.com` origin.
@@ -294,8 +310,8 @@ authored CI files.
 
 Read-only `acme doctor` checks local prerequisites, selected module assets,
 enabled M5 compiled agent inputs, and remote GitHub settings (including all
-configured `required_checks` contexts in the `main` ruleset). In `existing` CI
-mode, doctor does not inspect authored CI files and reports explicit
+configured `required_checks` contexts in the configured ruleset). In `existing`
+CI mode, doctor does not inspect authored CI files and reports explicit
 `UNVERIFIED` entries for workflow structure and CI execution evidence.
 `acme doctor --fix` rejects Rust library and existing-CI configs before making
 any GitHub API calls. Workspaces, proc-macro crates, build-script execution,

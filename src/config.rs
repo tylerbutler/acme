@@ -21,6 +21,8 @@ pub struct FactoryConfig {
     pub modules: ModulesConfig,
     pub risk: RiskConfig,
     pub bootstrap: BootstrapConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<GitHubConfig>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -41,6 +43,9 @@ struct RawFactoryConfig {
     modules: ModulesConfig,
     risk: RiskConfig,
     bootstrap: BootstrapConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "GitHubConfig")]
+    github: Option<GitHubConfig>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -164,7 +169,12 @@ impl FactoryConfig {
             modules: parsed.modules,
             risk: parsed.risk,
             bootstrap: parsed.bootstrap,
+            github: parsed.github,
         };
+
+        config
+            .validate_github_settings()
+            .map_err(ConfigError::InvalidGitHubSettings)?;
 
         for (name, module) in [
             ("review", &config.modules.review),
@@ -206,6 +216,7 @@ pub enum ConfigError {
     Parse(toml::de::Error),
     UnsupportedSchemaVersion(u32),
     EnabledStubModule(&'static str),
+    InvalidGitHubSettings(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -231,6 +242,9 @@ impl fmt::Display for ConfigError {
                     "module {name} has no enabled configuration at acme.modules.{name}.enabled"
                 )
             }
+            Self::InvalidGitHubSettings(message) => {
+                write!(f, "invalid factory config at acme.github: {message}")
+            }
         }
     }
 }
@@ -240,9 +254,293 @@ impl Error for ConfigError {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Parse(source) => Some(source),
-            Self::UnsupportedSchemaVersion(_) | Self::EnabledStubModule(_) => None,
+            Self::UnsupportedSchemaVersion(_)
+            | Self::EnabledStubModule(_)
+            | Self::InvalidGitHubSettings(_) => None,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "GitHubRepositoryConfig")]
+    pub repository: Option<GitHubRepositoryConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "GitHubRulesetConfig")]
+    pub ruleset: Option<GitHubRulesetConfig>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct GitHubRepositoryConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub allow_auto_merge: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub has_wiki: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub has_projects: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub delete_branch_on_merge: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub allow_merge_commit: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub allow_squash_merge: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub allow_rebase_merge: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubRulesetConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "setting_name_schema")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub required_linear_history: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub required_review_thread_resolution: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<RequiredStatusCheckConfig>")]
+    #[schemars(length(min = 1))]
+    pub required_status_checks: Option<Vec<RequiredStatusCheckConfig>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<BypassActorConfig>")]
+    pub bypass_actors: Option<Vec<BypassActorConfig>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequiredStatusCheckConfig {
+    #[schemars(schema_with = "setting_name_schema")]
+    pub context: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "positive_i64_schema")]
+    pub integration_id: Option<i64>,
+}
+
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, JsonSchema, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "PascalCase")]
+pub enum BypassActorType {
+    Integration,
+    RepositoryRole,
+    Team,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BypassMode {
+    Always,
+    PullRequest,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BypassActorConfig {
+    pub actor_type: BypassActorType,
+    #[schemars(schema_with = "positive_i64_schema")]
+    pub actor_id: i64,
+    pub bypass_mode: BypassMode,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct EffectiveRulesetSettings {
+    pub(crate) name: String,
+    pub(crate) required_linear_history: bool,
+    pub(crate) required_review_thread_resolution: bool,
+    pub(crate) required_status_checks: Vec<RequiredStatusCheckConfig>,
+    pub(crate) bypass_actors: Vec<BypassActorConfig>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct EffectiveRepositorySettings {
+    pub(crate) allow_auto_merge: bool,
+    pub(crate) has_wiki: bool,
+    pub(crate) has_projects: Option<bool>,
+    pub(crate) delete_branch_on_merge: bool,
+    pub(crate) allow_merge_commit: bool,
+    pub(crate) allow_squash_merge: bool,
+    pub(crate) allow_rebase_merge: bool,
+}
+
+impl FactoryConfig {
+    pub(crate) fn effective_ruleset_settings(&self) -> EffectiveRulesetSettings {
+        let configured = self
+            .github
+            .as_ref()
+            .and_then(|github| github.ruleset.as_ref());
+        EffectiveRulesetSettings {
+            name: configured
+                .and_then(|ruleset| ruleset.name.clone())
+                .unwrap_or_else(|| "main".to_owned()),
+            required_linear_history: configured
+                .and_then(|ruleset| ruleset.required_linear_history)
+                .unwrap_or(false),
+            required_review_thread_resolution: configured
+                .and_then(|ruleset| ruleset.required_review_thread_resolution)
+                .unwrap_or(true),
+            required_status_checks: configured
+                .and_then(|ruleset| ruleset.required_status_checks.clone())
+                .unwrap_or_else(|| {
+                    self.modules
+                        .ci
+                        .required_checks
+                        .iter()
+                        .map(|context| RequiredStatusCheckConfig {
+                            context: context.clone(),
+                            integration_id: Some(15368),
+                        })
+                        .collect()
+                }),
+            bypass_actors: configured
+                .and_then(|ruleset| ruleset.bypass_actors.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn effective_repository_settings(&self) -> EffectiveRepositorySettings {
+        let configured = self
+            .github
+            .as_ref()
+            .and_then(|github| github.repository.as_ref());
+        EffectiveRepositorySettings {
+            allow_auto_merge: configured
+                .and_then(|repository| repository.allow_auto_merge)
+                .unwrap_or(false),
+            has_wiki: configured
+                .and_then(|repository| repository.has_wiki)
+                .unwrap_or(false),
+            has_projects: configured.and_then(|repository| repository.has_projects),
+            delete_branch_on_merge: configured
+                .and_then(|repository| repository.delete_branch_on_merge)
+                .unwrap_or(true),
+            allow_merge_commit: configured
+                .and_then(|repository| repository.allow_merge_commit)
+                .unwrap_or(false),
+            allow_squash_merge: configured
+                .and_then(|repository| repository.allow_squash_merge)
+                .unwrap_or(true),
+            allow_rebase_merge: configured
+                .and_then(|repository| repository.allow_rebase_merge)
+                .unwrap_or(false),
+        }
+    }
+
+    pub(crate) fn validate_github_settings(&self) -> Result<(), String> {
+        let Some(github) = &self.github else {
+            return Ok(());
+        };
+        let Some(ruleset) = &github.ruleset else {
+            return Ok(());
+        };
+        if ruleset
+            .name
+            .as_deref()
+            .is_some_and(|name| !valid_setting_name(name))
+        {
+            return Err("ruleset.name must be nonempty and contain no control characters or leading/trailing whitespace".to_owned());
+        }
+        if let Some(checks) = &ruleset.required_status_checks {
+            if checks.is_empty() {
+                return Err(
+                    "ruleset.required_status_checks must not be empty when specified".to_owned(),
+                );
+            }
+            let mut contexts = std::collections::BTreeSet::new();
+            for check in checks {
+                if !valid_setting_name(&check.context) {
+                    return Err("ruleset.required_status_checks contexts must be nonempty and contain no control characters or leading/trailing whitespace".to_owned());
+                }
+                if check
+                    .integration_id
+                    .is_some_and(|integration_id| integration_id <= 0)
+                {
+                    return Err(
+                        "ruleset.required_status_checks integration_id must be positive".to_owned(),
+                    );
+                }
+                if !contexts.insert(check.context.as_str()) {
+                    return Err(format!(
+                        "duplicate required status check context {:?}",
+                        check.context
+                    ));
+                }
+            }
+            let configured_contexts: Vec<_> =
+                checks.iter().map(|check| check.context.as_str()).collect();
+            let ci_contexts: Vec<_> = self
+                .modules
+                .ci
+                .required_checks
+                .iter()
+                .map(String::as_str)
+                .collect();
+            if configured_contexts != ci_contexts {
+                return Err(
+                    "ruleset.required_status_checks contexts must match modules.ci.required_checks in order"
+                        .to_owned(),
+                );
+            }
+        }
+        if let Some(actors) = &ruleset.bypass_actors {
+            let mut identities = std::collections::BTreeSet::new();
+            for actor in actors {
+                if actor.actor_id <= 0 {
+                    return Err("ruleset.bypass_actors actor_id must be positive".to_owned());
+                }
+                if !identities.insert((actor.actor_type, actor.actor_id)) {
+                    return Err(format!(
+                        "duplicate ruleset bypass actor {:?} with ID {}",
+                        actor.actor_type, actor.actor_id
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn valid_setting_name(value: &str) -> bool {
+    !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
+}
+
+fn setting_name_schema(
+    generator: &mut schemars::r#gen::SchemaGenerator,
+) -> schemars::schema::Schema {
+    let mut schema = String::json_schema(generator).into_object();
+    schema.string().min_length = Some(1);
+    schema.string().pattern = Some(
+        r"^(?![\s\S]*[\u0000-\u001f\u007f-\u009f])[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000](?:[\s\S]*[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000])?$"
+            .to_owned(),
+    );
+    schema.into()
+}
+
+fn positive_i64_schema(
+    generator: &mut schemars::r#gen::SchemaGenerator,
+) -> schemars::schema::Schema {
+    let mut schema = i64::json_schema(generator).into_object();
+    schema.number().minimum = Some(1.0);
+    // Excluding 2^63 exactly caps IDs at i64::MAX without f64 rounding it up.
+    schema.extensions.insert(
+        "exclusiveMaximum".to_owned(),
+        serde_json::json!(1_u64 << 63),
+    );
+    schema.into()
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]

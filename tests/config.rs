@@ -35,6 +35,134 @@ fn loads_explicit_coordinator_limits_without_changing_the_fixture_default() {
 }
 
 #[test]
+fn configurable_github_settings_are_typed_and_keep_explicit_presence() {
+    let input = FACTORY.replace(
+        "[acme.bootstrap]",
+        r#"[acme.github.repository]
+allow_auto_merge = true
+has_wiki = false
+has_projects = false
+delete_branch_on_merge = true
+allow_merge_commit = false
+allow_squash_merge = true
+allow_rebase_merge = false
+
+[acme.github.ruleset]
+name = "protected-main"
+required_linear_history = true
+required_review_thread_resolution = false
+required_status_checks = [{ context = "CI", integration_id = 15368 }]
+bypass_actors = [{ actor_type = "Integration", actor_id = 123, bypass_mode = "pull_request" }]
+
+[acme.bootstrap]"#,
+    );
+    let parsed = FactoryConfig::from_toml(&input).expect("approved GitHub settings should load");
+    let serialized = serde_json::to_value(parsed).unwrap();
+    assert_eq!(
+        serialized["github"],
+        serde_json::json!({
+            "repository": {
+                "allow_auto_merge": true,
+                "has_wiki": false,
+                "has_projects": false,
+                "delete_branch_on_merge": true,
+                "allow_merge_commit": false,
+                "allow_squash_merge": true,
+                "allow_rebase_merge": false
+            },
+            "ruleset": {
+                "name": "protected-main",
+                "required_linear_history": true,
+                "required_review_thread_resolution": false,
+                "required_status_checks": [
+                    {"context": "CI", "integration_id": 15368}
+                ],
+                "bypass_actors": [
+                    {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
+                ]
+            }
+        })
+    );
+    assert!(
+        serde_json::to_value(FactoryConfig::from_toml(FACTORY).unwrap())
+            .unwrap()
+            .get("github")
+            .is_none(),
+        "omitting the new tables must not change normalized legacy config"
+    );
+    let explicitly_empty = FACTORY.replace("[acme.bootstrap]", "[acme.github]\n\n[acme.bootstrap]");
+    assert_eq!(
+        serde_json::to_value(FactoryConfig::from_toml(&explicitly_empty).unwrap()).unwrap()["github"],
+        serde_json::json!({}),
+        "an explicitly empty table must still participate in normalized config binding"
+    );
+}
+
+#[test]
+fn configurable_github_settings_reject_invalid_names_lists_and_actor_values() {
+    for settings in [
+        r"[acme.github.ruleset]
+required_status_checks = []",
+        r#"[acme.github.ruleset]
+required_status_checks = [{ context = "CI" }, { context = "CI", integration_id = 12 }]"#,
+        r#"[acme.github.ruleset]
+required_status_checks = [{ context = "not-CI" }]"#,
+        r#"[acme.github.ruleset]
+required_status_checks = [{ context = "ci" }]"#,
+        r#"[acme.github.ruleset]
+required_status_checks = [{ context = "CI", integration_id = 0 }]"#,
+        r#"[acme.github.ruleset]
+required_status_checks = [{ context = "CI", integration_id = -1 }]"#,
+        r#"[acme.github.ruleset]
+bypass_actors = [
+  { actor_type = "Team", actor_id = 4, bypass_mode = "always" },
+  { actor_type = "Team", actor_id = 4, bypass_mode = "pull_request" }
+]"#,
+        r#"[acme.github.ruleset]
+bypass_actors = [{ actor_type = "User", actor_id = 1, bypass_mode = "always" }]"#,
+        r#"[acme.github.ruleset]
+bypass_actors = [{ actor_type = "Team", actor_id = 1, bypass_mode = "sometimes" }]"#,
+        r#"[acme.github.ruleset]
+bypass_actors = [{ actor_type = "Team", actor_id = 0, bypass_mode = "always" }]"#,
+        r#"[acme.github.ruleset]
+bypass_actors = [{ actor_type = "Team", actor_id = -1, bypass_mode = "always" }]"#,
+        r#"[acme.github.ruleset]
+name = " protected-main""#,
+        r#"[acme.github.ruleset]
+required_status_checks = [{ context = "CI " }]"#,
+        r#"[acme.github.repository]
+has_wiki = "false""#,
+        r"[acme.github.ruleset]
+unknown = true",
+        r"[acme.github.repository]
+unknown = true",
+    ] {
+        let input = FACTORY.replace(
+            "[acme.bootstrap]",
+            &format!("{settings}\n\n[acme.bootstrap]"),
+        );
+        assert!(
+            FactoryConfig::from_toml(&input).is_err(),
+            "invalid GitHub config was accepted: {settings}"
+        );
+    }
+
+    let wrong_order = FACTORY
+        .replace(
+            r#"required_checks = ["CI"]"#,
+            r#"required_checks = ["CI", "external/check"]"#,
+        )
+        .replace(
+            "[acme.bootstrap]",
+            "[acme.github.ruleset]\nrequired_status_checks = [{ context = \"external/check\" }, { context = \"CI\" }]\n\n[acme.bootstrap]",
+        );
+    assert!(
+        FactoryConfig::from_toml(&wrong_order).is_err(),
+        "reordered required_status_checks must be rejected"
+    );
+}
+
+#[test]
 fn reports_malformed_toml() {
     let error =
         FactoryConfig::from_toml("schema_version = [").expect_err("malformed TOML should fail");
