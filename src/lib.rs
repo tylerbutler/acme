@@ -27,6 +27,6 @@ pub use dispatch::{
 pub use doctor::{
     Check, DoctorReport, GitHubError, GitHubMethod, GitHubTransport, UnverifiedCheck,
     checkout_repository, run_doctor, run_doctor_fix, run_doctor_fix_with_compiled_inputs,
-    run_doctor_with_compiled_inputs,
+    run_doctor_with_compiled_inputs, supports_doctor_fix,
 };
 pub use manifest::{ManifestError, ModuleManifest};

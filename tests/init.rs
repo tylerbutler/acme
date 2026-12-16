@@ -276,14 +276,29 @@ fn gleam_unsafe_inputs_are_rejected_before_any_command_writes() {
 
 #[test]
 fn gleam_doctor_fix_cli_rejects_without_git_or_gh_and_without_inputs() {
-    for language in ["gleam", "rust"] {
-        let workspace = library_workspace("existing");
-        workspace.change(|config| config["languages"] = vec![language].into());
-        let output = workspace.run(&["doctor", "--fix"]);
-        assert!(!output.status.success(), "{language}");
+    for (profile, language, management) in [
+        ("library", "gleam", "existing"),
+        ("library", "rust", "existing"),
+        ("cli", "gleam", "generated"),
+    ] {
+        let workspace = library_workspace(management);
+        workspace.change(|config| {
+            config["profile"] = profile.into();
+            config["languages"] = vec![language].into();
+        });
+        let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+            .args(["doctor", "--fix"])
+            .current_dir(&workspace.0)
+            .env("PATH", "")
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "{profile}/{language}/{management}"
+        );
         assert!(
             String::from_utf8_lossy(&output.stdout).contains("read-only acme doctor"),
-            "{language}"
+            "{profile}/{language}/{management}"
         );
     }
 }

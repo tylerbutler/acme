@@ -7,7 +7,9 @@ use std::path::Path;
 
 mod agents;
 mod repair;
-pub use repair::{checkout_repository, run_doctor_fix, run_doctor_fix_with_compiled_inputs};
+pub use repair::{
+    checkout_repository, run_doctor_fix, run_doctor_fix_with_compiled_inputs, supports_doctor_fix,
+};
 
 pub trait GitHubTransport {
     fn get(&self, endpoint: &str) -> Result<Vec<Value>, GitHubError>;

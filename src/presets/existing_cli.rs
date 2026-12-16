@@ -2,24 +2,13 @@ use super::library::{
     directory_entries, error, feature_names, literal, parse_toml, read_toml, require_source,
     validate_cargo_config, validate_lockfile, validate_manifest_dependencies, version,
 };
-use crate::render::{SyncError, check_directories, read_regular};
+use crate::render::{SyncError, checked_root, read_regular};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 use toml::Value;
 
 pub fn preflight_existing_cli(root: &Path) -> Result<(), SyncError> {
-    if root
-        .components()
-        .any(|component| component == Component::ParentDir)
-    {
-        return Err(error("CLI root must not contain parent (..) components"));
-    }
-    let root = std::path::absolute(root)
-        .map_err(|source| error(&format!("cannot resolve {}: {source}", root.display())))?;
-    check_directories(&root)?;
-    if !root.is_dir() {
-        return Err(error("CLI root must be an existing directory"));
-    }
+    let root = checked_root(root, "CLI")?;
     let manifest = read_toml(&root, "Cargo.toml")?;
     validate_manifest(&root, &manifest)?;
     validate_lockfile(&read_toml(&root, "Cargo.lock")?)?;

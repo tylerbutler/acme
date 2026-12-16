@@ -37,25 +37,18 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
         }
     }
     let ci = &config.modules.ci;
-    if preset == Preset::GleamLibrary && ci.management == CiManagement::Generated {
-        return Err(RenderPlanError(
-            "Gleam generated CI is unsupported; configure existing CI".into(),
-        ));
-    }
-    if ci.management == CiManagement::Existing {
-        validate_existing_ci(config)?;
-    }
-    if preset != Preset::RustCli
-        && (config.autonomy != "L3"
-            || config.coordinator.automatic_dispatch
-            || !ci.enabled
-            || !config.modules.merge.enabled
-            || config.engines.review.enabled)
-    {
-        return Err(RenderPlanError("library requires L3, disabled automatic dispatch and review, enabled CI and human merge".into()));
-    }
     match ci.management {
         CiManagement::Generated => {
+            if preset == Preset::GleamLibrary {
+                return Err(RenderPlanError(
+                    "Gleam generated CI is unsupported; configure existing CI".into(),
+                ));
+            }
+            if preset != Preset::RustCli && (!ci.enabled || !has_strict_guardrails(config)) {
+                return Err(RenderPlanError(
+                    "library requires L3, disabled automatic dispatch and review, enabled CI and human merge".into(),
+                ));
+            }
             if ci.enabled
                 && (ci.gate != "required-status-check"
                     || ci.required_checks.len() != 1
@@ -78,7 +71,7 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
                 ));
             }
         }
-        CiManagement::Existing => {}
+        CiManagement::Existing => validate_existing_ci(config)?,
     }
     let merge = &config.modules.merge;
     if merge.enabled
@@ -130,7 +123,7 @@ fn select_combination(config: &FactoryConfig) -> Result<Preset, RenderPlanError>
     reason = "preflight is an internal contract"
 )]
 pub(crate) fn preflight_gleam(root: &std::path::Path) -> Result<(), crate::render::SyncError> {
-    let root = library::checked_root(root)?;
+    let root = crate::render::checked_root(root, "library")?;
     for path in ["gleam.toml", ".github/workflows/ci.yml"] {
         crate::render::read_regular(&root.join(path))?.ok_or_else(|| {
             crate::render::SyncError(format!("missing {path}; prepare the authored file"))
@@ -139,16 +132,19 @@ pub(crate) fn preflight_gleam(root: &std::path::Path) -> Result<(), crate::rende
     Ok(())
 }
 
+fn has_strict_guardrails(config: &FactoryConfig) -> bool {
+    config.autonomy == "L3"
+        && !config.coordinator.automatic_dispatch
+        && config.modules.merge.enabled
+        && !config.engines.review.enabled
+}
+
 fn validate_existing_ci(config: &FactoryConfig) -> Result<(), RenderPlanError> {
     let ci = &config.modules.ci;
     if !ci.enabled {
         return Err(RenderPlanError("existing CI requires enabled CI".into()));
     }
-    if config.autonomy != "L3"
-        || config.coordinator.automatic_dispatch
-        || !config.modules.merge.enabled
-        || config.engines.review.enabled
-    {
+    if !has_strict_guardrails(config) {
         return Err(RenderPlanError(
             "existing CI requires L3, disabled automatic dispatch and review, and human merge"
                 .into(),

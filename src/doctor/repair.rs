@@ -43,6 +43,13 @@ pub fn run_doctor_fix(
     run_doctor_fix_with_compiled_inputs(config, root, github, checkout, None)
 }
 
+#[must_use]
+pub fn supports_doctor_fix(config: &FactoryConfig) -> bool {
+    config.profile != "library"
+        && config.languages == ["rust"]
+        && config.modules.ci.management != crate::config::CiManagement::Existing
+}
+
 /// Apply only existing settings repairs, then check fresh state with the same review inputs.
 #[must_use]
 pub fn run_doctor_fix_with_compiled_inputs(
@@ -56,12 +63,10 @@ pub fn run_doctor_fix_with_compiled_inputs(
         checks: Vec::new(),
         unverified: Vec::new(),
     };
-    if config.profile == "library"
-        || config.modules.ci.management == crate::config::CiManagement::Existing
-    {
+    if !supports_doctor_fix(config) {
         plan_failure(
             &mut report,
-            "doctor --fix does not support library presets or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
+            "doctor --fix does not support library presets, non-Rust configs, or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
         );
         return report;
     }

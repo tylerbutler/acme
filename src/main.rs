@@ -1,6 +1,6 @@
 use acme::{
     FactoryConfig, GitHubError, GitHubMethod, GitHubTransport, checkout_repository,
-    run_doctor_fix_with_compiled_inputs, run_doctor_with_compiled_inputs,
+    run_doctor_fix_with_compiled_inputs, run_doctor_with_compiled_inputs, supports_doctor_fix,
 };
 use serde_json::Value;
 use std::env;
@@ -69,12 +69,10 @@ fn run() -> Result<(), String> {
     let root =
         env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
     let report = if fix {
-        let checkout = if config.profile == "library"
-            || config.modules.ci.management == acme::config::CiManagement::Existing
-        {
-            None
-        } else {
+        let checkout = if supports_doctor_fix(&config) {
             checkout_repository(&root)?
+        } else {
+            None
         };
         run_doctor_fix_with_compiled_inputs(
             &config,

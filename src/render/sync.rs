@@ -114,7 +114,7 @@ pub fn sync_repository_with_compiled_inputs(
     check: bool,
     compiled_inputs: Option<&Path>,
 ) -> Result<SyncReport, SyncError> {
-    let root = checked_sync_root(root)?;
+    let root = checked_root(root, "sync")?;
     reject_existing_ci_handoff(config, &root)?;
     let plan = final_byte_plan(config, &root, compiled_inputs)
         .map_err(|error| SyncError(error.to_string()))?;
@@ -141,7 +141,7 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     init::validate_config(&config)?;
     let render_plan = build_render_plan(&config).map_err(|error| SyncError(error.to_string()))?;
     let preset = presets::select(&config).map_err(|error| SyncError(error.to_string()))?;
-    let root = checked_sync_root(root)?;
+    let root = checked_root(root, "sync")?;
     let mut changes = BTreeMap::new();
     let library_inputs = prepare_init(&config, preset, &root, &bytes, &mut changes)?;
     let plan = m2_byte_plan_with_inputs(&render_plan, preset, library_inputs.as_ref())
@@ -149,23 +149,28 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     synchronize_with_changes(&root, false, changes, plan)
 }
 
-fn checked_sync_root(root: &Path) -> Result<PathBuf, SyncError> {
+pub fn checked_root(root: &Path, label: &str) -> Result<PathBuf, SyncError> {
+    if root.as_os_str().is_empty() {
+        return Err(SyncError(format!(
+            "{label} root must be an existing directory"
+        )));
+    }
     if root.components().any(|part| part == Component::ParentDir) {
-        return Err(SyncError(
-            "sync root must not contain parent (..) components".to_owned(),
-        ));
+        return Err(SyncError(format!(
+            "{label} root must not contain parent (..) components"
+        )));
     }
     let root = std::path::absolute(root).map_err(|error| io_error(root, &error))?;
     if root.components().any(|part| part == Component::ParentDir) {
-        return Err(SyncError(
-            "sync root must not contain parent (..) components".to_owned(),
-        ));
+        return Err(SyncError(format!(
+            "{label} root must not contain parent (..) components"
+        )));
     }
     check_directories(&root)?;
     if !root.is_dir() {
-        return Err(SyncError(
-            "sync root must be an existing directory".to_owned(),
-        ));
+        return Err(SyncError(format!(
+            "{label} root must be an existing directory"
+        )));
     }
     Ok(root)
 }
