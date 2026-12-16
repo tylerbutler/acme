@@ -64,27 +64,55 @@ For explicit spec PR links in this repository,
 use `pull_request_read` with `method: get` to check merge metadata first.
 If metadata proves that the PR is unmerged or targets another branch,
 report that gap and skip changed-file reads.
+Unavailable metadata remains unverified.
 Only for a verified merge into the default branch, read changed files
-with `method: get_files`.
+with `method: get_files` and `perPage: 100`.
+Permit at most three changed-files calls per explicit spec PR, including any
+retry. Start at page 1 and advance consecutively only after a usable page
+without the linked path. Stop when a permitted response establishes an exact
+linked-path match or trustworthy enumeration is complete.
+An otherwise retryable transient failure or unusable response permits at most
+one retry of the same method and page, within the same three-call budget.
+If that retry remains unusable, stop as unverified.
+Stop recovery immediately on integrity filtering, permission denial or
+explicit access denial. Do not retry denied evidence through another tool,
+method, endpoint or credential. Do not add tool access or weaken integrity
+requirements.
 Verify that the PR merged into the default branch and changes a linked spec.
-Read all changed-file pages needed to verify the match.
+A path mismatch requires a trustworthy complete enumeration, not an empty or
+short reply accompanied by filtering, failure, truncation or a contradictory
+file count. If the budget ends without a match or trustworthy completion,
+report the path check as unverified.
 Issue prose, comments and closed issue states are not merge evidence.
 A proposed-status heading alone does not establish whether a spec PR is merged.
 Use verified merge metadata, not stale status text, to establish PR state.
 
-Do not propose `needs-spec` when required detail is present and verified
-specification evidence covers the scope. An unfinished implementation dependency
-alone is not a specification gap. Reuse a suitable existing merged spec; do not
-require a new spec for every issue.
+Do not propose `needs-spec` when required detail is present, verified
+specification evidence covers the scope, and no independent specification or
+reference gap is established. An unfinished implementation dependency alone is
+not a specification gap. Reuse a suitable existing merged spec; do not require a
+new spec for every issue.
 
-Propose `needs-spec` when required detail or specification coverage is missing,
-an explicit spec PR is verified as unmerged, or evidence cannot be verified.
+Propose `needs-spec` only for an established specification gap: missing
+required issue detail, a verified missing spec, a spec available only as an
+unmerged proposal, a verified mismatched spec reference, or demonstrably
+uncovered scope. A link alone does not establish coverage.
+Do not propose `needs-spec` solely because evidence is unavailable,
+incomplete, failed, filtered or exhausted its recovery limit.
+Report each affected check as explicitly unverified and state the reason.
+Do not turn an unverified check into a claim of missing specification,
+verified coverage, verified PR provenance or build approval.
+Independently established gaps may still justify `needs-spec`; distinguish
+them from unavailable evidence.
+Assess specification coverage, explicit spec-PR provenance, build
+authorization, implementation prerequisites and operational choices separately.
+Pending approval, dependencies or rollout decisions alone are not specification
+gaps.
 Propose one comment that distinguishes known gaps from unavailable evidence.
 Name each missing detail, missing or draft spec, mismatched spec PR, or
 uncovered acceptance scenario. Report API or permission failures as unverified
 evidence and name the failed check. Do not claim that a spec is absent or a PR
 is open when verification failed.
-Do not retry a denied read through another tool, endpoint or credential.
 An unavailable evidence check is a completed advisory assessment when you can
 report the gap through the declared safe outputs.
 Use `report_incomplete` only when you cannot complete that assessment or submit

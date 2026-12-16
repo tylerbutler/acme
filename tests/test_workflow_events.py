@@ -333,6 +333,8 @@ class CompiledEventFixtures(WorkflowEventFixture, unittest.TestCase):
                     with self.subTest(path=path, case=case):
                         for requirement in requirements:
                             self.assertIn(requirement, source)
+                if workflow == "intake":
+                    self.assertNotIn("or evidence cannot be verified", source)
 
     def test_intake_inventory_hashes_match_reviewed_files(self):
         record = json.loads((ROOT / "factory/managed-files.json").read_text())
