@@ -1,110 +1,104 @@
-# Factory architecture and modular validation
+# Factory architecture
 
-**Design overview | 2026-12-16 | No implementation or operational authorization**
+**Design proposal, 16 December 2026.** Based on [this Acme revision][baseline].
 
-Acme configures a software factory through a deterministic Rust CLI. Humans,
-agents and existing tools perform the selected engineering work. The CLI
-does not call an LLM or execute a universal lifecycle pipeline.
+Acme reads approved configuration and manages factory files. The Rust CLI
+validates inputs, renders repeatable output and tracks the files it owns.
+Humans, agents and existing tools do the development work. The CLI does not
+call an LLM.
 
-This overview distinguishes implemented support, recorded proof, a recommended
-initial validation boundary, and future proposals. The baseline is Acme main
-at [`0895bb3df60537d7663af5940489ecedc1912c40`][baseline]. Historical checks
-below concern their recorded revisions; this document does not refresh them.
-See the [SDLC module proposal](sdlc-factory-module-proposal.md) for the full
-stage map, ownership inventories and responsibility contracts.
-
-## Architecture
-
-[ADR 0002][adr] separates responsibility, implementation, ownership and
-evidence. Its human merge in [#162][adr-pr] establishes the design direction,
-not implementation approval for a composition framework or future modules.
-Its old "pending" heading does not describe that merge.
+## How it works
 
 ```mermaid
 flowchart TD
-    proposal["Human or agent proposes configuration"]
-    approval["Human approves acme configuration"]
-    catalog["Built-in presets and exact asset catalogs<br/>needs / provides / gate"]
-    cli["Deterministic Rust CLI<br/>typed validation and bounded planning"]
-    assets["Local init / compile / render / sync<br/>reviewed bytes and owned paths"]
-    assetReview["Human reviews and merges configuration and assets"]
-    work["Selected workflows, humans and external tools<br/>perform the engineering work"]
-    evidence["Native PR, check and run evidence"]
+    proposal["Human or agent drafts configuration"]
+    approval["Human approves configuration"]
+    catalog["Built-in modules and presets"]
+    cli["Rust CLI<br/>Validate inputs and plan file changes"]
+    assets["init / compile / render / sync<br/>Files for review"]
+    assetReview["Human reviews and merges file changes"]
+    work["Humans, workflows and existing tools<br/>Build, check and review"]
+    evidence["PRs, check results and run logs"]
 
     proposal --> approval --> cli
     catalog --> cli --> assets --> assetReview --> work --> evidence
-    cli -. "read-only doctor observes supported assets and settings" .-> work
-    evidence -. "human assessment and scoped follow-up" .-> proposal
+    cli -. "doctor checks files and GitHub settings" .-> work
+    evidence -. "human reviews results" .-> proposal
 ```
 
-The arrows show responsibilities and observations, not a new executor or
-manifest I/O protocol. Configuration approval, code-change merge and
-operational consent remain separate.
+The owner merged [ADR 0002][adr] in [#162][adr-pr]. It separates four questions:
+what the project needs, who does the work, which files Acme owns, and what
+evidence shows the result.
 
-| Design concern | Current mechanism | Boundary |
-| --- | --- | --- |
-| Select a supported factory | Namespaced `[acme]` config, typed validation, bounded Rust presets | Config selection does not qualify an unsupported project or integration. |
-| Resolve declared capabilities | Built-in manifests with `name`, `needs`, `provides`, `gate`; dependency checks | The planner rejects missing/ambiguous providers and cycles. It does not observe approval, run work or verify a gate result. |
-| Manage exact assets | Cataloged paths, deterministic output, reviewed compiled inputs, ownership hashes, no-write `sync --check` | Acme does not adopt arbitrary authored files. Sync has no rollback or concurrent-writer guarantee. |
-| Use human or existing implementations | Supported human stages; generated or existing CI for Rust libraries | A human needs no dummy workflow. Existing CI can provide the selected capability while Acme owns no CI files. Generic provider selection remains design direction. |
-| Establish results | Revision-specific commands, PRs, checks, human decisions and provider-native records | Selected assets and hashes prove neither execution nor sufficient assurance. No generic evidence ledger exists. |
+Existing CI is a useful example. A Rust library can keep its authored CI
+workflow while selecting the `ci` capability. Acme owns no CI files in that
+mode. `doctor` reports the workflow's behavior and execution as `UNVERIFIED`.
+Switching from generated CI to existing CI requires a manual ownership handoff.
 
-The [planner][planner], [asset catalog][catalog], [agent catalog][agent-catalog]
-and [manifest type][manifest] bound the current runtime. Agent modules require
-explicit compilation and review before full render/sync. Consumers use
-validated, captured output bytes. Read-only `doctor` checks supported local
-assets and remote settings; in existing-library-CI mode it reports authored
-workflow semantics and execution as `UNVERIFIED`.
+The [asset catalog][catalog] and [agent catalog][agent-catalog] list the files
+each built-in module owns. [Manifests][manifest] declare `name`, `needs`,
+`provides` and `gate`. The [planner][planner] checks for missing or duplicate
+providers and dependency cycles. A declared gate does not prove that someone
+approved the work or that a check passed.
 
-## Module map and validation boundary
+For agent modules, compile and review the workflows before render or sync.
+The CLI validates those compiled inputs and uses the captured bytes.
+`sync` checks ownership hashes before changing files; `sync --check` writes
+nothing. An I/O error can leave partial changes, and sync does not protect
+against concurrent checkout writers.
 
-**The cited evidence does not establish an approved initial modular-validation
-scope.** The first boundary below is this proposal's recommendation: observe
-the existing approved delivery loop before adding modules. It is not a claim
-that new validation ran or that the owner approved future work.
+Acme supports generated CI for Rust CLIs and libraries, and existing CI for
+Rust libraries. The [SDLC module proposal](sdlc-factory-module-proposal.md)
+lists the supported combinations and proposed module details.
 
-Solid arrows show existing responsibility handoffs. Dotted arrows show optional
-future relationships, not mandatory dependencies or installed integrations.
-Node labels distinguish implemented modules, human/external actors,
-design-only work and new proposals; placement does not change those states.
+## Modules and the first validation
+
+Start with an approved change in the current issue-to-merge flow. Use the
+manual review pilot to record the issue, checks, review and human merge.
+This first validation is a recommendation; the cited records do not include
+an approved plan for it.
+
+Blue nodes are implemented modules. Gray nodes are people or external tools.
+Yellow nodes are unimplemented designs; purple nodes are new proposals.
+Solid arrows show the current flow. Dotted arrows show optional future links.
 
 ```mermaid
 flowchart TD
-    subgraph initial["Recommended initial validation: existing loop, no new module"]
-        forms["issue-forms + labels<br/>Implemented assets"]
-        intake["intake<br/>Implemented triage"]
-        spec["spec<br/>Human scope and build authorization"]
-        build["build_cloud<br/>Implemented assignment"]
-        builder["External builder or human<br/>Implementation and draft PR"]
-        ci["ci<br/>Implemented, supported Rust modes"]
-        review["review<br/>Human practice"]
-        ruleset["ruleset<br/>Implemented protection fixture"]
-        merge["merge<br/>Human code-change merge"]
+    subgraph initial["Recommended first validation: current issue-to-merge flow"]
+        forms["issue-forms + labels<br/>Describe and classify work"]
+        intake["intake<br/>Triage issues"]
+        spec["spec<br/>Human approves build scope"]
+        build["build_cloud<br/>Assign a builder"]
+        builder["Human or external builder<br/>Code and draft PR"]
+        ci["ci<br/>Supported Rust checks"]
+        review["review<br/>Human reviews changes"]
+        ruleset["ruleset<br/>Merge protections"]
+        merge["merge<br/>Human merges code"]
 
         forms --> intake --> spec --> build --> builder
         builder --> ci --> review --> merge
         ruleset --> merge
     end
 
-    subgraph future["Outside initial validation: optional downstream responsibilities"]
-        intent["release_intent<br/>Design-only preview proposal"]
+    subgraph future["Later options: outside the first validation"]
+        intent["release_intent<br/>Proposed release preview"]
         releasePR["Human or existing tool prepares release PR<br/>Human merges the release PR"]
-        publication["github-release-execution<br/>Design only; human publication today"]
-        deployment["deployment<br/>New proposal: observe an existing pipeline"]
-        experiments["experiments<br/>New proposal: observe exposure and metrics"]
-        ops["ops<br/>Deferred; narrow observer proposed"]
+        publication["github-release-execution<br/>Proposed publisher"]
+        deployment["deployment<br/>Proposed pipeline observer"]
+        experiments["experiments<br/>Proposed exposure and metrics observer"]
+        ops["ops<br/>Deferred incident observer"]
     end
 
-    builder -. "native change intent" .-> intent
-    intent -. "preview can inform preparation" .-> releasePR
-    merge -. "optional release selection" .-> releasePR
-    releasePR -. "distinct publication handoff" .-> publication
-    publication -. "if the pipeline consumes these assets" .-> deployment
-    merge -. "an existing pipeline can supply the artifact" .-> deployment
-    deployment -. "running revision context" .-> experiments
-    deployment -. "operational observations" .-> ops
-    experiments -. "exposure observations" .-> ops
-    ops -. "finding for the approved change loop" .-> intake
+    builder -. "change details" .-> intent
+    intent -. "preview" .-> releasePR
+    merge -. "choose release content" .-> releasePR
+    releasePR -. "publish the merged revision" .-> publication
+    publication -. "release artifact" .-> deployment
+    merge -. "artifact from an existing pipeline" .-> deployment
+    deployment -. "running version" .-> experiments
+    deployment -. "deployment results" .-> ops
+    experiments -. "exposure and metrics" .-> ops
+    ops -. "follow-up issue" .-> intake
 
     classDef implemented fill:#ddf4ff,stroke:#0969da,color:#24292f
     classDef actor fill:#f6f8fa,stroke:#57606a,color:#24292f
@@ -116,80 +110,67 @@ flowchart TD
     class deployment,experiments proposed
 ```
 
-This is a menu, not a requirement to install all six existing asset/agent
-modules. Retain the project's approved selection; human or existing-tool work
-does not imply a new Acme module. In particular, do not enable Intake or
-Build-cloud just to validate a CI-only installation. The direct-assignment
-build route also remains available under standing authorization policy.
+Choose the modules the project needs. A CI-only installation needs no Intake
+or Build-cloud. The owner can also assign approved work to a builder through
+the direct-assignment route. Human `spec`, `review` and `merge` roles need no
+extra generated workflows.
 
-| Boundary | Included responsibilities | Status and purpose |
-| --- | --- | --- |
-| **Recommended initial observation** | Selected `issue-forms`, `labels`, `intake`, `build_cloud`, `ci`, `ruleset`; human `spec`, `review`, `merge`; external implementation | Reuse already approved useful work and the manual review pilot. Observe the first four SDLC stages without changing modules, schema, activation or dispatch. |
-| **Existing implementation qualification** | Rust CLI generated CI; Rust library generated/existing CI; namespace, ownership and compiled-input handling | Runtime and recorded fixture/compiler evidence exist. These supply a foundation, not a completed current-release installation/upgrade demonstration on an external target. |
-| **Optional release work, excluded** | `release_intent`; human/existing release-PR preparation; `github-release-execution` | The intent module in [#204][intent-pr] is preview-only. Publication in [spec 0020][release-spec] is design-only. Preserve the separate human release-PR merge. |
-| **New optional boundaries, excluded** | `deployment`, `experiments` | No schema, manifest or integration contract. Start with one observation-only provider if an approved project needs it. |
-| **Deferred work, excluded** | `ops`, automated review, `holdout`, `build_local`, broader automated provenance | M6/M7/M8 remain deferred proposals, not initial-validation dependencies. The `review` node above means human practice. |
-| **Separate acme-local work, excluded** | Spec 0022 lifecycle bookkeeping; spec 0023 scheduled issue management | Neither is a reusable module or a new catalog identifier. Merged specs do not establish implemented or activated runtime. |
+The first group covers **Spec & Research**, **Local Execution**, **Code** and
+**PR & Review**. Later options address **Deployment**, **Experiment & Flight**
+and **Livesite**. For **Maintenance**, reuse the issue-to-merge flow.
 
-The detailed proposal maps these responsibilities many-to-many across
-**Spec & Research**, **Local Execution**, **Code**, **PR & Review**,
-**Deployment**, **Experiment & Flight**, **Livesite**, and **Maintenance**.
-Maintenance reuses the change loop. Local Execution shares checks with `ci`.
-Testing, security, authorization and evidence span the modules.
+| Later option | Status |
+| --- | --- |
+| `release_intent` | Proposed in [#204][intent-pr]. Previews release intent; does not prepare or open a release PR. |
+| `github-release-execution` | Designed in [spec 0020][release-spec], not implemented. Publishes after a human merges a separate release PR. The owner publishes releases today. |
+| `deployment`, `experiments` | New proposals without config, manifests or integrations. Start by reading one existing pipeline or exposure system before considering write access. |
+| `ops`, automated review, `holdout`, `build_local`, broader automated provenance | Deferred M6/M7/M8 proposals. None is required for the first validation. |
+| Spec 0022 lifecycle bookkeeping; spec 0023 scheduled issue management | Separate work for Acme's own issues, not reusable modules. Their specs have merged; runtime remains unimplemented at this revision. |
 
-## Established proof points and their limits
+Treat release publication, deployment and exposure control as separate jobs.
+Record who owns each job and what happened. A project can deploy from an existing
+pipeline without using Acme release automation. Keep one writer for each job
+and reuse the project's tools.
 
-These are recorded results, not tests run for this documentation change.
-Human merge metadata confirms delivery; it does not extend the recorded check
-to later code or supply missing operational evidence.
+## Evidence so far
 
-| Design claim | Recorded proof | What remains unproved |
-| --- | --- | --- |
-| The approved issue-to-human-merge loop can operate | [M0 record][m0]: issue #11, successful assignment/builder/CI runs, draft [#13][m0-pr], owner merge `05ac0f08291e3f00f717c8e825e2eb7904e90df3` | This is one historical live path, not current event-path coverage or an independent review/holdout proof. |
-| Capability selection can differ from asset ownership | Human-merged [#163][library-a] and [#164][library-b]: library generated/existing CI support; existing mode keeps the `ci` provider with no CI inventory. Recorded command, preservation, transition and no-write tests passed. | Existing-CI semantics and run outcomes remain unverified. Generated-to-existing ownership transfer requires manual handoff; generic provider swapping is not implemented. |
-| Root-aware library composition works with real tools on a fixture | [#164 acceptance evidence][library-b]: four library commands and actionlint passed; real pinned compiler proofs passed at `4082dfc6bfb74d8de6d9935dac93d93e2fee8c3e`; existing-CI library `compile`, `sync` and `sync --check` passed on a temporary fixture with Intake/Build-cloud selected. | No external library target onboarding, target Actions execution or live API doctor proof. Fixture composition is not release/install/upgrade qualification. |
-| Shared configuration can preserve unrelated document content and bind compiled output to Acme settings | [Exact-head #184 verification][namespace-proof], `59fe4d51e3e0a0171f2c3e5effd3c774146de15a`: real compiler proofs, normalized-binding tests and three real compile probes passed. Foreign/format-only changes preserved all six review files; changed Acme settings rejected stale review input. [#184][namespace-pr] then human-merged. | No live-target adoption or end-to-end modular deploy/upgrade proof. Hashes detect matching input/output, not compiler authenticity. |
-| Released binaries can reproduce and manage a reviewed self-hosted inventory | Human-merged [#160][adoption]: preserved/installed `v0.6.0` binary from `e9cef3e4b323f36b68659d97277ba48790b311a1`; all 14 output paths matched checkout bytes; repeat sync and final check were clean; read-only doctor recorded 92 PASS and 3 DEFERRED. | The record concerns its isolated adoption branch, not observed primary-checkout adoption or today's namespaced target compatibility. Path-author policy, model separation and token-scope verification remained deferred. |
-| Human review can retain explicit decision/evidence boundaries | [Manual pilot checkpoint][pilot]: three owner-reviewed changes accepted; owner retained the practice. The record includes failed handoff/verification observations. | No comparable direct-assignment baseline or measured time savings. Some verification came from an assistant, and handoffs omitted required exact evidence links/commands. |
+The linked PRs and logs identify the tested revisions. These are past results;
+we have not rerun the checks for this document.
 
-**Known counterevidence matters.** The baseline [offline event-gate proof
-documentation][event-gap] records a failing missing-issue-scope case: valid spec
-evidence without a goal, acceptance scenarios or non-goals reaches the fake
-assignment API. Controller instructions supply those scope checks; deterministic
-guards do not. This overview did not rerun that proof. Do not claim complete
-mechanical build-authorization enforcement.
+| Result | Record |
+| --- | --- |
+| An approved issue went through assignment, a builder, passing CI and human merge. | [M0 live run][m0], issue #11 to [PR #13][m0-pr]. One successful path, not coverage of current event handling. |
+| Rust libraries can use generated or existing CI. Tests covered file preservation, mode changes and no-write checks. | Merged [#163][library-a] and [#164][library-b]. Existing mode retains the `ci` capability with no Acme-owned CI files. |
+| A library fixture passed its four CI commands and actionlint. Real compiler checks and library `compile`/`sync`/`sync --check` also passed with Intake and Build-cloud selected. | [#164 acceptance results][library-b]. This was a temporary fixture, not an external project's CI run. |
+| Changes outside `[acme]` and formatting changes left six compiled review files identical. Changing Acme settings caused rejection of stale compiled inputs. | [#184 exact-revision checks][namespace-proof], followed by the human merge of [#184][namespace-pr]. |
+| The installed `v0.6.0` binary reproduced 14 managed files. Repeat sync was clean; read-only doctor reported 92 PASS and 3 DEFERRED. | Merged [#160][adoption]. Checks ran in the adoption branch, before the namespaced-config change. |
+| The owner kept the manual review practice after accepting three pilot changes. | [Pilot checkpoint][pilot]. Some verification needed assistant work; handoffs omitted required evidence links or commands. |
 
-The owner also [waived dedicated M5 staged/live acceptance][m5-waiver].
-Waived checks did not pass. Local compiler or namespace proofs do not replace
-those checks or establish real token scope, actor compliance or concurrent-run
-exclusion. The #184 record includes successful local Rust CodeQL analysis with
-zero findings across 20 rules; it is not proof of no vulnerabilities or a
-GitHub-hosted security check.
+## Gaps
 
-## Smallest useful validation and follow-on choices
+- **Build approval:** the [offline event proof][event-gap] records a failure.
+  An issue with valid spec evidence but no goal, acceptance scenarios or
+  non-goals reaches the fake assignment API. Agents must check scope; the
+  current deterministic guards do not enforce it.
+- **Live use:** the owner [waived dedicated M5 staged/live tests][m5-waiver].
+  We still lack current install/upgrade evidence on an external target,
+  external library CI results and a live library `doctor` run. The #160 record
+  does not show adoption in the primary checkout.
+- **Security and isolation:** doctor leaves path-author enforcement, model
+  separation and token-scope verification deferred. The #184 local Rust
+  CodeQL run found zero findings across 20 rules; it did not cover other
+  languages or targets. File hashes detect edits, not compiler authenticity.
+  The cited checks do not prove concurrent-run exclusion.
+- **Time savings:** the review pilot has no comparable direct-assignment
+  baseline. We cannot claim measured savings.
 
-The recommendation is to **validate the existing loop before expanding it**:
-use native records from already authorized work to connect accepted scope,
-local/check results, draft head, review gaps and human merge. Record the gaps
-above, not an aggregate claim that the factory passed.
+After observing the current flow, test an approved install or upgrade on one
+target with a supporting release. Add release, deployment or experiment
+modules when that project needs them.
 
-A separate target-qualification decision can then select a supporting release,
-an approved target and a concrete install/upgrade/ownership-handoff boundary.
-The library fixture and namespace proofs reduce uncertainty for that work;
-they do not authorize or complete it.
-
-Only a demonstrated downstream need should select release preview/publication,
-one environment observer, or one exposure/incident observer. The diagram does
-not require these choices as a chain. A pipeline can deploy artifacts from an
-existing source without Acme release execution. Keep one accountable writer per
-responsibility and preserve native evidence rather than adding an orchestrator
-for each lifecycle stage.
-
-Future work still requires bounded implementation authorization and its
-prerequisites. Humans retain code-change and release-PR merge. Publication,
-rollout, activation, credentials, live adoption and repairs retain their separate
-consents. Automatic dispatch stays paused. This document supplies no executable
-tasks, schedules, runtime contracts or operational permission.
+This proposal does not authorize implementation. Humans retain code and
+release-PR merge. Activation, credentials, publication, rollout, live adoption
+and repairs need separate approval. Automatic dispatch stays paused.
 
 [baseline]: https://github.com/tylerbutler/acme/tree/0895bb3df60537d7663af5940489ecedc1912c40
 [adr]: https://github.com/tylerbutler/acme/blob/0895bb3df60537d7663af5940489ecedc1912c40/docs/adr/0002-modular-factory-composition.md#L41-L178
