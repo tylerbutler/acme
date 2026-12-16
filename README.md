@@ -205,6 +205,14 @@ inputs, permissions, exact-byte retry contract and assurance limits.
 **Qualification boundary:** Native matrix execution and live end-to-end
 publication remain unverified. They require a separately approved acme-first
 run, including verification of downloaded assets and a no-write retry.
+Policy visibility is also a blocking qualification gap. Only fully visible
+active branch rulesets are supported. The validator requires an explicit empty
+`bypass_actors` list; GitHub restricts that metadata to ruleset writers, and the
+declared `GITHUB_TOKEN` permissions do not establish that access. Missing evidence
+blocks publication. Classic branch-protection
+reads need Administration permission that `GITHUB_TOKEN` cannot receive;
+the module does not seek stronger credentials or infer that hidden actors do
+not exist. Resolve insufficient policy visibility with the owner before activation.
 Acme's own cargo-dist configuration is not installed by this change; its current
 `--version` command also needs to satisfy the native smoke contract before qualification.
 External target adoption, operational activation and credentials are not

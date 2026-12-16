@@ -269,9 +269,13 @@ def verify_policy(api, repository, branch, head):
         if summary.get("enforcement") != "active":
             continue
         detail = api.request("GET", prefix + "/rulesets/" + str(summary["id"]))
+        require(detail.get("enforcement") == "active",
+                "active ruleset visibility is unknown; owner policy qualification is required")
         require(detail.get("target") == "branch", "unsupported active ruleset target")
         conditions = detail.get("conditions", {}).get("ref_name", {})
-        includes, excludes = conditions.get("include", []), conditions.get("exclude", [])
+        includes, excludes = conditions.get("include"), conditions.get("exclude")
+        require(isinstance(includes, list) and isinstance(excludes, list),
+                "ruleset branch visibility is unknown; owner policy qualification is required")
         ref = "refs/heads/" + branch
         require(all(v in ("~DEFAULT_BRANCH", "~ALL", ref) for v in includes + excludes),
                 "unsupported branch ruleset pattern")
@@ -279,7 +283,12 @@ def verify_policy(api, repository, branch, head):
             continue
         if not any(v in ("~DEFAULT_BRANCH", "~ALL", ref) for v in includes):
             continue
-        require(not detail.get("bypass_actors"), "branch ruleset bypass is unsupported")
+        require(isinstance(detail.get("bypass_actors"), list),
+                "ruleset bypass visibility is unknown; owner must qualify explicit bypass_actors "
+                "visibility with GITHUB_TOKEN before activation")
+        require(not detail["bypass_actors"], "branch ruleset bypass is unsupported")
+        require(isinstance(detail.get("rules"), list),
+                "ruleset rule visibility is unknown; owner policy qualification is required")
         policy.append(detail)
         kinds = {rule["type"]: rule.get("parameters", {}) for rule in detail["rules"]}
         no_force_push |= "non_fast_forward" in kinds
@@ -292,28 +301,10 @@ def verify_policy(api, repository, branch, head):
             require(check.get("integration_id") == 15368 and check.get("context"),
                     "required checks must identify GitHub Actions application 15368")
             required[check["context"]] = check["integration_id"]
-    legacy = optional(api, prefix + "/branches/" + encoded(branch) + "/protection")
-    if legacy is not None:
-        require(legacy.get("enforce_admins", {}).get("enabled") is True
-                and legacy.get("required_pull_request_reviews") is not None,
-                "branch protection must require PRs without admin bypass")
-        reviews = legacy["required_pull_request_reviews"]
-        require(not reviews.get("bypass_pull_request_allowances", {}).get("users")
-                and not reviews.get("bypass_pull_request_allowances", {}).get("teams")
-                and not reviews.get("bypass_pull_request_allowances", {}).get("apps"),
-                "branch protection bypass is unsupported")
-        for check in (legacy.get("required_status_checks") or {}).get("checks", []):
-            require(check.get("app_id") == 15368, "required check app identity is unsupported")
-            required[check["context"]] = check["app_id"]
-        require(not (legacy.get("required_status_checks") or {}).get("contexts")
-                or set(legacy["required_status_checks"]["contexts"]) <= set(required),
-                "unbound legacy required status context")
-        policy.append(legacy)
-        protected = True
-        no_force_push |= legacy.get("allow_force_pushes", {}).get("enabled") is False
-        no_delete |= legacy.get("allow_deletions", {}).get("enabled") is False
     require(protected and required and no_force_push and no_delete,
-            "supported PR-only protection, no force/deletion bypass, and required checks are required")
+            "release execution requires fully visible active branch rulesets with PR-only protection, "
+            "required checks, and no force/deletion bypass; classic protection is not probed with "
+            "GITHUB_TOKEN; owner policy qualification is required before activation")
     runs = pages(api, prefix + "/commits/" + head + "/check-runs?filter=latest", "check_runs")
     observations = []
     for name, app in sorted(required.items()):

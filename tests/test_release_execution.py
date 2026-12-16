@@ -37,8 +37,10 @@ class FakeGitHub:
     def __init__(self):
         self.responses = {}
         self.writes = []
+        self.requests = []
 
     def request(self, method, endpoint, data=None, raw=False):
+        self.requests.append((method, endpoint))
         if method != "GET":
             self.writes.append((method, endpoint, data))
         value = self.responses.get((method, endpoint), release.APIError("not found", 404))
@@ -175,6 +177,36 @@ class HandoffFixture(unittest.TestCase):
 
 
 class HandoffTests(HandoffFixture):
+    def test_sufficient_visible_rulesets_do_not_read_classic_protection(self):
+        self.api.get("/branches/main/protection", release.APIError("administration permission required", 403))
+        candidate = self.validate()
+        self.assertTrue(candidate["release"])
+        self.assertFalse(any("/protection" in endpoint for _, endpoint in self.api.requests))
+        self.assertEqual(self.api.writes, [])
+
+    def test_missing_or_untyped_bypass_visibility_fails_without_credential_fallback(self):
+        self.policy["current_user_can_bypass"] = "never"
+        for value in (None, {}, "", False, "missing"):
+            if value == "missing":
+                self.policy.pop("bypass_actors", None)
+            else:
+                self.policy["bypass_actors"] = value
+            self.api.requests.clear()
+            with self.subTest(value=value), self.assertRaisesRegex(release.ReleaseError, "visibility.*unknown"):
+                self.validate()
+            self.assertFalse(any("/protection" in endpoint for _, endpoint in self.api.requests))
+            self.assertEqual(self.api.writes, [])
+
+    def test_incomplete_ruleset_protection_blocks_without_classic_permission_probe(self):
+        original = copy.deepcopy(self.policy["rules"])
+        for missing in ("pull_request", "required_status_checks", "non_fast_forward", "deletion"):
+            self.policy["rules"] = [rule for rule in original if rule["type"] != missing]
+            self.api.requests.clear()
+            with self.subTest(missing=missing), self.assertRaisesRegex(release.ReleaseError, "fully visible.*rulesets"):
+                self.validate()
+            self.assertFalse(any("/protection" in endpoint for _, endpoint in self.api.requests))
+            self.assertEqual(self.api.writes, [])
+
     def test_orphan_annotated_tag_retry_passes_real_validator_but_newer_other_tag_blocks(self):
         self.refresh()
         self.api.get("/git/ref/tags/v1.1.0", {"object": {"type": "tag", "sha": "d" * 40}})

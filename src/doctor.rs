@@ -563,7 +563,7 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         let name = manifest
             .as_ref()
             .map_or("invalid-manifest", |value| value.name.as_str());
-        // Release has typed template inputs and is checked separately only when selected.
+        // The release doctor checks typed templates only when the release module is selected.
         if name == "github-release-execution" {
             continue;
         }
