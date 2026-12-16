@@ -13,6 +13,8 @@ performs release execution and publication. Follow [ADR 0002](../adr/0002-modula
 and keep release execution separate from [spec 0020](0020-github-release-execution.md).
 
 This contract addresses [#199](https://github.com/tylerbutler/acme/issues/199).
+The bounded implementation is tracked in
+[#208](https://github.com/tylerbutler/acme/issues/208).
 Spec 0019's namespaced configuration is implemented in
 [#184](https://github.com/tylerbutler/acme/pull/184), human-merged into `main`.
 The existing-CLI work [#180](https://github.com/tylerbutler/acme/issues/180)
@@ -40,10 +42,12 @@ enabled = true
 implementation = "changie"
 app_id_secret = "RELEASE_APP_ID"
 app_private_key_secret = "RELEASE_APP_PRIVATE_KEY"
+runs_on = "ubuntu-24.04"
 
 [acme.modules.release_intent.changie]
 version_files = ["Cargo.toml:package.version"]
 update_cargo_lock = true
+version_source = "mise"
 ```
 
 `enabled` is a boolean. `implementation` is exactly `changie` or `trellis`.
@@ -52,7 +56,9 @@ their defaults are `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY`. Validate
 each against `^[A-Z][A-Z0-9_]*$` and reject the reserved `GITHUB_` prefix;
 never read, render or log secret values.
 All configured strings must be valid UTF-8 without control characters or
-newlines. Serialize them as YAML-safe scalar values, never as workflow source,
+newlines. Reject the GitHub Actions expression opener `${{` in every
+configurable string; YAML quoting does not prevent Actions expression
+evaluation. Serialize them as YAML-safe scalar values, never as workflow source,
 shell source or expression fragments.
 
 The matching `[acme.modules.release_intent.changie]` table requires a
@@ -64,31 +70,42 @@ and unsupported syntax. Optional `pr_title_template` allows only the
 fixed lock-refresh command defined below. Optional `missing_entry_hint` is
 plain comment text used in the sticky missing-entry comment, not executable
 input. Optional `runs_on` defaults to
-`ubuntu-24.04` and may select only `ubuntu-24.04` or `ubuntu-22.04`.
+`ubuntu-24.04` and may select only `ubuntu-26.04`, `ubuntu-24.04` or
+`ubuntu-22.04`. This setting applies to the changelog workflow for both
+implementations and to the Changie release workflow; it does not change the
+runner owned by the Trellis reusable workflow.
+Optional Changie `version_source` defaults to `mise` and accepts no other
+value. The exact Changie version comes from the root mise config's
+`[tools].changie` entry.
 
 The matching `[acme.modules.release_intent.trellis]` table requires
 `release_mode`, exactly `hex`, `git_only` or `mixed`. `base_branch` defaults
 to `main`; `release_branch` defaults to `release/pending`. Both must be
 valid distinct Git branch names. `version_source` defaults to `mise` and
-accepts no other value. It reads the exact Trellis version from `.mise.toml`
-`[tools].trellis`; reject moving versions and unsupported formats.
+accepts no other value. It reads the exact Trellis version from either
+`[tools].trellis` or `[tools]."github:tylerbutler/trellis"` in the root mise
+config; reject both identifiers being present, moving versions and unsupported
+formats.
 
 Reject unknown definitions, unknown fields, missing or mismatched definition
 tables, wrong types, invalid enum values, unsafe paths and every control
 character/newline. When disabled, still reject malformed input. No arbitrary
 commands, templates, URLs or action references are configurable. `runs_on` is
-the only runner setting and accepts only its two listed values.
-The changie check and release workflows use Changie `v1.27.0`;
-Trellis uses the exact version in `.mise.toml`.
+the only runner setting and accepts only its three listed values. Changie and
+Trellis versions may be plain strings or tables with a literal string `version`
+field. The root must contain exactly one regular `mise.toml` or `.mise.toml`;
+reject missing, ambiguous, symlink, non-regular, invalid UTF-8/TOML or moving
+version inputs.
 
 The module is selectable with existing supported Rust CLI and library presets
 and their supported CI modes; it does not make an otherwise unsupported
 project valid. The selected tools require separately maintained authored
 inputs: `.changie.yaml` and change fragments for Changie; `gleam.toml` with
-`[tools.trellis]`, `.mise.toml` with `[tools].trellis`, and native changelog
-configuration for Trellis. A Rust project can separately contain the Gleam
-workspace required by Trellis. Acme never creates, migrates or owns these
-inputs. Definition swaps do not convert configuration or fragments.
+`[tools.trellis]`, a root mise config with one supported Trellis identifier,
+and native changelog configuration for Trellis. A Rust project can separately
+contain the Gleam workspace required by Trellis. Acme never creates, migrates
+or owns these inputs. Definition swaps do not convert configuration or
+fragments.
 
 ## Owned outputs and workflow contract
 
@@ -139,19 +156,24 @@ Both implementations generate `.github/workflows/changelog-check.yml`:
   comparison. Use
   `permissions: contents: read` and `pull-requests: write` for sticky comments;
   declare no secrets, environments, App token or other write permissions.
-  Run on `ubuntu-24.04` and use `actions/checkout` with
+  Use the configured `runs_on` runner and `actions/checkout` with
   `persist-credentials: false`.
-- **Changie:** call the pinned
-  `tylerbutler/actions/changie-check` composite action with the fixed Changie
-  version `v1.27.0`, PR base/head SHAs, and the repository root. Post or update
+- **Changie:** read the exact Changie pin from the trusted PR base's root mise
+  config and pass it to the pinned `tylerbutler/actions/changie-check` composite
+  action with the PR base/head SHAs and repository root. Post or update
   the sticky comment before a final step fails the job when `needs-entry` is
   true. The comment step must run with `if: always()` so it can report failure.
   Its `preview` output may be included in the sticky comment; use
   `missing_entry_hint` when the action reports that an entry is required but
-  none was added.
-- **Trellis:** check out the PR base SHA and copy its `.mise.toml` to a
+  none was added. The version is read from the trusted base mise config rather
+  than hardcoded in the generated workflow.
+- **Trellis:** check out the PR base SHA and select its one regular root mise
+  config (`mise.toml` or `.mise.toml`), rejecting a missing, ambiguous or
+  symlinked choice. Parse the complete TOML with a real parser and validate one
+  exact Trellis pin before setting up project tools. Copy the file to a
   runner-temporary trusted path. Set `MISE_CONFIG_FILE` in the mise setup
-  environment to that copy, install mise tools from it, and resolve the
+  environment to that copy, install mise tools from it, verify the installed
+  request matches the parsed pin, and resolve the
   absolute Trellis binary path before checking out the PR head SHA. Use
   `fetch-depth: 0`. Keep the copied config and `MISE_CONFIG_FILE` setting in
   job or step environment after checkout. Run the absolute binary path, not a
@@ -189,14 +211,15 @@ workflow-level `permissions: contents: read` and
   `contents: write` and `pull-requests: write`. The installed App must have
   those permissions. The job's `GITHUB_TOKEN` has only `contents: read`.
   Call the pinned
-  `tylerbutler/actions/changie-release` action with fixed Changie version
-  `v1.27.0`, `version: auto`, configured `version_files`,
+  `tylerbutler/actions/changie-release` action with the exact Changie version
+  from the checked-out root mise config, `version: auto`, configured `version_files`,
   `pr_title_template` (or its default),
   `base: main`, `branch-template: release/next`, `labels: ''`, the validated
   `runs_on` runner for this job only, and the App token as `token:`. Grant the
   job only `contents: read`; the App token supplies the requested write
-  permissions. Render `version_files` as a literal YAML scalar containing one
-  validated entry per line. The action may batch
+  permissions. Render `version_files` as a literal YAML block containing raw
+  validated entries, one per line; do not quote entries inside the block
+  scalar. The action may batch
   fragments, update `CHANGELOG.md` and
   the configured version files, then create or update the release PR. If
   `update_cargo_lock` is true, set
@@ -206,8 +229,9 @@ workflow-level `permissions: contents: read` and
   any other value. The checked-out repository's `Cargo.toml` and pinned
   `rust-toolchain.toml` are required when lock updates are enabled. Do not
   assume a `Cargo.lock` already exists; the fixed command may create one.
-- **Trellis:** resolve the exact `trellis_version` from trusted `.mise.toml`
-  `[tools].trellis` and call the pinned
+- **Trellis:** resolve the exact `trellis_version` from the checked-out root
+  mise config (`[tools].trellis` or `[tools]."github:tylerbutler/trellis"`)
+  and call the pinned
   `tylerbutler/actions/.github/workflows/trellis-release.yml` reusable
   workflow with `phase: prepare`, configured `base`, `release_branch` and
   `release_mode`. Map only the two configured App secret names to the callee's
@@ -243,13 +267,18 @@ project tool:
   `Cargo.toml` and a pinned `rust-toolchain.toml` must be regular UTF-8 files
   when lock updates are enabled.
 - **Trellis:** `gleam.toml` is a regular UTF-8 TOML file containing
-  `[tools.trellis]`; `.mise.toml` is a regular UTF-8 TOML file containing
-  `[tools]` with an exact `trellis` version.
+  `[tools.trellis]`; the single root mise config is regular UTF-8 TOML
+  containing `[tools]` with exactly one supported Trellis identifier and an
+  exact version. Changie also requires `[tools].changie` with an exact version.
 
 Reject symlinks, non-regular files, invalid UTF-8/TOML, missing tables and
-missing or moving Trellis versions before any write. Do not attempt to validate
+missing or moving tool versions before any write. Do not attempt to validate
 all tool-specific changelog semantics or execute mise, Changie, Trellis, Gleam
-or project hooks during local preflight.
+or project hooks during local preflight. In workflows, use a real TOML parser
+available on all supported runners to parse the trusted config before
+installing project-declared tools, then verify the installed mise request
+matches that exact parsed pin. Provision any parser runtime in an isolated
+directory with project config loading disabled.
 
 ## Command lifecycle
 
@@ -325,13 +354,13 @@ this contract. Its acceptance scenarios are:
    comment header, permissions, configured secret-name expressions, fixed
    action SHAs and ratchet comments. Run actionlint on both workflows.
 3. Use fake PR events to verify Changie uses `changie-check` with base/head
-   SHAs and a fixed tool version, posts or updates its sticky comment before
+   SHAs and the trusted base's exact tool version, posts or updates its sticky comment before
    failing when a changelog entry is required, and posts comments only for
    same-repository PRs. Verify fork PRs still check without a comment or
    secret access. Test untrusted preview text cannot execute shell or
    JavaScript and cannot inject a workflow command.
-4. Verify Trellis PR checks set `MISE_CONFIG_FILE` to the trusted base
-   `.mise.toml`, resolve the absolute Trellis binary before checkout, then run
+4. Verify Trellis PR checks set `MISE_CONFIG_FILE` to the trusted base root
+   mise config, resolve the absolute Trellis and Gleam binaries before checkout, then run
    it on the PR head tree. Preserve failure status while posting the report and
    skip comment writes on forks. Exercise hostile PR `.mise.toml`, mise shims,
    Gleam hooks and project tasks; assert none runs during untrusted checks.

@@ -50,7 +50,58 @@ struct FactoryDocument {
 
 #[must_use]
 pub fn factory_schema() -> schemars::schema::RootSchema {
-    schemars::schema_for!(FactoryDocument)
+    let mut schema = serde_json::to_value(schemars::schema_for!(FactoryDocument))
+        .expect("generated JSON Schema should serialize");
+    let release_intent = &mut schema["definitions"]["ReleaseIntentModuleConfig"];
+    release_intent["oneOf"] = serde_json::json!([
+        {
+            "properties": { "implementation": { "const": "changie" } },
+            "required": ["implementation", "changie"],
+            "not": { "required": ["trellis"] }
+        },
+        {
+            "properties": { "implementation": { "const": "trellis" } },
+            "required": ["implementation", "trellis"],
+            "not": { "required": ["changie"] }
+        }
+    ]);
+
+    for field in ["app_id_secret", "app_private_key_secret"] {
+        let secret = &mut release_intent["properties"][field];
+        secret["pattern"] = serde_json::json!("^[A-Z][A-Z0-9_]*$");
+        secret["not"] = serde_json::json!({ "pattern": "^GITHUB_" });
+    }
+
+    let changie = &mut schema["definitions"]["ChangieReleaseIntentConfig"]["properties"];
+    changie["version_files"]["minItems"] = serde_json::json!(1);
+    changie["version_files"]["items"]["pattern"] = serde_json::json!(
+        "^[A-Za-z0-9._-][A-Za-z0-9._/-]*\\.toml:[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*$"
+    );
+    changie["version_files"]["items"]["not"] = serde_json::json!({
+        "anyOf": [
+            { "pattern": "(^|/)\\.\\.?(/|:)|//|/:" },
+            { "pattern": "\\$\\{\\{" }
+        ]
+    });
+    changie["pr_title_template"]["pattern"] =
+        serde_json::json!("^(?:[^{}\\x00-\\x1f\\x7f]|\\{version\\})*$");
+    changie["pr_title_template"]["not"] = serde_json::json!({ "pattern": "\\$\\{\\{" });
+    changie["missing_entry_hint"]["pattern"] = serde_json::json!("^[^\\x00-\\x1f\\x7f]*$");
+    changie["missing_entry_hint"]["not"] = serde_json::json!({ "pattern": "\\$\\{\\{" });
+
+    let trellis = &mut schema["definitions"]["TrellisReleaseIntentConfig"]["properties"];
+    for field in ["base_branch", "release_branch"] {
+        let branch = &mut trellis[field];
+        branch["pattern"] = serde_json::json!("^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$");
+        branch["not"] = serde_json::json!({
+            "anyOf": [
+                { "pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))" },
+                { "pattern": "\\$\\{\\{" }
+            ]
+        });
+    }
+
+    serde_json::from_value(schema).expect("augmented factory schema should remain valid")
 }
 
 impl FactoryConfig {
@@ -123,6 +174,11 @@ impl FactoryConfig {
             if module.enabled {
                 return Err(ConfigError::EnabledStubModule(name));
             }
+        }
+        if let Some(module) = &config.modules.release_intent {
+            module
+                .validate()
+                .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
         }
 
         Ok(config)
@@ -314,6 +370,274 @@ pub struct ModulesConfig {
     pub build_local: DisabledModuleConfig,
     pub release: DisabledModuleConfig,
     pub ops: DisabledModuleConfig,
+    #[serde(default, skip_serializing_if = "release_intent_is_disabled")]
+    pub release_intent: Option<ReleaseIntentModuleConfig>,
+}
+
+#[allow(clippy::ref_option)]
+// Serde's `skip_serializing_if` callback receives a reference to the field.
+fn release_intent_is_disabled(module: &Option<ReleaseIntentModuleConfig>) -> bool {
+    module.as_ref().is_none_or(|module| !module.enabled)
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseIntentModuleConfig {
+    pub enabled: bool,
+    pub implementation: ReleaseIntentImplementation,
+    #[serde(default = "default_release_app_id_secret")]
+    pub app_id_secret: String,
+    #[serde(default = "default_release_app_private_key_secret")]
+    pub app_private_key_secret: String,
+    #[serde(default)]
+    pub runs_on: ReleaseRunner,
+    #[serde(default)]
+    pub changie: Option<ChangieReleaseIntentConfig>,
+    #[serde(default)]
+    pub trellis: Option<TrellisReleaseIntentConfig>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleaseIntentImplementation {
+    Changie,
+    Trellis,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub enum ReleaseRunner {
+    #[serde(rename = "ubuntu-26.04")]
+    Ubuntu2604,
+    #[default]
+    #[serde(rename = "ubuntu-24.04")]
+    Ubuntu2404,
+    #[serde(rename = "ubuntu-22.04")]
+    Ubuntu2204,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleaseVersionSource {
+    #[default]
+    Mise,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrellisReleaseMode {
+    Hex,
+    GitOnly,
+    Mixed,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangieReleaseIntentConfig {
+    pub version_files: Vec<String>,
+    #[serde(default = "default_true")]
+    pub update_cargo_lock: bool,
+    #[serde(default = "default_pr_title_template")]
+    pub pr_title_template: String,
+    #[serde(default)]
+    pub missing_entry_hint: Option<String>,
+    #[serde(default)]
+    pub version_source: ReleaseVersionSource,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrellisReleaseIntentConfig {
+    pub release_mode: TrellisReleaseMode,
+    #[serde(default = "default_base_branch")]
+    pub base_branch: String,
+    #[serde(default = "default_release_branch")]
+    pub release_branch: String,
+    #[serde(default)]
+    pub version_source: ReleaseVersionSource,
+}
+
+fn default_release_app_id_secret() -> String {
+    "RELEASE_APP_ID".to_owned()
+}
+
+fn default_release_app_private_key_secret() -> String {
+    "RELEASE_APP_PRIVATE_KEY".to_owned()
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+fn default_pr_title_template() -> String {
+    "Release {version}".to_owned()
+}
+
+fn default_base_branch() -> String {
+    "main".to_owned()
+}
+
+fn default_release_branch() -> String {
+    "release/pending".to_owned()
+}
+
+impl ReleaseIntentModuleConfig {
+    fn validate(&self) -> Result<(), String> {
+        validate_secret_name("app_id_secret", &self.app_id_secret)?;
+        validate_secret_name("app_private_key_secret", &self.app_private_key_secret)?;
+
+        match self.implementation {
+            ReleaseIntentImplementation::Changie => {
+                if self.trellis.is_some() {
+                    return Err("Changie release intent must not define a trellis table".to_owned());
+                }
+                let changie = self
+                    .changie
+                    .as_ref()
+                    .ok_or_else(|| "Changie release intent requires a changie table".to_owned())?;
+                changie.validate()
+            }
+            ReleaseIntentImplementation::Trellis => {
+                if self.changie.is_some() {
+                    return Err("Trellis release intent must not define a changie table".to_owned());
+                }
+                let trellis = self
+                    .trellis
+                    .as_ref()
+                    .ok_or_else(|| "Trellis release intent requires a trellis table".to_owned())?;
+                trellis.validate()
+            }
+        }
+    }
+}
+
+impl ChangieReleaseIntentConfig {
+    fn validate(&self) -> Result<(), String> {
+        if self.version_files.is_empty() {
+            return Err("Changie version_files must not be empty".to_owned());
+        }
+        for path in &self.version_files {
+            validate_version_file(path)?;
+        }
+        validate_plain_string("pr_title_template", &self.pr_title_template)?;
+        if self.pr_title_template.is_empty() || !valid_title_template(&self.pr_title_template) {
+            return Err(
+                "Changie pr_title_template may contain only the {version} placeholder".to_owned(),
+            );
+        }
+        if let Some(hint) = &self.missing_entry_hint {
+            validate_plain_string("missing_entry_hint", hint)?;
+        }
+        Ok(())
+    }
+}
+
+impl TrellisReleaseIntentConfig {
+    fn validate(&self) -> Result<(), String> {
+        validate_branch("base_branch", &self.base_branch)?;
+        validate_branch("release_branch", &self.release_branch)?;
+        if self.base_branch == self.release_branch {
+            return Err("Trellis base_branch and release_branch must be distinct".to_owned());
+        }
+        Ok(())
+    }
+}
+
+fn validate_secret_name(field: &str, value: &str) -> Result<(), String> {
+    if value.starts_with("GITHUB_")
+        || !value.starts_with(|character: char| character.is_ascii_uppercase())
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+    {
+        return Err(format!(
+            "release-intent {field} must match [A-Z][A-Z0-9_]* and must not start with GITHUB_"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_plain_string(field: &str, value: &str) -> Result<(), String> {
+    if value.chars().any(char::is_control) {
+        return Err(format!(
+            "release-intent {field} must not contain control characters"
+        ));
+    }
+    if value.contains("${{") {
+        return Err(format!(
+            "release-intent {field} must not contain GitHub Actions expressions"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_version_file(value: &str) -> Result<(), String> {
+    validate_plain_string("version_files", value)?;
+    let Some((file, key)) = value.split_once(':') else {
+        return Err(format!("invalid Changie version_files entry {value:?}"));
+    };
+    let valid_path_characters = file
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/'));
+    if file.is_empty()
+        || key.is_empty()
+        || value.matches(':').count() != 1
+        || !file.as_bytes().ends_with(b".toml")
+        || !valid_path_characters
+        || Path::new(file).is_absolute()
+        || file
+            .split('/')
+            .any(|component| component.is_empty() || matches!(component, "." | ".."))
+        || file.contains(['\\', '*', '?', '[', ']'])
+        || key
+            .split('.')
+            .any(|component| component.is_empty() || !is_toml_bare_key(component))
+    {
+        return Err(format!("invalid Changie version_files entry {value:?}"));
+    }
+    Ok(())
+}
+
+fn is_toml_bare_key(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn valid_title_template(value: &str) -> bool {
+    let mut remaining = value;
+    while let Some((_, after)) = remaining.split_once('{') {
+        let Some(after) = after.strip_prefix("version}") else {
+            return false;
+        };
+        remaining = after;
+    }
+    !remaining.contains('}')
+}
+
+fn validate_branch(field: &str, value: &str) -> Result<(), String> {
+    if value.contains("${{") {
+        return Err(format!(
+            "release-intent {field} must not contain GitHub Actions expressions"
+        ));
+    }
+    let invalid = value.is_empty()
+        || value.starts_with('/')
+        || value.ends_with(['/', '.'])
+        || value.contains("..")
+        || value.contains("@{")
+        || value.split('/').any(|part| {
+            part.is_empty() || part.starts_with('.') || part.as_bytes().ends_with(b".lock")
+        })
+        || value.chars().any(|character| {
+            character.is_control()
+                || character.is_whitespace()
+                || matches!(character, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        });
+    if invalid {
+        return Err(format!("invalid Trellis {field} Git branch name"));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]

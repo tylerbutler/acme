@@ -1,4 +1,5 @@
 use crate::config::CiManagement;
+use crate::config::ReleaseIntentModuleConfig;
 use crate::presets::{LibraryInputs, Preset};
 use crate::{BuiltinModule, ConfigBinding, FactoryConfig, ModuleManifest, builtin_modules};
 use std::collections::{BTreeMap, BTreeSet};
@@ -71,6 +72,7 @@ pub(crate) fn m2_byte_plan(
 ) -> Result<BytePlan, RenderPlanError> {
     let preset = validate_config(config)?;
     let plan = build_render_plan(config)?;
+    crate::release_intent::preflight(config, root).map_err(RenderPlanError)?;
     let library_inputs = if preset == Preset::RustLibrary {
         Some(
             crate::presets::preflight_library(root)
@@ -142,6 +144,9 @@ pub enum TemplateInputs {
         required_checks: Vec<String>,
         required_approvals: u32,
         require_extra_approval_for_unattributed_changes: bool,
+    },
+    ReleaseIntent {
+        config: ReleaseIntentModuleConfig,
     },
 }
 
@@ -260,6 +265,15 @@ fn module_enabled(
             ConfigBinding::HumanMerge,
             "human-merge",
             config.modules.merge.enabled,
+        ),
+        "release_intent" => (
+            ConfigBinding::ModuleSection("modules.release_intent"),
+            "enabled-release-intent",
+            config
+                .modules
+                .release_intent
+                .as_ref()
+                .is_some_and(|module| module.enabled),
         ),
         name => return Err(RenderPlanError(format!("unsupported render module {name}"))),
     };
@@ -421,6 +435,16 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 .merge
                 .require_extra_approval_for_unattributed_changes,
         },
+        ".github/workflows/changelog-check.yml" | ".github/workflows/release-intent.yml" => config
+            .modules
+            .release_intent
+            .as_ref()
+            .filter(|module| module.enabled)
+            .map_or(TemplateInputs::Static, |config| {
+                TemplateInputs::ReleaseIntent {
+                    config: config.clone(),
+                }
+            }),
         _ => TemplateInputs::Static,
     }
 }

@@ -1,4 +1,4 @@
-use super::{PlannedOutput, TemplateInputs, final_byte_plan};
+use super::{CiStep, PlannedOutput, TemplateInputs, final_byte_plan};
 use crate::FactoryConfig;
 use crate::presets::{LibraryInputs, Preset};
 use std::fmt::{self, Write as _};
@@ -86,68 +86,36 @@ pub(super) fn render_output(
     preset: Preset,
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Vec<u8>, RenderError> {
-    let substitutions = match &output.inputs {
-        TemplateInputs::Static => Vec::new(),
-        TemplateInputs::Ci {
-            required_check,
-            steps,
-        } => {
-            let (toolchain, components) = match preset {
-                Preset::RustCli => ("1.85".to_owned(), "rustfmt,clippy".to_owned()),
-                Preset::RustLibrary => {
-                    let inputs = library_inputs.ok_or_else(|| {
-                        RenderError(
-                            "Rust library generated CI requires captured project toolchain inputs"
-                                .to_owned(),
-                        )
-                    })?;
-                    (inputs.channel.clone(), inputs.components.join(","))
-                }
-            };
-            let rendered_steps = steps
-                .iter()
-                .map(|step| {
-                    format!(
-                        "      - name: {}\n        run: {}",
-                        yaml_scalar(&step.name),
-                        yaml_scalar(&step.command)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            vec![
-                ("CI_CHECK", yaml_scalar(required_check)),
-                ("RUST_TOOLCHAIN", yaml_scalar(&toolchain)),
-                ("RUST_COMPONENTS", yaml_scalar(&components)),
-                ("CI_STEPS", rendered_steps),
-            ]
+    let substitutions = output_substitutions(output, preset, library_inputs)?;
+    let template_bytes = match (&output.inputs, output.path) {
+        (
+            TemplateInputs::ReleaseIntent {
+                config:
+                    crate::config::ReleaseIntentModuleConfig {
+                        implementation: crate::config::ReleaseIntentImplementation::Trellis,
+                        ..
+                    },
+            },
+            ".github/workflows/changelog-check.yml",
+        ) => {
+            &include_bytes!("../../modules/release-intent/assets/changelog-check-trellis.yml.tmpl")
+                [..]
         }
-        TemplateInputs::Ruleset {
-            required_checks,
-            required_approvals,
-            require_extra_approval_for_unattributed_changes,
-        } => {
-            let checks = required_checks
-                .iter()
-                .map(|check| {
-                    format!(
-                        "          {{\"context\": {}, \"integration_id\": 15368}}",
-                        json_string(check)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(",\n");
-            vec![
-                ("REQUIRED_CHECKS", checks),
-                ("REQUIRED_APPROVALS", required_approvals.to_string()),
-                (
-                    "EXTRA_APPROVAL",
-                    require_extra_approval_for_unattributed_changes.to_string(),
-                ),
-            ]
+        (
+            TemplateInputs::ReleaseIntent {
+                config:
+                    crate::config::ReleaseIntentModuleConfig {
+                        implementation: crate::config::ReleaseIntentImplementation::Trellis,
+                        ..
+                    },
+            },
+            ".github/workflows/release-intent.yml",
+        ) => {
+            &include_bytes!("../../modules/release-intent/assets/release-intent-trellis.yml.tmpl")[..]
         }
+        _ => output.template,
     };
-    let template = std::str::from_utf8(output.template)
+    let template = std::str::from_utf8(template_bytes)
         .map_err(|error| RenderError(format!("invalid template for {}: {error}", output.path)))?;
     let template = template.replace("\r\n", "\n").replace('\r', "\n");
     let mut remaining = template.as_str();
@@ -169,6 +137,160 @@ pub(super) fn render_output(
     }
     rendered.push_str(remaining);
     Ok(rendered.into_bytes())
+}
+
+fn output_substitutions(
+    output: &PlannedOutput,
+    preset: Preset,
+    library_inputs: Option<&LibraryInputs>,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    match &output.inputs {
+        TemplateInputs::Static => Ok(Vec::new()),
+        TemplateInputs::Ci {
+            required_check,
+            steps,
+        } => ci_substitutions(required_check, steps, preset, library_inputs),
+        TemplateInputs::Ruleset {
+            required_checks,
+            required_approvals,
+            require_extra_approval_for_unattributed_changes,
+        } => Ok(ruleset_substitutions(
+            required_checks,
+            *required_approvals,
+            *require_extra_approval_for_unattributed_changes,
+        )),
+        TemplateInputs::ReleaseIntent { config } => release_intent_substitutions(config),
+    }
+}
+
+fn ci_substitutions(
+    required_check: &str,
+    steps: &[CiStep],
+    preset: Preset,
+    library_inputs: Option<&LibraryInputs>,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let (toolchain, components) = match preset {
+        Preset::RustCli => ("1.85".to_owned(), "rustfmt,clippy".to_owned()),
+        Preset::RustLibrary => {
+            let inputs = library_inputs.ok_or_else(|| {
+                RenderError(
+                    "Rust library generated CI requires captured project toolchain inputs"
+                        .to_owned(),
+                )
+            })?;
+            (inputs.channel.clone(), inputs.components.join(","))
+        }
+    };
+    let rendered_steps = steps
+        .iter()
+        .map(|step| {
+            format!(
+                "      - name: {}\n        run: {}",
+                yaml_scalar(&step.name),
+                yaml_scalar(&step.command)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(vec![
+        ("CI_CHECK", yaml_scalar(required_check)),
+        ("RUST_TOOLCHAIN", yaml_scalar(&toolchain)),
+        ("RUST_COMPONENTS", yaml_scalar(&components)),
+        ("CI_STEPS", rendered_steps),
+    ])
+}
+
+fn ruleset_substitutions(
+    required_checks: &[String],
+    required_approvals: u32,
+    require_extra_approval_for_unattributed_changes: bool,
+) -> Vec<(&'static str, String)> {
+    let checks = required_checks
+        .iter()
+        .map(|check| {
+            format!(
+                "          {{\"context\": {}, \"integration_id\": 15368}}",
+                json_string(check)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",\n");
+    vec![
+        ("REQUIRED_CHECKS", checks),
+        ("REQUIRED_APPROVALS", required_approvals.to_string()),
+        (
+            "EXTRA_APPROVAL",
+            require_extra_approval_for_unattributed_changes.to_string(),
+        ),
+    ]
+}
+
+fn release_intent_substitutions(
+    config: &crate::config::ReleaseIntentModuleConfig,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let runs_on = match config.runs_on {
+        crate::config::ReleaseRunner::Ubuntu2604 => "ubuntu-26.04",
+        crate::config::ReleaseRunner::Ubuntu2404 => "ubuntu-24.04",
+        crate::config::ReleaseRunner::Ubuntu2204 => "ubuntu-22.04",
+    };
+    let mut values = vec![
+        ("RUNS_ON", yaml_scalar(runs_on)),
+        ("APP_ID_SECRET", config.app_id_secret.clone()),
+        (
+            "APP_PRIVATE_KEY_SECRET",
+            config.app_private_key_secret.clone(),
+        ),
+    ];
+    match config.implementation {
+        crate::config::ReleaseIntentImplementation::Changie => {
+            let changie = config.changie.as_ref().ok_or_else(|| {
+                RenderError("Changie release intent requires a changie table".to_owned())
+            })?;
+            values.extend([
+                ("BASE_BRANCH", yaml_scalar("main")),
+                (
+                    "MISSING_HINT",
+                    yaml_scalar(changie.missing_entry_hint.as_deref().unwrap_or("")),
+                ),
+                ("PR_TITLE_TEMPLATE", yaml_scalar(&changie.pr_title_template)),
+                (
+                    "VERSION_FILES",
+                    changie
+                        .version_files
+                        .iter()
+                        .map(|path| format!("            {path}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                (
+                    "LOCK_REFRESH",
+                    if changie.update_cargo_lock {
+                        "          post-batch-command: cargo update --workspace".to_owned()
+                    } else {
+                        String::new()
+                    },
+                ),
+            ]);
+        }
+        crate::config::ReleaseIntentImplementation::Trellis => {
+            let trellis = config.trellis.as_ref().ok_or_else(|| {
+                RenderError("Trellis release intent requires a trellis table".to_owned())
+            })?;
+            values.extend([
+                ("BASE_BRANCH", yaml_scalar(&trellis.base_branch)),
+                ("RELEASE_BRANCH", yaml_scalar(&trellis.release_branch)),
+                (
+                    "RELEASE_MODE",
+                    yaml_scalar(match trellis.release_mode {
+                        crate::config::TrellisReleaseMode::Hex => "hex",
+                        crate::config::TrellisReleaseMode::GitOnly => "git_only",
+                        crate::config::TrellisReleaseMode::Mixed => "mixed",
+                    }),
+                ),
+            ]);
+        }
+    }
+    Ok(values)
 }
 
 fn yaml_scalar(value: &str) -> String {

@@ -224,6 +224,29 @@ Init does not execute configured CI commands, call an LLM, read secret values,
 contact GitHub, provision settings, activate agent workflows, create a branch or
 PR, or start paid work. Repository administration needs separate owner approval.
 
+### Optional release intent
+
+The built-in `release_intent` module can own changelog-check and release-PR
+preparation workflows for either Changie or Trellis. It is disabled unless
+explicitly configured; Acme never edits the changelog configuration, fragments,
+toolchain files or release-execution workflows.
+
+The selected tool must have an exact version in the single root `mise.toml` or
+`.mise.toml`. Changie also needs `.changie.yaml` and the configured version
+files; Trellis needs `gleam.toml` and its native changelog configuration. Local
+render, init and sync preflight these authored files without executing the
+tools. Trellis PR checks load mise only from the trusted base revision and
+resolve absolute tool paths before checking out PR content.
+
+Read-only doctor checks owned workflow bytes, action pins and configured
+repository secret-name presence. It never reads secret values; unavailable
+GitHub permission is reported as unverified. `doctor --fix` refuses to run
+when this module is enabled. Rendering, init and sync do not activate workflows
+or perform release operations. Release-PR workflows may propose version and
+changelog changes but do not merge or publish; activation and live operations
+require separate owner approval. See [Spec 0026](docs/specs/0026-release-intent-module.md)
+and [issue #208](https://github.com/tylerbutler/acme/issues/208).
+
 ### Rust library preset
 
 The Rust library preset (`acme.profile = "library"`, `acme.languages = ["rust"]`) works

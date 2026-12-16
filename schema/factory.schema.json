@@ -192,6 +192,64 @@
       },
       "additionalProperties": false
     },
+    "ChangieReleaseIntentConfig": {
+      "type": "object",
+      "required": [
+        "version_files"
+      ],
+      "properties": {
+        "missing_entry_hint": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ],
+          "not": {
+            "pattern": "\\$\\{\\{"
+          },
+          "pattern": "^[^\\x00-\\x1f\\x7f]*$"
+        },
+        "pr_title_template": {
+          "default": "Release {version}",
+          "type": "string",
+          "not": {
+            "pattern": "\\$\\{\\{"
+          },
+          "pattern": "^(?:[^{}\\x00-\\x1f\\x7f]|\\{version\\})*$"
+        },
+        "update_cargo_lock": {
+          "default": true,
+          "type": "boolean"
+        },
+        "version_files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "(^|/)\\.\\.?(/|:)|//|/:"
+                },
+                {
+                  "pattern": "\\$\\{\\{"
+                }
+              ]
+            },
+            "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*\\.toml:[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*$"
+          },
+          "minItems": 1
+        },
+        "version_source": {
+          "default": "mise",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReleaseVersionSource"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "CiManagement": {
       "type": "string",
       "enum": [
@@ -497,6 +555,16 @@
         "release": {
           "$ref": "#/definitions/DisabledModuleConfig"
         },
+        "release_intent": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReleaseIntentModuleConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "review": {
           "$ref": "#/definitions/DisabledModuleConfig"
         },
@@ -580,6 +648,123 @@
         }
       },
       "additionalProperties": false
+    },
+    "ReleaseIntentImplementation": {
+      "type": "string",
+      "enum": [
+        "changie",
+        "trellis"
+      ]
+    },
+    "ReleaseIntentModuleConfig": {
+      "type": "object",
+      "oneOf": [
+        {
+          "not": {
+            "required": [
+              "trellis"
+            ]
+          },
+          "required": [
+            "changie",
+            "implementation"
+          ],
+          "properties": {
+            "implementation": {
+              "const": "changie"
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "changie"
+            ]
+          },
+          "required": [
+            "implementation",
+            "trellis"
+          ],
+          "properties": {
+            "implementation": {
+              "const": "trellis"
+            }
+          }
+        }
+      ],
+      "required": [
+        "enabled",
+        "implementation"
+      ],
+      "properties": {
+        "app_id_secret": {
+          "default": "RELEASE_APP_ID",
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "app_private_key_secret": {
+          "default": "RELEASE_APP_PRIVATE_KEY",
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "changie": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ChangieReleaseIntentConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "implementation": {
+          "$ref": "#/definitions/ReleaseIntentImplementation"
+        },
+        "runs_on": {
+          "default": "ubuntu-24.04",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReleaseRunner"
+            }
+          ]
+        },
+        "trellis": {
+          "default": null,
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TrellisReleaseIntentConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ReleaseRunner": {
+      "type": "string",
+      "enum": [
+        "ubuntu-26.04",
+        "ubuntu-24.04",
+        "ubuntu-22.04"
+      ]
+    },
+    "ReleaseVersionSource": {
+      "type": "string",
+      "enum": [
+        "mise"
+      ]
     },
     "ReviewEngineConfig": {
       "type": "object",
@@ -687,6 +872,64 @@
         }
       },
       "additionalProperties": false
+    },
+    "TrellisReleaseIntentConfig": {
+      "type": "object",
+      "required": [
+        "release_mode"
+      ],
+      "properties": {
+        "base_branch": {
+          "default": "main",
+          "type": "string",
+          "not": {
+            "anyOf": [
+              {
+                "pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))"
+              },
+              {
+                "pattern": "\\$\\{\\{"
+              }
+            ]
+          },
+          "pattern": "^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$"
+        },
+        "release_branch": {
+          "default": "release/pending",
+          "type": "string",
+          "not": {
+            "anyOf": [
+              {
+                "pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))"
+              },
+              {
+                "pattern": "\\$\\{\\{"
+              }
+            ]
+          },
+          "pattern": "^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$"
+        },
+        "release_mode": {
+          "$ref": "#/definitions/TrellisReleaseMode"
+        },
+        "version_source": {
+          "default": "mise",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReleaseVersionSource"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "TrellisReleaseMode": {
+      "type": "string",
+      "enum": [
+        "hex",
+        "git_only",
+        "mixed"
+      ]
     }
   }
 }

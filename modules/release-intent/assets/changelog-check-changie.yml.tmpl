@@ -1,0 +1,100 @@
+name: Changelog
+on:
+  pull_request:
+    branches:
+      - @@ACME_BASE_BRANCH@@
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  changelog:
+    name: Changelog
+    runs-on: @@ACME_RUNS_ON@@
+    steps:
+      - name: Check out trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Preserve trusted mise config
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f .mise.toml && ! -L .mise.toml && ! -e mise.toml && ! -L mise.toml ]]; then
+            config=".mise.toml"
+          elif [[ -f mise.toml && ! -L mise.toml && ! -e .mise.toml && ! -L .mise.toml ]]; then
+            config="mise.toml"
+          else
+            echo "Expected exactly one regular root mise config." >&2
+            exit 1
+          fi
+          cp -- "$config" "$RUNNER_TEMP/acme-trusted-mise.toml"
+          printf 'MISE_CONFIG_FILE=%s\n' "$RUNNER_TEMP/acme-trusted-mise.toml" >> "$GITHUB_ENV"
+      - name: Provision isolated Python TOML parser
+        uses: tylerbutler/actions/mise-setup@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/mise-setup@main
+        env:
+          MISE_CONFIG_FILE: /dev/null
+        with:
+          working-directory: ${{ runner.temp }}
+          experimental: false
+          tools: python 3.11.13
+      - name: Validate trusted Changie pin before setup
+        id: trusted-version
+        shell: bash
+        run: |
+          version="$(python3 - "$RUNNER_TEMP/acme-trusted-mise.toml" <<'PY'
+          import re, sys, tomllib
+          with open(sys.argv[1], "rb") as config_file:
+              document = tomllib.load(config_file)
+          tool = document.get("tools", {}).get("changie")
+          version = tool if isinstance(tool, str) else tool.get("version") if isinstance(tool, dict) else None
+          if not isinstance(version, str) or not re.fullmatch(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?", version):
+              raise SystemExit("Trusted mise config must define one exact Changie version.")
+          print(version)
+          PY
+          )"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Set up trusted tools
+        uses: tylerbutler/actions/mise-setup@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/mise-setup@main
+      - name: Verify installed Changie pin
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ steps.trusted-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          actual="$(mise ls --current --json changie | jq -er 'if type == "array" and length == 1 then .[0].requested_version else error("expected one Changie version") end')"
+          [[ "$actual" == "$EXPECTED_VERSION" ]]
+      - name: Check out pull request head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check changelog entry
+        id: changie-check
+        uses: tylerbutler/actions/changie-check@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/changie-check@main
+        with:
+          changie-version: ${{ steps.trusted-version.outputs.version }}
+          base-sha: ${{ github.event.pull_request.base.sha }}
+          head-sha: ${{ github.event.pull_request.head.sha }}
+          working-directory: .
+      - name: Build safe sticky comment
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          PREVIEW: ${{ steps.changie-check.outputs.preview }}
+          NEEDS_ENTRY: ${{ steps.changie-check.outputs.needs-entry }}
+          MISSING_HINT: @@ACME_MISSING_HINT@@
+        run: |
+          python3 -c 'import html, os, pathlib, re; esc=lambda s: re.sub(r"@", "@\u200b", re.sub(r"([\\`*_{}\[\]()#+.!|>])", r"\\\1", html.escape(s, quote=False))); state="A changelog entry is required." if os.environ.get("NEEDS_ENTRY") == "true" else "The changelog check passed."; hint=os.environ.get("MISSING_HINT", ""); preview=os.environ.get("PREVIEW", ""); body="<!-- acme-changelog-check -->\n## Changelog check\n\n"+esc(state)+("\n\n"+esc(hint) if hint and os.environ.get("NEEDS_ENTRY") == "true" else "")+("\n\n### Preview\n\n"+esc(preview) if preview else ""); pathlib.Path(os.environ["RUNNER_TEMP"], "acme-changelog-comment.md").write_text(body+"\n", encoding="utf-8")'
+      - name: Post or update changelog comment
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # ratchet:marocchino/sticky-pull-request-comment@v3.0.5
+        with:
+          header: acme-changelog-check
+          path: ${{ runner.temp }}/acme-changelog-comment.md
+      - name: Fail when a changelog entry is required
+        if: steps.changie-check.outputs.needs-entry == 'true'
+        shell: bash
+        run: exit 1

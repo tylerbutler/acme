@@ -56,6 +56,18 @@ pub fn run_doctor_fix_with_compiled_inputs(
         checks: Vec::new(),
         unverified: Vec::new(),
     };
+    if config
+        .modules
+        .release_intent
+        .as_ref()
+        .is_some_and(|module| module.enabled)
+    {
+        plan_failure(
+            &mut report,
+            "doctor --fix does not support enabled release_intent; run read-only acme doctor and apply reviewed changes manually.",
+        );
+        return report;
+    }
     if config.profile == "library"
         || config.modules.ci.management == crate::config::CiManagement::Existing
     {

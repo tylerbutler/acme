@@ -40,7 +40,7 @@ impl BuiltinModule {
     }
 }
 
-const MODULES: [BuiltinModule; 4] = [
+const MODULES: [BuiltinModule; 5] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/ci/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.ci"),
@@ -94,6 +94,24 @@ const MODULES: [BuiltinModule; 4] = [
             ModuleAsset {
                 output_path: ".github/ISSUE_TEMPLATE/config.yml",
                 contents: include_bytes!("../modules/issue-forms/assets/config.yml"),
+            },
+        ],
+    },
+    BuiltinModule {
+        manifest_toml: include_str!("../modules/release-intent/module.toml"),
+        binding: ConfigBinding::ModuleSection("modules.release_intent"),
+        assets: &[
+            ModuleAsset {
+                output_path: ".github/workflows/changelog-check.yml",
+                contents: include_bytes!(
+                    "../modules/release-intent/assets/changelog-check-changie.yml.tmpl"
+                ),
+            },
+            ModuleAsset {
+                output_path: ".github/workflows/release-intent.yml",
+                contents: include_bytes!(
+                    "../modules/release-intent/assets/release-intent-changie.yml.tmpl"
+                ),
             },
         ],
     },
