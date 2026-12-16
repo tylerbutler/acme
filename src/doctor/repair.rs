@@ -56,6 +56,13 @@ pub fn run_doctor_fix_with_compiled_inputs(
         checks: Vec::new(),
         unverified: Vec::new(),
     };
+    if config.github.is_some() {
+        plan_failure(
+            &mut report,
+            "doctor --fix does not support configurable repository or ruleset settings; run read-only acme doctor and apply reviewed settings changes manually.",
+        );
+        return report;
+    }
     if config.profile == "library"
         || config.modules.ci.management == crate::config::CiManagement::Existing
     {
