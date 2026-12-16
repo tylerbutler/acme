@@ -20,7 +20,10 @@ jobs:
       - name: Provision isolated Python TOML parser
         uses: tylerbutler/actions/mise-setup@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/mise-setup@main
         env:
-          MISE_CONFIG_FILE: /dev/null
+          MISE_CONFIG_FILE: ${{ runner.temp }}/.tool-versions
+          MISE_GLOBAL_CONFIG_FILE: ${{ runner.temp }}/.tool-versions
+          MISE_CEILING_PATHS: ${{ runner.temp }}
+          MISE_IGNORED_CONFIG_PATHS: ${{ github.workspace }}
         with:
           working-directory: ${{ runner.temp }}
           experimental: false
@@ -38,9 +41,16 @@ jobs:
             echo "Expected exactly one regular root mise config." >&2
             exit 1
           fi
-          absolute_config="$PWD/$config"
-          printf 'MISE_CONFIG_FILE=%s\n' "$absolute_config" >> "$GITHUB_ENV"
-          version="$(python3 - "$absolute_config" <<'PY'
+          cp -- "$config" "$RUNNER_TEMP/acme-trusted-mise.toml"
+          {
+            printf 'MISE_CONFIG_FILE=%s\n' "$RUNNER_TEMP/acme-trusted-mise.toml"
+            printf 'MISE_GLOBAL_CONFIG_FILE=%s\n' "$RUNNER_TEMP/acme-trusted-mise.toml"
+            printf 'MISE_IGNORED_CONFIG_PATHS=%s\n' "$GITHUB_WORKSPACE"
+          } >> "$GITHUB_ENV"
+          python_bin="$(MISE_CONFIG_FILE="$RUNNER_TEMP/.tool-versions" MISE_GLOBAL_CONFIG_FILE="$RUNNER_TEMP/.tool-versions" MISE_CEILING_PATHS="$RUNNER_TEMP" MISE_IGNORED_CONFIG_PATHS="$GITHUB_WORKSPACE" mise -C "$RUNNER_TEMP" which python3)"
+          case "$python_bin" in *$'\n'*) echo "Python path contains a newline." >&2; exit 1 ;; esac
+          [[ "$python_bin" = /* && -x "$python_bin" ]]
+          version="$("$python_bin" - "$RUNNER_TEMP/acme-trusted-mise.toml" <<'PY'
           import re, sys, tomllib
           with open(sys.argv[1], "rb") as config_file:
               document = tomllib.load(config_file)
@@ -51,7 +61,9 @@ jobs:
           print(version)
           PY
           )"
+          action_version="v${version#v}"
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'action-version=%s\n' "$action_version" >> "$GITHUB_OUTPUT"
       - name: Set up project tools
         uses: tylerbutler/actions/mise-setup@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/mise-setup@main
       - name: Verify installed Changie pin
@@ -76,12 +88,11 @@ jobs:
         uses: tylerbutler/actions/changie-release@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/changie-release@main
         with:
           version: auto
-          changie-version: ${{ steps.trusted-version.outputs.version }}
+          changie-version: ${{ steps.trusted-version.outputs.action-version }}
           version-files: |
 @@ACME_VERSION_FILES@@
           pr-title-template: @@ACME_PR_TITLE_TEMPLATE@@
           base: main
           branch-template: release/next
           labels: ''
-          token: ${{ steps.app-token.outputs.token }}
-@@ACME_LOCK_REFRESH@@
+          token: ${{ steps.app-token.outputs.token }}@@ACME_LOCK_REFRESH@@

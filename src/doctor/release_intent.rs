@@ -2,7 +2,7 @@ use super::{DoctorReport, GitHubTransport, UnverifiedCheck, push};
 use crate::FactoryConfig;
 use crate::config::ReleaseIntentModuleConfig;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const WORKFLOWS: [&str; 2] = [
@@ -27,14 +27,12 @@ pub(super) fn check_local(config: &FactoryConfig, root: &Path, report: &mut Doct
         "Fix the selected tool's authored inputs and exact root mise pin; doctor never runs release tools.",
     );
 
-    let plan = crate::render::m2_byte_plan(config, root).ok();
+    let expected_workflows = expected_release_intent_workflows(config);
     for path in WORKFLOWS {
-        let expected = plan.as_ref().and_then(|plan| {
-            plan.outputs
-                .iter()
-                .find(|output| output.module == "release_intent" && output.path == path)
-                .map(|output| output.contents.as_slice())
-        });
+        let expected = expected_workflows
+            .as_ref()
+            .and_then(|workflows| workflows.get(path))
+            .map(Vec::as_slice);
         let actual = crate::render::read_regular(&root.join(path));
         let byte_match = expected.is_some()
             && actual
@@ -151,6 +149,21 @@ fn enabled(config: &FactoryConfig) -> Option<&ReleaseIntentModuleConfig> {
         .release_intent
         .as_ref()
         .filter(|module| module.enabled)
+}
+
+fn expected_release_intent_workflows(
+    config: &FactoryConfig,
+) -> Option<BTreeMap<&'static str, Vec<u8>>> {
+    let preset = crate::presets::select(config).ok()?;
+    let plan = crate::render::build_render_plan(config).ok()?;
+    let mut workflows = BTreeMap::new();
+    for output in &plan.outputs {
+        if output.module == "release_intent" {
+            let bytes = crate::render::render_planned_output(output, preset, None).ok()?;
+            workflows.insert(output.path, bytes);
+        }
+    }
+    Some(workflows)
 }
 
 fn valid_action_pins(contents: &[u8]) -> bool {

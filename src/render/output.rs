@@ -17,11 +17,22 @@ impl fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
-/// Render M2-only CLI configurations; library presets and enabled agents need root-aware APIs.
+/// Render M2-only CLI configurations; library presets, enabled agents, and enabled release-intent need root-aware APIs.
 pub fn render_to_directory(config: &FactoryConfig, destination: &Path) -> Result<(), RenderError> {
     if crate::presets::select(config) == Ok(Preset::RustLibrary) {
         return Err(RenderError(
             "Rust library rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
+                .to_owned(),
+        ));
+    }
+    if config
+        .modules
+        .release_intent
+        .as_ref()
+        .is_some_and(|module| module.enabled)
+    {
+        return Err(RenderError(
+            "enabled release_intent rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
                 .to_owned(),
         ));
     }
@@ -265,7 +276,7 @@ fn release_intent_substitutions(
                 (
                     "LOCK_REFRESH",
                     if changie.update_cargo_lock {
-                        "          post-batch-command: cargo update --workspace".to_owned()
+                        "\n          post-batch-command: cargo update --workspace".to_owned()
                     } else {
                         String::new()
                     },

@@ -83,8 +83,9 @@ pub fn factory_schema() -> schemars::schema::RootSchema {
             { "pattern": "\\$\\{\\{" }
         ]
     });
+    changie["pr_title_template"]["minLength"] = serde_json::json!(1);
     changie["pr_title_template"]["pattern"] =
-        serde_json::json!("^(?:[^{}\\x00-\\x1f\\x7f]|\\{version\\})*$");
+        serde_json::json!("^(?:[^{}\\x00-\\x1f\\x7f]|\\{version\\})+$");
     changie["pr_title_template"]["not"] = serde_json::json!({ "pattern": "\\$\\{\\{" });
     changie["missing_entry_hint"]["pattern"] = serde_json::json!("^[^\\x00-\\x1f\\x7f]*$");
     changie["missing_entry_hint"]["not"] = serde_json::json!({ "pattern": "\\$\\{\\{" });
@@ -95,6 +96,7 @@ pub fn factory_schema() -> schemars::schema::RootSchema {
         branch["pattern"] = serde_json::json!("^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$");
         branch["not"] = serde_json::json!({
             "anyOf": [
+                { "const": "@" },
                 { "pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))" },
                 { "pattern": "\\$\\{\\{" }
             ]
@@ -622,6 +624,7 @@ fn validate_branch(field: &str, value: &str) -> Result<(), String> {
         ));
     }
     let invalid = value.is_empty()
+        || value == "@"
         || value.starts_with('/')
         || value.ends_with(['/', '.'])
         || value.contains("..")

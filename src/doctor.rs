@@ -346,6 +346,9 @@ fn check_library_assets(
 ) -> Option<Value> {
     let mut expected_ruleset = None;
     for output in outputs {
+        if output.module == "release_intent" {
+            continue;
+        }
         if output.path == ".github/workflows/ci.yml" && library_inputs.is_none() {
             push(
                 report,

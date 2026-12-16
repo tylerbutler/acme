@@ -17,7 +17,7 @@ struct TempProject(PathBuf);
 
 impl TempProject {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
+        let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "acme-release-intent-{}-{}",
             std::process::id(),
             NEXT_PROJECT.fetch_add(1, Ordering::Relaxed)
@@ -221,8 +221,11 @@ fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
             let workflow = String::from_utf8(first_bytes).unwrap();
             assert!(workflow.contains("runs-on: ubuntu-26.04"));
             assert!(
-                workflow.contains("changie-version: ${{ steps.trusted-version.outputs.version }}")
+                workflow.contains(
+                    "changie-version: ${{ steps.trusted-version.outputs.action-version }}"
+                )
             );
+            assert!(workflow.contains("action_version=\"v${version#v}\""));
             let version_check = workflow
                 .find("Validate trusted mise config and Changie pin")
                 .or_else(|| workflow.find("Validate trusted Changie pin before setup"))
@@ -236,7 +239,11 @@ fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
             assert!(workflow.contains("requested_version"));
             assert!(workflow.contains("tomllib.load"));
             assert!(workflow.contains("python 3.11.13"));
-            assert!(workflow.contains("MISE_CONFIG_FILE: /dev/null"));
+            assert!(workflow.contains("MISE_CONFIG_FILE: ${{ runner.temp }}/.tool-versions"));
+            assert!(workflow.contains("MISE_GLOBAL_CONFIG_FILE:"));
+            assert!(workflow.contains("MISE_IGNORED_CONFIG_PATHS:"));
+            assert!(!workflow.contains("MISE_CONFIG_FILE: /dev/null"));
+            assert!(!workflow.ends_with("\n\n"));
             assert_workflow_pins(&workflow);
             if path == ".github/workflows/release-intent.yml" {
                 assert_eq!(
@@ -254,6 +261,29 @@ fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
     }
 }
 
+fn assert_trellis_release_workflow(release: &str) {
+    assert!(release.contains("runs-on: ubuntu-26.04"));
+    assert!(!release.contains("MISE_CONFIG_FILE: /dev/null"));
+    assert!(release.contains("tomllib.load"));
+    assert!(release.contains("phase: prepare"));
+    assert!(release.contains("REQUESTED_REF: ${{ github.ref }}"));
+    assert!(!release.contains("GITHUB_REF: ${{ github.ref }}"));
+    assert!(release.contains("trellis_version"));
+    assert!(!release.contains("HEXPM_API_KEY"));
+    let ref_check = release.find("Check release target ref").unwrap();
+    let checkout_step = release.find("Check out requested ref").unwrap();
+    let version_check = release
+        .find("Validate trusted mise config and Trellis pin")
+        .unwrap();
+    let mise_setup = release.find("Set up trusted project tools").unwrap();
+    assert!(ref_check < checkout_step);
+    assert!(checkout_step < version_check);
+    assert!(version_check < mise_setup);
+    assert!(release.contains("! -L mise.toml"));
+    assert!(release.contains("github:tylerbutler/trellis"));
+    assert_workflow_pins(release);
+}
+
 #[test]
 fn trellis_render_resolves_tools_from_trusted_mise_before_pr_checkout() {
     let project = TempProject::new();
@@ -263,11 +293,17 @@ fn trellis_render_resolves_tools_from_trusted_mise_before_pr_checkout() {
     );
     project.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
     let output = project.0.join("rendered");
-    render(&trellis_config(), &project.0, &output).expect("Trellis prerequisites should render");
+    let trellis_2604 = trellis_config().replace(
+        "implementation = \"trellis\"",
+        "implementation = \"trellis\"\nruns_on = \"ubuntu-26.04\"",
+    );
+    render(&trellis_2604, &project.0, &output).expect("Trellis prerequisites should render");
 
     let changelog =
         fs::read_to_string(output.join(".github/workflows/changelog-check.yml")).unwrap();
     let release = fs::read_to_string(output.join(".github/workflows/release-intent.yml")).unwrap();
+    assert!(changelog.contains("runs-on: ubuntu-26.04"));
+    assert!(!changelog.contains("MISE_CONFIG_FILE: /dev/null"));
     let base_checkout = changelog
         .find("github.event.pull_request.base.sha")
         .unwrap();
@@ -287,26 +323,15 @@ fn trellis_render_resolves_tools_from_trusted_mise_before_pr_checkout() {
     assert!(binary_resolution < head_checkout);
     assert!(gleam_resolution < head_checkout);
     assert!(changelog.contains("MISE_CONFIG_FILE"));
+    assert!(changelog.contains("MISE_GLOBAL_CONFIG_FILE"));
+    assert!(changelog.contains("MISE_IGNORED_CONFIG_PATHS"));
     assert!(changelog.contains("TRELLIS_GLEAM_BIN"));
     assert!(changelog.contains("requested_version"));
     assert!(changelog.contains("tomllib.load"));
     assert!(changelog.contains("python 3.11.13"));
-    assert!(release.contains("tomllib.load"));
     assert!(!changelog.contains("run: trellis "));
-    assert!(release.contains("phase: prepare"));
-    assert!(release.contains("REQUESTED_REF: ${{ github.ref }}"));
-    assert!(!release.contains("GITHUB_REF: ${{ github.ref }}"));
-    assert!(release.contains("trellis_version"));
-    assert!(!release.contains("HEXPM_API_KEY"));
-    let version_check = release
-        .find("Validate trusted mise config and release ref")
-        .unwrap();
-    let mise_setup = release.find("Set up trusted project tools").unwrap();
-    assert!(version_check < mise_setup);
-    assert!(release.contains("! -L mise.toml"));
-    assert!(release.contains("github:tylerbutler/trellis"));
     assert_workflow_pins(&changelog);
-    assert_workflow_pins(&release);
+    assert_trellis_release_workflow(&release);
 }
 
 #[test]
@@ -343,22 +368,40 @@ fn preflight_rejects_hostile_or_ambiguous_mise_files_before_render_writes() {
             _ => unreachable!(),
         }
         let output = project.0.join("output");
-        let result = render(&changie_config(true, "ubuntu-24.04"), &project.0, &output);
-        assert!(result.is_err(), "accepted {mise_state} mise config");
+        let error = render(&changie_config(true, "ubuntu-24.04"), &project.0, &output)
+            .expect_err(&format!("accepted {mise_state} mise config"));
         assert!(
             !output.exists(),
             "wrote output for {mise_state} mise config"
+        );
+        let expected = match mise_state {
+            "missing" => "expected exactly one root mise.toml or .mise.toml",
+            "ambiguous" => "both root mise.toml and .mise.toml",
+            "symlink" => "symlink",
+            "invalid-utf8" | "invalid-toml" => "valid UTF-8 TOML",
+            "moving" => "exact pinned version",
+            _ => unreachable!(),
+        };
+        assert!(
+            error.contains(expected),
+            "expected {mise_state} error to contain {expected:?}, got: {error}"
         );
     }
 }
 
 #[test]
 fn trellis_preflight_rejects_moving_versions_invalid_toml_and_ambiguous_aliases() {
-    for mise in [
-        "[tools]\ntrellis = \"latest\"\n",
-        "[tools]\ntrellis = \"1.8.2\"\n\"github:tylerbutler/trellis\" = \"1.8.2\"\n",
-        "[tools]\ntrellis = { version = 1.8 }\n",
-        "[tools\n trellis = \"1.8.2\"\n",
+    for (mise, expected) in [
+        ("[tools]\ntrellis = \"latest\"\n", "exact pinned version"),
+        (
+            "[tools]\ntrellis = \"1.8.2\"\n\"github:tylerbutler/trellis\" = \"1.8.2\"\n",
+            "must not define both",
+        ),
+        (
+            "[tools]\ntrellis = { version = 1.8 }\n",
+            "exact pinned version",
+        ),
+        ("[tools\n trellis = \"1.8.2\"\n", "valid UTF-8 TOML"),
     ] {
         let project = TempProject::new();
         project.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
@@ -367,7 +410,10 @@ fn trellis_preflight_rejects_moving_versions_invalid_toml_and_ambiguous_aliases(
         let error = render(&trellis_config(), &project.0, &output)
             .expect_err("unsafe Trellis mise config should be rejected");
         assert!(!output.exists());
-        assert!(!error.is_empty());
+        assert!(
+            error.contains(expected),
+            "expected error containing {expected:?}, got: {error}"
+        );
     }
 }
 
@@ -738,6 +784,22 @@ release_mode = \"hex\"
 }
 
 #[test]
+fn release_intent_rejects_empty_title_template_and_at_branch() {
+    let empty_title = changie_config(true, "ubuntu-24.04").replace(
+        "version_files = [\"Cargo.toml:package.version\"]",
+        "version_files = [\"Cargo.toml:package.version\"]\npr_title_template = \"\"",
+    );
+    let at_branch = trellis_config().replace(
+        "release_mode = \"hex\"",
+        "release_mode = \"hex\"\nbase_branch = \"@\"",
+    );
+    for input in [empty_title, at_branch] {
+        assert_schema_matches_parser(&input);
+        assert!(FactoryConfig::from_toml(&input).is_err());
+    }
+}
+
+#[test]
 fn omitted_and_disabled_release_intent_have_identical_normalized_config() {
     let omitted = FactoryConfig::from_toml(&base_factory()).unwrap();
     let disabled = FactoryConfig::from_toml(&changie_config(false, "ubuntu-24.04")).unwrap();
@@ -745,5 +807,273 @@ fn omitted_and_disabled_release_intent_have_identical_normalized_config() {
     assert_eq!(
         serde_json::to_vec(&omitted).unwrap(),
         serde_json::to_vec(&disabled).unwrap()
+    );
+}
+
+#[test]
+fn changie_lock_refresh_renders_fixed_command_and_requires_pinned_toolchain() {
+    let config = changie_config(true, "ubuntu-24.04")
+        .replace("update_cargo_lock = false", "update_cargo_lock = true");
+
+    let missing_toolchain = TempProject::new();
+    changie_project(
+        &missing_toolchain,
+        "mise.toml",
+        "[tools]\nchangie = \"1.27.0\"\n",
+    );
+    let error = render(
+        &config,
+        &missing_toolchain.0,
+        &missing_toolchain.0.join("out"),
+    )
+    .expect_err("lock refresh must require rust-toolchain.toml");
+    assert!(error.contains("rust-toolchain.toml"));
+
+    let moving_toolchain = TempProject::new();
+    changie_project(
+        &moving_toolchain,
+        "mise.toml",
+        "[tools]\nchangie = \"1.27.0\"\n",
+    );
+    moving_toolchain.write("rust-toolchain.toml", "[toolchain]\nchannel = \"stable\"\n");
+    let error = render(
+        &config,
+        &moving_toolchain.0,
+        &moving_toolchain.0.join("out"),
+    )
+    .expect_err("lock refresh must reject moving rust channel");
+    assert!(error.contains("exact pinned version"));
+
+    let valid = TempProject::new();
+    changie_project(&valid, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    valid.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.85.0\"\n");
+    let out = valid.0.join("out");
+    render(&config, &valid.0, &out).expect("valid lock-refresh prerequisites should render");
+    let release = fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
+    assert!(release.contains("post-batch-command: cargo update --workspace"));
+    assert!(!release.ends_with("\n\n"));
+}
+
+#[test]
+fn sticky_comment_builders_handle_failures_and_escape_untrusted_text() {
+    let extract_python = |template: &str| -> String {
+        let (_, rest) = template
+            .split_once("\"${ACME_PYTHON_BIN:-python3}\" -c '")
+            .expect("template must contain sticky comment builder");
+        let (script, _) = rest
+            .split_once("'\n")
+            .expect("sticky comment script must end with quote");
+        script.to_owned()
+    };
+
+    let changie_script = extract_python(include_str!(
+        "../modules/release-intent/assets/changelog-check-changie.yml.tmpl"
+    ));
+    let runner_temp = TempProject::new();
+    let run_changie = |outcome: &str, needs: &str, hint: &str, preview: &str| -> String {
+        let status = Command::new("python3")
+            .args(["-c", &changie_script])
+            .env("RUNNER_TEMP", &runner_temp.0)
+            .env("CHECK_OUTCOME", outcome)
+            .env("NEEDS_ENTRY", needs)
+            .env("MISSING_HINT", hint)
+            .env("PREVIEW", preview)
+            .status()
+            .expect("python3 must run sticky comment script");
+        assert!(status.success());
+        fs::read_to_string(runner_temp.0.join("acme-changelog-comment.md")).unwrap()
+    };
+
+    let failed = run_changie("failure", "", "Add entry", "");
+    assert!(failed.contains("failed before completing"));
+    assert!(!failed.contains("passed"));
+
+    let skipped = run_changie("skipped", "", "Add entry", "");
+    assert!(skipped.contains("failed before completing"));
+    assert!(!skipped.contains("passed"));
+
+    let needs_entry = run_changie(
+        "success",
+        "true",
+        "Ping @team to run `changie new`",
+        "<script>@evil</script> [link](https://example.com)",
+    );
+    assert!(needs_entry.contains("A changelog entry is required"));
+    assert!(needs_entry.contains("@\u{200b}team"));
+    assert!(needs_entry.contains("@\u{200b}evil"));
+    assert!(needs_entry.contains("&lt;script&gt;"));
+    assert!(!needs_entry.contains("<script>"));
+
+    let passed = run_changie("success", "false", "Add entry", "### Added");
+    assert!(passed.contains("The changelog check passed"));
+    assert!(!passed.contains("Add entry"));
+
+    let trellis_script = extract_python(include_str!(
+        "../modules/release-intent/assets/changelog-check-trellis.yml.tmpl"
+    ));
+    let trellis_temp = TempProject::new();
+    let status = Command::new("python3")
+        .args(["-c", &trellis_script])
+        .env("RUNNER_TEMP", &trellis_temp.0)
+        .env("CHECK_OUTCOME", "skipped")
+        .env("DOCTOR_STATUS", "")
+        .env("CHANGELOG_STATUS", "")
+        .status()
+        .expect("python3 must run Trellis sticky comment script");
+    assert!(status.success());
+    let missing_reports =
+        fs::read_to_string(trellis_temp.0.join("trellis-changelog-comment.md")).unwrap();
+    assert!(missing_reports.contains("Doctor exit: unavailable"));
+    assert!(missing_reports.contains("Changelog exit: unavailable"));
+    assert!(missing_reports.contains("No report produced"));
+}
+
+#[test]
+fn doctor_paginated_secrets_decoupled_workflows_and_library_preset() {
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    let enabled = changie_config(true, "ubuntu-24.04");
+    sync(&enabled, &project.0, false).unwrap();
+
+    // Missing prerequisite must fail only the prerequisite check, not valid workflow files.
+    fs::remove_file(project.0.join(".changie.yaml")).unwrap();
+    let config = FactoryConfig::from_toml(&enabled).unwrap();
+    let paginated = ReleaseGitHub {
+        response: Ok(vec![
+            json!({
+                "total_count": 2,
+                "secrets": [{"name": "RELEASE_APP_ID"}]
+            }),
+            json!({
+                "total_count": 2,
+                "secrets": [{"name": "RELEASE_APP_PRIVATE_KEY"}]
+            }),
+        ]),
+        calls: RefCell::new(Vec::new()),
+    };
+    let report = run_doctor_with_compiled_inputs(&config, &project.0, &paginated, None);
+    assert!(!check_doctor(&report, "local.release-intent.prerequisites").passed);
+    assert!(check_doctor(&report, "local.release-intent.changelog-workflow").passed);
+    assert!(check_doctor(&report, "local.release-intent.release-workflow").passed);
+    assert!(check_doctor(&report, "github.release-intent.secret.app-id").passed);
+    assert!(check_doctor(&report, "github.release-intent.secret.app-private-key").passed);
+
+    // Rust library preset with release_intent must not emit duplicate workflow checks.
+    let library_project = TempProject::new();
+    changie_project(
+        &library_project,
+        "mise.toml",
+        "[tools]\nchangie = \"1.27.0\"\n",
+    );
+    library_project.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo-lib\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.85\"\n",
+    );
+    library_project.write(
+        "Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"demo-lib\"\nversion = \"0.1.0\"\n",
+    );
+    library_project.write("src/lib.rs", "pub fn demo() {}\n");
+    library_project.write(
+        "rust-toolchain.toml",
+        "[toolchain]\nchannel = \"1.85.0\"\ncomponents = [\"rustfmt\", \"clippy\"]\n",
+    );
+    let mut library_doc: toml::Value =
+        toml::from_str(&changie_config(true, "ubuntu-24.04")).unwrap();
+    let acme_table = library_doc["acme"].as_table_mut().unwrap();
+    acme_table.insert("profile".into(), toml::Value::String("library".into()));
+    let ci_table = acme_table["modules"]["ci"].as_table_mut().unwrap();
+    ci_table.insert(
+        "commands".into(),
+        toml::Value::Array(
+            [
+                "cargo fmt --all -- --check",
+                "cargo clippy --locked --all-targets --all-features -- -D warnings",
+                "cargo test --locked --all-features",
+                "cargo doc --locked --no-deps --all-features",
+            ]
+            .into_iter()
+            .map(|item| toml::Value::String(item.into()))
+            .collect(),
+        ),
+    );
+    ci_table.insert(
+        "step_names".into(),
+        toml::Value::Array(
+            ["Format", "Clippy", "Test", "Docs"]
+                .into_iter()
+                .map(|item| toml::Value::String(item.into()))
+                .collect(),
+        ),
+    );
+    let library_config = toml::to_string(&library_doc).unwrap();
+    sync(&library_config, &library_project.0, false).unwrap();
+    let parsed_library = FactoryConfig::from_toml(&library_config).unwrap();
+    let library_report =
+        run_doctor_with_compiled_inputs(&parsed_library, &library_project.0, &paginated, None);
+    assert!(check_doctor(&library_report, "local.release-intent.changelog-workflow").passed);
+    assert!(check_doctor(&library_report, "local.release-intent.release-workflow").passed);
+    assert!(
+        !library_report
+            .checks
+            .iter()
+            .any(|check| check.id.contains("changelog-check-yml")
+                || check.id.contains("release-intent-yml")),
+        "library doctor must not duplicate release_intent workflow checks"
+    );
+}
+
+#[test]
+fn sync_enforces_ownership_safety_and_render_to_directory_requires_root() {
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    let enabled = changie_config(true, "ubuntu-24.04");
+    let parsed = FactoryConfig::from_toml(&enabled).unwrap();
+
+    // Non-root-aware render_to_directory must reject enabled release_intent.
+    let err = acme::render::render_to_directory(&parsed, &project.0.join("out"))
+        .expect_err("render_to_directory must require an explicit repository root");
+    assert!(err.to_string().contains("repository root"));
+
+    // Unowned conflicting file blocks sync before writes.
+    project.write(".github/workflows/changelog-check.yml", "# conflicting\n");
+    assert!(sync(&enabled, &project.0, false).is_err());
+    assert!(
+        !project
+            .0
+            .join(".github/workflows/release-intent.yml")
+            .exists()
+    );
+
+    // Exact-byte adoption succeeds when unowned file matches planned bytes.
+    let rendered = project.0.join("rendered");
+    render(&enabled, &project.0, &rendered).unwrap();
+    let exact = fs::read(rendered.join(".github/workflows/changelog-check.yml")).unwrap();
+    project.write(".github/workflows/changelog-check.yml", &exact);
+    sync(&enabled, &project.0, false).expect("exact unowned workflow should be adopted");
+
+    // Sync recreates a missing owned output.
+    fs::remove_file(project.0.join(".github/workflows/release-intent.yml")).unwrap();
+    let recreated = sync(&enabled, &project.0, false).unwrap();
+    assert_eq!(
+        recreated.creates,
+        vec![".github/workflows/release-intent.yml"]
+    );
+    assert!(
+        project
+            .0
+            .join(".github/workflows/release-intent.yml")
+            .is_file()
+    );
+
+    // Edited owned file blocks removal on disable before any write.
+    project.write(".github/workflows/changelog-check.yml", "# manual edit\n");
+    let disabled = changie_config(false, "ubuntu-24.04");
+    assert!(sync(&disabled, &project.0, false).is_err());
+    assert!(
+        project
+            .0
+            .join(".github/workflows/release-intent.yml")
+            .is_file()
     );
 }

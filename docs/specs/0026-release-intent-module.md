@@ -392,14 +392,10 @@ this contract. Its acceptance scenarios are:
    fixture pins; reject mismatched pins before writes. Run focused tests and
    `just check`. Record unavailable actionlint, Actions or API checks as gaps.
 
-Before building, a maintainer must create and link the bounded implementation
-issue, with this spec and its prerequisites; no such issue is identified by
-#199. Human merge of this implementation-ready spec can authorize that named
-issue only after the issue is linked in the merged spec and prerequisites are
-verified under the repository's build-authorization policy. Until then this
-proposal authorizes no implementation. Human review and merge of any code
-remain required; target onboarding, workflow activation, remote writes and
-paid or live tests retain separate owner approval.
+The bounded implementation issue is [#208](https://github.com/tylerbutler/acme/issues/208),
+authorized under the owner-approved amendment to this spec. Human review and
+merge of any code remain required; target onboarding, workflow activation,
+remote writes and paid or live tests retain separate owner approval.
 
 ## Non-goals
 
