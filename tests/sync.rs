@@ -1154,6 +1154,89 @@ fn library_existing_sync_and_check_never_touch_authored_ci() {
 }
 
 #[test]
+fn gleam_existing_sync_requires_root_inputs_and_preserves_authored_ci() {
+    let workspace = Workspace::new();
+    workspace.change(|config| {
+        configure_library(config, "existing");
+        config["languages"] = toml::Value::Array(vec!["gleam".into()]);
+    });
+    fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
+    fs::write(workspace.0.join(CI), "# authored\n").unwrap();
+    let before = tree(&workspace.0);
+    fails(&workspace.run(&["sync"]), "gleam.toml");
+    assert_eq!(tree(&workspace.0), before);
+    fs::write(workspace.0.join("gleam.toml"), "").unwrap();
+    workspace.sync();
+    let record = workspace.record();
+    assert!(record["entries"].as_array().unwrap().iter().all(|entry| {
+        entry["path"] != CI && entry["path"] != ".github/actions/setup-rust/action.yml"
+    }));
+    assert_eq!(fs::read(workspace.0.join(CI)).unwrap(), b"# authored\n");
+    let before = tree(&workspace.0);
+    succeeds(&workspace.run(&["sync", "--check"]));
+    workspace.sync();
+    assert_eq!(tree(&workspace.0), before);
+}
+
+#[test]
+fn gleam_handoff_preserves_authored_ci_across_preset_transitions() {
+    let workspace = library_workspace("generated");
+    workspace.sync();
+    workspace.change(|config| {
+        configure_library(config, "existing");
+        config["languages"] = vec!["gleam"].into();
+    });
+    fs::write(workspace.0.join("gleam.toml"), "").unwrap();
+    let before = tree(&workspace.0);
+    for args in [&["sync"][..], &["sync", "--check"][..]] {
+        fails(&workspace.run(args), "manually");
+        assert_eq!(tree(&workspace.0), before);
+    }
+
+    let workspace = library_workspace("existing");
+    fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
+    fs::write(workspace.0.join(CI), "# authored\n").unwrap();
+    workspace.sync();
+    workspace.change(|config| config["languages"] = vec!["gleam"].into());
+    fs::write(workspace.0.join("gleam.toml"), "").unwrap();
+    workspace.sync();
+    succeeds(&workspace.run(&["sync", "--check"]));
+    assert_eq!(fs::read(workspace.0.join(CI)).unwrap(), b"# authored\n");
+    assert!(
+        workspace.record()["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["path"] != CI)
+    );
+}
+
+#[test]
+fn gleam_sync_rejects_conflicts_and_unsafe_records_without_touching_ci() {
+    let workspace = Workspace::new();
+    workspace.change(|config| {
+        configure_library(config, "existing");
+        config["languages"] = vec!["gleam"].into();
+    });
+    fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
+    fs::write(workspace.0.join(CI), "# authored\n").unwrap();
+    fs::write(workspace.0.join("gleam.toml"), "").unwrap();
+    fs::create_dir_all(workspace.0.join(".github/rulesets")).unwrap();
+    fs::write(workspace.0.join(".github/rulesets/main.json"), "conflict").unwrap();
+    let before = tree(&workspace.0);
+    fails(&workspace.run(&["sync"]), "conflicting unowned");
+    assert_eq!(tree(&workspace.0), before);
+    fs::remove_file(workspace.0.join(".github/rulesets/main.json")).unwrap();
+    workspace.sync();
+    let mut record = workspace.record();
+    record["entries"][0]["path"] = "../escape".into();
+    workspace.write_record(&record);
+    let before = tree(&workspace.0);
+    assert!(!workspace.run(&["sync"]).status.success());
+    assert_eq!(tree(&workspace.0), before);
+}
+
+#[test]
 fn switching_from_generated_to_existing_ci_is_rejected_without_deleting_owned_ci() {
     // 1. Library generated -> library existing (both files present).
     let workspace = library_workspace("generated");

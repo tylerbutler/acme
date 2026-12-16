@@ -43,6 +43,11 @@ pub fn run_doctor_fix(
     run_doctor_fix_with_compiled_inputs(config, root, github, checkout, None)
 }
 
+#[must_use]
+pub fn supports_doctor_fix(config: &FactoryConfig) -> bool {
+    unsupported_fix_reason(config).is_none()
+}
+
 /// Apply only existing settings repairs, then check fresh state with the same review inputs.
 #[must_use]
 pub fn run_doctor_fix_with_compiled_inputs(
@@ -153,10 +158,11 @@ fn unsupported_fix_reason(config: &FactoryConfig) -> Option<&'static str> {
         );
     }
     if config.profile == "library"
+        || config.languages != ["rust"]
         || config.modules.ci.management == crate::config::CiManagement::Existing
     {
         return Some(
-            "doctor --fix does not support the Rust library preset or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
+            "doctor --fix does not support library presets, non-Rust configs, or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
         );
     }
     None

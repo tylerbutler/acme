@@ -343,6 +343,28 @@ fn ci_management_is_optional_and_typed_in_rust_and_schema() {
 }
 
 #[test]
+fn schema_accepts_open_gleam_profile_strings_and_strict_nested_fields() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
+    raw["acme"]["profile"] = "library".into();
+    raw["acme"]["languages"] = toml::Value::Array(vec!["gleam".into()]);
+    raw["acme"]["modules"]["ci"]
+        .as_table_mut()
+        .unwrap()
+        .insert("management".into(), "existing".into());
+    let input = toml::to_string(&raw).unwrap();
+    assert_schema_and_rust_agree(&schema, &input);
+    assert!(FactoryConfig::from_toml(&input).is_ok());
+    raw["acme"]["modules"]["ci"]
+        .as_table_mut()
+        .unwrap()
+        .insert("unknown".into(), true.into());
+    let input = toml::to_string(&raw).unwrap();
+    assert_schema_and_rust_agree(&schema, &input);
+    assert!(FactoryConfig::from_toml(&input).is_err());
+}
+
+#[test]
 fn optional_agent_models_are_safe_identifiers_in_rust_and_schema() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     for engine in ["intake", "build_cloud"] {

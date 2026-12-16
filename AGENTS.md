@@ -23,18 +23,20 @@ the old record; sync does not promise rollback or protection against concurrent
 checkout writers. Live adoption needs separate owner approval. Outside bootstrap
 mode, render and sync require a concrete version pin that matches the binary
 before writes. `init` prepares a local change set from approved config for a
-supported Rust CLI or Rust library project. It rejects configured projects and
-directs them to sync. It does not activate agent stages or perform remote
-operations. Root-aware `render`, `init`, `sync`, `compile` and read-only
+supported Rust CLI, Rust library or Gleam library project. It rejects configured
+projects and directs them to sync. It does not activate agent stages or perform
+remote operations. Root-aware `render`, `init`, `sync`, `compile` and read-only
 `doctor` support Rust CLI configs (`profile = "cli"`) with existing CI under
-[spec 0018](docs/specs/0018-existing-rust-cli-compatibility.md), and Rust
-library configs (`profile = "library"`) in both CI modes under
-[spec 0014](docs/specs/0014-rust-library-preset.md). Existing-CI configs own no
-CI workflow or setup-action files. Switching from generated to existing CI
-requires a manual handoff. In existing-CI mode, `doctor` reports explicit
+[spec 0018](docs/specs/0018-existing-rust-cli-compatibility.md), Rust library
+configs (`profile = "library"`, `languages = ["rust"]`) in both CI modes under
+[spec 0014](docs/specs/0014-rust-library-preset.md), and Gleam library configs
+(`profile = "library"`, `languages = ["gleam"]`) in `existing` CI mode under
+[spec 0024](docs/specs/0024-gleam-library-existing-ci.md). Existing-CI configs
+own no CI workflow or setup-action files. Switching from generated to existing
+CI requires a manual handoff. In existing-CI mode, `doctor` reports explicit
 `UNVERIFIED` checks instead of claiming authored CI verification. Explicit
 `doctor --fix` repairs supported remote drift for generated-CLI configs after
-plan validation and then runs fresh checks; it rejects Rust library and all
+plan validation and then runs fresh checks; it rejects library presets and all
 existing-CI configs before contacting GitHub.
 Follow the [project-readiness sequence](docs/specs/0001-bootstrap.md#project-readiness-sequence)
 alongside the [manual review pilot](docs/specs/0017-pr-review-handoff.md).

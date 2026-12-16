@@ -1,4 +1,4 @@
-use crate::render::{SyncError, check_directories, read_regular};
+use crate::render::{SyncError, check_directories, checked_root, read_regular};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -13,20 +13,7 @@ pub struct LibraryInputs {
 }
 
 pub fn preflight_library(root: &Path) -> Result<LibraryInputs, SyncError> {
-    if root
-        .components()
-        .any(|component| component == Component::ParentDir)
-    {
-        return Err(error(
-            "library root must not contain parent (..) components",
-        ));
-    }
-    let root = std::path::absolute(root)
-        .map_err(|source| error(&format!("cannot resolve {}: {source}", root.display())))?;
-    check_directories(&root)?;
-    if !root.is_dir() {
-        return Err(error("library root must be an existing directory"));
-    }
+    let root = checked_root(root, "library")?;
     let manifest = read_toml(&root, "Cargo.toml")?;
     let msrv = validate_manifest(&root, &manifest)?;
     let inputs = validate_toolchain(&root, msrv)?;

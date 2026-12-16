@@ -21,7 +21,7 @@ pub use output::{RenderError, render_to_directory, render_to_directory_with_comp
 pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
 };
-pub(crate) use sync::{check_directories, read_regular};
+pub(crate) use sync::{check_directories, checked_root, read_regular};
 
 pub(crate) struct BytePlan {
     pub(crate) acme_version: &'static str,
@@ -102,6 +102,11 @@ pub(crate) fn m2_byte_plan(
             crate::presets::preflight_library(root)
                 .map_err(|error| RenderPlanError(error.to_string()))?,
         ),
+        Preset::GleamLibrary => {
+            crate::presets::preflight_gleam(root)
+                .map_err(|error| RenderPlanError(error.to_string()))?;
+            None
+        }
         Preset::RustCli if config.modules.ci.management == CiManagement::Existing => {
             crate::presets::preflight_existing_cli(root)
                 .map_err(|error| RenderPlanError(error.to_string()))?;
