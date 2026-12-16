@@ -13,11 +13,40 @@ validated module inventory paths in the current repository. `init` prepares a
 local change set from approved config for a supported Rust CLI, Rust library or Gleam library
 project. Automatic dispatch is paused.
 
+## Modules and implementations
+
+Use the [adoption guide](docs/adoption.md) to choose compatible modules, preview
+their files and preserve existing automation. It includes recipes for existing
+CI, an issue-to-PR loop and release-PR preparation.
+
+The catalog describes **current `main`**, not the older `v0.6.0` tag. Use a
+supporting binary and matching config pin; see the guide's
+[version prerequisites](docs/adoption.md#start-with-a-supported-binary-and-project).
+
+| Responsibility | Available implementation and selection | Acme-owned files or boundary |
+| --- | --- | --- |
+| CI | `ci`: generated Rust CI or `management = "existing"` for supported Rust/Gleam presets | Generated: `.github/workflows/ci.yml` and `.github/actions/setup-rust/action.yml`. Existing: no CI files. |
+| Issue intake | `intake`: bundled Copilot gh-aw workflow | `intake.md` and `intake.lock.yml` under `.github/workflows/`; also selects the bundled `labels` and `issue-forms` assets. |
+| Specification and build authorization | `spec`: `implementation = "human"` | No generated spec. A person defines scope and follows the [build routes](AGENTS.md#build-routes). |
+| Implementation | `build_cloud`: bundled assignment workflow and external Copilot builder; direct owner assignment also remains available | `build-cloud.md` and `build-cloud.lock.yml` under `.github/workflows/`, plus `scripts/check-build-approval.py`. Assignment is not evidence of completed work. |
+| Code review and merge | Human review; `merge` with `implementation = "human"` | Merge selects `.github/rulesets/main.json`. Acme does not review or merge the PR. |
+| Release intent | Optional `release_intent`: `implementation = "changie"` or `"trellis"` | `.github/workflows/changelog-check.yml` and `.github/workflows/release-intent.yml`; prepares release PRs, does not publish. |
+| Release execution | Keep an existing publisher, such as cargo-dist, or release by hand. The built-in `release` module is **not implemented**. | Acme owns no publication files. See [planned GitHub Release support](docs/adoption.md#publishing-github-releases-not-yet-built-in). |
+| Other automation | `review`, `holdout`, `build_local` and `ops` are **unimplemented stubs** | Keep them disabled. Use your existing tools or human process without adding invented Acme flags. |
+
+These are supported built-ins and human/external responsibilities, not an
+installable plugin registry. You select current config fields under
+`[acme.modules]`; `labels`, `issue-forms` and `ruleset` have no independent
+enable flags. Manifest `needs`, `provides` and `gate` describe bounded
+dependencies, not a universal provider API. Selection does not provision
+credentials, approve paid runs or authorize activation, publication or merge.
+
 **Delivery direction:** Rust CLI, Rust library and existing-CI Gleam library presets are integrated in the
 CLI (`generated` and `existing` CI modes for Rust libraries; `doctor --fix`
 remains CLI-only). Preserve existing CI when onboarding `tiny-update-check`
-under a supporting release, then scope existing-CLI compatibility and `trellis`
-onboarding. Follow the [readiness sequence](docs/specs/0001-bootstrap.md#project-readiness-sequence)
+under a supporting release. Existing-CI Rust CLI compatibility is integrated;
+`trellis` onboarding remains a separate target operation.
+Follow the [readiness sequence](docs/specs/0001-bootstrap.md#project-readiness-sequence)
 and keep the [manual review pilot](docs/specs/0017-pr-review-handoff.md) on normal
 approved work.
 [ADR 0002](docs/adr/0002-modular-factory-composition.md) separates
