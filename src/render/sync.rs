@@ -300,6 +300,7 @@ fn prepare_init(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_error(&record_path, &error)),
     }
+    crate::release_intent::preflight(config, root).map_err(SyncError)?;
     let library_inputs = match preset {
         Preset::RustCli => {
             if config.modules.ci.management == CiManagement::Existing {

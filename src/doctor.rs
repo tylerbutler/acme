@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 mod agents;
+mod release_intent;
 mod repair;
 pub use repair::{
     checkout_repository, run_doctor_fix, run_doctor_fix_with_compiled_inputs, supports_doctor_fix,
@@ -178,6 +179,7 @@ pub fn run_doctor_with_compiled_inputs(
     }
     check_local(config, root, &mut report);
     agents::check_local(config, root, compiled_inputs, &mut report);
+    release_intent::check_local(config, root, &mut report);
     let Some((owner, repository)) = split_repository(&config.repository) else {
         push(
             &mut report,
@@ -196,6 +198,7 @@ pub fn run_doctor_with_compiled_inputs(
     check_repository_settings(config, github, &prefix, &mut report);
     check_actions_settings(github, &prefix, &mut report);
     agents::check_remote(config, github, &prefix, &mut report);
+    release_intent::check_remote(config, github, &prefix, &mut report);
     report
 }
 
@@ -228,6 +231,7 @@ fn run_existing_cli_doctor(
     let expected_ruleset =
         check_existing_cli_local(config, root, &render_plan, &selected_modules, report);
     agents::check_local(config, root, compiled_inputs, report);
+    release_intent::check_local(config, root, report);
     let Some((owner, repository)) = split_repository(&config.repository) else {
         push(
             report,
@@ -247,6 +251,7 @@ fn run_existing_cli_doctor(
     check_repository_settings(config, github, &prefix, report);
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
+    release_intent::check_remote(config, github, &prefix, report);
 }
 
 fn check_existing_cli_local(
@@ -355,6 +360,7 @@ fn run_library_doctor(
         report,
     );
     agents::check_local(config, root, compiled_inputs, report);
+    release_intent::check_local(config, root, report);
 
     let Some((owner, repository)) = split_repository(&config.repository) else {
         push(
@@ -376,6 +382,7 @@ fn run_library_doctor(
     check_repository_settings(config, github, &prefix, report);
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
+    release_intent::check_remote(config, github, &prefix, report);
 }
 
 fn check_library_local(
@@ -513,6 +520,9 @@ fn check_library_assets(
 ) -> Option<Value> {
     let mut expected_ruleset = None;
     for output in outputs {
+        if output.module == "release_intent" {
+            continue;
+        }
         if output.path == ".github/workflows/ci.yml" && library_inputs.is_none() {
             push(
                 report,
@@ -569,6 +579,15 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         let name = manifest
             .as_ref()
             .map_or("invalid-manifest", |value| value.name.as_str());
+        if name == "release_intent"
+            && !config
+                .modules
+                .release_intent
+                .as_ref()
+                .is_some_and(|module| module.enabled)
+        {
+            continue;
+        }
         push(
             report,
             &format!("local.module.{name}"),
@@ -598,6 +617,9 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         );
 
         for asset in module.assets {
+            if name == "release_intent" {
+                continue;
+            }
             let path = root.join(asset.output_path);
             let contents = crate::render::read_regular(&path);
             let (expected, label, repair): (std::borrow::Cow<'_, [u8]>, &str, &str) = if config
@@ -702,6 +724,14 @@ fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: 
             name == "ruleset"
                 && config.modules.merge.enabled
                 && config.modules.merge.implementation == "human"
+        }
+        ConfigBinding::ModuleSection("modules.release_intent") => {
+            name == "release_intent"
+                && config
+                    .modules
+                    .release_intent
+                    .as_ref()
+                    .is_some_and(|module| module.enabled)
         }
         ConfigBinding::ModuleSection(_) | ConfigBinding::EnabledDependency(_) => false,
     }
