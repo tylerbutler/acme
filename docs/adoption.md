@@ -1,0 +1,333 @@
+# Choose modules and adopt Acme
+
+Use the [module catalog](../README.md#modules-and-implementations) to choose
+what Acme manages. Keep useful existing CI and publishing tools alongside
+human review.
+
+This guide covers local preparation. Obtain owner approval before target
+adoption, remote setup or activation. Config selection does not authorize
+paid inference, assignment, publication or merge.
+
+## Start with a supported binary and project
+
+These examples describe current `main`. The `v0.6.0` source tag predates the
+namespaced config and newer presets/modules described here. Do not use that
+binary with these examples. Normal adoption needs an owner-published supporting
+version and an installed matching binary.
+
+For local evaluation from a reviewed current-source checkout, build with its
+pinned Rust toolchain:
+
+```sh
+cargo build --locked --bin acme
+ACME="$(pwd)/target/debug/acme"
+cd /absolute/path/to/target-checkout
+APPROVED=/absolute/path/to/approved-factory.toml
+```
+
+Run the later commands in the target checkout root, not in the Acme source
+checkout. `--config` selects a document; it does not select a project root.
+Set `acme.toolchain.acme.target_version` to the built checkout's `Cargo.toml`
+package version, without `v` (`0.6.0` in the current source). Matching version
+strings do not prove that an older tag contains these features. Do not use
+bootstrap mode to bypass a missing supporting release.
+
+| Project | `acme.profile` / `acme.languages` | Supported `ci.management` |
+| --- | --- | --- |
+| Single-package Rust CLI | `"cli"` / `["rust"]` | `"generated"` or `"existing"` |
+| Single-package Rust library | `"library"` / `["rust"]` | `"generated"` or `"existing"` |
+| Gleam library | `"library"` / `["gleam"]` | `"existing"` only |
+
+Existing-CI Rust CLI projects need Rust 2024, MSRV at least 1.85, a version-4
+`Cargo.lock` and a supported binary target; companion libraries and unexecuted
+build scripts are allowed. Rust libraries need an ordinary `src/lib.rs`, a
+supported pinned toolchain and lockfile, without binaries or root build scripts.
+Cargo workspaces and path dependencies are unsupported. Check the
+[Rust preset limits](../README.md#rust-cli-and-library-presets) before adoption.
+
+Gleam preflight requires readable regular `gleam.toml` and
+`.github/workflows/ci.yml`; it does not parse their semantics or need Rust
+inputs. Generated Gleam CI, Gleam CLI and other combinations are unsupported.
+See [Gleam support](../README.md#gleam-library-with-existing-ci).
+
+## Preserve existing CI
+
+Use a complete, reviewed config based on the
+[canonical document](../factory/factory.toml), not a bare snippet. That document
+describes Acme's live factory; do not copy its activation flags or repository
+identity unchanged.
+
+These blocks are **key changes within the matching tables of that complete
+document**, not a standalone config. Retain other required keys; do not append
+duplicate tables. Keep `review`, `holdout`, `build_local`, `release` and `ops`
+disabled.
+
+```toml
+[acme]
+repository = "YOUR_OWNER/YOUR_REPO"
+profile = "cli"
+languages = ["rust"]
+autonomy = "L3"
+
+[acme.toolchain.acme]
+bootstrap = false
+target_version = "0.6.0"
+
+[acme.engines.review]
+enabled = false
+
+[acme.modules.intake]
+enabled = false
+staged = true
+workflow_enabled = false
+
+[acme.modules.spec]
+enabled = false
+
+[acme.modules.build_cloud]
+enabled = false
+staged = true
+workflow_enabled = false
+assignment_enabled = false
+token_configured = false
+token_verified = false
+
+[acme.modules.ci]
+enabled = true
+management = "existing"
+gate = "required-status-check"
+required_checks = ["CI"]
+commands = []
+step_names = []
+provides = ["ci"]
+```
+
+Use the profile/language pair from the support table. Replace `["CI"]` with the
+distinct literal required status-check contexts your existing CI reports.
+Keep `merge` enabled with the canonical human implementation, required-CI gate
+and `auto_merge = false`. Leave automatic dispatch off; omission of the optional
+coordinator table uses that default. If you have that table, keep
+`acme.coordinator.automatic_dispatch = false`. Review inherited bootstrap
+metadata rather than copying Acme's live-loop claims to your project.
+
+This baseline manages the ruleset fixture but no CI workflow or setup action.
+Doctor reports authored CI structure and execution as `UNVERIFIED`; matching
+required contexts do not prove a successful run.
+
+For generated Rust CI, use the [preset-specific inputs](../README.md#rust-cli-and-library-presets)
+instead of the existing-CI table. Do not switch a synced project from generated
+to existing CI by dropping ownership entries: both sync modes reject recorded
+generated CI files until a reviewed manual ownership handoff.
+
+### Preview, check and apply locally
+
+Use a fresh preview destination. Render validates selected inputs and writes
+only that directory:
+
+```sh
+"$ACME" render --config "$APPROVED" --output /tmp/acme-preview
+"$ACME" sync --check --config "$APPROVED"
+```
+
+Compare the preview, including hidden `.github` paths, with your checkout.
+Check mode writes nothing and exits unsuccessfully on output or ownership-record
+drift. Missing initial outputs are expected drift; resolve conflicts and
+prerequisite failures before applying changes.
+
+For a project without `factory/managed-files.json`, after reviewing the plan:
+
+```sh
+"$ACME" init --config "$APPROVED"
+git status --short
+git diff
+git ls-files --others --exclude-standard
+"$ACME" sync --check
+```
+
+Init requires agent modules and workflow/assignment flags off. It copies the
+approved document to `factory/factory.toml` without changing its bytes.
+A different destination config or an existing record blocks init.
+
+For an already managed checkout, use sync after review instead. Sync does not
+copy an external config file: update the checkout's approved
+`factory/factory.toml` through the same reviewed change, then run:
+
+```sh
+"$ACME" sync
+"$ACME" sync --check
+git status --short
+git diff
+```
+
+Sync adopts unowned files only with exact rendered bytes and rejects modified
+owned files.
+Disabling a module removes only its recorded, unmodified outputs. Resolve
+conflicts by hand; do not delete records to force adoption. Init/sync offer no
+rollback or concurrent-writer protection. Review tracked and untracked changes,
+run your project checks and submit for human review. See
+[sync safety](../README.md#local-sync) for failure recovery.
+
+For remote checks, run `"$ACME" doctor` with authenticated `gh` after local
+adoption. Doctor does not apply settings or repair local drift. Optional
+`[acme.github]` tables describe [settings expectations](specs/0025-configurable-repo-and-ruleset-settings.md),
+not remote setup. Read [doctor's limits](../README.md#development); this guide
+does not invoke `doctor --fix`.
+
+## Add an issue-to-PR loop
+
+Start after the disabled-agent baseline passes local sync checks. Keep your
+existing CI. For a human-operated flow, authors write issues/specs and the
+owner assigns Copilot under the [build routes](../AGENTS.md#build-routes);
+no Acme assignment workflow is required.
+
+For Acme's bundled intake and assignment workflows, edit these keys in your
+complete config, retaining their canonical gates, dependencies and limits:
+
+```toml
+[acme.modules.intake]
+enabled = true
+staged = true
+workflow_enabled = false
+
+[acme.modules.spec]
+enabled = true
+implementation = "human"
+
+[acme.modules.build_cloud]
+enabled = true
+staged = true
+workflow_enabled = false
+assignment_enabled = false
+token_configured = false
+token_verified = false
+```
+
+Intake supplies `triaged-issue` using labels and forms; human Spec supplies
+`approved-spec`. Build-cloud needs `approved-spec` and `ci` to hand one issue
+to Copilot for one draft PR. Intake cannot authorize or assign builds.
+Automatic dispatch remains paused.
+
+Author nonempty `AGENTS.md` and valid `commit-types.json` before planning.
+Keep `version = "v1.4.8"` under `[acme.toolchain.gh_aw]`, Copilot engines
+and their secret **names** under `[acme.engines]`, L3 autonomy, review disabled
+and the approved per-run AI-credit limit. `acme.engines.build_cloud.model`
+selects the assigned builder, not the workflow controller.
+
+Install gh-aw `v1.4.8`, native actionlint `1.7.12` or later and Git `2.28` or
+later before compilation. Compile into a fresh directory, review the source,
+locks, helper and record, then preview and check:
+
+```sh
+"$ACME" compile --config "$APPROVED" --output /tmp/acme-agent-review
+"$ACME" render --config "$APPROVED" --compiled-inputs /tmp/acme-agent-review --output /tmp/acme-agent-preview
+"$ACME" sync --check --config "$APPROVED" --compiled-inputs /tmp/acme-agent-review
+```
+
+After review, save the same approved config as `factory/factory.toml`, then:
+
+```sh
+"$ACME" sync --compiled-inputs /tmp/acme-agent-review
+"$ACME" sync --check --compiled-inputs /tmp/acme-agent-review
+```
+
+Agent outputs add `.github/workflows/intake.md`, `intake.lock.yml`,
+`build-cloud.md`, `build-cloud.lock.yml`, `scripts/check-build-approval.py`,
+`.github/labels.yml` and the five files in
+[the bundled issue-form inventory](../modules/issue-forms/assets).
+Review collisions at those paths before adoption. Acme leaves authored
+instructions, specs and commit configuration outside its ownership.
+
+Compilation runs local tools, not workflow jobs. Recompile into a fresh directory
+after config, asset or binary changes; consumers reject stale inputs. See the
+[compilation contract](../README.md#agent-workflow-compilation).
+
+Activation needs a later approved config change to staging/workflow flags and
+fresh compilation/sync review. The owner must also configure credentials,
+apply labels/settings, enable workflows and set the
+`ACME_AGENT_WORKFLOWS_ENABLED` / `ACME_CLOUD_ASSIGNMENT_ENABLED` variables through the
+[owner setup route](bootstrap.md#credentials-and-explicit-owner-actions).
+That procedure records Acme's repository-specific setup; adapt it only within
+an approved target operation. Staging does not make inference free. Doctor checks
+secret-name presence, not token scope or serving-model identity.
+
+## Prepare release PRs
+
+Add release intent without replacing an existing publisher. First check that
+no other automation writes the same release branch or the two owned workflow
+paths. Acme uses `release/next` for Changie and defaults to `release/pending`
+for Trellis. Keep one release-PR writer.
+
+In the complete baseline config, add **one** of these alternatives:
+
+```toml
+[acme.modules.release_intent]
+enabled = true
+implementation = "changie"
+
+[acme.modules.release_intent.changie]
+version_files = ["Cargo.toml:package.version"]
+update_cargo_lock = true
+```
+
+Use this for a supported Rust project with `.changie.yaml`, changelog/fragments,
+the version file and a pinned `rust-toolchain.toml`.
+Pin Changie to an exact version in the single root `mise.toml` or `.mise.toml`.
+For example, an existing tools table can contain `changie = "1.27.0"`.
+With `update_cargo_lock = true`, the release workflow runs the fixed
+`cargo update --workspace` command; review its proposed dependency changes.
+Set it false if lock refresh belongs to another reviewed step.
+
+For a supported Gleam library that already uses Trellis:
+
+```toml
+[acme.modules.release_intent]
+enabled = true
+implementation = "trellis"
+
+[acme.modules.release_intent.trellis]
+release_mode = "git_only"
+```
+
+Author `[tools.trellis]` and the native changelog settings in `gleam.toml`.
+Pin an exact Trellis version in the single root mise config under either
+`tools.trellis` or `tools."github:tylerbutler/trellis"`, not both.
+Other supported modes are `hex` and `mixed`. These select the intent tool's
+release mode; preparation does not publish.
+
+Both alternatives own only `.github/workflows/changelog-check.yml` and
+`.github/workflows/release-intent.yml`. They leave tool configs, fragments,
+version files and release-execution workflows project-owned. Local preflight
+checks files and pins without running release tools, validating all changelog
+semantics or migrating one implementation's inputs.
+
+Use the same render/check/review/sync flow as above. If agent modules are also
+enabled, compile fresh inputs and include `--compiled-inputs` in consumers.
+The release-intent workflows are ordinary Actions YAML and need no gh-aw
+compilation by themselves.
+
+Live release preparation needs an installed GitHub App with Contents and Pull
+requests write permissions. The default secret names are `RELEASE_APP_ID` and
+`RELEASE_APP_PRIVATE_KEY`; configure names, never values, in the optional module
+fields. Selection does not provision the App or credentials. These workflows
+include push/manual triggers and have no Acme staging flag: agree on activation
+**before merging them to the default branch**.
+The owner must approve live runs and check coexistence with the publisher.
+See the [release-intent contract](specs/0026-release-intent-module.md)
+for configuration and workflow permission details.
+
+## Publishing GitHub Releases: not yet built in
+
+Current `main` rejects `acme.modules.release.enabled = true`. It ships no
+GitHub Release/binary-publication module. Keep that stub disabled; there is no
+working Acme publication recipe to copy.
+
+Keep your project-owned publisher or approved manual procedure. A human
+reviews and merges the prepared release PR. Verify that your publisher accepts
+that handoff and records the released revision and assets; Acme does not
+establish that it ran.
+
+[Spec 0020](specs/0020-github-release-execution.md) and
+[issue #167](https://github.com/tylerbutler/acme/issues/167) track the planned
+Rust CLI GitHub Release execution capability. A contract or implementation PR
+does not make it available in your binary. Publication, credential setup and
+activation retain their separate owner approvals.
