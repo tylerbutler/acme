@@ -39,12 +39,12 @@ jobs:
           printf 'authorized=true\n' >> "$GITHUB_OUTPUT"
       - name: Check out requested ref
         if: steps.ref.outputs.authorized == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
         with:
           persist-credentials: false
       - name: Provision isolated Python TOML parser
         if: steps.ref.outputs.authorized == 'true'
-        uses: tylerbutler/actions/mise-setup@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/mise-setup@main
+        uses: @@ACME_PIN_TYLERBUTLER_ACTIONS_MISE_SETUP@@
         env:
           MISE_CONFIG_FILE: ${{ runner.temp }}/.tool-versions
           MISE_GLOBAL_CONFIG_FILE: ${{ runner.temp }}/.tool-versions
@@ -96,7 +96,7 @@ jobs:
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Set up trusted project tools
         if: steps.ref.outputs.authorized == 'true'
-        uses: tylerbutler/actions/mise-setup@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/mise-setup@main
+        uses: @@ACME_PIN_TYLERBUTLER_ACTIONS_MISE_SETUP@@
       - name: Verify installed Trellis pin
         if: steps.ref.outputs.authorized == 'true'
         shell: bash
@@ -109,7 +109,7 @@ jobs:
   prepare:
     needs: resolve-release-version
     if: needs.resolve-release-version.outputs.authorized == 'true'
-    uses: tylerbutler/actions/.github/workflows/trellis-release.yml@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/.github/workflows/trellis-release.yml@main
+    uses: @@ACME_PIN_TYLERBUTLER_ACTIONS_TRELLIS_RELEASE@@
     permissions:
       contents: write
       pull-requests: read

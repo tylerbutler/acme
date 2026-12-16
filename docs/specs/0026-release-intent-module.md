@@ -136,9 +136,9 @@ reusable workflows (`actions/checkout`, `actions/create-github-app-token`,
 `marocchino/sticky-pull-request-comment`, and `tylerbutler/actions/`
 `changie-check`, `changie-release`, `mise-setup` and
 `.github/workflows/trellis-release.yml`) to a full 40-hex commit SHA with a
-matching `# ratchet:` comment. Keep current SHAs and ratchet refs in the module
-workflow templates as the single source of truth, and update them only through
-reviewed template changes.
+matching `# ratchet:` comment. Keep current SHAs and ratchet refs in
+`action-pins.toml` as the single source of truth injected at render time, and
+update them only through reviewed manifest changes.
 
 Pass fixed tool versions explicitly; never use `latest`. Verify both rendered
 workflows with actionlint.

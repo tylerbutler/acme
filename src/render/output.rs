@@ -98,6 +98,7 @@ pub(super) fn render_output(
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Vec<u8>, RenderError> {
     let substitutions = output_substitutions(output, preset, library_inputs)?;
+    let pin_substitutions = crate::action_pins::substitutions().map_err(RenderError)?;
     let template_bytes = match (&output.inputs, output.path) {
         (
             TemplateInputs::ReleaseIntent {
@@ -139,9 +140,16 @@ pub(super) fn render_output(
                 output.path
             ))
         })?;
-        let (_, value) = substitutions
+        let value = substitutions
             .iter()
             .find(|(name, _)| *name == key)
+            .map(|(_, value)| value.as_str())
+            .or_else(|| {
+                pin_substitutions
+                    .iter()
+                    .find(|(name, _)| name == key)
+                    .map(|(_, value)| value.as_str())
+            })
             .ok_or_else(|| RenderError(format!("unknown placeholder {key} in {}", output.path)))?;
         rendered.push_str(value);
         remaining = rest;

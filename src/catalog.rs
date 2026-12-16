@@ -19,6 +19,9 @@ impl ModuleAsset {
     pub fn template(&self) -> &'static [u8] {
         match self.output_path {
             ".github/workflows/ci.yml" => include_bytes!("../modules/ci/assets/ci.yml.tmpl"),
+            ".github/actions/setup-rust/action.yml" => {
+                include_bytes!("../modules/ci/assets/setup-rust-action.yml.tmpl")
+            }
             ".github/rulesets/main.json" => {
                 include_bytes!("../modules/ruleset/assets/main.json.tmpl")
             }

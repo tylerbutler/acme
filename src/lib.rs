@@ -1,3 +1,4 @@
+mod action_pins;
 pub mod agent_catalog;
 pub mod assignment;
 pub mod catalog;

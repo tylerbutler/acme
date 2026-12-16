@@ -12,7 +12,7 @@ jobs:
     runs-on: @@ACME_RUNS_ON@@
     steps:
       - name: Check out trusted base
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
@@ -36,7 +36,7 @@ jobs:
             printf 'MISE_IGNORED_CONFIG_PATHS=%s\n' "$GITHUB_WORKSPACE"
           } >> "$GITHUB_ENV"
       - name: Provision isolated Python TOML parser
-        uses: tylerbutler/actions/mise-setup@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/mise-setup@main
+        uses: @@ACME_PIN_TYLERBUTLER_ACTIONS_MISE_SETUP@@
         env:
           MISE_CONFIG_FILE: ${{ runner.temp }}/.tool-versions
           MISE_GLOBAL_CONFIG_FILE: ${{ runner.temp }}/.tool-versions
@@ -73,7 +73,7 @@ jobs:
           )"
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Set up trusted tools
-        uses: tylerbutler/actions/mise-setup@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/mise-setup@main
+        uses: @@ACME_PIN_TYLERBUTLER_ACTIONS_MISE_SETUP@@
       - name: Verify installed Trellis pin
         shell: bash
         env:
@@ -97,7 +97,7 @@ jobs:
             printf 'TRELLIS_GLEAM_BIN=%s\n' "$gleam_bin"
           } >> "$GITHUB_ENV"
       - name: Check out pull request head
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
@@ -130,7 +130,7 @@ jobs:
           "${ACME_PYTHON_BIN:-python3}" -c 'import html, os, pathlib, re; esc=lambda s: re.sub(r"@", "@\u200b", re.sub(r"([\\`*_{}\[\]()#+.!|>])", r"\\\1", html.escape(s, quote=False))); root=pathlib.Path(os.environ["RUNNER_TEMP"]); read_report=lambda name: (root/name).read_text(encoding="utf-8", errors="replace") if (root/name).is_file() else "No report produced (an earlier step failed)."; doctor=read_report("trellis-doctor.txt"); changelog=read_report("trellis-changelog.json"); doctor_status=os.environ.get("DOCTOR_STATUS") or "unavailable"; changelog_status=os.environ.get("CHANGELOG_STATUS") or "unavailable"; body="<!-- acme-changelog-check -->\n## Trellis changelog check\n\nDoctor exit: "+esc(doctor_status)+"\n\nChangelog exit: "+esc(changelog_status)+"\n\n### Doctor report\n\n"+esc(doctor)+"\n\n### Changelog report\n\n"+esc(changelog); (root/"trellis-changelog-comment.md").write_text(body+"\n", encoding="utf-8")'
       - name: Post or update changelog comment
         if: always() && github.event.pull_request.head.repo.full_name == github.repository
-        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # ratchet:marocchino/sticky-pull-request-comment@v4.0.2
+        uses: @@ACME_PIN_MAROCCHINO_STICKY_PULL_REQUEST_COMMENT@@
         with:
           header: acme-changelog-check
           path: ${{ runner.temp }}/trellis-changelog-comment.md

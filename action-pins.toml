@@ -1,0 +1,47 @@
+# Single source of truth for GitHub Actions and reusable workflow pins.
+# Update pins with `just update-action-pins` or sync fixtures with `just generate-configs`.
+
+[pins.actions_checkout]
+action = "actions/checkout"
+sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+ref = "v7"
+
+[pins.actions_create_github_app_token]
+action = "actions/create-github-app-token"
+sha = "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+ref = "v3"
+
+[pins.dtolnay_rust_toolchain]
+action = "dtolnay/rust-toolchain"
+sha = "e3de266d830a87de7ef0d2a8fd0427848d6e58f1"
+ref = "stable"
+
+[pins.swatinem_rust_cache]
+action = "Swatinem/rust-cache"
+sha = "d1527c8f67ef9af357290475d4af4b0fab8f12e0"
+ref = "v2"
+
+[pins.marocchino_sticky_pull_request_comment]
+action = "marocchino/sticky-pull-request-comment"
+sha = "c3e6139e1aa911ef0265c0fbefdcf036f68acdfe"
+ref = "v4.0.2"
+
+[pins.tylerbutler_actions_mise_setup]
+action = "tylerbutler/actions/mise-setup"
+sha = "b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112"
+ref = "main"
+
+[pins.tylerbutler_actions_changie_check]
+action = "tylerbutler/actions/changie-check"
+sha = "b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112"
+ref = "main"
+
+[pins.tylerbutler_actions_changie_release]
+action = "tylerbutler/actions/changie-release"
+sha = "b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112"
+ref = "main"
+
+[pins.tylerbutler_actions_trellis_release]
+action = "tylerbutler/actions/.github/workflows/trellis-release.yml"
+sha = "b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112"
+ref = "main"
