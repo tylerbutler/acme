@@ -245,13 +245,7 @@ pub struct GitHubRepositoryConfig {
 #[serde(deny_unknown_fields)]
 pub struct GitHubRulesetConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String")]
-    #[schemars(
-        length(min = 1),
-        regex(
-            pattern = r"^(?![\s\S]*[\u0000-\u001f\u007f-\u009f])[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000](?:[\s\S]*[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000])?$"
-        )
-    )]
+    #[schemars(schema_with = "setting_name_schema")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "bool")]
@@ -271,12 +265,7 @@ pub struct GitHubRulesetConfig {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RequiredStatusCheckConfig {
-    #[schemars(
-        length(min = 1),
-        regex(
-            pattern = r"^(?![\s\S]*[\u0000-\u001f\u007f-\u009f])[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000](?:[\s\S]*[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000])?$"
-        )
-    )]
+    #[schemars(schema_with = "setting_name_schema")]
     pub context: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "positive_i64_schema")]
@@ -469,6 +458,18 @@ impl FactoryConfig {
 
 fn valid_setting_name(value: &str) -> bool {
     !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
+}
+
+fn setting_name_schema(
+    generator: &mut schemars::r#gen::SchemaGenerator,
+) -> schemars::schema::Schema {
+    let mut schema = String::json_schema(generator).into_object();
+    schema.string().min_length = Some(1);
+    schema.string().pattern = Some(
+        r"^(?![\s\S]*[\u0000-\u001f\u007f-\u009f])[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000](?:[\s\S]*[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000])?$"
+            .to_owned(),
+    );
+    schema.into()
 }
 
 fn positive_i64_schema(
