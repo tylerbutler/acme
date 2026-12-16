@@ -81,6 +81,11 @@ pub(crate) fn m2_byte_plan(
                 .map_err(|error| RenderPlanError(error.to_string()))?;
             None
         }
+        Preset::RustCli if config.modules.ci.management == CiManagement::Existing => {
+            crate::presets::preflight_existing_cli(root)
+                .map_err(|error| RenderPlanError(error.to_string()))?;
+            None
+        }
         Preset::RustCli => None,
     };
     m2_byte_plan_with_inputs(&plan, preset, library_inputs.as_ref())

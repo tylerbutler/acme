@@ -54,6 +54,12 @@ pub fn build_agent_source_plan(
             presets::preflight_gleam(repository.as_ref())
                 .map_err(|source| RenderPlanError(source.to_string()))?;
         }
+        Preset::RustCli
+            if config.modules.ci.management == crate::config::CiManagement::Existing =>
+        {
+            presets::preflight_existing_cli(repository.as_ref())
+                .map_err(|source| RenderPlanError(source.to_string()))?;
+        }
         Preset::RustCli => {}
     }
     let mut manifests: BTreeMap<_, _> = m2

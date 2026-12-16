@@ -37,6 +37,77 @@ fn full_public_apis_require_compiled_inputs_for_enabled_agents() {
     assert_eq!(snapshot(&workspace.0), before);
 }
 
+#[test]
+fn existing_cli_compile_preflights_repository_before_creating_output() {
+    let workspace = Workspace::new();
+    let mut config = workspace.config();
+    config.modules.ci.management = acme::config::CiManagement::Existing;
+    config.modules.ci.required_checks = vec!["Authored CI / test".into()];
+    config.modules.ci.commands.clear();
+    config.modules.ci.step_names.clear();
+    fs::write(
+        workspace.0.join("Cargo.toml"),
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\nrust-version = \"1.88\"\n",
+    )
+    .unwrap();
+    fs::write(
+        workspace.0.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"sample\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(workspace.0.join("src")).unwrap();
+    fs::write(workspace.0.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+    let destination = workspace.0.join("compiled");
+    let error = compile_agent_workflows(&config, &workspace.0, &destination)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("edition = \"2024\""), "{error}");
+    assert!(!destination.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn existing_cli_compilation_keeps_m5_config_binding() {
+    let workspace = Workspace::new();
+    let mut config = workspace.config();
+    config.modules.ci.management = acme::config::CiManagement::Existing;
+    config.modules.ci.required_checks = vec!["Authored CI / test".into()];
+    config.modules.ci.commands.clear();
+    config.modules.ci.step_names.clear();
+    workspace.write_config(&config);
+    fs::write(
+        workspace.0.join("Cargo.toml"),
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.88\"\n",
+    )
+    .unwrap();
+    fs::write(
+        workspace.0.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"sample\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(workspace.0.join("src")).unwrap();
+    fs::write(workspace.0.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+    let result = compile_fixture(&workspace, "review", "");
+    succeeds(&result);
+    let review = workspace.0.join("review");
+    assert!(validate_compiled_inputs(&config, &workspace.0, &review).is_ok());
+
+    let mut stale = config;
+    stale.modules.ci.management = acme::config::CiManagement::Generated;
+    stale.modules.ci.commands = vec![
+        "cargo fmt --all -- --check".into(),
+        "cargo clippy --locked --all-targets --all-features -- -D warnings".into(),
+        "cargo test --locked --all-features".into(),
+    ];
+    stale.modules.ci.step_names = vec!["Formatting".into(), "Clippy".into(), "Tests".into()];
+    let error = validate_compiled_inputs(&stale, &workspace.0, &review)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("stale"), "{error}");
+}
+
 #[cfg(unix)]
 fn reviewed_inputs(workspace: &Workspace) -> PathBuf {
     assert!(compile_fixture(workspace, "review", "").status.success());

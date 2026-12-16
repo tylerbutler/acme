@@ -34,7 +34,7 @@ type ConfigMutation = fn(&mut FactoryConfig);
 pub mod shared_config;
 
 #[test]
-fn doctor_rejects_cli_with_existing_ci_before_github_reads() {
+fn doctor_fix_rejects_existing_cli_before_github_reads() {
     struct NoGitHub;
     impl GitHubTransport for NoGitHub {
         fn get(&self, _: &str) -> Result<Vec<Value>, GitHubError> {
@@ -48,14 +48,6 @@ fn doctor_rejects_cli_with_existing_ci_before_github_reads() {
     config.modules.ci.step_names.clear();
     config.modules.intake.enabled = false;
     config.modules.build_cloud.enabled = false;
-    let report = run_doctor(&config, Path::new(ROOT), &NoGitHub);
-    assert!(!report.is_success());
-    assert!(
-        report
-            .checks
-            .iter()
-            .any(|check| check.id == "local.preset" && !check.passed)
-    );
     let report = run_doctor_fix(&config, Path::new(ROOT), &NoGitHub, None);
     assert!(!report.is_success());
     assert!(!check(&report, "repair.plan").passed);
@@ -75,6 +67,65 @@ fn gleam_cli_doctor_rejects_unsupported_preset_before_github_reads() {
     let report = run_doctor(&config, Path::new(ROOT), &NoGitHub);
     assert!(!report.is_success());
     assert!(check(&report, "local.preset").observed.contains("Gleam"));
+}
+
+#[test]
+fn existing_cli_doctor_checks_selected_assets_and_reports_ci_as_unverified() {
+    let mut config = agent_config();
+    config.modules.ci.management = acme::config::CiManagement::Existing;
+    config.modules.ci.required_checks = vec!["Authored CI / test".into()];
+    config.modules.ci.commands.clear();
+    config.modules.ci.step_names.clear();
+    config.modules.intake.enabled = false;
+    config.modules.spec.enabled = false;
+    config.modules.build_cloud.enabled = false;
+    config.modules.intake.workflow_enabled = false;
+    config.modules.build_cloud.workflow_enabled = false;
+    config.modules.build_cloud.assignment_enabled = false;
+    let root = temporary_root();
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.88\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"sample\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    fs::write(root.join(".github/workflows/ci.yml"), "authored bytes\n").unwrap();
+    acme::render::sync_repository(&config, &root, false).unwrap();
+    let mut github = FakeGitHub::matching();
+    github.responses.insert(
+        RULESET.to_owned(),
+        vec![ruleset_with_checks(&["Authored CI / test"])],
+    );
+
+    let report = run_doctor(&config, &root, &github);
+    assert!(report.is_success(), "{report}");
+    assert!(check(&report, "local.cli.prerequisites").passed);
+    assert!(check(&report, "local.asset._github_rulesets_main_json").passed);
+    assert!(
+        report
+            .to_string()
+            .contains("UNVERIFIED unverified.ci.existing-workflow:")
+    );
+    assert!(
+        report
+            .to_string()
+            .contains("UNVERIFIED unverified.ci.existing-execution:")
+    );
+    assert!(!report.checks.iter().any(|check| {
+        check.id.starts_with("local.ci.")
+            || check.id == "local.asset._github_workflows_ci_yml"
+            || check.id == "local.asset._github_actions_setup_rust_action_yml"
+    }));
+    assert!(check(&report, "github.ruleset.required-ci").passed);
+    fs::remove_dir_all(root).unwrap();
 }
 
 fn copy_dir(source: &Path, destination: &Path) {

@@ -107,7 +107,19 @@ fn gleam_library_requires_existing_ci_and_library_guardrails() {
 #[test]
 fn validates_library_mode_and_exact_command_contract() {
     assert!(select(&config("library", CiManagement::Existing)).is_ok());
-    assert!(select(&config("cli", CiManagement::Existing)).is_err());
+    assert!(select(&config("cli", CiManagement::Existing)).is_ok());
+    for edit in [
+        |c: &mut FactoryConfig| c.modules.ci.enabled = false,
+        |c: &mut FactoryConfig| c.autonomy = "L4".into(),
+        |c: &mut FactoryConfig| c.coordinator.automatic_dispatch = true,
+        |c: &mut FactoryConfig| c.modules.merge.enabled = false,
+        |c: &mut FactoryConfig| c.modules.merge.auto_merge = true,
+        |c: &mut FactoryConfig| c.engines.review.enabled = true,
+    ] {
+        let mut input = config("cli", CiManagement::Existing);
+        edit(&mut input);
+        assert!(select(&input).is_err());
+    }
     for edit in [
         |c: &mut FactoryConfig| c.modules.ci.enabled = false,
         |c: &mut FactoryConfig| c.autonomy = "L4".into(),
@@ -545,6 +557,219 @@ fn collects_optional_build_dependency_features_with_dep_suppression() {
             workspace.write("Cargo.toml", &format!("{manifest}\n[{table}]\noptional_build = {{ version = \"1\", optional = true }}\n"));
             workspace.check(!suppressed, table);
         }
+    }
+}
+
+#[test]
+fn existing_cli_preflight_accepts_scoped_trellis_layout_without_writes() {
+    let workspace = cli_workspace();
+    workspace.write("website/node_modules/ignored", "unrelated");
+    let before = snapshot(&workspace.0);
+    crate::presets::preflight_existing_cli(&workspace.0).unwrap();
+    assert_eq!(snapshot(&workspace.0), before);
+}
+
+#[test]
+fn existing_cli_preflight_rejects_unsupported_and_unsafe_inputs() {
+    for (path, contents) in [
+        (
+            "Cargo.toml",
+            cli_manifest().replace("name = \"trellis-gleam\"", "name = \"\""),
+        ),
+        (
+            "Cargo.toml",
+            cli_manifest().replace("edition = \"2024\"", "edition = \"2021\""),
+        ),
+        ("Cargo.toml", format!("{}\n[workspace]\n", cli_manifest())),
+        (
+            "Cargo.toml",
+            format!(
+                "{}\n[dependencies]\nx = {{ path = \"../x\" }}",
+                cli_manifest()
+            ),
+        ),
+        (
+            "Cargo.toml",
+            format!("{}\n[[bin]]\nname = \"../escape\"", cli_manifest()),
+        ),
+        (
+            "Cargo.toml",
+            format!(
+                "{}\n[[bin]]\nname = \"trellis\"\npath = \"src/bin/trellis.rs\"",
+                cli_manifest()
+            ),
+        ),
+        (
+            "Cargo.toml",
+            cli_manifest().replace("build = \"build.rs\"", "build = \"../build.rs\""),
+        ),
+        ("Cargo.lock", "version = 3".to_owned()),
+        (
+            "rust-toolchain.toml",
+            "[toolchain]\nchannel = \"\"".to_owned(),
+        ),
+        ("build.rs", " \n".to_owned()),
+        ("src/bin/trellis.rs", " \n".to_owned()),
+    ] {
+        let workspace = cli_workspace();
+        workspace.write(path, &contents);
+        workspace.check_existing_cli(false, path);
+    }
+
+    let workspace = cli_workspace();
+    fs::remove_file(workspace.0.join("src/bin/trellis.rs")).unwrap();
+    workspace.check_existing_cli(false, "missing binary target");
+}
+
+#[test]
+fn existing_cli_rejects_nonportable_target_paths_and_names() {
+    let workspace = cli_workspace();
+    workspace.write("C:/outside.rs", "fn main() {}\n");
+    workspace.write(
+        "Cargo.toml",
+        &format!(
+            "{}\n[[bin]]\nname = \"other\"\npath = \"C:/outside.rs\"\n",
+            cli_manifest()
+        ),
+    );
+    workspace.check_existing_cli(false, "drive-prefixed binary path");
+
+    let workspace = cli_workspace();
+    workspace.write("src/bin/unsafe:target.rs", "fn main() {}\n");
+    workspace.write(
+        "Cargo.toml",
+        &format!("{}\n[[bin]]\nname = \"unsafe:target\"\n", cli_manifest()),
+    );
+    workspace.check_existing_cli(false, "colon in binary target name");
+}
+
+fn cli_manifest() -> String {
+    "[package]\nname = \"trellis-gleam\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.88\"\nbuild = \"build.rs\"\n\n[[bin]]\nname = \"trellis\"\n\n[features]\ncli = []\n".to_owned()
+}
+
+fn cli_workspace() -> Workspace {
+    let workspace = Workspace::new();
+    for path in [
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "src/lib.rs",
+        "tests/value.rs",
+        "examples/demo.rs",
+        "benches/measure/main.rs",
+        ".cargo/config.toml",
+    ] {
+        let _ = fs::remove_file(workspace.0.join(path));
+    }
+    for path in ["tests", "examples", "benches", ".cargo"] {
+        let _ = fs::remove_dir_all(workspace.0.join(path));
+    }
+    workspace.write("Cargo.toml", &cli_manifest());
+    workspace.write(
+        "Cargo.lock",
+        "version = 4\n[[package]]\nname = \"trellis-gleam\"\nversion = \"0.1.0\"\n",
+    );
+    workspace.write("src/bin/trellis.rs", "fn main() {}\n");
+    workspace.write("build.rs", "fn main() {}\n");
+    workspace.write("examples/demo.rs", "fn main() {}\n");
+    workspace.write("examples/gleam-hex-release.yml", "name: release\n");
+    workspace.write("tests/cli.rs", "#[test] fn works() {}\n");
+    workspace.write("tests/common/mod.rs", "pub fn helper() {}\n");
+    workspace.write("tests/fixtures/input.json", "{}\n");
+    workspace.write("tests/snapshots/output.snap", "snapshot\n");
+    workspace.write(".github/workflows/ci.yml", "authored bytes\n");
+    workspace
+}
+
+impl Workspace {
+    fn check_existing_cli(&self, valid: bool, message: &str) {
+        let before = snapshot(&self.0);
+        let result = crate::presets::preflight_existing_cli(&self.0);
+        assert_eq!(result.is_ok(), valid, "{message}: {result:?}");
+        assert_eq!(snapshot(&self.0), before, "{message}");
+    }
+}
+
+#[test]
+fn existing_cli_accepts_optional_companion_library_and_toolchain_files() {
+    let workspace = cli_workspace();
+    workspace.write(
+        "Cargo.toml",
+        &format!(
+            "{}\n[lib]\npath = \"src/lib.rs\"\ncrate-type = [\"rlib\"]\n",
+            cli_manifest()
+        ),
+    );
+    workspace.write("src/lib.rs", "pub fn library() {}\n");
+    workspace.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.88.2\"\n");
+    workspace.check_existing_cli(true, "optional library and modern toolchain");
+
+    fs::remove_file(workspace.0.join("rust-toolchain.toml")).unwrap();
+    workspace.write("rust-toolchain", "stable\n");
+    workspace.check_existing_cli(true, "legacy toolchain file");
+}
+
+#[test]
+fn existing_cli_validates_explicit_targets_and_required_features() {
+    let workspace = cli_workspace();
+    workspace.write("examples/custom/demo.rs", "fn main() {}\n");
+    workspace.write("tests/custom/fixture.rs", "#[test] fn fixture() {}\n");
+    workspace.write(
+        "Cargo.toml",
+        &format!(
+            "{}\n[[example]]\nname = \"demo\"\npath = \"examples/custom/demo.rs\"\nrequired-features = [\"cli\"]\n\n[[test]]\nname = \"fixture\"\npath = \"tests/custom/fixture.rs\"\n",
+            cli_manifest()
+        ),
+    );
+    workspace.check_existing_cli(true, "explicit targets");
+
+    workspace.write(
+        "Cargo.toml",
+        &format!(
+            "{}\n[[example]]\nname = \"demo\"\nrequired-features = [\"missing\"]\n",
+            cli_manifest()
+        ),
+    );
+    workspace.check_existing_cli(false, "unknown required feature");
+}
+
+#[test]
+fn existing_cli_allows_uninterpreted_package_metadata() {
+    let workspace = cli_workspace();
+    workspace.write(
+        "Cargo.toml",
+        &format!("{}\n[package.metadata]\nworkspace = true\n", cli_manifest()),
+    );
+    workspace.check_existing_cli(true, "package metadata");
+}
+
+#[cfg(unix)]
+#[test]
+fn existing_cli_rejects_scoped_symlinks_but_does_not_walk_unrelated_trees() {
+    use std::os::unix::fs::symlink;
+
+    let workspace = cli_workspace();
+    workspace.write("website/node_modules/ignored", "unrelated");
+    symlink(
+        "/nonexistent/acme-unrelated",
+        workspace.0.join("website/node_modules/link"),
+    )
+    .unwrap();
+    workspace.check_existing_cli(true, "unrelated symlink");
+
+    let workspace = cli_workspace();
+    symlink(
+        "/nonexistent/acme-example",
+        workspace.0.join("examples/release-link"),
+    )
+    .unwrap();
+    workspace.check_existing_cli(false, "symlink in examples");
+
+    for path in ["src/bin/trellis.rs", "tests/cli.rs"] {
+        let workspace = cli_workspace();
+        let path = workspace.0.join(path);
+        fs::remove_file(&path).unwrap();
+        symlink("/nonexistent/acme-scoped", path).unwrap();
+        workspace.check_existing_cli(false, "symlink in scoped Rust inputs");
     }
 }
 #[cfg(unix)]

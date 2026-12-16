@@ -2,7 +2,9 @@ use crate::FactoryConfig;
 use crate::config::CiManagement;
 use crate::render::RenderPlanError;
 
+mod existing_cli;
 mod library;
+pub use existing_cli::preflight_existing_cli;
 pub use library::{LibraryInputs, preflight_library};
 
 pub const LIBRARY_COMMANDS: [&str; 4] = [
@@ -40,10 +42,8 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
             "Gleam generated CI is unsupported; configure existing CI".into(),
         ));
     }
-    if ci.management == CiManagement::Existing && (preset == Preset::RustCli || !ci.enabled) {
-        return Err(RenderPlanError(
-            "existing CI requires enabled CI and a supported library preset".into(),
-        ));
+    if ci.management == CiManagement::Existing {
+        validate_existing_ci(config)?;
     }
     if preset != Preset::RustCli
         && (config.autonomy != "L3"
@@ -78,22 +78,7 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
                 ));
             }
         }
-        CiManagement::Existing => {
-            let mut names = std::collections::BTreeSet::new();
-            if ci.gate != "required-status-check"
-                || ci.required_checks.is_empty()
-                || ci.required_checks.iter().any(|name| {
-                    name.is_empty()
-                        || name.trim() != name
-                        || name.chars().any(char::is_control)
-                        || !names.insert(name)
-                })
-                || !ci.commands.is_empty()
-                || !ci.step_names.is_empty()
-            {
-                return Err(RenderPlanError("existing CI requires distinct literal required-check names and empty commands and step_names".into()));
-            }
-        }
+        CiManagement::Existing => {}
     }
     let merge = &config.modules.merge;
     if merge.enabled
@@ -150,6 +135,38 @@ pub(crate) fn preflight_gleam(root: &std::path::Path) -> Result<(), crate::rende
         crate::render::read_regular(&root.join(path))?.ok_or_else(|| {
             crate::render::SyncError(format!("missing {path}; prepare the authored file"))
         })?;
+    }
+    Ok(())
+}
+
+fn validate_existing_ci(config: &FactoryConfig) -> Result<(), RenderPlanError> {
+    let ci = &config.modules.ci;
+    if !ci.enabled {
+        return Err(RenderPlanError("existing CI requires enabled CI".into()));
+    }
+    if config.autonomy != "L3"
+        || config.coordinator.automatic_dispatch
+        || !config.modules.merge.enabled
+        || config.engines.review.enabled
+    {
+        return Err(RenderPlanError(
+            "existing CI requires L3, disabled automatic dispatch and review, and human merge"
+                .into(),
+        ));
+    }
+    let mut names = std::collections::BTreeSet::new();
+    if ci.gate != "required-status-check"
+        || ci.required_checks.is_empty()
+        || ci.required_checks.iter().any(|name| {
+            name.is_empty()
+                || name.trim() != name
+                || name.chars().any(char::is_control)
+                || !names.insert(name)
+        })
+        || !ci.commands.is_empty()
+        || !ci.step_names.is_empty()
+    {
+        return Err(RenderPlanError("existing CI requires distinct literal required-check names and empty commands and step_names".into()));
     }
     Ok(())
 }

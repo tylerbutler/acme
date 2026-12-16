@@ -148,7 +148,7 @@ fn validate_dependency_table(dependencies: &Value) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn validate_manifest_dependencies(manifest: &Value) -> Result<(), SyncError> {
+pub(super) fn validate_manifest_dependencies(manifest: &Value) -> Result<(), SyncError> {
     validate_dependencies(manifest)?;
     if let Some(targets) = manifest.get("target") {
         for target in targets
@@ -174,7 +174,7 @@ fn validate_manifest_dependencies(manifest: &Value) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn validate_lockfile(lock: &Value) -> Result<(), SyncError> {
+pub(super) fn validate_lockfile(lock: &Value) -> Result<(), SyncError> {
     if lock.get("version").and_then(Value::as_integer) != Some(4) {
         return Err(error("Cargo.lock requires version = 4"));
     }
@@ -204,7 +204,7 @@ fn validate_lockfile(lock: &Value) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn feature_names(manifest: &Value) -> Result<BTreeSet<String>, SyncError> {
+pub(super) fn feature_names(manifest: &Value) -> Result<BTreeSet<String>, SyncError> {
     let mut names = BTreeSet::new();
     let mut explicit_dependencies = BTreeSet::new();
     if let Some(features) = manifest.get("features") {
@@ -392,7 +392,7 @@ fn validate_tree(directory: &Path) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn directory_entries(directory: &Path) -> Result<Vec<std::path::PathBuf>, SyncError> {
+pub(super) fn directory_entries(directory: &Path) -> Result<Vec<std::path::PathBuf>, SyncError> {
     check_directories(directory)?;
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -412,7 +412,7 @@ fn directory_entries(directory: &Path) -> Result<Vec<std::path::PathBuf>, SyncEr
         let metadata = fs::symlink_metadata(&path)
             .map_err(|source| error(&format!("cannot inspect {}: {source}", path.display())))?;
         if metadata.is_symlink() || (!metadata.is_file() && !metadata.is_dir()) {
-            return Err(error(&format!("unsafe library input: {}", path.display())));
+            return Err(error(&format!("unsafe Cargo input: {}", path.display())));
         }
         paths.push(path);
     }
@@ -468,7 +468,7 @@ fn validate_toolchain(root: &Path, msrv: (u64, u64)) -> Result<LibraryInputs, Sy
     })
 }
 
-fn version(text: &str) -> Result<(u64, u64), SyncError> {
+pub(super) fn version(text: &str) -> Result<(u64, u64), SyncError> {
     let parts: Vec<_> = text.split('.').collect();
     if !(2..=3).contains(&parts.len()) || parts[0] != "1" {
         return Err(error("Rust version must be 1.MINOR or 1.MINOR.PATCH"));
@@ -512,7 +512,7 @@ struct NetConfig {
     retry: Option<u64>,
 }
 
-fn validate_cargo_config(root: &Path) -> Result<(), SyncError> {
+pub(super) fn validate_cargo_config(root: &Path) -> Result<(), SyncError> {
     if read_regular(&root.join(".cargo/config"))?.is_some() {
         return Err(error("legacy .cargo/config is unsupported"));
     }
@@ -547,7 +547,7 @@ fn validate_cargo_config(root: &Path) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn literal<'a>(table: &'a toml::Table, field: &str) -> Result<&'a str, SyncError> {
+pub(super) fn literal<'a>(table: &'a toml::Table, field: &str) -> Result<&'a str, SyncError> {
     table
         .get(field)
         .and_then(Value::as_str)
@@ -555,7 +555,7 @@ fn literal<'a>(table: &'a toml::Table, field: &str) -> Result<&'a str, SyncError
         .ok_or_else(|| error(&format!("Cargo.toml requires nonempty literal {field}")))
 }
 
-fn require_source(root: &Path, path: &str) -> Result<(), SyncError> {
+pub(super) fn require_source(root: &Path, path: &str) -> Result<(), SyncError> {
     if Path::new(path)
         .components()
         .any(|component| !matches!(component, Component::Normal(_)))
@@ -573,11 +573,11 @@ fn require_source(root: &Path, path: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn read_toml(root: &Path, path: &str) -> Result<Value, SyncError> {
+pub(super) fn read_toml(root: &Path, path: &str) -> Result<Value, SyncError> {
     parse_toml(&required(root, path)?, path)
 }
 
-fn parse_toml(bytes: &[u8], path: &str) -> Result<Value, SyncError> {
+pub(super) fn parse_toml(bytes: &[u8], path: &str) -> Result<Value, SyncError> {
     let text =
         std::str::from_utf8(bytes).map_err(|source| error(&format!("invalid {path}: {source}")))?;
     toml::from_str(text).map_err(|source| error(&format!("invalid {path}: {source}")))
@@ -585,9 +585,9 @@ fn parse_toml(bytes: &[u8], path: &str) -> Result<Value, SyncError> {
 
 fn required(root: &Path, path: &str) -> Result<Vec<u8>, SyncError> {
     read_regular(&root.join(path))?
-        .ok_or_else(|| error(&format!("missing library prerequisite {path}")))
+        .ok_or_else(|| error(&format!("missing Cargo prerequisite {path}")))
 }
 
-fn error(message: &str) -> SyncError {
+pub(super) fn error(message: &str) -> SyncError {
     SyncError(message.to_owned())
 }

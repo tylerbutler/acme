@@ -308,6 +308,277 @@ fn gleam_doctor_cli_uses_checkout_root_with_alternate_config() {
     );
 }
 
+#[test]
+fn existing_cli_init_rejects_unsupported_prerequisites_before_writes() {
+    let workspace = existing_cli_workspace();
+    workspace.write(
+        "Cargo.toml",
+        &fs::read_to_string(workspace.0.join("Cargo.toml"))
+            .unwrap()
+            .replace("edition = \"2024\"", "edition = \"2021\""),
+    );
+    for args in [&["init"][..], &["sync", "--check"][..], &["sync"][..]] {
+        workspace.rejects(args, "edition = \"2024\"");
+    }
+}
+
+#[test]
+fn existing_cli_render_rejects_unsupported_prerequisites_before_destination_creation() {
+    let workspace = existing_cli_workspace();
+    workspace.write("Cargo.toml", "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\nrust-version = \"1.88\"\n");
+    workspace.rejects(&["render", "--output", "rendered"], "edition = \"2024\"");
+    assert!(!workspace.0.join("rendered").exists());
+}
+
+#[test]
+fn existing_cli_init_preserves_authored_ci_and_adopts_only_selected_assets() {
+    let workspace = existing_cli_workspace();
+    let config_before = fs::read(workspace.0.join(CONFIG)).unwrap();
+    let ci_before = fs::read(workspace.0.join(CI)).unwrap();
+    let release_before = fs::read(workspace.0.join(".github/workflows/release-plz.yml")).unwrap();
+    succeeds(&workspace.run(&["render", "--output", "rendered"]));
+    assert!(
+        workspace
+            .0
+            .join("rendered/.github/rulesets/main.json")
+            .is_file()
+    );
+    assert!(
+        !workspace
+            .0
+            .join("rendered/.github/workflows/ci.yml")
+            .exists()
+    );
+    assert!(
+        !workspace
+            .0
+            .join("rendered/.github/actions/setup-rust/action.yml")
+            .exists()
+    );
+    succeeds(&workspace.run(&["init"]));
+    assert_eq!(fs::read(workspace.0.join(CONFIG)).unwrap(), config_before);
+    assert_eq!(fs::read(workspace.0.join(CI)).unwrap(), ci_before);
+    assert_eq!(
+        fs::read(workspace.0.join(".github/workflows/release-plz.yml")).unwrap(),
+        release_before
+    );
+    assert!(
+        !workspace
+            .0
+            .join(".github/actions/setup-rust/action.yml")
+            .exists()
+    );
+    let ruleset: serde_json::Value =
+        serde_json::from_slice(&fs::read(workspace.0.join(".github/rulesets/main.json")).unwrap())
+            .unwrap();
+    let checks: Vec<_> = ruleset["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|rule| rule["type"] == "required_status_checks")
+        .unwrap()["parameters"]["required_status_checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["context"].as_str().unwrap())
+        .collect();
+    assert_eq!(checks, vec!["Authored CI / test", "Authored CI / msrv"]);
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(workspace.0.join(RECORD)).unwrap()).unwrap();
+    assert_eq!(
+        record["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["path"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec![".github/rulesets/main.json"]
+    );
+    succeeds(&workspace.run(&["sync", "--check"]));
+    succeeds(&workspace.run(&["sync"]));
+    assert!(String::from_utf8_lossy(&workspace.run(&["sync"]).stdout).contains("Sync is clean."));
+}
+
+#[test]
+fn generated_to_existing_cli_rejects_recorded_ci_ownership_before_writes() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "Cargo.toml",
+        &fs::read_to_string(workspace.0.join("Cargo.toml"))
+            .unwrap()
+            .replace(
+                "edition = \"2024\"",
+                "edition = \"2024\"\nrust-version = \"1.88\"",
+            ),
+    );
+    succeeds(&workspace.run(&["init"]));
+    workspace.change(|config| {
+        let ci = config["modules"]["ci"].as_table_mut().unwrap();
+        ci.insert("management".into(), "existing".into());
+        ci.insert(
+            "required_checks".into(),
+            toml::Value::Array(
+                ["Authored CI / test", "Authored CI / msrv"]
+                    .map(Into::into)
+                    .into(),
+            ),
+        );
+        ci.insert("commands".into(), toml::Value::Array(Vec::new()));
+        ci.insert("step_names".into(), toml::Value::Array(Vec::new()));
+    });
+    workspace.rejects(&["sync", "--check"], "manual");
+
+    let library = library_workspace("generated");
+    succeeds(&library.run(&["sync"]));
+    library.change(|config| {
+        config["profile"] = "cli".into();
+        let ci = config["modules"]["ci"].as_table_mut().unwrap();
+        ci.insert("management".into(), "existing".into());
+        ci.insert(
+            "required_checks".into(),
+            toml::Value::Array(["Authored CI / test"].map(Into::into).into()),
+        );
+        ci.insert("commands".into(), toml::Value::Array(Vec::new()));
+        ci.insert("step_names".into(), toml::Value::Array(Vec::new()));
+    });
+    library.rejects(&["sync", "--check"], "manual");
+}
+
+#[test]
+fn existing_to_generated_cli_adopts_only_exact_rendered_ci_bytes() {
+    let existing = existing_cli_workspace();
+    succeeds(&existing.run(&["init"]));
+
+    let generated = Workspace::new();
+    generated.change(|config| {
+        config["modules"]["ci"]["required_checks"] =
+            toml::Value::Array(["Authored CI / test"].map(Into::into).into());
+    });
+    let generated_config = acme::FactoryConfig::load(generated.0.join(CONFIG)).unwrap();
+    succeeds(&generated.run(&["render", "--output", "rendered"]));
+    let workflow = fs::read(generated.0.join("rendered").join(CI)).unwrap();
+    let setup = fs::read(
+        generated
+            .0
+            .join("rendered/.github/actions/setup-rust/action.yml"),
+    )
+    .unwrap();
+    existing.write(CI, std::str::from_utf8(&workflow).unwrap());
+    existing.write(
+        ".github/actions/setup-rust/action.yml",
+        std::str::from_utf8(&setup).unwrap(),
+    );
+    existing.change(|config| {
+        let ci = config["modules"]["ci"].as_table_mut().unwrap();
+        ci.insert("management".into(), "generated".into());
+        ci.insert(
+            "required_checks".into(),
+            toml::Value::Array(["Authored CI / test"].map(Into::into).into()),
+        );
+        ci.insert(
+            "commands".into(),
+            toml::Value::Array(
+                generated_config
+                    .modules
+                    .ci
+                    .commands
+                    .iter()
+                    .cloned()
+                    .map(Into::into)
+                    .collect(),
+            ),
+        );
+        ci.insert(
+            "step_names".into(),
+            toml::Value::Array(
+                generated_config
+                    .modules
+                    .ci
+                    .step_names
+                    .iter()
+                    .cloned()
+                    .map(Into::into)
+                    .collect(),
+            ),
+        );
+    });
+
+    succeeds(&existing.run(&["sync"]));
+    assert_eq!(fs::read(existing.0.join(CI)).unwrap(), workflow);
+    assert_eq!(
+        fs::read(existing.0.join(".github/actions/setup-rust/action.yml")).unwrap(),
+        setup
+    );
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(existing.0.join(RECORD)).unwrap()).unwrap();
+    let paths: Vec<String> = record["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["path"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(paths.contains(&CI.to_owned()));
+    assert!(paths.contains(&".github/actions/setup-rust/action.yml".to_owned()));
+    succeeds(&existing.run(&["sync", "--check"]));
+}
+
+#[test]
+fn existing_library_and_cli_transitions_preserve_authored_ci_and_owned_assets() {
+    let workspace = library_workspace("existing");
+    let authored_ci = "# Authored workflow bytes\n";
+    workspace.write(CI, authored_ci);
+    succeeds(&workspace.run(&["init"]));
+
+    workspace.write("src/main.rs", "fn main() {}\n");
+    workspace.change(|config| config["profile"] = "cli".into());
+    let before_cli_check = tree(&workspace.0);
+    succeeds(&workspace.run(&["sync", "--check"]));
+    assert_eq!(tree(&workspace.0), before_cli_check);
+    assert_eq!(
+        fs::read_to_string(workspace.0.join(CI)).unwrap(),
+        authored_ci
+    );
+
+    fs::remove_file(workspace.0.join("src/main.rs")).unwrap();
+    workspace.change(|config| config["profile"] = "library".into());
+    let before_library_check = tree(&workspace.0);
+    succeeds(&workspace.run(&["sync", "--check"]));
+    assert_eq!(tree(&workspace.0), before_library_check);
+    assert_eq!(
+        fs::read_to_string(workspace.0.join(CI)).unwrap(),
+        authored_ci
+    );
+}
+
+fn existing_cli_workspace() -> Workspace {
+    let workspace = Workspace::new();
+    workspace.write(
+        "Cargo.toml",
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.88\"\n",
+    );
+    workspace.change(|config| {
+        config["profile"] = "cli".into();
+        let ci = config["modules"]["ci"].as_table_mut().unwrap();
+        ci.insert("management".into(), "existing".into());
+        ci.insert(
+            "required_checks".into(),
+            toml::Value::Array(
+                ["Authored CI / test", "Authored CI / msrv"]
+                    .map(Into::into)
+                    .into(),
+            ),
+        );
+        ci.insert("commands".into(), toml::Value::Array(Vec::new()));
+        ci.insert("step_names".into(), toml::Value::Array(Vec::new()));
+    });
+    workspace.write(CI, "authored CI bytes\n");
+    workspace.write(
+        ".github/workflows/release-plz.yml",
+        "authored release bytes\n",
+    );
+    workspace
+}
+
 struct Workspace(PathBuf);
 
 impl Workspace {
