@@ -114,10 +114,11 @@ pub fn sync_repository_with_compiled_inputs(
     check: bool,
     compiled_inputs: Option<&Path>,
 ) -> Result<SyncReport, SyncError> {
-    let plan = final_byte_plan(config, root, compiled_inputs)
-        .map_err(|error| SyncError(error.to_string()))?;
     let root = checked_sync_root(root)?;
-    synchronize_with_changes(config, &root, check, BTreeMap::new(), plan)
+    reject_existing_ci_handoff(config, &root)?;
+    let plan = final_byte_plan(config, &root, compiled_inputs)
+        .map_err(|error| SyncError(error.to_string()))?;
+    synchronize_with_changes(&root, check, BTreeMap::new(), plan)
 }
 
 /// Initialize from explicitly approved bytes without replacing existing config.
@@ -145,7 +146,7 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     let library_inputs = prepare_init(&config, preset, &root, &bytes, &mut changes)?;
     let plan = m2_byte_plan_with_inputs(&render_plan, preset, library_inputs.as_ref())
         .map_err(|error| SyncError(error.to_string()))?;
-    synchronize_with_changes(&config, &root, false, changes, plan)
+    synchronize_with_changes(&root, false, changes, plan)
 }
 
 fn checked_sync_root(root: &Path) -> Result<PathBuf, SyncError> {
@@ -170,7 +171,6 @@ fn checked_sync_root(root: &Path) -> Result<PathBuf, SyncError> {
 }
 
 fn synchronize_with_changes(
-    config: &FactoryConfig,
     root: &Path,
     check: bool,
     mut changes: BTreeMap<String, Change>,
@@ -179,19 +179,6 @@ fn synchronize_with_changes(
     let record_path = root.join(RECORD);
     let old_bytes = read_regular(&record_path)?;
     let old = read_record(old_bytes.as_deref())?;
-    if config.modules.ci.management == CiManagement::Existing {
-        let owned_ci: Vec<&str> = old
-            .iter()
-            .filter(|entry| GENERATED_CI_PATHS.contains(&entry.path.as_str()))
-            .map(|entry| entry.path.as_str())
-            .collect();
-        if !owned_ci.is_empty() {
-            return Err(SyncError(format!(
-                "cannot switch acme.modules.ci.management from generated to existing while ownership record owns generated CI files ({}); hand off or remove owned CI files and update {RECORD} manually before running acme sync",
-                owned_ci.join(", ")
-            )));
-        }
-    }
     let mut desired = BTreeMap::new();
     let mut entries = Vec::new();
     for output in plan.outputs {
@@ -270,6 +257,26 @@ fn synchronize_with_changes(
     Ok(report)
 }
 
+fn reject_existing_ci_handoff(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+    if config.modules.ci.management != CiManagement::Existing {
+        return Ok(());
+    }
+    let record_path = root.join(RECORD);
+    let old = read_record(read_regular(&record_path)?.as_deref())?;
+    let owned_ci: Vec<&str> = old
+        .iter()
+        .filter(|entry| GENERATED_CI_PATHS.contains(&entry.path.as_str()))
+        .map(|entry| entry.path.as_str())
+        .collect();
+    if !owned_ci.is_empty() {
+        return Err(SyncError(format!(
+            "cannot switch acme.modules.ci.management from generated to existing while ownership record owns generated CI files ({}); hand off or remove owned CI files and update {RECORD} manually before running acme sync",
+            owned_ci.join(", ")
+        )));
+    }
+    Ok(())
+}
+
 fn prepare_init(
     config: &FactoryConfig,
     preset: Preset,
@@ -290,7 +297,11 @@ fn prepare_init(
     }
     let library_inputs = match preset {
         Preset::RustCli => {
-            init::preflight(config, root)?;
+            if config.modules.ci.management == CiManagement::Existing {
+                presets::preflight_existing_cli(root)?;
+            } else {
+                init::preflight(config, root)?;
+            }
             None
         }
         Preset::RustLibrary => Some(presets::preflight_library(root)?),
