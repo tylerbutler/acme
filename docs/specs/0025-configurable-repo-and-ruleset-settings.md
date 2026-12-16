@@ -33,6 +33,12 @@ express. Older binaries reject these tables; use a supporting released binary
 and matching pin before adoption.
 
 ```toml
+[acme.modules.ci]
+management = "existing"
+required_checks = ["CI", "external/check"]
+commands = []
+step_names = []
+
 [acme.github.repository]
 allow_auto_merge = true
 has_wiki = false
@@ -83,8 +89,10 @@ different IDs. The explicit context sequence must equal
 `modules.ci.required_checks` exactly, including order and case. This keeps
 one source for generated CI job names and existing-CI obligations. Existing
 CI mode and enabled-merge validation remain in force; these fields do not
-authorize new CI modes. An omitted ID means any integration, not the legacy
-default ID; do not infer an ID from a context.
+authorize new CI modes. The example uses a Rust library with existing CI;
+generated CI allows exactly one context, so the two-check example is invalid
+in generated mode. An omitted ID means any integration, not the legacy default
+ID; do not infer an ID from a context.
 
 Each bypass object has exactly `actor_type`, `actor_id` and `bypass_mode`.
 Support `Integration`, `RepositoryRole`, and `Team`, with a positive integer
@@ -101,8 +109,8 @@ human-merge constraints remain: `repository.allow_auto_merge` describes
 GitHub availability, not permission for an agent to merge. The existing
 `required-ci-and-resolved-threads` gate remains the supported gate identifier;
 an explicit `required_review_thread_resolution = false` changes the GitHub
-expectation, not that identifier, and reports that thread resolution is not
-enforced. Do not claim that the gate itself enforces resolved threads.
+expectation, not that identifier, and reports that this ruleset does not require
+thread resolution. Do not claim that the gate itself enforces resolved threads.
 
 Preserve the serialized normalized acme config and compiled-input binding
 when all new tables are absent: omitted optional fields must not add serialized
@@ -212,27 +220,47 @@ need stable IDs and actionable expected/observed output.
 
 When `acme.github` is present, compare bypass actor tuples without order,
 ignoring other response metadata;
-missing or malformed tuples and extra or duplicate actors fail. Compare
-required contexts as an unordered, case-sensitive set with no duplicates.
-When `required_status_checks` is omitted, keep the legacy context-only
-comparison, including no claim that app ID `15368` was verified. When it is
-explicit, each configured ID must equal the corresponding API `integration_id`;
+missing or malformed tuples and extra or duplicate actors fail. In that same
+opt-in path, compare required contexts as an unordered, case-sensitive set
+with no duplicates. When `required_status_checks` is omitted, compare contexts
+only, including no claim that app ID `15368` was verified. When it is explicit,
+each configured ID must equal the corresponding API `integration_id`;
 an omitted ID accepts a missing, null or integer ID and makes no app-identity
 claim. Missing contexts, unexpected contexts, duplicate contexts, invalid
-entries or an incorrect configured ID fail. A passing context does not prove
-the workflow ran or that its code is safe.
+entries or an incorrect configured ID fail in the opt-in path. Without
+`acme.github`, retain the complete legacy comparison, including its handling
+of duplicates and malformed entries. A passing context does not prove the
+workflow ran or that its code is safe.
 
 Continue checking `require_extra_approval_for_unattributed_changes` against
-`modules.merge.require_extra_approval_for_unattributed_changes`; it is not
+the selected expected ruleset; in the opt-in path it comes from
+`modules.merge.require_extra_approval_for_unattributed_changes`. It is not
 pass-through. Other PR parameters and extra rule types remain outside this
 config's model. An unexpected rule type fails the existing exact type-set
 check; unknown parameters on a supported rule are not verified or rendered.
 Doctor must not claim those parameters, effective branch protection across
 other rulesets, actor eligibility, app identity when unpinned, or CI execution
 were verified. Document these limits; when `acme.github` is present, report
-disabled thread resolution and unchecked `has_projects` without presenting
-them as passing checks or changing the exit status solely for those notices.
+unverified claims without changing the exit status solely for those notices.
 Do not change existing-CI `UNVERIFIED` reporting.
+
+In the opt-in path, use `github.repository.has_projects` for that comparison,
+`github.ruleset.bypass-actors` for actor tuples, and
+`github.ruleset.integration-ids` for explicitly pinned check IDs. Continue
+using `github.ruleset.rule-types` for linear-history presence and
+`github.ruleset.pull-request.required_review_thread_resolution` for the
+configured boolean. Preserve existing IDs for other checks. Add the following
+`UNVERIFIED` entries when applicable:
+
+| ID | Condition and detail |
+| --- | --- |
+| `unverified.ruleset.thread-resolution` | Configured false: this ruleset does not require thread resolution. |
+| `unverified.repository.has-projects` | Omitted `has_projects`: the repository setting was not checked. |
+| `unverified.ruleset.check-integrations` | One or more check IDs are unpinned or use the legacy context-only comparison: list the affected contexts; their app identities were not verified. |
+| `unverified.ruleset.unsupported-parameters` | Always in the opt-in path: unmodeled parameters and other rulesets' effective protection were not verified. |
+
+These are informational entries, not successful enforcement checks. When
+`acme.github` is absent, do not add them or alter legacy report output.
 
 ### Repair safety
 
@@ -260,9 +288,9 @@ Acceptance scenarios:
 1. Omitted tables preserve existing normalized config binding, rendered bytes,
    doctor expectations and supported CLI repair behavior across existing
    fixtures and both CI modes.
-2. Typed parsing and generated schema agree on defaults, explicit values,
-   unknown fields, wrong types, ranges, duplicates and context mismatches;
-   invalid config fails before effects.
+2. Typed parsing and generated schema agree on representable defaults, types
+   and constraints; Rust also rejects duplicates and context mismatches.
+   Invalid config fails before effects.
 3. Golden tests cover exact example output, escaping, ordered checks and bypass
    actors, linear history, omitted app IDs, existing CI and sync drift safety.
 4. Fake GitHub tests cover pagination, configured names, missing/duplicate
