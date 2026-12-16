@@ -39,7 +39,7 @@ jobs:
           printf 'authorized=true\n' >> "$GITHUB_OUTPUT"
       - name: Check out requested ref
         if: steps.ref.outputs.authorized == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           persist-credentials: false
       - name: Provision isolated Python TOML parser

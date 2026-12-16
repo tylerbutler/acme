@@ -12,7 +12,7 @@ jobs:
     runs-on: @@ACME_RUNS_ON@@
     steps:
       - name: Check out trusted base
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
@@ -80,7 +80,7 @@ jobs:
           actual="$(mise ls --current --json changie | jq -er 'if type == "array" and length == 1 then .[0].requested_version else error("expected one Changie version") end')"
           [[ "$actual" == "$EXPECTED_VERSION" ]]
       - name: Check out pull request head
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
@@ -105,7 +105,7 @@ jobs:
           "${ACME_PYTHON_BIN:-python3}" -c 'import html, os, pathlib, re; esc=lambda s: re.sub(r"@", "@\u200b", re.sub(r"([\\`*_{}\[\]()#+.!|>])", r"\\\1", html.escape(s, quote=False))); outcome=os.environ.get("CHECK_OUTCOME", ""); needs=os.environ.get("NEEDS_ENTRY", ""); state="A changelog entry is required." if outcome == "success" and needs == "true" else "The changelog check passed." if outcome == "success" and needs == "false" else "The changelog check failed before completing."; hint=os.environ.get("MISSING_HINT", ""); preview=os.environ.get("PREVIEW", ""); body="<!-- acme-changelog-check -->\n## Changelog check\n\n"+esc(state)+("\n\n"+esc(hint) if hint and outcome == "success" and needs == "true" else "")+("\n\n### Preview\n\n"+esc(preview) if preview else ""); pathlib.Path(os.environ["RUNNER_TEMP"], "acme-changelog-comment.md").write_text(body+"\n", encoding="utf-8")'
       - name: Post or update changelog comment
         if: always() && github.event.pull_request.head.repo.full_name == github.repository
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # ratchet:marocchino/sticky-pull-request-comment@v3.0.5
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # ratchet:marocchino/sticky-pull-request-comment@v4.0.2
         with:
           header: acme-changelog-check
           path: ${{ runner.temp }}/acme-changelog-comment.md

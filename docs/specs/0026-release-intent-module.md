@@ -131,17 +131,14 @@ Acme does not alter them during render, init or sync.
 
 Render both workflows as deterministic UTF-8, LF, final-newline bytes with no
 timestamps, environment-dependent values or network access. All `uses:`
-references in generated workflows use a reviewed full 40-hex commit SHA and
-matching `# ratchet:` comment. Use these reviewed pins, updating them only with
-a reviewed template change:
-
-| Action or reusable workflow | SHA | Ratchet |
-| --- | --- | --- |
-| `tylerbutler/actions/changie-check`, `changie-release`, `mise-setup`, and `.github/workflows/trellis-release.yml` | `b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112` | `@main` |
-| `actions/checkout` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | `@v4` |
-| `actions/create-github-app-token` | `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` | `@v3` |
-| `marocchino/sticky-pull-request-comment` | `5770ad5eb8f42dd2c4f34da00c94c5381e49af88` | `@v3.0.5` |
-| `jdx/mise-action` (pinned inside `tylerbutler/actions/mise-setup`) | `b44d12e7d0d8ee7461bb893e1b1993500433185b` | `@v5` |
+references in generated workflows must pin one of the permitted actions or
+reusable workflows (`actions/checkout`, `actions/create-github-app-token`,
+`marocchino/sticky-pull-request-comment`, and `tylerbutler/actions/`
+`changie-check`, `changie-release`, `mise-setup` and
+`.github/workflows/trellis-release.yml`) to a full 40-hex commit SHA with a
+matching `# ratchet:` comment. Keep current SHAs and ratchet refs in the module
+workflow templates as the single source of truth, and update them only through
+reviewed template changes.
 
 Pass fixed tool versions explicitly; never use `latest`. Verify both rendered
 workflows with actionlint.
