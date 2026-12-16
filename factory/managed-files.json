@@ -45,12 +45,12 @@
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.lock.yml",
-      "sha256": "78b85e53feeb228c692e1a1fa970d680bcd917c8c9e7d8df1a1893fb874277bc"
+      "sha256": "e2d8dc7dae6ac53b90410a285335fb24e41e385f97e6683b79e0509f03b67302"
     },
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.md",
-      "sha256": "a4357dba0d60a9c23c6c185043f56c935456c2bd094521dfbfa92f8a7958ddb4"
+      "sha256": "71486ea4d3c71eaf295e8e3b7f610fae97d37586eaf033c1975136c828ee7bea"
     },
     {
       "module": "ci",
