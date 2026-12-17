@@ -278,6 +278,14 @@ fn slice_c_trellis_workspace_and_slate_reusable_workflow_ci() {
         "implementation",
         "trellis_workspace",
     );
+    insert_key(
+        &mut lattice["acme"]["modules"]["ci"],
+        "gleam",
+        toml::toml! {
+            erlang_versions = ["28"]
+            node_versions = ["24"]
+        },
+    );
     lattice["acme"]["modules"]["ci"]["commands"] =
         vec!["trellis run -- gleam format --check src test"].into();
     lattice["acme"]["modules"]["ci"]["step_names"] = vec!["Format"].into();
@@ -308,6 +316,14 @@ fn slice_c_trellis_workspace_and_slate_reusable_workflow_ci() {
         lattice_ci.contains("trellis run -- gleam format --check src test"),
         "{lattice_ci}"
     );
+    for target in ["erlang", "javascript"] {
+        let job = lattice_ci
+            .split("\n\n")
+            .find(|job| job.starts_with(&format!("  {target}:\n")))
+            .unwrap();
+        let command = format!("run: trellis run test --target {target}");
+        assert!(job.lines().any(|line| line.trim() == command), "{job}");
+    }
 
     // Slate: mixed gleam + rust with local reusable workflow call
     let mut slate = base_document();
