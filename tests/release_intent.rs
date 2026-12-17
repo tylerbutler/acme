@@ -238,7 +238,11 @@ fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
             assert!(workflow.contains("! -L mise.toml"));
             assert!(workflow.contains("requested_version"));
             assert!(workflow.contains("tomllib.load"));
-            assert!(workflow.contains("python 3.11.13"));
+            assert!(workflow.contains("jdx/mise-action@"));
+            assert!(workflow.contains("# ratchet:jdx/mise-action@"));
+            assert!(workflow.contains("working_directory: ${{ runner.temp }}"));
+            assert!(workflow.contains("tool_versions: python 3.11.13"));
+            assert!(!workflow.contains("tylerbutler/actions/mise-setup"));
             assert!(workflow.contains("MISE_CONFIG_FILE: ${{ runner.temp }}/.tool-versions"));
             assert!(workflow.contains("MISE_GLOBAL_CONFIG_FILE:"));
             assert!(workflow.contains("MISE_IGNORED_CONFIG_PATHS:"));
@@ -279,6 +283,11 @@ fn assert_trellis_release_workflow(release: &str) {
     assert!(ref_check < checkout_step);
     assert!(checkout_step < version_check);
     assert!(version_check < mise_setup);
+    assert!(release.contains("jdx/mise-action@"));
+    assert!(release.contains("# ratchet:jdx/mise-action@"));
+    assert!(release.contains("working_directory: ${{ runner.temp }}"));
+    assert!(release.contains("tool_versions: python 3.11.13"));
+    assert!(!release.contains("tylerbutler/actions/mise-setup"));
     assert!(release.contains("! -L mise.toml"));
     assert!(release.contains("github:tylerbutler/trellis"));
     assert_workflow_pins(release);
@@ -328,7 +337,11 @@ fn trellis_render_resolves_tools_from_trusted_mise_before_pr_checkout() {
     assert!(changelog.contains("TRELLIS_GLEAM_BIN"));
     assert!(changelog.contains("requested_version"));
     assert!(changelog.contains("tomllib.load"));
-    assert!(changelog.contains("python 3.11.13"));
+    assert!(changelog.contains("jdx/mise-action@"));
+    assert!(changelog.contains("# ratchet:jdx/mise-action@"));
+    assert!(changelog.contains("working_directory: ${{ runner.temp }}"));
+    assert!(changelog.contains("tool_versions: python 3.11.13"));
+    assert!(!changelog.contains("tylerbutler/actions/mise-setup"));
     assert!(!changelog.contains("run: trellis "));
     assert_workflow_pins(&changelog);
     assert_trellis_release_workflow(&release);

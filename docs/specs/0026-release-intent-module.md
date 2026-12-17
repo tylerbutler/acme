@@ -133,8 +133,8 @@ Render both workflows as deterministic UTF-8, LF, final-newline bytes with no
 timestamps, environment-dependent values or network access. All `uses:`
 references in generated workflows must pin one of the permitted actions or
 reusable workflows (`actions/checkout`, `actions/create-github-app-token`,
-`marocchino/sticky-pull-request-comment`, and `tylerbutler/actions/`
-`changie-check`, `changie-release`, `mise-setup` and
+`jdx/mise-action`, `marocchino/sticky-pull-request-comment`, and
+`tylerbutler/actions/` `changie-check`, `changie-release` and
 `.github/workflows/trellis-release.yml`) to a full 40-hex commit SHA with a
 matching `# ratchet:` comment. Keep current SHAs and ratchet refs in
 `action-pins.toml` as the single source of truth injected at render time, and

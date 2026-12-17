@@ -26,10 +26,10 @@ action = "marocchino/sticky-pull-request-comment"
 sha = "c3e6139e1aa911ef0265c0fbefdcf036f68acdfe"
 ref = "v4.0.2"
 
-[pins.tylerbutler_actions_mise_setup]
-action = "tylerbutler/actions/mise-setup"
-sha = "b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112"
-ref = "main"
+[pins.jdx_mise_action]
+action = "jdx/mise-action"
+sha = "409a78585f16b1cb5a75497118d8054c35839b01"
+ref = "v5"
 
 [pins.tylerbutler_actions_changie_check]
 action = "tylerbutler/actions/changie-check"
