@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+### Bug Fixes
+
+- Write the isolated Python config to the runner temporary directory before
+  mise setup in generated Changie workflows. Preserve checkout tool settings
+  and trusted-base Changie version validation.
+
 ## [0.7.0] - 2026-12-16
 
 ### Features

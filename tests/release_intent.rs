@@ -234,7 +234,6 @@ fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
             assert!(workflow.contains("jdx/mise-action@"));
             assert!(workflow.contains("# ratchet:jdx/mise-action@"));
             assert!(workflow.contains("working_directory: ${{ runner.temp }}"));
-            assert!(workflow.contains("tool_versions: python 3.11.13"));
             assert!(!workflow.contains("tylerbutler/actions/mise-setup"));
             assert!(workflow.contains("MISE_CONFIG_FILE: ${{ runner.temp }}/.tool-versions"));
             assert!(workflow.contains("MISE_GLOBAL_CONFIG_FILE:"));
@@ -256,6 +255,74 @@ fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
                 .contains("${{ secrets.RELEASE_APP_ID }}")
         );
     }
+}
+
+fn assert_changie_python_config_is_isolated(workflow_path: &str) {
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    project.write(".tool-versions", "nodejs 22.14.0\n");
+    let output = project.0.join("rendered");
+    render(&changie_config(true, "ubuntu-24.04"), &project.0, &output).unwrap();
+    let workflow = fs::read_to_string(output.join(workflow_path)).unwrap();
+    let runner_temp = project.0.join("runner temp");
+    fs::create_dir(&runner_temp).unwrap();
+
+    for step in workflow.split("      - name: ").skip(1) {
+        if step.starts_with("Provision isolated Python TOML parser\n") {
+            for key in ["MISE_CONFIG_FILE", "MISE_GLOBAL_CONFIG_FILE"] {
+                let value = step
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix(&format!("{key}: ")))
+                    .expect("provisioning must select the isolated config");
+                let config_path =
+                    value.replace("${{ runner.temp }}", runner_temp.to_str().unwrap());
+                assert_eq!(
+                    fs::read_to_string(&config_path)
+                        .unwrap_or_else(|error| panic!("{workflow_path}: {config_path}: {error}")),
+                    "python 3.11.13\n",
+                    "Python must be discoverable before mise setup"
+                );
+            }
+            assert!(
+                !step
+                    .lines()
+                    .any(|line| line.trim_start().starts_with("tool_versions:")),
+                "mise-action writes tool_versions into the checkout, not working_directory"
+            );
+            assert_eq!(
+                fs::read_to_string(project.0.join(".tool-versions")).unwrap(),
+                "nodejs 22.14.0\n",
+                "isolated provisioning must preserve checkout configuration"
+            );
+            return;
+        }
+        if let Some(script) = literal_block_scalar(step, "run") {
+            let result = Command::new("bash")
+                .args(["-euo", "pipefail", "-c", &script])
+                .current_dir(&project.0)
+                .env("RUNNER_TEMP", &runner_temp)
+                .env("GITHUB_WORKSPACE", &project.0)
+                .env("GITHUB_ENV", runner_temp.join("github-env"))
+                .output()
+                .expect("bash must run workflow preparation");
+            assert!(
+                result.status.success(),
+                "{workflow_path}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+    }
+    panic!("{workflow_path}: missing isolated Python provisioning");
+}
+
+#[test]
+fn changie_changelog_prepares_python_config_at_the_provisioning_path() {
+    assert_changie_python_config_is_isolated(".github/workflows/changelog-check.yml");
+}
+
+#[test]
+fn changie_release_prepares_python_config_at_the_provisioning_path() {
+    assert_changie_python_config_is_isolated(".github/workflows/release-intent.yml");
 }
 
 fn assert_trellis_release_workflow(release: &str) {
