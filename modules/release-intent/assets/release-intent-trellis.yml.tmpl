@@ -42,6 +42,12 @@ jobs:
         uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
         with:
           persist-credentials: false
+      - name: Write isolated Python config
+        if: steps.ref.outputs.authorized == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'python 3.11.13' > "$RUNNER_TEMP/.tool-versions"
       - name: Provision isolated Python TOML parser
         if: steps.ref.outputs.authorized == 'true'
         uses: @@ACME_PIN_JDX_MISE_ACTION@@
@@ -53,7 +59,6 @@ jobs:
         with:
           working_directory: ${{ runner.temp }}
           experimental: false
-          tool_versions: python 3.11.13
       - name: Validate trusted mise config and Trellis pin
         id: trusted-version
         if: steps.ref.outputs.authorized == 'true'

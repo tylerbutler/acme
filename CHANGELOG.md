@@ -10,6 +10,8 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+- Fix Python discovery in generated Trellis changelog and release preparation
+  workflows without overwriting the project's `.tool-versions` (#234).
 - Run `trellis run test` with explicit Erlang and JavaScript targets in
   generated Trellis workspace CI jobs (#235).
 - Write the isolated Python config to the runner temporary directory before
