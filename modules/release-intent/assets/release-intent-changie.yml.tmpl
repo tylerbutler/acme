@@ -17,6 +17,11 @@ jobs:
         uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
         with:
           persist-credentials: false
+      - name: Write isolated Python config
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'python 3.11.13' > "$RUNNER_TEMP/.tool-versions"
       - name: Provision isolated Python TOML parser
         uses: @@ACME_PIN_JDX_MISE_ACTION@@
         env:
@@ -27,7 +32,6 @@ jobs:
         with:
           working_directory: ${{ runner.temp }}
           experimental: false
-          tool_versions: python 3.11.13
       - name: Validate trusted mise config and Changie pin
         id: trusted-version
         shell: bash
