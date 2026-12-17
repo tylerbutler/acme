@@ -857,19 +857,93 @@
               },
               "then": {
                 "required": [
+                  "implementation"
+                ],
+                "properties": {
+                  "implementation": {
+                    "$ref": "#/definitions/ReleaseImplementation"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "enabled",
+                  "implementation"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "cargo-dist"
+                  }
+                }
+              },
+              "then": {
+                "required": [
                   "dist_config",
-                  "implementation",
                   "release_label"
                 ],
                 "properties": {
                   "dist_config": {
                     "$ref": "#/definitions/ReleaseDistConfig"
                   },
-                  "implementation": {
-                    "$ref": "#/definitions/ReleaseImplementation"
-                  },
                   "release_label": {
                     "$ref": "#/definitions/ReleaseLabel"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "enabled",
+                  "implementation"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "rust_coordinated"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "rust_coordinated"
+                ],
+                "properties": {
+                  "rust_coordinated": {
+                    "$ref": "#/definitions/RustCoordinatedReleaseConfig"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "enabled",
+                  "implementation"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "trellis_hex"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "trellis_hex"
+                ],
+                "properties": {
+                  "trellis_hex": {
+                    "$ref": "#/definitions/TrellisHexReleaseConfig"
                   }
                 }
               }
@@ -981,6 +1055,26 @@
               "anyOf": [
                 {
                   "$ref": "#/definitions/ReleaseLabel"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rust_coordinated": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RustCoordinatedReleaseConfig"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "trellis_hex": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/TrellisHexReleaseConfig"
                 },
                 {
                   "type": "null"
@@ -1102,7 +1196,9 @@
     "ReleaseImplementation": {
       "type": "string",
       "enum": [
-        "cargo-dist"
+        "cargo-dist",
+        "rust_coordinated",
+        "trellis_hex"
       ]
     },
     "ReleaseIncludePath": {
@@ -1317,6 +1413,32 @@
         "~DEFAULT_BRANCH"
       ]
     },
+    "RustCoordinatedReleaseConfig": {
+      "type": "object",
+      "properties": {
+        "cargo_dist": {
+          "default": false,
+          "type": "boolean"
+        },
+        "crates_io": {
+          "default": false,
+          "type": "boolean"
+        },
+        "crates_io_token_secret": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "post_publish_workflow": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "SpecModuleConfig": {
       "type": "object",
       "required": [
@@ -1375,6 +1497,42 @@
         },
         "gh_aw": {
           "$ref": "#/definitions/GhAwToolchainConfig"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TrellisHexReleaseConfig": {
+      "type": "object",
+      "properties": {
+        "app_id_secret": {
+          "default": "RELEASE_APP_ID",
+          "type": "string"
+        },
+        "app_private_key_secret": {
+          "default": "RELEASE_APP_PRIVATE_KEY",
+          "type": "string"
+        },
+        "hex_api_key_secret": {
+          "default": "HEX_API_KEY",
+          "type": "string"
+        },
+        "lockfile_refresh": {
+          "default": false,
+          "type": "boolean"
+        },
+        "qualification_workflow": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "require_sbom_attestation": {
+          "default": false,
+          "type": "boolean"
+        },
+        "workspace": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "additionalProperties": false

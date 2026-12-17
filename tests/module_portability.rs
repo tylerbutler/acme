@@ -498,3 +498,286 @@ fn slice_d_trellis_release_intent_works_for_workspace_and_mixed_native_repos() {
     let workflow = fs::read_to_string(dest.0.join(".github/workflows/release-intent.yml")).unwrap();
     assert!(workflow.contains("trellis-release.yml"), "{workflow}");
 }
+
+#[test]
+fn slice_e_rust_coordinated_renders_crates_io_and_post_publish_and_rejects_invalid() {
+    // tiny-update-check: Rust library, crates.io only
+    let mut lib_doc = base_document();
+    lib_doc["acme"]["profile"] = "library".into();
+    lib_doc["acme"]["languages"] = vec!["rust"].into();
+    insert_key(&mut lib_doc["acme"]["modules"]["ci"], "management", "existing");
+    lib_doc["acme"]["modules"]["ci"]["commands"] = Vec::<String>::new().into();
+    lib_doc["acme"]["modules"]["ci"]["step_names"] = Vec::<String>::new().into();
+    lib_doc["acme"]["modules"]["intake"]["enabled"] = false.into();
+    let mut release = toml::Table::new();
+    release.insert("enabled".to_owned(), toml::Value::Boolean(true));
+    release.insert(
+        "implementation".to_owned(),
+        toml::Value::String("rust_coordinated".to_owned()),
+    );
+    release.insert(
+        "rust_coordinated".to_owned(),
+        toml::Value::Table(
+            [
+                ("crates_io".to_owned(), toml::Value::Boolean(true)),
+                (
+                    "crates_io_token_secret".to_owned(),
+                    toml::Value::String("CARGO_REGISTRY_TOKEN".to_owned()),
+                ),
+                ("cargo_dist".to_owned(), toml::Value::Boolean(false)),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    insert_key(
+        &mut lib_doc["acme"]["modules"],
+        "release",
+        toml::Value::Table(release),
+    );
+
+    let lib_config = FactoryConfig::from_toml(&toml::to_string(&lib_doc).unwrap()).unwrap();
+    let lib_repo = TempDir::new("tiny-update-check-repo");
+    fs::create_dir_all(lib_repo.0.join(".github/workflows")).unwrap();
+    fs::create_dir_all(lib_repo.0.join("src")).unwrap();
+    fs::write(lib_repo.0.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
+    fs::write(lib_repo.0.join("src/lib.rs"), "pub fn check() {}\n").unwrap();
+    fs::write(
+        lib_repo.0.join("Cargo.toml"),
+        "[package]\nname = \"tiny-update-check\"\nversion = \"0.3.0\"\nedition = \"2024\"\nrust-version = \"1.85\"\n",
+    )
+    .unwrap();
+    fs::write(
+        lib_repo.0.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"tiny-update-check\"\nversion = \"0.3.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        lib_repo.0.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.85\"\ncomponents = [\"rustfmt\", \"clippy\"]\n",
+    )
+    .unwrap();
+    fs::write(lib_repo.0.join("CHANGELOG.md"), "# Changelog\n\n## 0.3.0\n").unwrap();
+
+    let lib_dest = TempDir::new("tiny-update-check-dest");
+    render_to_directory_with_compiled_inputs(&lib_config, &lib_repo.0, &lib_dest.0, None).unwrap();
+    let wf = fs::read_to_string(lib_dest.0.join(".github/workflows/acme-release.yml")).unwrap();
+    assert!(wf.contains("secrets.CARGO_REGISTRY_TOKEN"), "{wf}");
+    assert!(wf.contains("python3 .github/acme/release.py"), "{wf}");
+    assert!(lib_dest.0.join(".github/acme/release.py").is_file());
+    assert!(!lib_dest.0.join("dist-workspace.toml").exists());
+
+    // trellis: Rust CLI with crates.io + cargo_dist + post_publish_workflow
+    let mut cli_doc = base_document();
+    let mut cli_release = toml::Table::new();
+    cli_release.insert("enabled".to_owned(), toml::Value::Boolean(true));
+    cli_release.insert(
+        "implementation".to_owned(),
+        toml::Value::String("rust_coordinated".to_owned()),
+    );
+    cli_release.insert(
+        "rust_coordinated".to_owned(),
+        toml::Value::Table(
+            [
+                ("crates_io".to_owned(), toml::Value::Boolean(true)),
+                (
+                    "crates_io_token_secret".to_owned(),
+                    toml::Value::String("CARGO_REGISTRY_TOKEN".to_owned()),
+                ),
+                ("cargo_dist".to_owned(), toml::Value::Boolean(true)),
+                (
+                    "post_publish_workflow".to_owned(),
+                    toml::Value::String("./.github/workflows/publish-npm.yml".to_owned()),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    insert_key(
+        &mut cli_doc["acme"]["modules"],
+        "release",
+        toml::Value::Table(cli_release),
+    );
+    let cli_config = FactoryConfig::from_toml(&toml::to_string(&cli_doc).unwrap()).unwrap();
+    let cli_repo = TempDir::new("trellis-release-repo");
+    fs::create_dir_all(cli_repo.0.join(".github/workflows")).unwrap();
+    fs::write(
+        cli_repo.0.join(".github/workflows/publish-npm.yml"),
+        "name: Publish npm\non:\n  workflow_call:\n",
+    )
+    .unwrap();
+    fs::write(
+        cli_repo.0.join("Cargo.toml"),
+        "[package]\nname = \"trellis\"\nversion = \"0.5.0\"\n\n[profile.dist]\ninherits = \"release\"\n",
+    )
+    .unwrap();
+    fs::write(
+        cli_repo.0.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"trellis\"\nversion = \"0.5.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        cli_repo.0.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.85\"\n",
+    )
+    .unwrap();
+    fs::write(cli_repo.0.join("dist-workspace.toml"), "[workspace]\n").unwrap();
+    fs::write(cli_repo.0.join("CHANGELOG.md"), "# Changelog\n\n## 0.5.0\n").unwrap();
+
+    let cli_dest = TempDir::new("trellis-release-dest");
+    render_to_directory_with_compiled_inputs(&cli_config, &cli_repo.0, &cli_dest.0, None).unwrap();
+    let cli_wf = fs::read_to_string(cli_dest.0.join(".github/workflows/acme-release.yml")).unwrap();
+    assert!(
+        cli_wf.contains("uses: ./.github/workflows/publish-npm.yml"),
+        "{cli_wf}"
+    );
+    assert!(cli_wf.contains("needs: [publish]"), "{cli_wf}");
+
+    // Reject neither destination enabled and unsafe post_publish_workflow path.
+    cli_doc["acme"]["modules"]["release"]["rust_coordinated"]["crates_io"] = false.into();
+    cli_doc["acme"]["modules"]["release"]["rust_coordinated"]["cargo_dist"] = false.into();
+    assert!(FactoryConfig::from_toml(&toml::to_string(&cli_doc).unwrap()).is_err());
+
+    cli_doc["acme"]["modules"]["release"]["rust_coordinated"]["crates_io"] = true.into();
+    cli_doc["acme"]["modules"]["release"]["rust_coordinated"]["post_publish_workflow"] =
+        "owner/repo/.github/workflows/x.yml@main".into();
+    assert!(FactoryConfig::from_toml(&toml::to_string(&cli_doc).unwrap()).is_err());
+}
+
+#[test]
+fn slice_f_trellis_hex_single_and_workspace_renders_and_preflights() {
+    let mut doc = base_document();
+    doc["acme"]["profile"] = "library".into();
+    doc["acme"]["languages"] = vec!["gleam"].into();
+    insert_key(
+        &mut doc["acme"]["modules"]["ci"],
+        "implementation",
+        "trellis_workspace",
+    );
+    doc["acme"]["modules"]["ci"]["commands"] = vec!["trellis check"].into();
+    doc["acme"]["modules"]["ci"]["step_names"] = vec!["Check"].into();
+    doc["acme"]["modules"]["intake"]["enabled"] = false.into();
+    let mut release = toml::Table::new();
+    release.insert("enabled".to_owned(), toml::Value::Boolean(true));
+    release.insert(
+        "implementation".to_owned(),
+        toml::Value::String("trellis_hex".to_owned()),
+    );
+    release.insert(
+        "trellis_hex".to_owned(),
+        toml::Value::Table(
+            [
+                ("workspace".to_owned(), toml::Value::Boolean(true)),
+                ("lockfile_refresh".to_owned(), toml::Value::Boolean(true)),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "release",
+        toml::Value::Table(release),
+    );
+
+    let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+    let repo = TempDir::new("lattice-release-repo");
+    fs::write(
+        repo.0.join("gleam.toml"),
+        "name = \"lattice\"\nversion = \"0.2.0\"\n\n[tools.trellis]\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.0.join("mise.toml"),
+        "[tools]\ngleam = \"1.15.2\"\ntrellis = \"0.5.0\"\n",
+    )
+    .unwrap();
+
+    let dest = TempDir::new("lattice-release-dest");
+    render_to_directory_with_compiled_inputs(&config, &repo.0, &dest.0, None).unwrap();
+    let wf = fs::read_to_string(dest.0.join(".github/workflows/acme-release.yml")).unwrap();
+    assert!(wf.contains("secrets.HEX_API_KEY"), "{wf}");
+    assert!(wf.contains("python3 .github/acme/release.py"), "{wf}");
+    let helper = fs::read_to_string(dest.0.join(".github/acme/release.py")).unwrap();
+    assert!(helper.contains("WORKSPACE = True"), "{helper}");
+    assert!(helper.contains("LOCKFILE_REFRESH = True"), "{helper}");
+}
+
+#[test]
+fn slice_g_slate_native_qualification_and_sbom_recovery_renders_and_preflights() {
+    let mut doc = base_document();
+    doc["acme"]["profile"] = "library".into();
+    doc["acme"]["languages"] = vec!["gleam", "rust"].into();
+    insert_key(&mut doc["acme"]["modules"]["ci"], "implementation", "gleam");
+    doc["acme"]["modules"]["ci"]["commands"] = vec!["gleam check"].into();
+    doc["acme"]["modules"]["ci"]["step_names"] = vec!["Check"].into();
+    doc["acme"]["modules"]["intake"]["enabled"] = false.into();
+    let mut release = toml::Table::new();
+    release.insert("enabled".to_owned(), toml::Value::Boolean(true));
+    release.insert(
+        "implementation".to_owned(),
+        toml::Value::String("trellis_hex".to_owned()),
+    );
+    release.insert(
+        "trellis_hex".to_owned(),
+        toml::Value::Table(
+            [
+                ("workspace".to_owned(), toml::Value::Boolean(false)),
+                (
+                    "require_sbom_attestation".to_owned(),
+                    toml::Value::Boolean(true),
+                ),
+                (
+                    "qualification_workflow".to_owned(),
+                    toml::Value::String("./.github/workflows/native-qualify.yml".to_owned()),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "release",
+        toml::Value::Table(release),
+    );
+
+    let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+    let repo = TempDir::new("slate-release-repo");
+    fs::write(
+        repo.0.join("gleam.toml"),
+        "name = \"slate\"\nversion = \"0.1.0\"\n\n[tools.trellis]\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.0.join("mise.toml"),
+        "[tools]\ngleam = \"1.15.2\"\ntrellis = \"0.5.0\"\n",
+    )
+    .unwrap();
+    // Missing qualification workflow must fail preflight before creating destination.
+    let missing_dest = repo.0.join("missing-dest");
+    assert!(
+        render_to_directory_with_compiled_inputs(&config, &repo.0, &missing_dest, None).is_err()
+    );
+    assert!(!missing_dest.exists());
+
+    fs::create_dir_all(repo.0.join(".github/workflows")).unwrap();
+    fs::write(
+        repo.0.join(".github/workflows/native-qualify.yml"),
+        "name: Qualify\non:\n  workflow_call:\n",
+    )
+    .unwrap();
+    let dest = TempDir::new("slate-release-dest");
+    render_to_directory_with_compiled_inputs(&config, &repo.0, &dest.0, None).unwrap();
+
+    let wf = fs::read_to_string(dest.0.join(".github/workflows/acme-release.yml")).unwrap();
+    assert!(
+        wf.contains("uses: ./.github/workflows/native-qualify.yml"),
+        "{wf}"
+    );
+    assert!(wf.contains("commit_sha: ${{ github.sha }}"), "{wf}");
+    assert!(wf.contains("needs: [qualify]"), "{wf}");
+    let helper = fs::read_to_string(dest.0.join(".github/acme/release.py")).unwrap();
+    assert!(helper.contains("REQUIRE_SBOM_ATTESTATION = True"), "{helper}");
+}
