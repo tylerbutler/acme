@@ -1,6 +1,8 @@
 use super::{CiStep, PlannedOutput, TemplateInputs, final_byte_plan};
 use crate::FactoryConfig;
-use crate::config::{BypassActorConfig, BypassActorType, BypassMode, RequiredStatusCheckConfig};
+use crate::config::{
+    BypassActorConfig, BypassActorType, BypassMode, RequiredStatusCheckConfig, RulesetTargetRef,
+};
 use crate::presets::{LibraryInputs, Preset};
 use std::fmt::{self, Write as _};
 use std::fs::{self, OpenOptions};
@@ -69,6 +71,7 @@ pub fn render_to_directory_with_compiled_inputs(
             "render destination must not contain parent (..) components".to_owned(),
         ));
     }
+    let destination = super::resolve_os_root_alias(&destination);
     check_ancestors(&destination)?;
     match fs::read_dir(&destination) {
         Ok(mut entries) => {
@@ -247,17 +250,21 @@ fn output_substitutions(
         } => ci_substitutions(required_check, steps, preset, library_inputs),
         TemplateInputs::Ruleset {
             name,
+            target_ref,
             required_checks,
             bypass_actors,
             required_linear_history,
+            dismiss_stale_reviews_on_push,
             required_review_thread_resolution,
             required_approvals,
             require_extra_approval_for_unattributed_changes,
         } => Ok(ruleset_substitutions(
             name,
+            *target_ref,
             required_checks,
             bypass_actors,
             *required_linear_history,
+            *dismiss_stale_reviews_on_push,
             *required_review_thread_resolution,
             *required_approvals,
             *require_extra_approval_for_unattributed_changes,
@@ -306,11 +313,14 @@ fn ci_substitutions(
     ])
 }
 
+#[allow(clippy::fn_params_excessive_bools, clippy::too_many_arguments)]
 fn ruleset_substitutions(
     name: &str,
+    target_ref: RulesetTargetRef,
     required_checks: &[RequiredStatusCheckConfig],
     bypass_actors: &[BypassActorConfig],
     required_linear_history: bool,
+    dismiss_stale_reviews_on_push: bool,
     required_review_thread_resolution: bool,
     required_approvals: u32,
     require_extra_approval_for_unattributed_changes: bool,
@@ -344,6 +354,7 @@ fn ruleset_substitutions(
     };
     vec![
         ("RULESET_NAME", json_string(name)),
+        ("TARGET_REF", json_string(target_ref.as_str())),
         ("BYPASS_ACTORS", bypass_actors),
         (
             "LINEAR_HISTORY",
@@ -354,6 +365,10 @@ fn ruleset_substitutions(
             },
         ),
         ("REQUIRED_CHECKS", checks),
+        (
+            "DISMISS_STALE_REVIEWS_ON_PUSH",
+            dismiss_stale_reviews_on_push.to_string(),
+        ),
         (
             "REQUIRED_REVIEW_THREAD_RESOLUTION",
             required_review_thread_resolution.to_string(),

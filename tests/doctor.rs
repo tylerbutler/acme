@@ -2331,6 +2331,109 @@ bypass_actors = []
 }
 
 #[test]
+fn configured_ruleset_target_ref_and_dismiss_stale_reviews_doctor_checks_and_rejects_fix() {
+    struct NoGitHub;
+    impl GitHubTransport for NoGitHub {
+        fn get(&self, _: &str) -> Result<Vec<Value>, GitHubError> {
+            panic!("configured repair must fail before GitHub reads");
+        }
+    }
+
+    let mut config = with_github_settings(
+        r#"[acme.github.ruleset]
+target_ref = "~DEFAULT_BRANCH"
+dismiss_stale_reviews_on_push = false"#,
+    );
+    config.modules.ci.management = acme::config::CiManagement::Existing;
+    config.modules.ci.required_checks = vec!["CI".into()];
+    config.modules.ci.commands.clear();
+    config.modules.ci.step_names.clear();
+    config.modules.intake.enabled = false;
+    config.modules.spec.enabled = false;
+    config.modules.build_cloud.enabled = false;
+    config.modules.intake.workflow_enabled = false;
+    config.modules.build_cloud.workflow_enabled = false;
+    config.modules.build_cloud.assignment_enabled = false;
+
+    let root = temporary_root();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.88\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"sample\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    acme::render::sync_repository(&config, &root, false).unwrap();
+
+    let mut matching_ruleset = ruleset_with_checks(&["CI"]);
+    matching_ruleset["conditions"]["ref_name"]["include"] = json!(["~DEFAULT_BRANCH"]);
+    set_rule_parameter(
+        &mut matching_ruleset,
+        "pull_request",
+        "dismiss_stale_reviews_on_push",
+        json!(false),
+    );
+
+    let mut github = FakeGitHub::matching();
+    github
+        .responses
+        .insert(RULESET.to_owned(), vec![matching_ruleset.clone()]);
+    let report = run_doctor(&config, &root, &github);
+    assert!(report.is_success(), "{report}");
+    assert!(check(&report, "local.asset._github_rulesets_main_json").passed);
+    assert!(check(&report, "github.ruleset.branch-conditions").passed);
+    assert!(
+        check(
+            &report,
+            "github.ruleset.pull-request.dismiss_stale_reviews_on_push"
+        )
+        .passed
+    );
+
+    let mut drifted_ref = matching_ruleset.clone();
+    drifted_ref["conditions"]["ref_name"]["include"] = json!(["refs/heads/main"]);
+    github
+        .responses
+        .insert(RULESET.to_owned(), vec![drifted_ref]);
+    let ref_report = run_doctor(&config, &root, &github);
+    assert!(
+        !check(&ref_report, "github.ruleset.branch-conditions").passed,
+        "{ref_report}"
+    );
+
+    let mut drifted_dismiss = matching_ruleset;
+    set_rule_parameter(
+        &mut drifted_dismiss,
+        "pull_request",
+        "dismiss_stale_reviews_on_push",
+        json!(true),
+    );
+    github
+        .responses
+        .insert(RULESET.to_owned(), vec![drifted_dismiss]);
+    let dismiss_report = run_doctor(&config, &root, &github);
+    assert!(
+        !check(
+            &dismiss_report,
+            "github.ruleset.pull-request.dismiss_stale_reviews_on_push"
+        )
+        .passed,
+        "{dismiss_report}"
+    );
+
+    let fix_report = run_doctor_fix(&config, &root, &NoGitHub, None);
+    assert!(!fix_report.is_success());
+    assert!(!check(&fix_report, "repair.plan").passed);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn cli_opt_in_doctor_checks_local_ruleset_against_planned_output() {
     let mut config = with_github_settings(
         r#"[acme.github.repository]
@@ -2397,7 +2500,9 @@ fn library_existing_opt_in_config() -> FactoryConfig {
         }),
         ruleset: Some(acme::config::GitHubRulesetConfig {
             name: Some("protected-main".into()),
+            target_ref: None,
             required_linear_history: Some(true),
+            dismiss_stale_reviews_on_push: None,
             required_review_thread_resolution: Some(false),
             required_status_checks: Some(vec![
                 acme::config::RequiredStatusCheckConfig {

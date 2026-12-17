@@ -129,6 +129,11 @@ fn github_settings_are_optional_but_their_optional_values_are_not_nullable() {
             "/acme/github/repository/has_projects",
             serde_json::Value::Null,
         ),
+        ("/acme/github/ruleset/target_ref", serde_json::Value::Null),
+        (
+            "/acme/github/ruleset/dismiss_stale_reviews_on_push",
+            serde_json::Value::Null,
+        ),
         (
             "/acme/github/ruleset/required_status_checks",
             serde_json::Value::Null,
@@ -193,7 +198,31 @@ fn github_schema_constrains_local_values_and_rust_checks_relationships() {
     let schema = serde_json::to_value(factory_schema()).expect("schema should serialize");
     for settings in [
         r#"[acme.github.ruleset]
+target_ref = "refs/heads/main"
+dismiss_stale_reviews_on_push = true"#,
+        r#"[acme.github.ruleset]
+target_ref = "~DEFAULT_BRANCH"
+dismiss_stale_reviews_on_push = false"#,
+    ] {
+        let input = FACTORY.replace(
+            "[acme.bootstrap]",
+            &format!("{settings}\n\n[acme.bootstrap]"),
+        );
+        assert_schema_and_rust_agree(&schema, &input);
+        assert!(FactoryConfig::from_toml(&input).is_ok(), "{settings}");
+    }
+
+    for settings in [
+        r#"[acme.github.ruleset]
 name = " main""#,
+        r#"[acme.github.ruleset]
+target_ref = "refs/heads/master""#,
+        r#"[acme.github.ruleset]
+target_ref = "~ALL""#,
+        r#"[acme.github.ruleset]
+target_ref = " refs/heads/main""#,
+        r#"[acme.github.ruleset]
+dismiss_stale_reviews_on_push = "false""#,
         r#"[acme.github.ruleset]
 required_status_checks = [{ context = "CI " }]"#,
         r"[acme.github.ruleset]

@@ -5,7 +5,7 @@
   "bypass_actors": @@ACME_BYPASS_ACTORS@@,
   "conditions": {
     "ref_name": {
-      "include": ["refs/heads/main"],
+      "include": [@@ACME_TARGET_REF@@],
       "exclude": []
     }
   },
@@ -16,7 +16,7 @@
       "type": "pull_request",
       "parameters": {
         "required_approving_review_count": @@ACME_REQUIRED_APPROVALS@@,
-        "dismiss_stale_reviews_on_push": true,
+        "dismiss_stale_reviews_on_push": @@ACME_DISMISS_STALE_REVIEWS_ON_PUSH@@,
         "require_code_owner_review": false,
         "require_last_push_approval": false,
         "require_extra_approval_for_unattributed_changes": @@ACME_EXTRA_APPROVAL@@,

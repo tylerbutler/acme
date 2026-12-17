@@ -1297,3 +1297,60 @@ fn switching_from_existing_to_generated_ci_refuses_to_overwrite_authored_ci() {
     assert_eq!(tree(&workspace.0), before);
     assert_eq!(fs::read_to_string(workspace.0.join(CI)).unwrap(), authored);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_sync_accepts_tmp_alias_and_rejects_user_symlinks_under_tmp() {
+    use std::os::unix::fs::symlink;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct TmpGuard(PathBuf);
+    impl Drop for TmpGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let base = PathBuf::from(format!(
+        "/tmp/acme-macos-sync-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let repo = base.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let _guard = TmpGuard(base.clone());
+
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-library"),
+        &repo,
+    );
+    let mut document: toml::Value = toml::from_str(FACTORY).unwrap();
+    document["acme"]["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
+    configure_library(&mut document["acme"], "existing");
+    fs::create_dir(repo.join("factory")).unwrap();
+    fs::write(
+        repo.join("factory/factory.toml"),
+        toml::to_string(&document).unwrap(),
+    )
+    .unwrap();
+    let config = acme::FactoryConfig::from_toml(&toml::to_string(&document).unwrap()).unwrap();
+
+    // Run sync in a CLI subprocess to isolate in-process staging counters.
+    let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&repo)
+        .args(["sync"])
+        .env("PATH", base.join("no-programs"))
+        .output()
+        .unwrap();
+    succeeds(&output);
+    assert!(repo.join(".github/rulesets/main.json").is_file());
+    assert!(repo.join(RECORD).is_file());
+
+    // Check mode exercises literal /tmp/... root validation without writing staged files.
+    acme::render::sync_repository(&config, &repo, true).unwrap();
+
+    let user_link = base.join("repo-link");
+    symlink(&repo, &user_link).unwrap();
+    let err = acme::render::sync_repository(&config, &user_link, true).unwrap_err();
+    assert!(err.to_string().contains("symlink"), "{err}");
+}

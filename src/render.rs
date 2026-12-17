@@ -1,11 +1,12 @@
 use crate::config::{
     BypassActorConfig, CiManagement, ReleaseIntentModuleConfig, RequiredStatusCheckConfig,
+    RulesetTargetRef,
 };
 use crate::presets::{LibraryInputs, Preset};
 use crate::{BuiltinModule, ConfigBinding, FactoryConfig, ModuleManifest, builtin_modules};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod agent_sources;
 mod compiled;
@@ -22,6 +23,36 @@ pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
 };
 pub(crate) use sync::{check_directories, checked_root, read_regular};
+
+#[cfg(target_os = "macos")]
+pub(crate) fn resolve_os_root_alias(path: &Path) -> PathBuf {
+    // Rewrite only the macOS root aliases /tmp and /var to /private/tmp and /private/var.
+    // Keep all other symlinks unresolved so ancestor checks reject them.
+    for (alias, expected_target, replacement) in [
+        ("/tmp", "private/tmp", "/private/tmp"),
+        ("/var", "private/var", "/private/var"),
+    ] {
+        if let Ok(rest) = path.strip_prefix(alias) {
+            let is_expected_alias = std::fs::symlink_metadata(alias)
+                .is_ok_and(|metadata| metadata.is_symlink())
+                && std::fs::read_link(alias)
+                    .is_ok_and(|target| target == Path::new(expected_target));
+            if is_expected_alias {
+                return if rest.as_os_str().is_empty() {
+                    PathBuf::from(replacement)
+                } else {
+                    Path::new(replacement).join(rest)
+                };
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn resolve_os_root_alias(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
 
 pub(crate) struct BytePlan {
     pub(crate) acme_version: &'static str,
@@ -187,9 +218,11 @@ pub enum TemplateInputs {
     },
     Ruleset {
         name: String,
+        target_ref: RulesetTargetRef,
         required_checks: Vec<RequiredStatusCheckConfig>,
         bypass_actors: Vec<BypassActorConfig>,
         required_linear_history: bool,
+        dismiss_stale_reviews_on_push: bool,
         required_review_thread_resolution: bool,
         required_approvals: u32,
         require_extra_approval_for_unattributed_changes: bool,
@@ -531,9 +564,11 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
             let settings = config.effective_ruleset_settings();
             TemplateInputs::Ruleset {
                 name: settings.name,
+                target_ref: settings.target_ref,
                 required_checks: settings.required_status_checks,
                 bypass_actors: settings.bypass_actors,
                 required_linear_history: settings.required_linear_history,
+                dismiss_stale_reviews_on_push: settings.dismiss_stale_reviews_on_push,
                 required_review_thread_resolution: settings.required_review_thread_resolution,
                 required_approvals: config.modules.merge.required_approvals,
                 require_extra_approval_for_unattributed_changes: config
@@ -694,5 +729,41 @@ mod tests {
             ]))
             .is_ok()
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn resolve_os_root_alias_rewrites_only_tmp_and_var_root_aliases() {
+        use super::resolve_os_root_alias;
+        use std::path::{Path, PathBuf};
+
+        assert_eq!(
+            resolve_os_root_alias(Path::new("/tmp")),
+            PathBuf::from("/private/tmp")
+        );
+        assert_eq!(
+            resolve_os_root_alias(Path::new("/tmp/acme-preview/nested")),
+            PathBuf::from("/private/tmp/acme-preview/nested")
+        );
+        assert_eq!(
+            resolve_os_root_alias(Path::new("/var")),
+            PathBuf::from("/private/var")
+        );
+        assert_eq!(
+            resolve_os_root_alias(Path::new("/var/folders/abc")),
+            PathBuf::from("/private/var/folders/abc")
+        );
+        for unchanged in [
+            "/tmp-other/acme",
+            "/var-other/acme",
+            "/private/tmp/acme",
+            "tmp/acme",
+            "var/acme",
+        ] {
+            assert_eq!(
+                resolve_os_root_alias(Path::new(unchanged)),
+                PathBuf::from(unchanged)
+            );
+        }
     }
 }

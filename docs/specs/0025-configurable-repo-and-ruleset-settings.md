@@ -75,13 +75,21 @@ types. Omission is distinct from an explicit value:
 | `repository.allow_squash_merge` | boolean | Expect `true` |
 | `repository.allow_rebase_merge` | boolean | Expect `false` |
 | `ruleset.name` | string | `main` |
+| `ruleset.target_ref` | `"refs/heads/main"` or `"~DEFAULT_BRANCH"` | `"refs/heads/main"` |
 | `ruleset.required_linear_history` | boolean | `false` |
+| `ruleset.dismiss_stale_reviews_on_push` | boolean | `true` |
 | `ruleset.required_review_thread_resolution` | boolean | `true` |
 | `ruleset.required_status_checks` | array of objects | Derive contexts from `modules.ci.required_checks`, with integration ID `15368` on each |
 | `ruleset.bypass_actors` | array of objects | `[]` |
 
 Names and contexts are nonempty strings with no leading or trailing
 whitespace or control characters. Preserve case and internal characters.
+`ruleset.target_ref` accepts only the exact values `"refs/heads/main"` or
+`"~DEFAULT_BRANCH"` (matching GitHub's default branch ruleset target); reject
+other ref strings, wildcards, nulls and wrong types. `ruleset.dismiss_stale_reviews_on_push`
+accepts a boolean and defaults to `true` when omitted (set `false` for repositories
+that do not enable stale-review dismissal, such as solo repositories with zero
+required approvals).
 Each explicit status object has exactly `context` and optional
 `integration_id`; the latter is an integer from 1 through 9223372036854775807.
 Reject an empty list and duplicate contexts, including duplicates with
@@ -122,12 +130,13 @@ its effective values match defaults. Do not rewrite the shared source document.
 
 The owned path remains `.github/rulesets/main.json`, regardless of ruleset
 name. Render the existing fixture's formatting, key order, whitespace and final
-newline. Its fixed fields, branch conditions, PR parameters, status policy,
+newline. Its fixed fields, exclude list, remaining PR parameters, status policy,
 and merge methods stay unchanged. `modules.merge.required_approvals` and
 `modules.merge.require_extra_approval_for_unattributed_changes` continue to
 control their existing PR parameters.
 
-Substitute `name`, `bypass_actors`, and
+Substitute `name`, `conditions.ref_name.include` (single-element array
+containing `target_ref`), `bypass_actors`, `dismiss_stale_reviews_on_push`, and
 `required_review_thread_resolution` from the effective configuration.
 Insert `{"type": "required_linear_history"},` immediately after
 `non_fast_forward` only when enabled. Render status objects in configured

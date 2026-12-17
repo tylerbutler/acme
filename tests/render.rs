@@ -1029,3 +1029,134 @@ fn library_render_rejects_symlinked_repository_root_before_creating_destination(
     assert!(err.to_string().contains("symlink"), "{err}");
     assert!(!destination.exists());
 }
+
+#[test]
+fn configured_ruleset_target_ref_and_dismiss_stale_reviews_render_deterministically() {
+    let workspace = library_workspace("existing");
+    let baseline_dest = workspace.0.join("baseline");
+    let baseline_output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&workspace.0)
+        .args(["render", "--output"])
+        .arg(&baseline_dest)
+        .env("PATH", workspace.0.join("no-programs"))
+        .output()
+        .unwrap();
+    succeeds(&baseline_output);
+    let baseline_ruleset = tree(&baseline_dest)[RULESET].clone();
+
+    // Explicit defaults produce identical output to omitting both fields.
+    let mut explicit_defaults = library_config("existing");
+    explicit_defaults["acme"].as_table_mut().unwrap().insert(
+        "github".into(),
+        toml::Value::try_from(serde_json::json!({
+            "ruleset": {
+                "target_ref": "refs/heads/main",
+                "dismiss_stale_reviews_on_push": true
+            }
+        }))
+        .unwrap(),
+    );
+    fs::write(
+        workspace.0.join("factory/factory.toml"),
+        toml::to_string(&explicit_defaults).unwrap(),
+    )
+    .unwrap();
+    let defaults_dest = workspace.0.join("defaults");
+    let defaults_output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&workspace.0)
+        .args(["render", "--output"])
+        .arg(&defaults_dest)
+        .env("PATH", workspace.0.join("no-programs"))
+        .output()
+        .unwrap();
+    succeeds(&defaults_output);
+    assert_eq!(tree(&defaults_dest)[RULESET], baseline_ruleset);
+
+    // Non-default values render ~DEFAULT_BRANCH and dismiss_stale_reviews_on_push = false.
+    let mut custom = library_config("existing");
+    custom["acme"].as_table_mut().unwrap().insert(
+        "github".into(),
+        toml::Value::try_from(serde_json::json!({
+            "ruleset": {
+                "target_ref": "~DEFAULT_BRANCH",
+                "dismiss_stale_reviews_on_push": false
+            }
+        }))
+        .unwrap(),
+    );
+    fs::write(
+        workspace.0.join("factory/factory.toml"),
+        toml::to_string(&custom).unwrap(),
+    )
+    .unwrap();
+    let custom_dest = workspace.0.join("custom");
+    let custom_output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&workspace.0)
+        .args(["render", "--output"])
+        .arg(&custom_dest)
+        .env("PATH", workspace.0.join("no-programs"))
+        .output()
+        .unwrap();
+    succeeds(&custom_output);
+    let custom_text = String::from_utf8(tree(&custom_dest)[RULESET].clone()).unwrap();
+    assert!(custom_text.contains("\"include\": [\"~DEFAULT_BRANCH\"],"));
+    assert!(custom_text.contains("\"dismiss_stale_reviews_on_push\": false,"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_render_accepts_tmp_alias_and_rejects_user_symlinks_under_tmp() {
+    use std::os::unix::fs::symlink;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct TmpGuard(PathBuf);
+    impl Drop for TmpGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let workspace = library_workspace("existing");
+    let base = PathBuf::from(format!(
+        "/tmp/acme-macos-render-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&base).unwrap();
+    let _guard = TmpGuard(base.clone());
+
+    let destination = base.join("preview");
+    let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&workspace.0)
+        .args(["render", "--output"])
+        .arg(&destination)
+        .env("PATH", workspace.0.join("no-programs"))
+        .output()
+        .unwrap();
+    succeeds(&output);
+    assert!(destination.join(RULESET).is_file());
+
+    // Reject user symlinks inside /tmp as ancestor or destination paths.
+    let real_dir = base.join("real");
+    fs::create_dir(&real_dir).unwrap();
+    let user_link = base.join("user-link");
+    symlink(&real_dir, &user_link).unwrap();
+
+    for rejected in [user_link.join("nested"), user_link] {
+        let failed = Command::new(env!("CARGO_BIN_EXE_acme"))
+            .current_dir(&workspace.0)
+            .args(["render", "--output"])
+            .arg(&rejected)
+            .env("PATH", workspace.0.join("no-programs"))
+            .output()
+            .unwrap();
+        assert!(!failed.status.success(), "accepted {rejected:?}");
+        assert!(
+            String::from_utf8_lossy(&failed.stderr).contains("not a real directory")
+                || String::from_utf8_lossy(&failed.stderr).contains("symlink"),
+            "{}",
+            String::from_utf8_lossy(&failed.stderr)
+        );
+    }
+    assert!(!real_dir.join("nested").exists());
+}

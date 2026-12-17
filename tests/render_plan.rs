@@ -109,6 +109,7 @@ fn cli_existing_ci_uses_empty_inventory_and_literal_required_check_contexts() {
         ruleset.inputs,
         TemplateInputs::Ruleset {
             name: "main".to_owned(),
+            target_ref: acme::config::RulesetTargetRef::RefsHeadsMain,
             required_checks: ["test", "MSRV / Linux"]
                 .into_iter()
                 .map(|context| acme::config::RequiredStatusCheckConfig {
@@ -118,6 +119,7 @@ fn cli_existing_ci_uses_empty_inventory_and_literal_required_check_contexts() {
                 .collect(),
             bypass_actors: Vec::new(),
             required_linear_history: false,
+            dismiss_stale_reviews_on_push: true,
             required_review_thread_resolution: true,
             required_approvals: 0,
             require_extra_approval_for_unattributed_changes: false,
@@ -185,6 +187,7 @@ fn library_existing_mode_selects_ci_with_empty_output_inventory_and_multiple_che
         plan.outputs[0].inputs,
         TemplateInputs::Ruleset {
             name: "main".to_owned(),
+            target_ref: acme::config::RulesetTargetRef::RefsHeadsMain,
             required_checks: ["CI", "MSRV", "Docs"]
                 .into_iter()
                 .map(|context| acme::config::RequiredStatusCheckConfig {
@@ -194,6 +197,7 @@ fn library_existing_mode_selects_ci_with_empty_output_inventory_and_multiple_che
                 .collect(),
             bypass_actors: Vec::new(),
             required_linear_history: false,
+            dismiss_stale_reviews_on_push: true,
             required_review_thread_resolution: true,
             required_approvals: 0,
             require_extra_approval_for_unattributed_changes: false,
@@ -317,12 +321,14 @@ fn mapped_fields_reach_only_their_template_inputs() {
         ruleset.inputs,
         TemplateInputs::Ruleset {
             name: "main".to_owned(),
+            target_ref: acme::config::RulesetTargetRef::RefsHeadsMain,
             required_checks: vec![acme::config::RequiredStatusCheckConfig {
                 context: "Quality".to_owned(),
                 integration_id: Some(15368),
             }],
             bypass_actors: Vec::new(),
             required_linear_history: false,
+            dismiss_stale_reviews_on_push: true,
             required_review_thread_resolution: true,
             required_approvals: 2,
             require_extra_approval_for_unattributed_changes: true,

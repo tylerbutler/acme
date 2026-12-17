@@ -59,8 +59,9 @@ identity unchanged.
 
 These blocks are **key changes within the matching tables of that complete
 document**, not a standalone config. Retain other required keys; do not append
-duplicate tables. Keep `review`, `holdout`, `build_local`, `release` and `ops`
-disabled.
+duplicate tables. Keep `review`, `holdout`, `build_local` and `ops` disabled,
+and leave `release` disabled in the initial baseline until you adopt
+[GitHub Release execution](#publish-github-releases).
 
 ```toml
 [acme]
@@ -170,7 +171,11 @@ run your project checks and submit for human review. See
 For remote checks, run `"$ACME" doctor` with authenticated `gh` after local
 adoption. Doctor does not apply settings or repair local drift. Optional
 `[acme.github]` tables describe [settings expectations](specs/0025-configurable-repo-and-ruleset-settings.md),
-not remote setup. Read [doctor's limits](../README.md#development); this guide
+not remote setup; for example, `[acme.github.ruleset]` can match existing
+rulesets with `name`, `target_ref = "~DEFAULT_BRANCH"`,
+`dismiss_stale_reviews_on_push = false`, `required_linear_history`,
+`required_review_thread_resolution`, `required_status_checks` or
+`bypass_actors`. Read [doctor's limits](../README.md#development); this guide
 does not invoke `doctor --fix`.
 
 ## Add an issue-to-PR loop
@@ -315,19 +320,48 @@ The owner must approve live runs and check coexistence with the publisher.
 See the [release-intent contract](specs/0026-release-intent-module.md)
 for configuration and workflow permission details.
 
-## Publishing GitHub Releases: not yet built in
+## Publish GitHub Releases
 
-Current `main` rejects `acme.modules.release.enabled = true`. It ships no
-GitHub Release/binary-publication module. Keep that stub disabled; there is no
-working Acme publication recipe to copy.
+For a single-package Rust CLI (`profile = "cli"`, `languages = ["rust"]`), the
+optional `[acme.modules.release]` module publishes a GitHub Release with binary
+assets from a human squash-merged, labeled release PR using cargo-dist `0.32.0`.
+It requires empty `acme.github.ruleset.bypass_actors` and does not run
+`cargo publish` or require crates.io credentials.
 
-Keep your project-owned publisher or approved manual procedure. A human
-reviews and merges the prepared release PR. Verify that your publisher accepts
-that handoff and records the released revision and assets; Acme does not
-establish that it ran.
+Add **one** of these `dist_config` modes to your complete config:
 
-[Spec 0020](specs/0020-github-release-execution.md) and
-[issue #167](https://github.com/tylerbutler/acme/issues/167) track the planned
-Rust CLI GitHub Release execution capability. A contract or implementation PR
-does not make it available in your binary. Publication, credential setup and
-activation retain their separate owner approvals.
+```toml
+# Project-owned cargo-dist configuration
+[acme.modules.release]
+enabled = true
+implementation = "cargo-dist"
+release_label = "release"
+dist_config = "existing"
+```
+
+```toml
+# Acme-managed dist-workspace.toml
+[acme.modules.release]
+enabled = true
+implementation = "cargo-dist"
+release_label = "release"
+dist_config = "generated"
+binary = "YOUR_BINARY"
+include = ["LICENSE"]
+```
+
+In `existing` mode, Acme owns `.github/workflows/acme-release.yml` and
+`.github/acme/release.py`, leaving cargo-dist configuration project-owned.
+In `generated` mode, Acme also renders and owns `dist-workspace.toml`; switching
+from `generated` to `existing` requires a manual ownership handoff. Use the same
+render/check/review/sync flow as above.
+
+Selection does not activate publication or provision credentials. Live
+publication requires the owner-configured repository variable
+`ACME_GITHUB_RELEASE_ENABLED=true`, squash-only repository merge settings, and
+verified empty `bypass_actors` on active default-branch rulesets (checked via
+read-only `acme doctor` with repository-administration `gh` access; `doctor --fix`
+is rejected when release execution is enabled). Keep project-owned publishers
+or manual releases for libraries and Gleam projects. See
+[Spec 0020](specs/0020-github-release-execution.md) for full inputs,
+permissions, activation handoff and assurance limits.

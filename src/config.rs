@@ -350,6 +350,24 @@ pub struct GitHubRepositoryConfig {
     pub allow_rebase_merge: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub enum RulesetTargetRef {
+    #[serde(rename = "refs/heads/main")]
+    RefsHeadsMain,
+    #[serde(rename = "~DEFAULT_BRANCH")]
+    DefaultBranch,
+}
+
+impl RulesetTargetRef {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::RefsHeadsMain => "refs/heads/main",
+            Self::DefaultBranch => "~DEFAULT_BRANCH",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitHubRulesetConfig {
@@ -357,8 +375,14 @@ pub struct GitHubRulesetConfig {
     #[schemars(schema_with = "setting_name_schema")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "RulesetTargetRef")]
+    pub target_ref: Option<RulesetTargetRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "bool")]
     pub required_linear_history: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub dismiss_stale_reviews_on_push: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "bool")]
     pub required_review_thread_resolution: Option<bool>,
@@ -410,7 +434,9 @@ pub struct BypassActorConfig {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct EffectiveRulesetSettings {
     pub(crate) name: String,
+    pub(crate) target_ref: RulesetTargetRef,
     pub(crate) required_linear_history: bool,
+    pub(crate) dismiss_stale_reviews_on_push: bool,
     pub(crate) required_review_thread_resolution: bool,
     pub(crate) required_status_checks: Vec<RequiredStatusCheckConfig>,
     pub(crate) bypass_actors: Vec<BypassActorConfig>,
@@ -438,9 +464,15 @@ impl FactoryConfig {
             name: configured
                 .and_then(|ruleset| ruleset.name.clone())
                 .unwrap_or_else(|| "main".to_owned()),
+            target_ref: configured
+                .and_then(|ruleset| ruleset.target_ref)
+                .unwrap_or(RulesetTargetRef::RefsHeadsMain),
             required_linear_history: configured
                 .and_then(|ruleset| ruleset.required_linear_history)
                 .unwrap_or(false),
+            dismiss_stale_reviews_on_push: configured
+                .and_then(|ruleset| ruleset.dismiss_stale_reviews_on_push)
+                .unwrap_or(true),
             required_review_thread_resolution: configured
                 .and_then(|ruleset| ruleset.required_review_thread_resolution)
                 .unwrap_or(true),
