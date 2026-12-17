@@ -257,14 +257,13 @@ fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
     }
 }
 
-fn assert_changie_python_config_is_isolated(workflow_path: &str) {
-    let project = TempProject::new();
-    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+fn assert_python_config_is_isolated(project: &TempProject, config: &str, workflow_path: &str) {
     project.write(".tool-versions", "nodejs 22.14.0\n");
     let output = project.0.join("rendered");
-    render(&changie_config(true, "ubuntu-24.04"), &project.0, &output).unwrap();
+    render(config, &project.0, &output).unwrap();
     let workflow = fs::read_to_string(output.join(workflow_path)).unwrap();
-    let runner_temp = project.0.join("runner temp");
+    let runner = TempProject::new();
+    let runner_temp = runner.0.join("runner temp");
     fs::create_dir(&runner_temp).unwrap();
 
     for step in workflow.split("      - name: ").skip(1) {
@@ -303,6 +302,10 @@ fn assert_changie_python_config_is_isolated(workflow_path: &str) {
                 .env("RUNNER_TEMP", &runner_temp)
                 .env("GITHUB_WORKSPACE", &project.0)
                 .env("GITHUB_ENV", runner_temp.join("github-env"))
+                .env("GITHUB_OUTPUT", runner_temp.join("github-output"))
+                .env("EVENT_NAME", "push")
+                .env("REQUESTED_REF", "refs/heads/main")
+                .env("TRELLIS_BASE_BRANCH", "main")
                 .output()
                 .expect("bash must run workflow preparation");
             assert!(
@@ -315,6 +318,16 @@ fn assert_changie_python_config_is_isolated(workflow_path: &str) {
     panic!("{workflow_path}: missing isolated Python provisioning");
 }
 
+fn assert_changie_python_config_is_isolated(workflow_path: &str) {
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    assert_python_config_is_isolated(
+        &project,
+        &changie_config(true, "ubuntu-24.04"),
+        workflow_path,
+    );
+}
+
 #[test]
 fn changie_changelog_prepares_python_config_at_the_provisioning_path() {
     assert_changie_python_config_is_isolated(".github/workflows/changelog-check.yml");
@@ -323,6 +336,32 @@ fn changie_changelog_prepares_python_config_at_the_provisioning_path() {
 #[test]
 fn changie_release_prepares_python_config_at_the_provisioning_path() {
     assert_changie_python_config_is_isolated(".github/workflows/release-intent.yml");
+}
+
+fn assert_trellis_python_config_is_isolated(workflow_path: &str, mise_name: &str) {
+    let project = TempProject::new();
+    let tools = "[tools]\ntrellis = \"1.8.2\"\npython = \"3.12.8\"\n";
+    project.write(mise_name, tools);
+    project.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
+    assert_python_config_is_isolated(&project, &trellis_config(), workflow_path);
+    for name in ["mise.toml", ".mise.toml"] {
+        let path = project.0.join(name);
+        if name == mise_name {
+            assert_eq!(fs::read_to_string(path).unwrap(), tools);
+        } else {
+            assert!(!path.try_exists().unwrap());
+        }
+    }
+}
+
+#[test]
+fn trellis_changelog_preserves_project_tools_during_python_setup() {
+    assert_trellis_python_config_is_isolated(".github/workflows/changelog-check.yml", "mise.toml");
+}
+
+#[test]
+fn trellis_release_preserves_project_tools_during_python_setup() {
+    assert_trellis_python_config_is_isolated(".github/workflows/release-intent.yml", ".mise.toml");
 }
 
 fn assert_trellis_release_workflow(release: &str) {
@@ -346,7 +385,6 @@ fn assert_trellis_release_workflow(release: &str) {
     assert!(release.contains("jdx/mise-action@"));
     assert!(release.contains("# ratchet:jdx/mise-action@"));
     assert!(release.contains("working_directory: ${{ runner.temp }}"));
-    assert!(release.contains("tool_versions: python 3.11.13"));
     assert!(!release.contains("tylerbutler/actions/mise-setup"));
     assert!(release.contains("! -L mise.toml"));
     assert!(release.contains("github:tylerbutler/trellis"));
@@ -400,7 +438,6 @@ fn trellis_render_resolves_tools_from_trusted_mise_before_pr_checkout() {
     assert!(changelog.contains("jdx/mise-action@"));
     assert!(changelog.contains("# ratchet:jdx/mise-action@"));
     assert!(changelog.contains("working_directory: ${{ runner.temp }}"));
-    assert!(changelog.contains("tool_versions: python 3.11.13"));
     assert!(!changelog.contains("tylerbutler/actions/mise-setup"));
     assert!(!changelog.contains("run: trellis "));
     assert_workflow_pins(&changelog);
