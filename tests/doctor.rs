@@ -622,7 +622,9 @@ fn with_github_settings(settings: &str) -> FactoryConfig {
         "[acme.bootstrap]",
         &format!("{settings}\n\n[acme.bootstrap]"),
     );
-    FactoryConfig::from_toml(&input).expect("GitHub settings should parse")
+    let mut config = FactoryConfig::from_toml(&input).expect("GitHub settings should parse");
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
+    config
 }
 
 struct AgentFixture {
