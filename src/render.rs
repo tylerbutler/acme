@@ -349,9 +349,16 @@ pub fn build_render_plan_with_catalog(
                 name == "ci" && config.modules.ci.management == CiManagement::Existing;
             let skip_rust_setup = name == "ci"
                 && config.modules.ci.effective_implementation() != CiImplementation::Rust;
-            let skip_dist_output = name == "github-release-execution"
-                && config.modules.release.dist_config
-                    != Some(crate::config::ReleaseDistConfig::Generated);
+            let generated_dist = config.modules.release.dist_config
+                == Some(crate::config::ReleaseDistConfig::Generated)
+                || config
+                    .modules
+                    .release
+                    .rust_coordinated
+                    .as_ref()
+                    .and_then(|cfg| cfg.cargo_dist)
+                    == Some(crate::config::ReleaseDistConfig::Generated);
+            let skip_dist_output = name == "github-release-execution" && !generated_dist;
             if !skip_ci_outputs {
                 for asset in module.assets {
                     if skip_rust_setup

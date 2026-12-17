@@ -57,17 +57,20 @@ struct FactoryDocument {
 fn factory_config_schema(
     generator: &mut schemars::r#gen::SchemaGenerator,
 ) -> schemars::schema::Schema {
-    let mut conditional = schemars::schema::SchemaObject::default();
-    conditional.extensions.insert(
+    let mut cargo_dist_cond = schemars::schema::SchemaObject::default();
+    cargo_dist_cond.extensions.insert(
         "if".into(),
         serde_json::json!({
             "properties": {"modules": {"properties": {"release": {
-                "required": ["enabled"],
-                "properties": {"enabled": {"const": true}}
+                "required": ["enabled", "implementation"],
+                "properties": {
+                    "enabled": {"const": true},
+                    "implementation": {"const": "cargo-dist"}
+                }
             }}}}
         }),
     );
-    conditional.extensions.insert(
+    cargo_dist_cond.extensions.insert(
         "then".into(),
         serde_json::json!({
             "properties": {
@@ -85,10 +88,56 @@ fn factory_config_schema(
             }
         }),
     );
+    let mut rust_coord_cond = schemars::schema::SchemaObject::default();
+    rust_coord_cond.extensions.insert(
+        "if".into(),
+        serde_json::json!({
+            "properties": {"modules": {"properties": {"release": {
+                "required": ["enabled", "implementation"],
+                "properties": {
+                    "enabled": {"const": true},
+                    "implementation": {"const": "rust_coordinated"}
+                }
+            }}}}
+        }),
+    );
+    rust_coord_cond.extensions.insert(
+        "then".into(),
+        serde_json::json!({
+            "properties": {
+                "profile": {"enum": ["cli", "library"]},
+                "languages": {"const": ["rust"]}
+            }
+        }),
+    );
+    let mut trellis_hex_cond = schemars::schema::SchemaObject::default();
+    trellis_hex_cond.extensions.insert(
+        "if".into(),
+        serde_json::json!({
+            "properties": {"modules": {"properties": {"release": {
+                "required": ["enabled", "implementation"],
+                "properties": {
+                    "enabled": {"const": true},
+                    "implementation": {"const": "trellis_hex"}
+                }
+            }}}}
+        }),
+    );
+    trellis_hex_cond.extensions.insert(
+        "then".into(),
+        serde_json::json!({
+            "properties": {
+                "profile": {"const": "library"},
+                "languages": {"contains": {"const": "gleam"}}
+            }
+        }),
+    );
     let mut schema = schemars::schema::SchemaObject::default();
     schema.subschemas().all_of = Some(vec![
         generator.subschema_for::<RawFactoryConfig>(),
-        conditional.into(),
+        cargo_dist_cond.into(),
+        rust_coord_cond.into(),
+        trellis_hex_cond.into(),
     ]);
     schema.into()
 }
@@ -1514,8 +1563,11 @@ impl ReleaseModuleConfig {
         profile: &str,
         languages: &[String],
     ) -> Result<(), &'static str> {
-        if self.trellis_hex.is_some() {
-            return Err("rust_coordinated release must not set trellis_hex");
+        if self.trellis_hex.is_some() || self.release_label.is_some() || self.dist_config.is_some()
+        {
+            return Err(
+                "rust_coordinated release must not set trellis_hex, release_label, or top-level dist_config",
+            );
         }
         if !matches!(profile, "cli" | "library")
             || !matches!(languages, [language] if language == "rust")
@@ -1526,7 +1578,7 @@ impl ReleaseModuleConfig {
             .rust_coordinated
             .as_ref()
             .ok_or("rust_coordinated release requires a rust_coordinated table")?;
-        if !coordinated.crates_io && !coordinated.cargo_dist {
+        if !coordinated.crates_io && coordinated.cargo_dist.is_none() {
             return Err(
                 "rust_coordinated release requires at least one of crates_io or cargo_dist",
             );
@@ -1539,6 +1591,22 @@ impl ReleaseModuleConfig {
             };
             if validate_secret_name("crates_io_token_secret", secret).is_err() {
                 return Err("invalid rust_coordinated crates_io_token_secret");
+            }
+        }
+        match coordinated.cargo_dist {
+            Some(ReleaseDistConfig::Generated) => {
+                if self.binary.is_none() || self.include.is_empty() {
+                    return Err(
+                        "rust_coordinated with cargo_dist = \"generated\" requires binary and nonempty include",
+                    );
+                }
+            }
+            Some(ReleaseDistConfig::Existing) | None => {
+                if self.binary.is_some() || !self.include.is_empty() {
+                    return Err(
+                        "rust_coordinated must not set binary or include unless cargo_dist = \"generated\"",
+                    );
+                }
             }
         }
         if let Some(workflow) = coordinated.post_publish_workflow.as_deref() {
@@ -1554,8 +1622,13 @@ impl ReleaseModuleConfig {
         profile: &str,
         languages: &[String],
     ) -> Result<(), &'static str> {
-        if self.rust_coordinated.is_some() {
-            return Err("trellis_hex release must not set rust_coordinated");
+        if self.rust_coordinated.is_some()
+            || self.release_label.is_some()
+            || self.dist_config.is_some()
+            || self.binary.is_some()
+            || !self.include.is_empty()
+        {
+            return Err("trellis_hex release must not set cargo-dist or rust_coordinated fields");
         }
         if profile != "library" || !languages.iter().any(|lang| lang == "gleam") {
             return Err("trellis_hex release requires a Gleam or mixed Gleam/Rust library");
@@ -1579,15 +1652,27 @@ impl ReleaseModuleConfig {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+const fn default_crates_io_enabled() -> bool {
+    true
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn default_crates_io_token_secret() -> Option<String> {
+    Some("CARGO_REGISTRY_TOKEN".to_owned())
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RustCoordinatedReleaseConfig {
-    #[serde(default)]
+    #[serde(default = "default_crates_io_enabled")]
     pub crates_io: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default = "default_crates_io_token_secret",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub crates_io_token_secret: Option<String>,
-    #[serde(default)]
-    pub cargo_dist: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cargo_dist: Option<ReleaseDistConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_publish_workflow: Option<String>,
 }

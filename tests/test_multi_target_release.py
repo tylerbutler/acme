@@ -101,6 +101,9 @@ class FakeHexAdapter:
     def publish_hex(self, package: str, version: str) -> None:
         self.published.add((package, version))
 
+    def github_release_exists(self, tag: str) -> bool:
+        return any(existing == tag for existing, _ in self.releases)
+
     def create_github_release(self, tag: str, commit_sha: str) -> None:
         self.releases.append((tag, commit_sha))
 
@@ -129,7 +132,7 @@ class MultiTargetReleaseTests(unittest.TestCase):
             )
             .replace(
                 "[acme.modules.release]\nenabled = false",
-                '[acme.modules.release]\nenabled = true\nimplementation = "rust_coordinated"\n\n[acme.modules.release.rust_coordinated]\ncrates_io = true\ncrates_io_token_secret = "CARGO_REGISTRY_TOKEN"\ncargo_dist = true\n',
+                '[acme.modules.release]\nenabled = true\nimplementation = "rust_coordinated"\n\n[acme.modules.release.rust_coordinated]\ncrates_io = true\ncrates_io_token_secret = "CARGO_REGISTRY_TOKEN"\ncargo_dist = "existing"\n',
             )
         )
         helper_path = render_release_helper(
@@ -216,7 +219,8 @@ class MultiTargetReleaseTests(unittest.TestCase):
             mod.WorkspacePackage("lattice_ui", "0.2.0", ("lattice_core",)),
             mod.WorkspacePackage("lattice_core", "0.2.0", ()),
         ]
-        # Partial failure resumption: lattice_core already published; lockfile PR succeeds on 2nd try.
+        # Partial failure resumption: lattice_core tag + Hex already succeeded,
+        # but its GitHub Release was missing — retry must reconcile the missing Release.
         adapter = FakeHexAdapter(
             tags={"lattice_core/v0.2.0": "abc123"},
             published={("lattice_core", "0.2.0")},
@@ -231,8 +235,10 @@ class MultiTargetReleaseTests(unittest.TestCase):
             actions,
             [
                 "hex-skip:lattice_core@0.2.0",
-                "release-verified:lattice_core/v0.2.0",
+                "tag-verified:lattice_core/v0.2.0",
+                "release:lattice_core/v0.2.0",
                 "hex-publish:lattice_ui@0.2.0",
+                "tag:lattice_ui/v0.2.0",
                 "release:lattice_ui/v0.2.0",
                 "lockfile-refresh:attempt-2",
             ],

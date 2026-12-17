@@ -18,11 +18,15 @@
                 "properties": {
                   "release": {
                     "required": [
-                      "enabled"
+                      "enabled",
+                      "implementation"
                     ],
                     "properties": {
                       "enabled": {
                         "const": true
+                      },
+                      "implementation": {
+                        "const": "cargo-dist"
                       }
                     }
                   }
@@ -50,6 +54,81 @@
               },
               "profile": {
                 "const": "cli"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "modules": {
+                "properties": {
+                  "release": {
+                    "required": [
+                      "enabled",
+                      "implementation"
+                    ],
+                    "properties": {
+                      "enabled": {
+                        "const": true
+                      },
+                      "implementation": {
+                        "const": "rust_coordinated"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "languages": {
+                "const": [
+                  "rust"
+                ]
+              },
+              "profile": {
+                "enum": [
+                  "cli",
+                  "library"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "modules": {
+                "properties": {
+                  "release": {
+                    "required": [
+                      "enabled",
+                      "implementation"
+                    ],
+                    "properties": {
+                      "enabled": {
+                        "const": true
+                      },
+                      "implementation": {
+                        "const": "trellis_hex"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "languages": {
+                "contains": {
+                  "const": "gleam"
+                }
+              },
+              "profile": {
+                "const": "library"
               }
             }
           }
@@ -1417,14 +1496,21 @@
       "type": "object",
       "properties": {
         "cargo_dist": {
-          "default": false,
-          "type": "boolean"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReleaseDistConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "crates_io": {
-          "default": false,
+          "default": true,
           "type": "boolean"
         },
         "crates_io_token_secret": {
+          "default": "CARGO_REGISTRY_TOKEN",
           "type": [
             "string",
             "null"

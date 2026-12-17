@@ -18,8 +18,9 @@ and omitted from normalized serialization when unset):
 
 - `implementation`: `"rust"` | `"gleam"` | `"trellis_workspace"`.
   - When omitted and `management = "generated"`: defaults to `"rust"` when
-    `languages == ["rust"]`, `"gleam"` when `languages == ["gleam"]`, and fails
-    explicitly for multi-language configs unless `implementation` is specified.
+    `languages == ["rust"]`, and requires an explicit `implementation` for
+    Gleam-only and multi-language configs (preserving spec 0024 backward
+    compatibility when `implementation` is omitted on a Gleam library).
   - Must be omitted or ignored only when `management = "existing"` (reject
     non-empty `msrv`, `gleam`, `project_checks`, or `workflows` in `existing`
     mode).

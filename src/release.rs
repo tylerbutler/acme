@@ -175,16 +175,17 @@ fn preflight_rust_coordinated(config: &FactoryConfig, root: &Path) -> Result<(),
         .filter(|value| stable_version(value, 3))
         .ok_or_else(|| error("requires a literal stable package version"))?;
     validate_lock_and_toolchain(root, package_name, version)?;
-    if coordinated.cargo_dist {
+    if let Some(dist_mode) = coordinated.cargo_dist {
         validate_dist_profile(&cargo)?;
-        if read_regular(&root.join("dist-workspace.toml"))?.is_none()
+        if dist_mode == ReleaseDistConfig::Existing
+            && read_regular(&root.join("dist-workspace.toml"))?.is_none()
             && package
                 .get("metadata")
                 .and_then(|value| value.get("dist"))
                 .is_none()
         {
             return Err(error(
-                "cargo_dist = true requires dist-workspace.toml or [package.metadata.dist]",
+                "cargo_dist = \"existing\" requires dist-workspace.toml or [package.metadata.dist]",
             ));
         }
     }

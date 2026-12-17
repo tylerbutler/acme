@@ -155,6 +155,10 @@ fn slice_b_rust_ci_supports_msrv_and_project_checks() {
     let ci = fs::read_to_string(dest.0.join(".github/workflows/ci.yml")).unwrap();
     assert!(ci.contains("name: MSRV"), "{ci}");
     assert!(ci.contains("toolchain: \"1.88\""), "{ci}");
+    assert!(ci.contains("merge_group:"), "{ci}");
+    assert!(ci.contains("if: always()"), "{ci}");
+    assert!(ci.contains("RESULT_RUST: ${{ needs.rust.result }}"), "{ci}");
+    assert!(ci.contains("RESULT_MSRV: ${{ needs.msrv.result }}"), "{ci}");
     assert!(ci.contains("cargo check --locked --all-targets"), "{ci}");
     assert!(ci.contains("just check-semver"), "{ci}");
     assert!(ci.contains("needs: [rust, msrv]"), "{ci}");
@@ -554,18 +558,7 @@ fn slice_e_rust_coordinated_renders_crates_io_and_post_publish_and_rejects_inval
     );
     release.insert(
         "rust_coordinated".to_owned(),
-        toml::Value::Table(
-            [
-                ("crates_io".to_owned(), toml::Value::Boolean(true)),
-                (
-                    "crates_io_token_secret".to_owned(),
-                    toml::Value::String("CARGO_REGISTRY_TOKEN".to_owned()),
-                ),
-                ("cargo_dist".to_owned(), toml::Value::Boolean(false)),
-            ]
-            .into_iter()
-            .collect(),
-        ),
+        toml::Value::Table(toml::Table::new()),
     );
     insert_key(
         &mut lib_doc["acme"]["modules"],
@@ -624,7 +617,10 @@ fn slice_e_rust_coordinated_cli_with_post_publish_and_invalid_rejections() {
                     "crates_io_token_secret".to_owned(),
                     toml::Value::String("CARGO_REGISTRY_TOKEN".to_owned()),
                 ),
-                ("cargo_dist".to_owned(), toml::Value::Boolean(true)),
+                (
+                    "cargo_dist".to_owned(),
+                    toml::Value::String("existing".to_owned()),
+                ),
                 (
                     "post_publish_workflow".to_owned(),
                     toml::Value::String("./.github/workflows/publish-npm.yml".to_owned()),
@@ -673,10 +669,30 @@ fn slice_e_rust_coordinated_cli_with_post_publish_and_invalid_rejections() {
         "{cli_wf}"
     );
     assert!(cli_wf.contains("needs: [publish]"), "{cli_wf}");
+    assert!(
+        cli_wf.contains("tag: ${{ needs.publish.outputs.tag }}"),
+        "{cli_wf}"
+    );
+    assert!(
+        cli_wf.contains("commit_sha: ${{ needs.publish.outputs.commit_sha }}"),
+        "{cli_wf}"
+    );
+
+    // Reject top-level dist_config on rust_coordinated (prevents planner panic).
+    let mut bad_dist = cli_doc.clone();
+    insert_key(
+        &mut bad_dist["acme"]["modules"]["release"],
+        "dist_config",
+        "generated",
+    );
+    assert!(FactoryConfig::from_toml(&toml::to_string(&bad_dist).unwrap()).is_err());
 
     // Reject neither destination enabled and unsafe post_publish_workflow path.
     cli_doc["acme"]["modules"]["release"]["rust_coordinated"]["crates_io"] = false.into();
-    cli_doc["acme"]["modules"]["release"]["rust_coordinated"]["cargo_dist"] = false.into();
+    cli_doc["acme"]["modules"]["release"]["rust_coordinated"]
+        .as_table_mut()
+        .unwrap()
+        .remove("cargo_dist");
     assert!(FactoryConfig::from_toml(&toml::to_string(&cli_doc).unwrap()).is_err());
 
     cli_doc["acme"]["modules"]["release"]["rust_coordinated"]["crates_io"] = true.into();

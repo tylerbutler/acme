@@ -407,6 +407,70 @@ fn run_library_doctor(
     release_intent::check_remote(config, github, &prefix, report);
 }
 
+fn check_library_prerequisites(
+    config: &FactoryConfig,
+    root: &Path,
+    preset: Preset,
+    report: &mut DoctorReport,
+) -> Option<presets::LibraryInputs> {
+    if !config.modules.ci.enabled {
+        return None;
+    }
+    if preset == Preset::GleamLibrary {
+        check_gleam_prerequisites(root, report);
+        return None;
+    }
+    if preset == Preset::Mixed {
+        match presets::preflight_mixed(root, &config.languages, config.modules.ci.management) {
+            Ok(()) => push(
+                report,
+                "local.library.prerequisites",
+                true,
+                "supported mixed-language library layout",
+                "mixed-language prerequisites present",
+                "No repair needed.",
+            ),
+            Err(error) => push(
+                report,
+                "local.library.prerequisites",
+                false,
+                "supported mixed-language library layout",
+                error.to_string(),
+                "Fix the local mixed-language project layout.",
+            ),
+        }
+        return None;
+    }
+    match presets::preflight_library(root) {
+        Ok(inputs) => {
+            push(
+                report,
+                "local.library.prerequisites",
+                true,
+                "supported single-package Rust 2024 library layout and toolchain",
+                format!(
+                    "toolchain {} with components {}",
+                    inputs.channel,
+                    inputs.components.join(",")
+                ),
+                "No repair needed.",
+            );
+            Some(inputs)
+        }
+        Err(error) => {
+            push(
+                report,
+                "local.library.prerequisites",
+                false,
+                "supported single-package Rust 2024 library layout and toolchain",
+                error.to_string(),
+                "Fix the local Rust library layout, lockfile, Cargo config, or toolchain pin.",
+            );
+            None
+        }
+    }
+}
+
 fn check_library_local(
     config: &FactoryConfig,
     root: &Path,
@@ -415,39 +479,7 @@ fn check_library_local(
     preset: Preset,
     report: &mut DoctorReport,
 ) -> Option<Value> {
-    let library_inputs = if preset == Preset::GleamLibrary {
-        check_gleam_prerequisites(root, report);
-        None
-    } else {
-        match presets::preflight_library(root) {
-            Ok(inputs) => {
-                push(
-                    report,
-                    "local.library.prerequisites",
-                    true,
-                    "supported single-package Rust 2024 library layout and toolchain",
-                    format!(
-                        "toolchain {} with components {}",
-                        inputs.channel,
-                        inputs.components.join(",")
-                    ),
-                    "No repair needed.",
-                );
-                Some(inputs)
-            }
-            Err(error) => {
-                push(
-                    report,
-                    "local.library.prerequisites",
-                    false,
-                    "supported single-package Rust 2024 library layout and toolchain",
-                    error.to_string(),
-                    "Fix the local Rust library layout, lockfile, Cargo config, or toolchain pin.",
-                );
-                None
-            }
-        }
-    };
+    let library_inputs = check_library_prerequisites(config, root, preset, report);
 
     for module in builtin_modules() {
         let Ok(manifest) = module.manifest() else {
@@ -758,8 +790,20 @@ fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: 
             name == "github-release-execution" && config.modules.release.enabled
         }
         ConfigBinding::EnabledDependency("modules.intake") => {
-            config.modules.intake.enabled
-                && config.modules.intake.needs.iter().any(|need| need == name)
+            (config.modules.intake.enabled
+                && config.modules.intake.needs.iter().any(|need| need == name))
+                || (name == "labels"
+                    && config
+                        .modules
+                        .labels
+                        .as_ref()
+                        .is_some_and(|module| module.enabled))
+                || (name == "issue-forms"
+                    && config
+                        .modules
+                        .issue_forms
+                        .as_ref()
+                        .is_some_and(|module| module.enabled))
         }
         ConfigBinding::HumanMerge => {
             name == "ruleset"

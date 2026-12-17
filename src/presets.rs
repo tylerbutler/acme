@@ -46,9 +46,25 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
         )
         .map_err(|message| RenderPlanError(message.to_owned()))?;
     let ci = &config.modules.ci;
-    match ci.management {
-        CiManagement::Generated => validate_generated_ci(config, preset)?,
-        CiManagement::Existing => validate_existing_ci(config)?,
+    if ci.enabled {
+        match ci.management {
+            CiManagement::Generated => validate_generated_ci(config, preset)?,
+            CiManagement::Existing => validate_existing_ci(config)?,
+        }
+    } else if ci.management == CiManagement::Existing && config.modules.merge.enabled {
+        return Err(RenderPlanError(
+            "existing CI with required-CI merge gate requires enabled CI".into(),
+        ));
+    } else if preset != Preset::RustCli
+        && (config.modules.merge.enabled
+            || config.autonomy != "L3"
+            || config.coordinator.automatic_dispatch
+            || config.engines.review.enabled
+            || config.modules.merge.auto_merge)
+    {
+        return Err(RenderPlanError(
+            "library requires L3, disabled automatic dispatch and review, and human merge".into(),
+        ));
     }
     let merge = &config.modules.merge;
     if merge.enabled
