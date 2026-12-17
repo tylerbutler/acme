@@ -1518,3 +1518,67 @@ fn gleam_compile_uses_checkout_root_and_compiles_without_rust_inputs() {
         5
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_compile_and_validate_accept_tmp_alias_and_reject_user_symlinks_under_tmp() {
+    use std::os::unix::fs::symlink;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct TmpGuard(PathBuf);
+    impl Drop for TmpGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let workspace = Workspace::new();
+    let config = workspace.config();
+    let base = PathBuf::from(format!(
+        "/tmp/acme-macos-compiled-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&base).unwrap();
+    let _guard = TmpGuard(base.clone());
+
+    let review = base.join("review");
+    let output = compiled_fixture::compile_fixture(
+        &workspace.0,
+        Path::new("factory.toml"),
+        &review,
+        &workspace.0.join("bin"),
+        "",
+    );
+    succeeds(&output);
+    let validated = validate_compiled_inputs(&config, &workspace.0, &review).unwrap();
+    assert_eq!(validated.outputs.len(), 5);
+
+    let review_link = base.join("review-link");
+    symlink(&review, &review_link).unwrap();
+    let error = validate_compiled_inputs(&config, &workspace.0, &review_link)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not a real directory"), "{error}");
+
+    let real_dir = base.join("real");
+    fs::create_dir(&real_dir).unwrap();
+    let user_link = base.join("user-link");
+    symlink(&real_dir, &user_link).unwrap();
+    for rejected in [user_link.join("nested"), user_link] {
+        let failed = compiled_fixture::compile_fixture(
+            &workspace.0,
+            Path::new("factory.toml"),
+            &rejected,
+            &workspace.0.join("bin"),
+            "",
+        );
+        assert!(!failed.status.success(), "accepted {rejected:?}");
+        assert!(
+            String::from_utf8_lossy(&failed.stderr).contains("not a real directory"),
+            "{}",
+            String::from_utf8_lossy(&failed.stderr)
+        );
+    }
+    assert!(!real_dir.join("nested").exists());
+}

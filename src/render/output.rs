@@ -258,18 +258,17 @@ fn output_substitutions(
             required_review_thread_resolution,
             required_approvals,
             require_extra_approval_for_unattributed_changes,
-        } => Ok(ruleset_substitutions(&RulesetSubstitutionInputs {
+        } => Ok(ruleset_substitutions(
             name,
-            target_ref: *target_ref,
+            *target_ref,
             required_checks,
             bypass_actors,
-            required_linear_history: *required_linear_history,
-            dismiss_stale_reviews_on_push: *dismiss_stale_reviews_on_push,
-            required_review_thread_resolution: *required_review_thread_resolution,
-            required_approvals: *required_approvals,
-            require_extra_approval_for_unattributed_changes:
-                *require_extra_approval_for_unattributed_changes,
-        })),
+            *required_linear_history,
+            *dismiss_stale_reviews_on_push,
+            *required_review_thread_resolution,
+            *required_approvals,
+            *require_extra_approval_for_unattributed_changes,
+        )),
         TemplateInputs::ReleaseIntent { config } => release_intent_substitutions(config),
     }
 }
@@ -314,22 +313,19 @@ fn ci_substitutions(
     ])
 }
 
-#[allow(clippy::struct_excessive_bools)]
-struct RulesetSubstitutionInputs<'a> {
-    name: &'a str,
+#[allow(clippy::fn_params_excessive_bools, clippy::too_many_arguments)]
+fn ruleset_substitutions(
+    name: &str,
     target_ref: RulesetTargetRef,
-    required_checks: &'a [RequiredStatusCheckConfig],
-    bypass_actors: &'a [BypassActorConfig],
+    required_checks: &[RequiredStatusCheckConfig],
+    bypass_actors: &[BypassActorConfig],
     required_linear_history: bool,
     dismiss_stale_reviews_on_push: bool,
     required_review_thread_resolution: bool,
     required_approvals: u32,
     require_extra_approval_for_unattributed_changes: bool,
-}
-
-fn ruleset_substitutions(inputs: &RulesetSubstitutionInputs<'_>) -> Vec<(&'static str, String)> {
-    let checks = inputs
-        .required_checks
+) -> Vec<(&'static str, String)> {
+    let checks = required_checks
         .iter()
         .map(|check| {
             check.integration_id.map_or_else(
@@ -344,13 +340,12 @@ fn ruleset_substitutions(inputs: &RulesetSubstitutionInputs<'_>) -> Vec<(&'stati
         })
         .collect::<Vec<_>>()
         .join(",\n");
-    let bypass_actors = if inputs.bypass_actors.is_empty() {
+    let bypass_actors = if bypass_actors.is_empty() {
         "[]".to_owned()
     } else {
         format!(
             "[\n{}\n  ]",
-            inputs
-                .bypass_actors
+            bypass_actors
                 .iter()
                 .map(render_bypass_actor)
                 .collect::<Vec<_>>()
@@ -358,12 +353,12 @@ fn ruleset_substitutions(inputs: &RulesetSubstitutionInputs<'_>) -> Vec<(&'stati
         )
     };
     vec![
-        ("RULESET_NAME", json_string(inputs.name)),
-        ("TARGET_REF", json_string(inputs.target_ref.as_str())),
+        ("RULESET_NAME", json_string(name)),
+        ("TARGET_REF", json_string(target_ref.as_str())),
         ("BYPASS_ACTORS", bypass_actors),
         (
             "LINEAR_HISTORY",
-            if inputs.required_linear_history {
+            if required_linear_history {
                 ",\n    {\"type\": \"required_linear_history\"}".to_owned()
             } else {
                 String::new()
@@ -372,18 +367,16 @@ fn ruleset_substitutions(inputs: &RulesetSubstitutionInputs<'_>) -> Vec<(&'stati
         ("REQUIRED_CHECKS", checks),
         (
             "DISMISS_STALE_REVIEWS_ON_PUSH",
-            inputs.dismiss_stale_reviews_on_push.to_string(),
+            dismiss_stale_reviews_on_push.to_string(),
         ),
         (
             "REQUIRED_REVIEW_THREAD_RESOLUTION",
-            inputs.required_review_thread_resolution.to_string(),
+            required_review_thread_resolution.to_string(),
         ),
-        ("REQUIRED_APPROVALS", inputs.required_approvals.to_string()),
+        ("REQUIRED_APPROVALS", required_approvals.to_string()),
         (
             "EXTRA_APPROVAL",
-            inputs
-                .require_extra_approval_for_unattributed_changes
-                .to_string(),
+            require_extra_approval_for_unattributed_changes.to_string(),
         ),
     ]
 }
