@@ -67,9 +67,11 @@ strings. Reject absolute paths, `..`, empty components, control characters
 and unsupported syntax. Optional `pr_title_template` allows only the
 `{version}` placeholder and defaults to `Release {version}`.
 `update_cargo_lock` is a boolean and defaults to `true`; it selects only the
-fixed lock-refresh command defined below. Optional `missing_entry_hint` is
-plain comment text used in the sticky missing-entry comment, not executable
-input. Optional `runs_on` defaults to
+fixed lock-refresh command defined below. Optional `prepare_command` is a
+nonempty single-line project-owned command (for example `just record-size` for
+release metrics) without control characters or `${{`. Optional
+`missing_entry_hint` is plain comment text used in the sticky missing-entry
+comment, not executable input. Optional `runs_on` defaults to
 `ubuntu-24.04` and may select only `ubuntu-26.04`, `ubuntu-24.04` or
 `ubuntu-22.04`. This setting applies to the changelog workflow for both
 implementations and to the Changie release workflow; it does not change the
@@ -221,9 +223,13 @@ workflow-level `permissions: contents: read` and
   the configured version files, then create or update the release PR. If
   `update_cargo_lock` is true, set
   `post-batch-command` only to the fixed `cargo update --workspace` command;
-  if false, omit it. Never accept a command string from configuration because
-  this action evaluates that input as shell. Do not pass `post-batch-command`
-  any other value. The checked-out repository's `Cargo.toml` and pinned
+  if false, omit it unless `prepare_command` is configured. When optional
+  `prepare_command` is configured, append it after the fixed lock refresh (or
+  pass it alone when `update_cargo_lock` is false) so project-owned release
+  preparation such as metrics generation runs in the unprivileged preparation
+  job before the release PR is updated; a nonzero exit fails the job without
+  pushing partial changes. When `prepare_command` is omitted, rendered bytes
+  are unchanged. The checked-out repository's `Cargo.toml` and pinned
   `rust-toolchain.toml` are required when lock updates are enabled. Do not
   assume a `Cargo.lock` already exists; the fixed command may create one.
 - **Trellis:** resolve the exact `trellis_version` from the checked-out root
