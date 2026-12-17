@@ -44,16 +44,16 @@ jobs:
           persist-credentials: false
       - name: Provision isolated Python TOML parser
         if: steps.ref.outputs.authorized == 'true'
-        uses: @@ACME_PIN_TYLERBUTLER_ACTIONS_MISE_SETUP@@
+        uses: @@ACME_PIN_JDX_MISE_ACTION@@
         env:
           MISE_CONFIG_FILE: ${{ runner.temp }}/.tool-versions
           MISE_GLOBAL_CONFIG_FILE: ${{ runner.temp }}/.tool-versions
           MISE_CEILING_PATHS: ${{ runner.temp }}
           MISE_IGNORED_CONFIG_PATHS: ${{ github.workspace }}
         with:
-          working-directory: ${{ runner.temp }}
+          working_directory: ${{ runner.temp }}
           experimental: false
-          tools: python 3.11.13
+          tool_versions: python 3.11.13
       - name: Validate trusted mise config and Trellis pin
         id: trusted-version
         if: steps.ref.outputs.authorized == 'true'
@@ -96,7 +96,7 @@ jobs:
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Set up trusted project tools
         if: steps.ref.outputs.authorized == 'true'
-        uses: @@ACME_PIN_TYLERBUTLER_ACTIONS_MISE_SETUP@@
+        uses: @@ACME_PIN_JDX_MISE_ACTION@@
       - name: Verify installed Trellis pin
         if: steps.ref.outputs.authorized == 'true'
         shell: bash

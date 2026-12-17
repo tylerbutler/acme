@@ -31,6 +31,7 @@ class ApprovalTests(unittest.TestCase):
                 "number": 42,
                 "state": "open",
                 "body": BODY,
+                "labels": [{"name": "task"}],
             },
             "repos/owner/acme/contents/docs/specs/0010-coordinator.md?ref=main": {
                 "type": "file",
@@ -59,8 +60,65 @@ class ApprovalTests(unittest.TestCase):
 
     def test_accepts_merged_pr_even_when_its_state_is_closed(self):
         result = self.check()
+        self.assertEqual(result["task_type"], "implementation")
         self.assertEqual(result["specs"], [SPEC_PATH])
         self.assertEqual(result["spec_pull_requests"], [44])
+
+    def test_accepts_spec_free_task_without_needs_spec(self):
+        self.responses = {
+            "repos/owner/acme/issues/42": {
+                "number": 42,
+                "state": "open",
+                "body": "## Goal\nFix parser crash.\n## Acceptance scenarios\nAdd regression test.\n## Non-goals\nNo schema changes.\n",
+                "labels": [{"name": "bug"}, {"name": "task"}],
+            }
+        }
+        result = self.check()
+        self.assertEqual(result["task_type"], "implementation")
+        self.assertEqual(result["specs"], [])
+        self.assertEqual(result["spec_pull_requests"], [])
+        self.responses["repos/owner/acme/issues/42"]["labels"] = []
+        self.assertEqual(self.check()["specs"], [])
+
+    def test_rejects_non_authoring_task_with_needs_spec_label(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        for labels in (
+            [{"name": "task"}, {"name": "needs-spec"}],
+            [{"name": "Needs-Spec"}],
+        ):
+            for body in ("## Goal\nFix bug.\n", BODY):
+                with self.subTest(labels=labels, body=body):
+                    issue["labels"] = labels
+                    issue["body"] = body
+                    with self.assertRaisesRegex(ValueError, "needs-spec"):
+                        self.check()
+
+    def test_rejects_invalid_or_missing_labels_for_implementation_issue(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        for labels in (
+            None,
+            "task",
+            ["task"],
+            [{}],
+            [{"name": None}],
+            [{"name": ""}],
+            [{"name": " "}],
+        ):
+            with self.subTest(labels=labels):
+                issue["labels"] = labels
+                with self.assertRaisesRegex(ValueError, "labels"):
+                    self.check()
+        issue.pop("labels")
+        with self.assertRaisesRegex(ValueError, "labels"):
+            self.check()
+
+    def test_rejects_explicit_spec_pr_without_linked_spec(self):
+        self.responses["repos/owner/acme/issues/42"]["body"] = (
+            "## Spec and approval\n"
+            "Spec PR: https://github.com/owner/acme/pull/44\n"
+        )
+        with self.assertRaisesRegex(ValueError, "Explicit Spec PR requires a linked spec"):
+            self.check()
 
     def test_authoring_accepts_an_absent_prospective_spec_without_reading_it(self):
         self.responses = {
@@ -124,7 +182,7 @@ class ApprovalTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Task type"):
                     self.check()
 
-    def test_title_labels_and_marker_examples_do_not_exempt_missing_spec(self):
+    def test_title_labels_and_marker_examples_do_not_exempt_needs_spec(self):
         issue = self.responses["repos/owner/acme/issues/42"]
         issue.update(title="[spec] Write a spec", labels=[{"name": "needs-spec"}])
         for body in (
@@ -136,12 +194,12 @@ class ApprovalTests(unittest.TestCase):
         ):
             with self.subTest(body=body):
                 issue["body"] = body
-                with self.assertRaisesRegex(ValueError, "Missing linked spec"):
+                with self.assertRaisesRegex(ValueError, "needs-spec"):
                     self.check()
 
-    def test_lazy_quoted_markers_do_not_exempt_missing_spec(self):
+    def test_lazy_quoted_markers_do_not_exempt_needs_spec(self):
         issue = self.responses["repos/owner/acme/issues/42"]
-        issue["labels"] = [{"name": "task"}]
+        issue["labels"] = [{"name": "task"}, {"name": "needs-spec"}]
         for body in (
             "> Example marker:\nTask type: spec-authoring",
             "> Example marker:\ncontinued example\nTask type: spec-authoring",
@@ -153,7 +211,7 @@ class ApprovalTests(unittest.TestCase):
         ):
             with self.subTest(body=body):
                 issue["body"] = body
-                with self.assertRaisesRegex(ValueError, "Missing linked spec"):
+                with self.assertRaisesRegex(ValueError, "needs-spec"):
                     self.check()
 
     def test_authoring_accepts_top_level_marker_after_quote_blank_line(self):
@@ -291,12 +349,12 @@ class ApprovalTests(unittest.TestCase):
 
     def test_rejects_foreign_missing_or_unsafe_spec_links(self):
         for body in (
-            "",
             BODY.replace("/owner/acme/", "/other/acme/"),
             BODY.replace("docs/specs/0010-coordinator.md", "README.md"),
             BODY.replace(
                 "docs/specs/0010-coordinator.md", "docs/specs/../coordinator.md"
             ),
+            "https://github.com/owner/acme/blob/main/docs/specs/../coordinator.md",
         ):
             with self.subTest(body=body):
                 self.responses["repos/owner/acme/issues/42"]["body"] = body
@@ -413,14 +471,63 @@ class ApprovalTests(unittest.TestCase):
             self.assertFalse(output.exists())
             self.assertFalse(summary.exists())
 
+    def test_cli_reports_spec_free_task_clearly(self):
+        self.responses = {
+            "repos/owner/acme/issues/42": {
+                "number": 42,
+                "state": "open",
+                "body": "## Goal\nFix bug.\n",
+                "labels": [{"name": "bug"}, {"name": "task"}],
+            }
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            summary = Path(directory) / "summary"
+            env = {
+                "GITHUB_REPOSITORY": REPOSITORY,
+                "ISSUE_NUMBER": "42",
+                "DEFAULT_BRANCH": "main",
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(summary),
+            }
+            stdout = io.StringIO()
+            with patch.dict(os.environ, env), patch.object(
+                approval, "github_api", side_effect=self.api
+            ), patch("sys.stdout", stdout):
+                self.assertEqual(approval.main(), 0)
+                self.assertEqual(
+                    approval.main([
+                        "--repository", REPOSITORY,
+                        "--issue", "42",
+                        "--default-branch", "main",
+                    ]),
+                    0,
+                )
+            values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            self.assertEqual(values["approved"], "true")
+            evidence = json.loads(values["evidence"])
+            self.assertEqual(evidence["task_type"], "implementation")
+            self.assertEqual(evidence["specs"], [])
+            self.assertEqual(evidence["spec_pull_requests"], [])
+            for text in (summary.read_text(), stdout.getvalue()):
+                self.assertIn("none linked (no `needs-spec` label)", text)
+                self.assertNotIn("main-only spec", text)
+
     def test_preflight_fails_closed_without_actions_environment(self):
-        for body, pull, reason in (
-            (f"Spec: `{SPEC_PATH}`", {"merged": True}, "bare path"),
-            (BODY, {"merged": False}, "no verified merge"),
-            (BODY, ValueError("GitHub API unavailable"), "GitHub API unavailable"),
+        for body, labels, pull, reason in (
+            (
+                f"Spec: `{SPEC_PATH}`\nSpec PR: https://github.com/owner/acme/pull/44",
+                [{"name": "task"}],
+                {"merged": True},
+                "bare path",
+            ),
+            (BODY, [{"name": "task"}, {"name": "needs-spec"}], {"merged": True}, "needs-spec"),
+            (BODY, [{"name": "task"}], {"merged": False}, "no verified merge"),
+            (BODY, [{"name": "task"}], ValueError("GitHub API unavailable"), "GitHub API unavailable"),
         ):
-            with self.subTest(body=body, pull=pull):
+            with self.subTest(body=body, labels=labels, pull=pull):
                 self.responses["repos/owner/acme/issues/42"]["body"] = body
+                self.responses["repos/owner/acme/issues/42"]["labels"] = labels
                 if isinstance(pull, Exception):
                     self.responses["repos/owner/acme/pulls/44"] = pull
                 else:
@@ -439,7 +546,10 @@ class ApprovalTests(unittest.TestCase):
                 self.assertIn(reason, stderr.getvalue())
 
     def test_bare_spec_path_error_explains_the_required_link_format(self):
-        self.responses["repos/owner/acme/issues/42"]["body"] = f"Spec: `{SPEC_PATH}`"
+        self.responses["repos/owner/acme/issues/42"]["body"] = (
+            f"Spec: `{SPEC_PATH}`\n"
+            "Spec PR: https://github.com/owner/acme/pull/44\n"
+        )
         with self.assertRaises(ValueError) as error:
             self.check()
         self.assertIn("https://github.com/owner/acme/blob/", str(error.exception))
