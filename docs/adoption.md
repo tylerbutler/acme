@@ -8,9 +8,9 @@ This guide covers local preparation. Obtain owner approval before target
 adoption, remote setup or activation. Config selection does not authorize
 paid inference, assignment, publication or merge.
 
-For the December 2026 comparisons, evidence limits and follow-up decisions, read
-the [Rust and Gleam onboarding research](onboarding-research.md). It records
-research, not adoption approval.
+Read the [onboarding evidence and release boundaries](onboarding-research.md)
+for the December 2026 rehearsal's conclusions and limits. Track follow-up work
+in [#233](https://github.com/tylerbutler/acme/issues/233).
 
 ## Start with a supported binary and project
 
