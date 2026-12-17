@@ -132,22 +132,31 @@ pub(crate) fn m2_byte_plan(
             .map_err(|error| RenderPlanError(error.to_string()))?;
     }
     crate::release_intent::preflight(config, root).map_err(RenderPlanError)?;
-    let library_inputs = match preset {
-        Preset::RustLibrary => Some(
-            crate::presets::preflight_library(root)
-                .map_err(|error| RenderPlanError(error.to_string()))?,
-        ),
-        Preset::GleamLibrary => {
-            crate::presets::preflight_gleam(root)
-                .map_err(|error| RenderPlanError(error.to_string()))?;
-            None
+    let library_inputs = if !config.modules.ci.enabled {
+        None
+    } else {
+        match preset {
+            Preset::RustLibrary => Some(
+                crate::presets::preflight_library(root)
+                    .map_err(|error| RenderPlanError(error.to_string()))?,
+            ),
+            Preset::GleamLibrary => {
+                crate::presets::preflight_gleam(root)
+                    .map_err(|error| RenderPlanError(error.to_string()))?;
+                None
+            }
+            Preset::Mixed => {
+                crate::presets::preflight_mixed(root, &config.languages)
+                    .map_err(|error| RenderPlanError(error.to_string()))?;
+                None
+            }
+            Preset::RustCli if config.modules.ci.management == CiManagement::Existing => {
+                crate::presets::preflight_existing_cli(root)
+                    .map_err(|error| RenderPlanError(error.to_string()))?;
+                None
+            }
+            Preset::RustCli => None,
         }
-        Preset::RustCli if config.modules.ci.management == CiManagement::Existing => {
-            crate::presets::preflight_existing_cli(root)
-                .map_err(|error| RenderPlanError(error.to_string()))?;
-            None
-        }
-        Preset::RustCli => None,
     };
     m2_byte_plan_with_inputs(&plan, preset, library_inputs.as_ref())
 }
@@ -349,10 +358,15 @@ fn module_enabled(
             "required-status-check",
             config.modules.ci.enabled,
         ),
-        "labels" | "issue-forms" => (
+        "labels" => (
             ConfigBinding::EnabledDependency("modules.intake"),
             "enabled-intake",
-            config.modules.intake.enabled,
+            config.modules.labels_enabled(),
+        ),
+        "issue-forms" => (
+            ConfigBinding::EnabledDependency("modules.intake"),
+            "enabled-intake",
+            config.modules.issue_forms_enabled(),
         ),
         "ruleset" => (
             ConfigBinding::HumanMerge,

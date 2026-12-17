@@ -160,7 +160,7 @@ pub fn run_doctor_with_compiled_inputs(
         || config.modules.release.enabled
     {
         match crate::render::validate_config(config) {
-            Ok(preset @ (Preset::RustLibrary | Preset::GleamLibrary)) => {
+            Ok(preset @ (Preset::RustLibrary | Preset::GleamLibrary | Preset::Mixed)) => {
                 run_library_doctor(config, root, github, compiled_inputs, preset, &mut report);
                 return report;
             }

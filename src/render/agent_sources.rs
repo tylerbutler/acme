@@ -45,22 +45,28 @@ pub fn build_agent_source_plan(
 ) -> Result<AgentSourcePlan, RenderPlanError> {
     let m2 = build_render_plan(config)?;
     validate_agent_config(config)?;
-    match presets::select(config)? {
-        Preset::RustLibrary => {
-            presets::preflight_library(repository.as_ref())
-                .map_err(|source| RenderPlanError(source.to_string()))?;
+    if config.modules.ci.enabled {
+        match presets::select(config)? {
+            Preset::RustLibrary => {
+                presets::preflight_library(repository.as_ref())
+                    .map_err(|source| RenderPlanError(source.to_string()))?;
+            }
+            Preset::GleamLibrary => {
+                presets::preflight_gleam(repository.as_ref())
+                    .map_err(|source| RenderPlanError(source.to_string()))?;
+            }
+            Preset::Mixed => {
+                presets::preflight_mixed(repository.as_ref(), &config.languages)
+                    .map_err(|source| RenderPlanError(source.to_string()))?;
+            }
+            Preset::RustCli
+                if config.modules.ci.management == crate::config::CiManagement::Existing =>
+            {
+                presets::preflight_existing_cli(repository.as_ref())
+                    .map_err(|source| RenderPlanError(source.to_string()))?;
+            }
+            Preset::RustCli => {}
         }
-        Preset::GleamLibrary => {
-            presets::preflight_gleam(repository.as_ref())
-                .map_err(|source| RenderPlanError(source.to_string()))?;
-        }
-        Preset::RustCli
-            if config.modules.ci.management == crate::config::CiManagement::Existing =>
-        {
-            presets::preflight_existing_cli(repository.as_ref())
-                .map_err(|source| RenderPlanError(source.to_string()))?;
-        }
-        Preset::RustCli => {}
     }
     let mut manifests: BTreeMap<_, _> = m2
         .modules

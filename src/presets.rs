@@ -19,6 +19,7 @@ pub enum Preset {
     RustCli,
     RustLibrary,
     GleamLibrary,
+    Mixed,
 }
 
 pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
@@ -117,13 +118,46 @@ fn select_combination(config: &FactoryConfig) -> Result<Preset, RenderPlanError>
                         .into(),
                 ));
             }
+            ("cli" | "library", [first, second])
+                if (first == "gleam" && second == "rust")
+                    || (first == "rust" && second == "gleam") =>
+            {
+                Preset::Mixed
+            }
             _ => {
                 return Err(RenderPlanError(
-                "unsupported render preset: use Rust CLI, Rust library, or Gleam library with existing CI; select exactly one supported language".into(),
+                "unsupported render preset: use Rust CLI, Rust library, Gleam library, or mixed Gleam/Rust".into(),
             ));
             }
         },
     )
+}
+
+#[allow(
+    clippy::redundant_pub_crate,
+    reason = "preflight is an internal contract"
+)]
+pub(crate) fn preflight_mixed(
+    root: &std::path::Path,
+    languages: &[String],
+) -> Result<(), crate::render::SyncError> {
+    let root = crate::render::checked_root(root, "mixed")?;
+    crate::render::read_regular(&root.join(".github/workflows/ci.yml"))?.ok_or_else(|| {
+        crate::render::SyncError(
+            "missing .github/workflows/ci.yml; prepare the authored file".into(),
+        )
+    })?;
+    if languages.iter().any(|language| language == "gleam") {
+        crate::render::read_regular(&root.join("gleam.toml"))?.ok_or_else(|| {
+            crate::render::SyncError("missing gleam.toml; prepare the authored file".into())
+        })?;
+    }
+    if languages.iter().any(|language| language == "rust") {
+        crate::render::read_regular(&root.join("Cargo.toml"))?.ok_or_else(|| {
+            crate::render::SyncError("missing Cargo.toml; prepare the authored file".into())
+        })?;
+    }
+    Ok(())
 }
 
 #[allow(
@@ -150,7 +184,10 @@ fn has_strict_guardrails(config: &FactoryConfig) -> bool {
 fn validate_existing_ci(config: &FactoryConfig) -> Result<(), RenderPlanError> {
     let ci = &config.modules.ci;
     if !ci.enabled {
-        return Err(RenderPlanError("existing CI requires enabled CI".into()));
+        if config.modules.merge.enabled {
+            return Err(RenderPlanError("existing CI requires enabled CI".into()));
+        }
+        return Ok(());
     }
     if !has_strict_guardrails(config) {
         return Err(RenderPlanError(

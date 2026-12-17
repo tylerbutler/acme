@@ -22,13 +22,14 @@ impl std::error::Error for RenderError {}
 
 /// Render M2-only CLI configurations; library presets, enabled agents, and enabled release-intent need root-aware APIs.
 pub fn render_to_directory(config: &FactoryConfig, destination: &Path) -> Result<(), RenderError> {
-    if let Ok(preset @ (Preset::RustLibrary | Preset::GleamLibrary)) =
+    if let Ok(preset @ (Preset::RustLibrary | Preset::GleamLibrary | Preset::Mixed)) =
         crate::presets::select(config)
     {
-        let name = if preset == Preset::RustLibrary {
-            "Rust"
-        } else {
-            "Gleam"
+        let name = match preset {
+            Preset::RustLibrary => "Rust",
+            Preset::GleamLibrary => "Gleam",
+            Preset::Mixed => "Mixed-language",
+            Preset::RustCli => unreachable!(),
         };
         return Err(RenderError(format!(
             "{name} library rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
@@ -290,7 +291,7 @@ fn ci_substitutions(
             })?;
             (inputs.channel.clone(), inputs.components.join(","))
         }
-        Preset::GleamLibrary => {
+        Preset::GleamLibrary | Preset::Mixed => {
             return Err(RenderError("Gleam generated CI is unsupported".to_owned()));
         }
     };

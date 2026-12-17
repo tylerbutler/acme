@@ -240,6 +240,18 @@ impl FactoryConfig {
                 .validate()
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
         }
+        if config.modules.intake.enabled {
+            if !config.modules.labels_enabled() {
+                return Err(ConfigError::Parse(serde::de::Error::custom(
+                    "enabled intake requires acme.modules.labels",
+                )));
+            }
+            if !config.modules.issue_forms_enabled() {
+                return Err(ConfigError::Parse(serde::de::Error::custom(
+                    "enabled intake requires acme.modules.issue_forms",
+                )));
+            }
+        }
 
         Ok(config)
     }
@@ -743,6 +755,10 @@ pub struct ReviewEngineConfig {
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModulesConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<ToggleModuleConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_forms: Option<ToggleModuleConfig>,
     pub intake: IntakeModuleConfig,
     pub spec: SpecModuleConfig,
     pub build_cloud: BuildCloudModuleConfig,
@@ -756,6 +772,28 @@ pub struct ModulesConfig {
     pub ops: DisabledModuleConfig,
     #[serde(default, skip_serializing_if = "release_intent_is_disabled")]
     pub release_intent: Option<ReleaseIntentModuleConfig>,
+}
+
+impl ModulesConfig {
+    #[must_use]
+    pub fn labels_enabled(&self) -> bool {
+        self.labels
+            .as_ref()
+            .map_or(self.intake.enabled, |module| module.enabled)
+    }
+
+    #[must_use]
+    pub fn issue_forms_enabled(&self) -> bool {
+        self.issue_forms
+            .as_ref()
+            .map_or(self.intake.enabled, |module| module.enabled)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToggleModuleConfig {
+    pub enabled: bool,
 }
 
 #[allow(clippy::ref_option)]

@@ -707,6 +707,26 @@
         "intake": {
           "$ref": "#/definitions/IntakeModuleConfig"
         },
+        "issue_forms": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ToggleModuleConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labels": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ToggleModuleConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "merge": {
           "$ref": "#/definitions/MergeModuleConfig"
         },
@@ -1219,6 +1239,18 @@
           "items": {
             "type": "string"
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ToggleModuleConfig": {
+      "type": "object",
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
