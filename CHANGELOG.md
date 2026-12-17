@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+## [0.7.0] - 2026-12-16
+
 ### Features
 
 - Add opt-in GitHub release execution with `existing` or `generated`
@@ -27,6 +29,23 @@ All notable changes to this project will be documented in this file.
   `generated` to `existing` CI, report explicit `UNVERIFIED` doctor entries
   for existing CI workflow and execution limits, and reject `doctor --fix`
   for library and existing-CI configurations.
+- Support `existing` CI mode for Rust CLI projects (#202).
+- Add built-in release-intent module (`[acme.modules.release_intent]`) for
+  Changie and Trellis using `jdx/mise-action` (#209, #220).
+- Add Gleam library preset (`profile = "library"`, `languages = ["gleam"]`)
+  with `existing` CI mode (#213).
+- Relax the Build-cloud and Intake spec gate so spec-free bounded tasks are
+  eligible by default and `needs-spec` is opt-in (removed from `bug.yml`,
+  kept on `idea.yml`) (#221).
+
+### Bug Fixes
+
+- Resolve macOS OS root directory aliases (`/tmp`, `/var`) during `render`,
+  `compile`, and `sync` while rejecting user symlinks, and add
+  `[acme.github.ruleset].target_ref` and `dismiss_stale_reviews_on_push`
+  options (#219).
+- Distinguish unavailable GitHub API evidence from established specification
+  gaps in Intake and Build-cloud (#183, #191, #196).
 
 ## [0.6.0] - 2026-12-13
 

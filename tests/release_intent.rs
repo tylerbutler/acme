@@ -40,19 +40,12 @@ impl Drop for TempProject {
 }
 
 fn base_factory() -> String {
-    FACTORY
-        .replace(
-            "[acme.modules.intake]\nenabled = true",
-            "[acme.modules.intake]\nenabled = false",
-        )
-        .replace(
-            "[acme.modules.spec]\nenabled = true",
-            "[acme.modules.spec]\nenabled = false",
-        )
-        .replace(
-            "[acme.modules.build_cloud]\nenabled = true",
-            "[acme.modules.build_cloud]\nenabled = false",
-        )
+    let mut doc: toml::Value = toml::from_str(FACTORY).expect("factory fixture should parse");
+    doc["acme"]["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
+    doc["acme"]["modules"]["intake"]["enabled"] = false.into();
+    doc["acme"]["modules"]["spec"]["enabled"] = false.into();
+    doc["acme"]["modules"]["build_cloud"]["enabled"] = false.into();
+    toml::to_string(&doc).expect("factory fixture should serialize")
 }
 
 fn changie_config(enabled: bool, runner: &str) -> String {
