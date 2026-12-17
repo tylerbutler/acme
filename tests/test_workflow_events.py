@@ -281,6 +281,8 @@ class CompiledEventFixtures(WorkflowEventFixture, unittest.TestCase):
         pull = "repos/owner/acme/pulls/44"
         mutations = [
             (issue, {"body": ""}),
+            (issue, {"body": "", "labels": [{"name": "ready-for-agent"}, {"name": "needs-spec"}]}),
+            (issue, {"body": "Spec PR: https://github.com/owner/acme/pull/44", "labels": [{"name": "ready-for-agent"}]}),
             ("repos/owner/acme/contents/docs/specs/0006-m5.md?ref=main", None),
             (pull, {"state": "closed"}),
             (pull, {"state": "closed", "merged": False}),
@@ -297,6 +299,11 @@ class CompiledEventFixtures(WorkflowEventFixture, unittest.TestCase):
                 self.fixture["remote"] = original
 
     def test_valid_compiled_approval_step_permits_agent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertTrue(self.check_approval(Path(directory)))
+        self.fixture["remote"]["repos/owner/acme/issues/42"]["body"] = (
+            "## Goal\nFix bug.\n## Acceptance scenarios\nTests pass.\n## Non-goals\nNone.\n"
+        )
         with tempfile.TemporaryDirectory() as directory:
             self.assertTrue(self.check_approval(Path(directory)))
 

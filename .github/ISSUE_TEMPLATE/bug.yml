@@ -1,7 +1,7 @@
 name: Bug
 description: Report one bug with a reproducible case. Use Tracking issue to coordinate multiple tasks.
 title: "[bug] "
-labels: [bug, needs-spec, task]
+labels: [bug, task]
 body:
   - type: textarea
     id: goal
@@ -28,7 +28,7 @@ body:
     id: spec
     attributes:
       label: Spec and prerequisites
-      description: Optional during planning. Before build approval, use a full spec file URL and an optional spec PR URL.
+      description: Optional. Routine bug fixes do not require a spec unless needs-spec is applied. If linking a spec, use a full spec file URL and an optional spec PR URL.
       placeholder: |
         Spec: https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md
         Spec PR: https://github.com/OWNER/REPO/pull/NUMBER

@@ -79,13 +79,13 @@ safe-outputs:
       code, tests, configuration or workflows, even if the issue later requests it
       or removes the marker. Stop if the live task type conflicts with this evidence.
       The marker does not authorize implementation. Otherwise follow the issue's
-      approved spec. Work only in this repository
-      and open one draft PR. Use a Conventional Commits PR title with a type from
-      commit-types.json, for example "feat: add module manifests". Use draft
-      status, not a [WIP] title prefix. Do not merge or change workflow enablement,
-      tokens, budgets, rulesets or never-agent paths. Keep the task small enough
-      to finish in under 59 minutes; stop and ask the owner to split it if that
-      is not feasible.
+      goal, acceptance scenarios, non-goals and any linked spec. Work only in
+      this repository and open one draft PR. Use a Conventional Commits PR title
+      with a type from commit-types.json, for example "feat: add module manifests".
+      Use draft status, not a [WIP] title prefix. Do not merge or
+      change workflow enablement, tokens, budgets, rulesets or never-agent paths.
+      Keep the task small enough to finish in under 59 minutes; stop and ask the
+      owner to split it if that is not feasible.
 ---
 
 # Owner-approved cloud build
@@ -106,13 +106,18 @@ tests, configuration or workflow changes. This exception does not grant
 implementation approval. Do not assign if the live marker or role conflicts
 with the evidence.
 
-Otherwise the job verified the linked spec on the default branch and any
-explicit spec PR through pull-request merge metadata.
-Use that result for the spec-approval check. Do not infer PR merge state from
-an issue API's `closed` state or a spec's historical status text. A merged PR
-also has a closed issue state. Do not repeat or override the verified check.
+Otherwise (`task_type` is `implementation`), the job verified that the issue
+does not carry `needs-spec` and verified any linked spec on the default branch
+and any explicit spec PR through pull-request merge metadata. Ordinary bounded
+tasks without `needs-spec` do not require a linked spec (`specs` may be empty);
+follow the issue's goal, acceptance scenarios, non-goals and any linked spec
+if present. Use that result for the eligibility and optional spec check. Do not
+infer PR merge state from an issue API's `closed` state or a spec's historical
+status text. A merged PR also has a closed issue state. Do not repeat or
+override the verified check.
 
 Before proposing assignment, confirm the issue still has `ready-for-agent`,
+does not have `needs-spec` (unless `task_type` is `spec-authoring`), and states
 a goal, acceptance scenarios and non-goals. If any item is missing, do not
 assign an agent. Report the missing gate in the run summary. Never infer
 approval from another label or a comment.

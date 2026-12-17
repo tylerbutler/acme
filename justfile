@@ -44,7 +44,7 @@ generate-schema:
 check-schema:
     cargo run --quiet --locked --bin generate-schema -- --check
 
-# Reads spec evidence only; does not approve or assign work.
+# Reads task eligibility and optional spec evidence only; does not approve or assign work.
 check-build-approval repository issue default_branch:
     python3 scripts/check-build-approval.py --repository {{quote(repository)}} --issue {{quote(issue)}} --default-branch {{quote(default_branch)}}
 
