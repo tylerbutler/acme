@@ -8,6 +8,10 @@ This guide covers local preparation. Obtain owner approval before target
 adoption, remote setup or activation. Config selection does not authorize
 paid inference, assignment, publication or merge.
 
+Read the [onboarding evidence and release boundaries](onboarding-research.md)
+for the December 2026 rehearsal's conclusions and limits. Track follow-up work
+in [#233](https://github.com/tylerbutler/acme/issues/233).
+
 ## Start with a supported binary and project
 
 These examples describe current `main`. The `v0.6.0` source tag predates the
