@@ -1214,7 +1214,7 @@ fn append_trellis_workspace_ci_jobs(
             erlang_versions,
             "MISE_ERLANG_VERSION",
             "Workspace Erlang tests",
-            "trellis test",
+            "trellis run test --target erlang",
             checkout,
             mise,
         );
@@ -1232,7 +1232,7 @@ fn append_trellis_workspace_ci_jobs(
             node_versions,
             "MISE_NODE_VERSION",
             "Workspace JavaScript tests",
-            "trellis test --target javascript",
+            "trellis run test --target javascript",
             checkout,
             mise,
         );
