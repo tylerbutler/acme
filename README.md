@@ -109,6 +109,8 @@ cargo run -- doctor --compiled-inputs /tmp/acme-agent-review
 
 `acme doctor` runs read-only checks against local assets, compiled agent inputs (if supplied), and GitHub repository settings, workflows, variables, and secret-name presence. It does not read secret values, verify token scopes, run CI, enforce path-author policy or model separation, or inspect authored CI workflows. Uncheckable areas (such as authored CI execution or unmodeled `[acme.github]` ruleset parameters) report as `UNVERIFIED`.
 
+With CI and merge disabled, read-only `doctor` checks independently selected labels and issue forms without requiring project manifests, CI files, or a ruleset. It reads GitHub labels only when selected and still checks repository settings and Actions defaults.
+
 With explicit owner approval and repository-administration `gh` access, `acme doctor --fix` repairs managed labels, the `main` ruleset, repository merge settings, and Actions defaults, then re-verifies fresh state. It stops on the first failed write without rollback and does not provision secrets or change workflow activation. `--fix` supports generated-CI Rust CLI configs; it rejects library presets, non-Rust configs, existing-CI mode, `[acme.github]`, `release_intent`, and `release` before contacting GitHub.
 
 ## Documentation

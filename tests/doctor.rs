@@ -303,6 +303,83 @@ fn library_config(management: acme::config::CiManagement, with_agents: bool) -> 
     config
 }
 
+fn independent_config(labels: bool, forms: bool) -> FactoryConfig {
+    use acme::config::{CiManagement, ToggleModuleConfig};
+
+    let mut config = library_config(CiManagement::Existing, false);
+    config.languages = vec!["gleam".into()];
+    config.modules.ci.enabled = false;
+    config.modules.merge.enabled = false;
+    config.modules.labels = labels.then_some(ToggleModuleConfig { enabled: true });
+    config.modules.issue_forms = forms.then_some(ToggleModuleConfig { enabled: true });
+    config
+}
+
+#[test]
+fn independent_modules_check_only_selected_assets_and_global_settings() {
+    use acme::config::CiManagement;
+    use acme::render::{init_repository, sync_repository};
+
+    for (profile, language) in [("library", "gleam"), ("cli", "rust")] {
+        for management in [CiManagement::Existing, CiManagement::Generated] {
+            for (labels, forms) in [(true, false), (false, true), (true, true)] {
+                let mut config = independent_config(labels, forms);
+                profile.clone_into(&mut config.profile);
+                config.languages = vec![language.into()];
+                config.modules.ci.management = management;
+                let root = temporary_root();
+                fs::create_dir(&root).unwrap();
+                fs::write(root.join("approved.toml"), shared_config::document(&config)).unwrap();
+                init_repository(&root, Path::new("approved.toml")).unwrap();
+                assert!(sync_repository(&config, &root, false).unwrap().is_clean());
+                assert!(sync_repository(&config, &root, true).unwrap().is_clean());
+
+                let github = FakeGitHub::matching();
+                let report = run_doctor(&config, &root, &github);
+                fs::remove_dir_all(root).unwrap();
+                assert!(
+                    report.is_success(),
+                    "{profile} {management:?} {labels} {forms}: {report}"
+                );
+                assert!(report.unverified.is_empty(), "{report}");
+                assert!(
+                    !report
+                        .checks
+                        .iter()
+                        .any(|c| c.id.contains(".ci.") || c.id.ends_with(".prerequisites")),
+                    "{report}"
+                );
+                let mut expected = vec![REPOSITORY, ACTIONS];
+                if labels {
+                    expected.push(LABELS);
+                }
+                expected.sort_unstable();
+                github.calls.borrow_mut().sort_unstable();
+                assert_eq!(*github.calls.borrow(), expected);
+                assert!(github.writes.borrow().is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_modules_reject_missing_files_and_remote_label_drift() {
+    let config = independent_config(true, true);
+    let root = temporary_root();
+    fs::create_dir(&root).unwrap();
+    let mut github = FakeGitHub::matching();
+    github.responses.insert(LABELS.to_owned(), vec![json!([])]);
+    let report = run_doctor(&config, &root, &github);
+    fs::remove_dir_all(root).unwrap();
+    for id in [
+        "local.asset._github_labels_yml",
+        "local.asset._github_issue_template_bug_yml",
+        "github.label.needs_spec",
+    ] {
+        assert!(!check(&report, id).passed, "{report}");
+    }
+}
+
 fn ruleset_with_checks(contexts: &[&str]) -> Value {
     let mut ruleset: Value =
         serde_json::from_str(include_str!("../.github/rulesets/main.json")).unwrap();
