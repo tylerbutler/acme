@@ -690,23 +690,24 @@ the shared instruction source.
 | `docs/specs/0001-bootstrap.md` | M0 scope, gates and acceptance criteria |
 | `docs/adr/0001-factory-boundaries.md` | Architecture and bootstrap exceptions |
 
-Human merge of an implementation-ready spec authorizes agents to assign and
-build its linked bounded tasks once prerequisites are satisfied, without a
-second build or assignment approval. Follow the
-[build authorization rules](AGENTS.md#build-authorization) for scope, merge
-evidence and prerequisite checks. Research/design-only documents and roadmaps
-must state that they do not authorize implementation. This policy does not
-reauthorize historical specs or start pending work.
+Only owner-triggered routes authorize builds: the owner applies
+`ready-for-agent`, assigns Copilot directly, or explicitly instructs an agent
+to assign Copilot to a bounded issue. Bounded tasks without `needs-spec` do not
+require a separate spec; `needs-spec` is the opt-in gate for work needing
+design or contract settlement. Follow the
+[build authorization rules](AGENTS.md#build-authorization) for scope, optional
+spec/merge evidence and prerequisite checks. Research/design-only documents and
+roadmaps must state that they do not authorize implementation.
 The owner may explicitly approve a fixed amendment to an existing spec and
 its bounded implementation through the direct route, allowing both in one PR.
 See the [amendment exception](AGENTS.md#approved-amendments-to-existing-specs);
 this adds no amendment validation to Build-cloud.
-Full PR merge-metadata and prerequisite verification runs at
-[dispatch time](AGENTS.md#dispatch-time-verification). For an assigned issue
-dispatched through Build-cloud or owner direct assignment, the builder runs
-only local [builder-time checks](AGENTS.md#builder-time-checks) on the checkout
-and visible issue/PR context rather than re-querying GitHub PR merge metadata;
-additional tasks still need separate authorization.
+Full eligibility, optional spec/PR merge-metadata and prerequisite verification
+runs at [dispatch time](AGENTS.md#dispatch-time-verification). For an assigned
+issue dispatched through Build-cloud or owner direct assignment, the builder
+runs only local [builder-time checks](AGENTS.md#builder-time-checks) on the
+checkout and visible issue/PR context rather than re-querying GitHub PR merge
+metadata; additional tasks still need separate owner authorization.
 
 Code merge remains human-controlled. Release publication, credential
 provisioning, live target operations and automation activation retain separate
@@ -714,12 +715,11 @@ owner consent. Automatic dispatch stays paused.
 
 The owner approved leaving Intake and Build-cloud enabled with live safe
 outputs and both variable gates set to `true`. Intake triages admin-opened
-issues. Build-cloud still requires the owner to add `ready-for-agent` to a
-specified issue. The owner can also approve a build and let an agent assign it,
-or assign Copilot directly, under [Build routes](AGENTS.md#build-routes).
+issues. Build-cloud requires the owner to add `ready-for-agent` to an eligible
+issue (no `needs-spec` label, or an eligible `spec-authoring` task). The owner
+can also approve a build and direct an agent to assign it, or assign Copilot
+directly, under [Build routes](AGENTS.md#build-routes).
 Direct assignment skips Build-cloud and its gates.
-Agents may also use a permitted direct-assignment route for spec-authorized
-tasks; the installed workflow has no spec-merge route.
 **These events can use paid AI credits.** Each main agent run
 has a 5000-AI-credit cap; monthly and daily budgets are off.
 Both authentication paths use `GH_PAT`. Inference and live assignment passed. See

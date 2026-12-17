@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Build-cloud spec evidence without assigning work."""
+"""Check Build-cloud task eligibility and optional spec evidence without assigning work."""
 
 import argparse
 import json
@@ -50,6 +50,18 @@ def is_spec_authoring(body):
     if fields and fields != ["Task type: spec-authoring"]:
         raise ValueError("Task type must be one exact line: Task type: spec-authoring")
     return bool(fields)
+
+
+def issue_labels(issue, context):
+    labels = issue.get("labels")
+    if not isinstance(labels, list) or any(
+        not isinstance(label, dict)
+        or not isinstance(label.get("name"), str)
+        or not label["name"].strip()
+        for label in labels
+    ):
+        raise ValueError(f"{context} requires valid issue labels metadata")
+    return {label["name"] for label in labels}
 
 
 def spec_links(body, repository, *, required=True):
@@ -107,15 +119,8 @@ def check_approval(repository, issue_number, default_branch, api):
     if not isinstance(issue, dict) or not isinstance(issue.get("body"), str):
         raise ValueError("Missing issue body")
     if is_spec_authoring(issue["body"]):
-        labels = issue.get("labels")
-        if not isinstance(labels, list) or any(
-            not isinstance(label, dict)
-            or not isinstance(label.get("name"), str)
-            or not label["name"].strip()
-            for label in labels
-        ):
-            raise ValueError("Spec-authoring requires valid issue labels metadata")
-        roles = {label["name"] for label in labels} & {"task", "tracking"}
+        label_names = issue_labels(issue, "Spec-authoring")
+        roles = label_names & {"task", "tracking"}
         if roles != {"task"}:
             raise ValueError("Spec-authoring requires the task role without tracking")
         _, pulls = spec_links(issue["body"], repository, required=False)
@@ -128,7 +133,20 @@ def check_approval(repository, issue_number, default_branch, api):
             "task_type": "spec-authoring",
             "scope": "documentation-only",
         }
-    specs, pulls = spec_links(issue["body"], repository)
+    label_names = issue_labels(issue, "Build approval")
+    if any(name.casefold() == "needs-spec" for name in label_names):
+        raise ValueError(
+            "Issue has label needs-spec. Write and merge a spec and remove "
+            "needs-spec before build approval."
+        )
+    specs, pulls = spec_links(issue["body"], repository, required=False)
+    if pulls and not specs:
+        raise ValueError(
+            "Explicit Spec PR requires a linked spec under docs/specs/ in this "
+            "repository. Add a full GitHub file URL, for example "
+            f"https://github.com/{repository}/blob/HEAD/docs/specs/NAME.md. "
+            "A bare path or PR link is not sufficient."
+        )
     for spec in specs:
         evidence = api(
             f"repos/{repository}/contents/{spec}?ref={quote(default_branch, safe='')}"
@@ -173,6 +191,7 @@ def check_approval(repository, issue_number, default_branch, api):
         "repository": repository,
         "issue": issue_number,
         "branch": default_branch,
+        "task_type": "implementation",
         "specs": specs,
         "spec_pull_requests": pulls,
     }
@@ -183,7 +202,8 @@ def main(argv=()):
     if preflight:
         parser = argparse.ArgumentParser(
             description=(
-                "Check an issue's spec evidence through read-only GitHub requests. "
+                "Check an issue's task eligibility and optional spec evidence "
+                "through read-only GitHub requests. "
                 "This does not approve scope, assign work or change labels. "
                 "With no arguments, use the existing GitHub Actions environment."
             )
@@ -216,13 +236,22 @@ def main(argv=()):
                 "This check does not authorize implementation or replace owner approval.\n"
             )
         else:
+            specs = ", ".join(evidence["specs"])
             pulls = ", ".join(f"#{number}" for number in evidence["spec_pull_requests"])
-            heading = "Build spec preflight passed" if preflight else "Build approval verified"
-            summary = (
-                f"## {heading}\n\n"
-                f"Specs on `{evidence['branch']}`: {', '.join(evidence['specs'])}\n\n"
-                f"Verified merged spec PRs: {pulls or 'none linked (main-only spec)'}\n"
+            heading = (
+                "Build eligibility preflight passed"
+                if preflight
+                else "Build approval verified"
             )
+            if specs:
+                spec_line = f"Specs on `{evidence['branch']}`: {specs}"
+                pull_line = (
+                    f"Verified merged spec PRs: {pulls or 'none linked (main-only spec)'}"
+                )
+            else:
+                spec_line = "Specs: none linked (no `needs-spec` label)"
+                pull_line = "Verified merged spec PRs: none linked"
+            summary = f"## {heading}\n\n{spec_line}\n\n{pull_line}\n"
         result = 0
     if not preflight:
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as output:

@@ -5,7 +5,7 @@
     {
       "module": "issue-forms",
       "path": ".github/ISSUE_TEMPLATE/bug.yml",
-      "sha256": "847b91eb50f04c128ed18a48b946f4af47e04121c5ad9ec44089f915d5a0bb85"
+      "sha256": "a50476b279261180b84f47fa19d8c8235f269cefd416586a54de70ada7d9f579"
     },
     {
       "module": "issue-forms",
@@ -45,12 +45,12 @@
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.lock.yml",
-      "sha256": "e2d8dc7dae6ac53b90410a285335fb24e41e385f97e6683b79e0509f03b67302"
+      "sha256": "02e7c49efad28e8a0e3fd104407d1484e95190e1b573d7a054b75fa2a7468d55"
     },
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.md",
-      "sha256": "71486ea4d3c71eaf295e8e3b7f610fae97d37586eaf033c1975136c828ee7bea"
+      "sha256": "c67926bf499d0e8b700bb1f580fcaed619f0734ef14509d3e0d9a93c7c626fc0"
     },
     {
       "module": "ci",
@@ -60,17 +60,17 @@
     {
       "module": "intake",
       "path": ".github/workflows/intake.lock.yml",
-      "sha256": "fce780bdeb57a35bd31fae23614f05017a09ced290939c176bbdb0d644aec475"
+      "sha256": "404937ce9beab7faae3ec45d1f7059ccadcf4c5da7fab011f37069cb03533324"
     },
     {
       "module": "intake",
       "path": ".github/workflows/intake.md",
-      "sha256": "396d9986bf24d3aa1844a3de827b696559d6173a83244199d9e4fad37ebd3588"
+      "sha256": "497284889496139c55cb4714d040931e0de95fdd6b11bdb73cbd3a6496bbbb3a"
     },
     {
       "module": "build_cloud",
       "path": "scripts/check-build-approval.py",
-      "sha256": "13ca68f7b7c93105ff1da843f790085ca0c89e9cf02c91d369826693a0fbf127"
+      "sha256": "df19b91bf0fdbf88ca7e414313844f1db3307384b0c2ce3b4d86cee388274bc8"
     }
   ]
 }
