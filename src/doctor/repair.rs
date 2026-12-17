@@ -1,6 +1,6 @@
 use super::{
-    DoctorReport, GitHubError, GitHubMethod, GitHubTransport, asset_json, push,
-    run_doctor_with_compiled_inputs, semantic_equal, single_object, split_repository,
+    DoctorMode, DoctorReport, GitHubError, GitHubMethod, GitHubTransport, asset_json, push,
+    run_checks, semantic_equal, single_object, split_repository,
 };
 use crate::FactoryConfig;
 use serde_json::{Value, json};
@@ -78,7 +78,7 @@ pub fn run_doctor_fix_with_compiled_inputs(
         github,
         responses: RefCell::new(BTreeMap::new()),
     };
-    report = run_doctor_with_compiled_inputs(config, root, &snapshot, compiled_inputs);
+    report = run_checks(config, root, &snapshot, compiled_inputs, DoctorMode::Repair);
     if report
         .checks
         .iter()
@@ -108,7 +108,7 @@ pub fn run_doctor_fix_with_compiled_inputs(
         applied += 1;
     }
     // Read fresh state after every attempt. A failed request can still change remote state.
-    report = run_doctor_with_compiled_inputs(config, root, github, compiled_inputs);
+    report = run_checks(config, root, github, compiled_inputs, DoctorMode::Repair);
     push(
         &mut report,
         "repair.plan",

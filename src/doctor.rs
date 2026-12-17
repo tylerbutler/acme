@@ -136,6 +136,22 @@ pub fn run_doctor_with_compiled_inputs(
     github: &impl GitHubTransport,
     compiled_inputs: Option<&Path>,
 ) -> DoctorReport {
+    run_checks(config, root, github, compiled_inputs, DoctorMode::ReadOnly)
+}
+
+#[derive(Clone, Copy)]
+enum DoctorMode {
+    ReadOnly,
+    Repair,
+}
+
+fn run_checks(
+    config: &FactoryConfig,
+    root: &Path,
+    github: &impl GitHubTransport,
+    compiled_inputs: Option<&Path>,
+    mode: DoctorMode,
+) -> DoctorReport {
     let mut report = DoctorReport {
         checks: Vec::new(),
         unverified: Vec::new(),
@@ -154,14 +170,19 @@ pub fn run_doctor_with_compiled_inputs(
     if config.modules.release.enabled {
         release::check(config, root, github, &mut report);
     }
-    if config.profile == "library"
+    // Repair needs the full generated CLI inventory for its plan and fresh checks.
+    let independent = matches!(mode, DoctorMode::ReadOnly)
+        && !config.modules.ci.enabled
+        && !config.modules.merge.enabled;
+    if independent
+        || config.profile == "library"
         || config.languages != ["rust"]
         || config.modules.ci.management == CiManagement::Existing
         || config.modules.release.enabled
     {
         match crate::render::validate_config(config) {
-            Ok(preset @ (Preset::RustLibrary | Preset::GleamLibrary | Preset::Mixed)) => {
-                run_library_doctor(config, root, github, compiled_inputs, preset, &mut report);
+            Ok(preset) if independent || preset != Preset::RustCli => {
+                run_planned_doctor(config, root, github, compiled_inputs, preset, &mut report);
                 return report;
             }
             Ok(Preset::RustCli)
@@ -171,7 +192,7 @@ pub fn run_doctor_with_compiled_inputs(
                 run_existing_cli_doctor(config, root, github, compiled_inputs, &mut report);
                 return report;
             }
-            Ok(Preset::RustCli) => {}
+            Ok(_) => {}
             Err(error) => {
                 push(
                     &mut report,
@@ -346,7 +367,7 @@ fn check_existing_cli_local(
     expected_ruleset
 }
 
-fn run_library_doctor(
+fn run_planned_doctor(
     config: &FactoryConfig,
     root: &Path,
     github: &impl GitHubTransport,
@@ -363,7 +384,7 @@ fn run_library_doctor(
                 false,
                 "valid render plan for approved configuration",
                 error.to_string(),
-                "Review factory.toml against the library preset contract.",
+                "Review factory.toml against the selected module contracts.",
             );
             return;
         }
@@ -373,7 +394,7 @@ fn run_library_doctor(
         .iter()
         .map(|module| module.name.as_str())
         .collect();
-    let expected_ruleset = check_library_local(
+    let expected_ruleset = check_planned_local(
         config,
         root,
         &render_plan,
@@ -400,7 +421,9 @@ fn run_library_doctor(
     if selected_modules.contains("labels") {
         check_labels(github, &prefix, report);
     }
-    check_planned_ruleset(config, expected_ruleset, github, &prefix, report);
+    if selected_modules.contains("ruleset") {
+        check_planned_ruleset(config, expected_ruleset, github, &prefix, report);
+    }
     check_repository_settings(config, github, &prefix, report);
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
@@ -471,7 +494,7 @@ fn check_library_prerequisites(
     }
 }
 
-fn check_library_local(
+fn check_planned_local(
     config: &FactoryConfig,
     root: &Path,
     render_plan: &crate::render::RenderPlan,
@@ -520,6 +543,7 @@ fn check_library_local(
     );
 
     match config.modules.ci.management {
+        _ if !selected_modules.contains("ci") => {}
         CiManagement::Generated => {
             check_ci_contract(config, root, report);
             check_action_pins(root, report);
