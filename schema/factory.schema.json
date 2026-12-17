@@ -551,6 +551,9 @@
             "$ref": "#/definitions/BypassActorConfig"
           }
         },
+        "dismiss_stale_reviews_on_push": {
+          "type": "boolean"
+        },
         "name": {
           "type": "string",
           "minLength": 1,
@@ -568,6 +571,9 @@
             "$ref": "#/definitions/RequiredStatusCheckConfig"
           },
           "minItems": 1
+        },
+        "target_ref": {
+          "$ref": "#/definitions/RulesetTargetRef"
         }
       },
       "additionalProperties": false
@@ -1175,6 +1181,13 @@
         }
       },
       "additionalProperties": false
+    },
+    "RulesetTargetRef": {
+      "type": "string",
+      "enum": [
+        "refs/heads/main",
+        "~DEFAULT_BRANCH"
+      ]
     },
     "SpecModuleConfig": {
       "type": "object",

@@ -134,6 +134,7 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
             "config path must not contain parent (..) components".to_owned(),
         ));
     }
+    let path = super::resolve_os_root_alias(&path);
     let bytes = read_regular(&path)?
         .ok_or_else(|| SyncError(format!("missing approved config: {}", path.display())))?;
     let text = std::str::from_utf8(&bytes)
@@ -170,6 +171,7 @@ pub fn checked_root(root: &Path, label: &str) -> Result<PathBuf, SyncError> {
             "{label} root must not contain parent (..) components"
         )));
     }
+    let root = super::resolve_os_root_alias(&root);
     check_directories(&root)?;
     if !root.is_dir() {
         return Err(SyncError(format!(
@@ -459,6 +461,7 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 pub fn check_directories(path: &Path) -> Result<(), SyncError> {
+    let path = super::resolve_os_root_alias(path);
     for ancestor in path.ancestors() {
         match fs::symlink_metadata(ancestor) {
             Ok(metadata) if metadata.is_symlink() => {
@@ -482,17 +485,18 @@ pub fn check_directories(path: &Path) -> Result<(), SyncError> {
 }
 
 pub fn read_regular(path: &Path) -> Result<Option<Vec<u8>>, SyncError> {
+    let path = super::resolve_os_root_alias(path);
     check_directories(path.parent().expect("sync file has a parent"))?;
-    match fs::symlink_metadata(path) {
+    match fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_symlink() => {
             Err(SyncError(format!("symlink file: {}", path.display())))
         }
-        Ok(metadata) if metadata.is_file() => fs::read(path)
+        Ok(metadata) if metadata.is_file() => fs::read(&path)
             .map(Some)
-            .map_err(|error| io_error(path, &error)),
+            .map_err(|error| io_error(&path, &error)),
         Ok(_) => Err(SyncError(format!("not a regular file: {}", path.display()))),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(io_error(path, &error)),
+        Err(error) => Err(io_error(&path, &error)),
     }
 }
 

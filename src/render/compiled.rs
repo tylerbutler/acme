@@ -522,6 +522,7 @@ fn safe_absolute(path: &Path) -> Result<PathBuf, CompileError> {
         ));
     }
     let path = std::path::absolute(path).map_err(io_error)?;
+    let path = super::resolve_os_root_alias(&path);
     check_directories(&path)?;
     Ok(path)
 }

@@ -392,3 +392,45 @@ fn acme_string_fields_do_not_accept_toml_dates_or_times() {
         assert!(error.contains("acme.repository"), "{error}");
     }
 }
+
+#[test]
+fn ruleset_target_ref_and_dismiss_stale_reviews_defaults_and_validation() {
+    let default_config = FactoryConfig::from_toml(FACTORY).unwrap();
+    assert!(default_config.github.is_none());
+
+    let configured_input = FACTORY.replace(
+        "[acme.bootstrap]",
+        "[acme.github.ruleset]\ntarget_ref = \"~DEFAULT_BRANCH\"\ndismiss_stale_reviews_on_push = false\n\n[acme.bootstrap]",
+    );
+    let configured = FactoryConfig::from_toml(&configured_input).unwrap();
+    let ruleset = configured.github.unwrap().ruleset.unwrap();
+    assert_eq!(
+        ruleset.target_ref,
+        Some(acme::config::RulesetTargetRef::DefaultBranch)
+    );
+    assert_eq!(ruleset.dismiss_stale_reviews_on_push, Some(false));
+
+    let empty_ruleset_input = FACTORY.replace(
+        "[acme.bootstrap]",
+        "[acme.github.ruleset]\n\n[acme.bootstrap]",
+    );
+    let empty_ruleset = FactoryConfig::from_toml(&empty_ruleset_input).unwrap();
+    let serialized = serde_json::to_value(&empty_ruleset).unwrap();
+    let ruleset_obj = serialized["github"]["ruleset"].as_object().unwrap();
+    assert!(!ruleset_obj.contains_key("target_ref"));
+    assert!(!ruleset_obj.contains_key("dismiss_stale_reviews_on_push"));
+
+    for invalid in [
+        "target_ref = \"refs/heads/develop\"",
+        "target_ref = \"~ALL\"",
+        "target_ref = \"\"",
+        "dismiss_stale_reviews_on_push = \"false\"",
+    ] {
+        let input = FACTORY.replace(
+            "[acme.bootstrap]",
+            &format!("[acme.github.ruleset]\n{invalid}\n\n[acme.bootstrap]"),
+        );
+        let error = FactoryConfig::from_toml(&input).unwrap_err().to_string();
+        assert!(error.contains("acme.github.ruleset"), "{invalid}: {error}");
+    }
+}

@@ -31,7 +31,7 @@ supporting binary and matching config pin; see the guide's
 | Implementation | `build_cloud`: bundled assignment workflow and external Copilot builder; direct owner assignment also remains available | `build-cloud.md` and `build-cloud.lock.yml` under `.github/workflows/`, plus `scripts/check-build-approval.py`. Assignment is not evidence of completed work. |
 | Code review and merge | Human review; `merge` with `implementation = "human"` | Merge selects `.github/rulesets/main.json`. Acme does not review or merge the PR. |
 | Release intent | Optional `release_intent`: `implementation = "changie"` or `"trellis"` | `.github/workflows/changelog-check.yml` and `.github/workflows/release-intent.yml`; prepares release PRs, does not publish. |
-| Release execution | Keep an existing publisher, such as cargo-dist, or release by hand. The built-in `release` module is **not implemented**. | Acme owns no publication files. See [planned GitHub Release support](docs/adoption.md#publishing-github-releases-not-yet-built-in). |
+| Release execution | Optional `release` for single-package Rust CLIs: `implementation = "cargo-dist"`, `dist_config = "existing"` or `"generated"`. | Owns `.github/workflows/acme-release.yml` and `.github/acme/release.py` (plus `dist-workspace.toml` in `generated` mode). See [GitHub Release execution](docs/adoption.md#publish-github-releases). |
 | Other automation | `review`, `holdout`, `build_local` and `ops` are **unimplemented stubs** | Keep them disabled. Use your existing tools or human process without adding invented Acme flags. |
 
 These are supported built-ins and human/external responsibilities, not an

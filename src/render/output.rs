@@ -1,6 +1,8 @@
 use super::{CiStep, PlannedOutput, TemplateInputs, final_byte_plan};
 use crate::FactoryConfig;
-use crate::config::{BypassActorConfig, BypassActorType, BypassMode, RequiredStatusCheckConfig};
+use crate::config::{
+    BypassActorConfig, BypassActorType, BypassMode, RequiredStatusCheckConfig, RulesetTargetRef,
+};
 use crate::presets::{LibraryInputs, Preset};
 use std::fmt::{self, Write as _};
 use std::fs::{self, OpenOptions};
@@ -69,6 +71,7 @@ pub fn render_to_directory_with_compiled_inputs(
             "render destination must not contain parent (..) components".to_owned(),
         ));
     }
+    let destination = super::resolve_os_root_alias(&destination);
     check_ancestors(&destination)?;
     match fs::read_dir(&destination) {
         Ok(mut entries) => {
@@ -247,21 +250,26 @@ fn output_substitutions(
         } => ci_substitutions(required_check, steps, preset, library_inputs),
         TemplateInputs::Ruleset {
             name,
+            target_ref,
             required_checks,
             bypass_actors,
             required_linear_history,
+            dismiss_stale_reviews_on_push,
             required_review_thread_resolution,
             required_approvals,
             require_extra_approval_for_unattributed_changes,
-        } => Ok(ruleset_substitutions(
+        } => Ok(ruleset_substitutions(&RulesetSubstitutionInputs {
             name,
+            target_ref: *target_ref,
             required_checks,
             bypass_actors,
-            *required_linear_history,
-            *required_review_thread_resolution,
-            *required_approvals,
-            *require_extra_approval_for_unattributed_changes,
-        )),
+            required_linear_history: *required_linear_history,
+            dismiss_stale_reviews_on_push: *dismiss_stale_reviews_on_push,
+            required_review_thread_resolution: *required_review_thread_resolution,
+            required_approvals: *required_approvals,
+            require_extra_approval_for_unattributed_changes:
+                *require_extra_approval_for_unattributed_changes,
+        })),
         TemplateInputs::ReleaseIntent { config } => release_intent_substitutions(config),
     }
 }
@@ -306,16 +314,22 @@ fn ci_substitutions(
     ])
 }
 
-fn ruleset_substitutions(
-    name: &str,
-    required_checks: &[RequiredStatusCheckConfig],
-    bypass_actors: &[BypassActorConfig],
+#[allow(clippy::struct_excessive_bools)]
+struct RulesetSubstitutionInputs<'a> {
+    name: &'a str,
+    target_ref: RulesetTargetRef,
+    required_checks: &'a [RequiredStatusCheckConfig],
+    bypass_actors: &'a [BypassActorConfig],
     required_linear_history: bool,
+    dismiss_stale_reviews_on_push: bool,
     required_review_thread_resolution: bool,
     required_approvals: u32,
     require_extra_approval_for_unattributed_changes: bool,
-) -> Vec<(&'static str, String)> {
-    let checks = required_checks
+}
+
+fn ruleset_substitutions(inputs: &RulesetSubstitutionInputs<'_>) -> Vec<(&'static str, String)> {
+    let checks = inputs
+        .required_checks
         .iter()
         .map(|check| {
             check.integration_id.map_or_else(
@@ -330,12 +344,13 @@ fn ruleset_substitutions(
         })
         .collect::<Vec<_>>()
         .join(",\n");
-    let bypass_actors = if bypass_actors.is_empty() {
+    let bypass_actors = if inputs.bypass_actors.is_empty() {
         "[]".to_owned()
     } else {
         format!(
             "[\n{}\n  ]",
-            bypass_actors
+            inputs
+                .bypass_actors
                 .iter()
                 .map(render_bypass_actor)
                 .collect::<Vec<_>>()
@@ -343,11 +358,12 @@ fn ruleset_substitutions(
         )
     };
     vec![
-        ("RULESET_NAME", json_string(name)),
+        ("RULESET_NAME", json_string(inputs.name)),
+        ("TARGET_REF", json_string(inputs.target_ref.as_str())),
         ("BYPASS_ACTORS", bypass_actors),
         (
             "LINEAR_HISTORY",
-            if required_linear_history {
+            if inputs.required_linear_history {
                 ",\n    {\"type\": \"required_linear_history\"}".to_owned()
             } else {
                 String::new()
@@ -355,13 +371,19 @@ fn ruleset_substitutions(
         ),
         ("REQUIRED_CHECKS", checks),
         (
-            "REQUIRED_REVIEW_THREAD_RESOLUTION",
-            required_review_thread_resolution.to_string(),
+            "DISMISS_STALE_REVIEWS_ON_PUSH",
+            inputs.dismiss_stale_reviews_on_push.to_string(),
         ),
-        ("REQUIRED_APPROVALS", required_approvals.to_string()),
+        (
+            "REQUIRED_REVIEW_THREAD_RESOLUTION",
+            inputs.required_review_thread_resolution.to_string(),
+        ),
+        ("REQUIRED_APPROVALS", inputs.required_approvals.to_string()),
         (
             "EXTRA_APPROVAL",
-            require_extra_approval_for_unattributed_changes.to_string(),
+            inputs
+                .require_extra_approval_for_unattributed_changes
+                .to_string(),
         ),
     ]
 }
