@@ -7,6 +7,7 @@ import importlib.util
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -115,7 +116,13 @@ class FakeHexAdapter:
         return self.lockfile_attempts > self.lockfile_fail_times
 
 
-BASE_FACTORY = (ROOT / "factory" / "factory.toml").read_text(encoding="utf-8")
+FACTORY = (ROOT / "factory" / "factory.toml").read_text(encoding="utf-8")
+LIVE_PIN = tomllib.loads(FACTORY)["acme"]["toolchain"]["acme"]["target_version"]
+with (ROOT / "Cargo.toml").open("rb") as manifest:
+    PACKAGE_VERSION = tomllib.load(manifest)["package"]["version"]
+BASE_FACTORY = FACTORY.replace(
+    f'target_version = "{LIVE_PIN}"', f'target_version = "{PACKAGE_VERSION}"', 1
+)
 
 
 class MultiTargetReleaseTests(unittest.TestCase):
