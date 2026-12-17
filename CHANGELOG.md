@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+### Features
+
+- Add `acme --version` and `-V` to print the package version without a repository or config (#225).
+
 ## [0.7.0] - 2026-12-16
 
 ### Features

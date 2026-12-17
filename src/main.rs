@@ -23,6 +23,13 @@ fn run() -> Result<(), String> {
     let Some(command) = args.next() else {
         return Err("acme requires a command.".to_owned());
     };
+    if command == "--version" || command == "-V" {
+        if args.next().is_some() {
+            return Err(format!("{command} does not accept additional arguments."));
+        }
+        println!("acme {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if command == "render" {
         return render(args);
     }
