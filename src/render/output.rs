@@ -1062,6 +1062,12 @@ fn render_ci_workflow(
     Ok(yaml.into_bytes())
 }
 
+fn append_ci_checkout(yaml: &mut String, checkout: &str) {
+    let _ = writeln!(yaml, "      - uses: {checkout}");
+    let _ = writeln!(yaml, "        with:");
+    let _ = writeln!(yaml, "          persist-credentials: false");
+}
+
 #[allow(clippy::too_many_arguments)]
 fn append_rust_ci_jobs(
     yaml: &mut String,
@@ -1099,7 +1105,7 @@ fn append_rust_ci_jobs(
     let _ = writeln!(yaml, "    name: {}", yaml_scalar(primary_name));
     let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
     let _ = writeln!(yaml, "    steps:");
-    let _ = writeln!(yaml, "      - uses: {checkout}");
+    append_ci_checkout(yaml, checkout);
     let _ = writeln!(yaml, "      - uses: ./.github/actions/setup-rust");
     let _ = writeln!(yaml, "        with:");
     let _ = writeln!(yaml, "          toolchain: {}", yaml_scalar(&toolchain));
@@ -1117,7 +1123,7 @@ fn append_rust_ci_jobs(
         );
         let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
         let _ = writeln!(yaml, "    steps:");
-        let _ = writeln!(yaml, "      - uses: {checkout}");
+        append_ci_checkout(yaml, checkout);
         let _ = writeln!(yaml, "      - uses: {rust_toolchain}");
         let _ = writeln!(yaml, "        with:");
         let _ = writeln!(yaml, "          toolchain: {}", yaml_scalar(msrv_version));
@@ -1142,7 +1148,7 @@ fn append_gleam_ci_jobs(
     let _ = writeln!(yaml, "    name: Checks");
     let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
     let _ = writeln!(yaml, "    steps:");
-    let _ = writeln!(yaml, "      - uses: {checkout}");
+    append_ci_checkout(yaml, checkout);
     let _ = writeln!(yaml, "      - uses: {mise}");
     append_ci_command_steps(yaml, steps, project_checks);
     gate_needs.push("checks".to_owned());
@@ -1196,7 +1202,7 @@ fn append_trellis_workspace_ci_jobs(
     let _ = writeln!(yaml, "    name: Workspace");
     let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
     let _ = writeln!(yaml, "    steps:");
-    let _ = writeln!(yaml, "      - uses: {checkout}");
+    append_ci_checkout(yaml, checkout);
     let _ = writeln!(yaml, "      - uses: {mise}");
     append_ci_command_steps(yaml, steps, project_checks);
     gate_needs.push("workspace".to_owned());
@@ -1214,7 +1220,7 @@ fn append_trellis_workspace_ci_jobs(
             erlang_versions,
             "MISE_ERLANG_VERSION",
             "Workspace Erlang tests",
-            "trellis test",
+            "trellis run test --target erlang",
             checkout,
             mise,
         );
@@ -1232,7 +1238,7 @@ fn append_trellis_workspace_ci_jobs(
             node_versions,
             "MISE_NODE_VERSION",
             "Workspace JavaScript tests",
-            "trellis test --target javascript",
+            "trellis run test --target javascript",
             checkout,
             mise,
         );
@@ -1277,7 +1283,7 @@ fn append_mise_matrix_job(
     let _ = writeln!(yaml, "      matrix:");
     let _ = writeln!(yaml, "        {matrix_key}: [{list}]");
     let _ = writeln!(yaml, "    steps:");
-    let _ = writeln!(yaml, "      - uses: {checkout}");
+    append_ci_checkout(yaml, checkout);
     let _ = writeln!(yaml, "      - uses: {mise}");
     let _ = writeln!(yaml, "        env:");
     let _ = writeln!(yaml, "          {env_var}: ${{{{ matrix.{matrix_key} }}}}");
