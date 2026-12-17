@@ -445,6 +445,34 @@ fn trellis_render_resolves_tools_from_trusted_mise_before_pr_checkout() {
 }
 
 #[test]
+fn changie_preflight_does_not_suggest_init_for_existing_config_or_missing_version_file() {
+    let project = TempProject::new();
+    let config = changie_config(true, "ubuntu-24.04");
+    let output = project.0.join("output");
+    let check_error = |expected: &str| {
+        let error = render(&config, &project.0, &output).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        assert!(!error.contains("changie init"), "{error}");
+        assert!(!output.exists());
+    };
+
+    project.write(".changie.yaml", " \n");
+    check_error(".changie.yaml must not be empty");
+    project.write(".changie.yaml", [0xff]);
+    check_error(".changie.yaml must be valid UTF-8");
+    project.write(".changie.yaml", "changesDir: .changes\n");
+    check_error("missing required regular file Cargo.toml");
+
+    #[cfg(unix)]
+    {
+        let path = project.0.join(".changie.yaml");
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("missing-target", path).unwrap();
+        check_error("symlink file");
+    }
+}
+
+#[test]
 fn preflight_rejects_hostile_or_ambiguous_mise_files_before_render_writes() {
     for mise_state in [
         "missing",
@@ -1062,7 +1090,20 @@ fn doctor_paginated_secrets_decoupled_workflows_and_library_preset() {
         calls: RefCell::new(Vec::new()),
     };
     let report = run_doctor_with_compiled_inputs(&config, &project.0, &paginated, None);
-    assert!(!check_doctor(&report, "local.release-intent.prerequisites").passed);
+    let prerequisites = check_doctor(&report, "local.release-intent.prerequisites");
+    assert!(!prerequisites.passed);
+    let message = &prerequisites.observed;
+    let (warning, action) = message.split_once("changie init").expect(message);
+    assert!(
+        warning.contains("missing required regular file .changie.yaml"),
+        "{message}"
+    );
+    assert!(warning.contains("Back up"), "{message}");
+    assert!(warning.contains("CHANGELOG.md"), "{message}");
+    assert!(warning.contains("overwrite"), "{message}");
+    assert!(warning.contains("even without --force"), "{message}");
+    assert!(action.contains("project root"), "{message}");
+    assert!(action.contains("retry"), "{message}");
     assert!(check_doctor(&report, "local.release-intent.changelog-workflow").passed);
     assert!(check_doctor(&report, "local.release-intent.release-workflow").passed);
     assert!(check_doctor(&report, "github.release-intent.secret.app-id").passed);

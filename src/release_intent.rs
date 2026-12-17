@@ -2,6 +2,7 @@ use crate::config::{FactoryConfig, ReleaseIntentImplementation};
 use crate::render::read_regular;
 use std::path::Path;
 
+const CHANGIE_CONFIG: &str = ".changie.yaml";
 const MISE_CONFIGS: [&str; 2] = [".mise.toml", "mise.toml"];
 
 pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), String> {
@@ -28,7 +29,7 @@ fn preflight_changie(
         .changie
         .as_ref()
         .ok_or_else(|| "Changie release intent requires a changie table".to_owned())?;
-    require_text_file(root, ".changie.yaml", true)?;
+    require_text_file(root, CHANGIE_CONFIG, true)?;
     for version_file in &changie.version_files {
         let path = version_file
             .split_once(':')
@@ -125,7 +126,16 @@ fn read_toml(root: &Path, path: &str) -> Result<toml::Value, String> {
 fn require_text_file(root: &Path, path: &str, nonempty: bool) -> Result<(), String> {
     let bytes = read_regular(&root.join(path))
         .map_err(|error| error.to_string())?
-        .ok_or_else(|| format!("missing required regular file {path}"))?;
+        .ok_or_else(|| {
+            let mut message = format!("missing required regular file {path}");
+            if path == CHANGIE_CONFIG {
+                message.push_str(
+                    ". Back up any existing CHANGELOG.md first: Changie may overwrite it even \
+                     without --force. Then run `changie init` at the project root and retry.",
+                );
+            }
+            message
+        })?;
     let text = std::str::from_utf8(&bytes).map_err(|_| format!("{path} must be valid UTF-8"))?;
     if nonempty && text.trim().is_empty() {
         return Err(format!("{path} must not be empty"));

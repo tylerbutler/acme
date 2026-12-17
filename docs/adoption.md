@@ -278,10 +278,16 @@ version_files = ["Cargo.toml:package.version"]
 update_cargo_lock = true
 ```
 
-Use this for a supported Rust project with `.changie.yaml`, changelog/fragments,
-the version file and a pinned `rust-toolchain.toml`.
+Use this for a supported Rust project with a project-owned `.changie.yaml`,
+changelog, change fragments, version file and pinned `rust-toolchain.toml`.
 Pin Changie to an exact version in the single root `mise.toml` or `.mise.toml`.
 For example, an existing tools table can contain `changie = "1.27.0"`.
+
+If `.changie.yaml` is missing, **back up any existing `CHANGELOG.md` first**.
+Changie can overwrite it even without `--force`. Run `changie init` at the
+project root, review the files it creates and retry the Acme command.
+If `.changie.yaml` exists but fails preflight, fix it in place instead.
+
 With `update_cargo_lock = true`, the release workflow runs the fixed
 `cargo update --workspace` command; review its proposed dependency changes.
 Set it false if lock refresh belongs to another reviewed step.

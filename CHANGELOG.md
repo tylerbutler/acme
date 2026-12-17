@@ -10,6 +10,8 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
+- When `.changie.yaml` is missing, warn users to back up `CHANGELOG.md`
+  before running `changie init` at the project root.
 - Fix Python discovery in generated Trellis changelog and release preparation
   workflows without overwriting the project's `.tool-versions` (#234).
 - Run `trellis run test` with explicit Erlang and JavaScript targets in
