@@ -340,11 +340,24 @@ fn prepare_init(
             }
             Preset::RustLibrary => Some(presets::preflight_library(root)?),
             Preset::GleamLibrary => {
-                presets::preflight_gleam(root)?;
+                if config.modules.ci.management == CiManagement::Generated {
+                    presets::preflight_gleam_generated(
+                        root,
+                        config.modules.ci.effective_implementation(),
+                    )?;
+                } else {
+                    presets::preflight_gleam(root)?;
+                }
                 None
             }
             Preset::Mixed => {
-                presets::preflight_mixed(root, &config.languages)?;
+                presets::preflight_mixed(root, &config.languages, config.modules.ci.management)?;
+                if config.modules.ci.management == CiManagement::Generated {
+                    presets::preflight_gleam_generated(
+                        root,
+                        config.modules.ci.effective_implementation(),
+                    )?;
+                }
                 None
             }
         }

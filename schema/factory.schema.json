@@ -336,6 +336,14 @@
       },
       "additionalProperties": false
     },
+    "CiImplementation": {
+      "type": "string",
+      "enum": [
+        "rust",
+        "gleam",
+        "trellis_workspace"
+      ]
+    },
     "CiManagement": {
       "type": "string",
       "enum": [
@@ -366,6 +374,26 @@
         "gate": {
           "type": "string"
         },
+        "gleam": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GleamCiConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "implementation": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CiImplementation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "management": {
           "default": "generated",
           "allOf": [
@@ -373,6 +401,18 @@
               "$ref": "#/definitions/CiManagement"
             }
           ]
+        },
+        "msrv": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CiProjectCheck"
+          }
         },
         "provides": {
           "type": "array",
@@ -391,6 +431,50 @@
           "items": {
             "type": "string"
           }
+        },
+        "workflows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CiReusableWorkflowCall"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "CiProjectCheck": {
+      "type": "object",
+      "required": [
+        "command",
+        "name"
+      ],
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CiReusableWorkflowCall": {
+      "type": "object",
+      "required": [
+        "name",
+        "path"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "ref_input": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -574,6 +658,24 @@
         },
         "target_ref": {
           "$ref": "#/definitions/RulesetTargetRef"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GleamCiConfig": {
+      "type": "object",
+      "properties": {
+        "erlang_versions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "node_versions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false

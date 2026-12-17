@@ -128,3 +128,245 @@ fn slice_a_accepts_multi_language_gleam_and_rust_metadata() {
     let plan = build_render_plan(&config).unwrap();
     assert!(plan.modules.iter().any(|m| m.name == "ruleset"));
 }
+
+#[test]
+fn slice_b_rust_ci_supports_msrv_and_project_checks() {
+    let mut doc = base_document();
+    insert_key(&mut doc["acme"]["modules"]["ci"], "implementation", "rust");
+    insert_key(&mut doc["acme"]["modules"]["ci"], "msrv", "1.88");
+    insert_key(
+        &mut doc["acme"]["modules"]["ci"],
+        "project_checks",
+        toml::Value::Array(vec![toml::Value::Table(
+            [
+                ("name".to_owned(), toml::Value::String("Semver".to_owned())),
+                (
+                    "command".to_owned(),
+                    toml::Value::String("just check-semver".to_owned()),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )]),
+    );
+
+    let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+    let repo = TempDir::new("rust-msrv-repo");
+    let dest = TempDir::new("rust-msrv-dest");
+    render_to_directory_with_compiled_inputs(&config, &repo.0, &dest.0, None).unwrap();
+
+    let ci = fs::read_to_string(dest.0.join(".github/workflows/ci.yml")).unwrap();
+    assert!(ci.contains("name: MSRV"), "{ci}");
+    assert!(ci.contains("toolchain: \"1.88\""), "{ci}");
+    assert!(ci.contains("cargo check --locked --all-targets"), "{ci}");
+    assert!(ci.contains("just check-semver"), "{ci}");
+    assert!(ci.contains("needs: [rust, msrv]"), "{ci}");
+    assert!(dest.0.join(".github/actions/setup-rust/action.yml").is_file());
+}
+
+#[test]
+fn slice_c_gleam_ci_renders_separate_otp_and_node_matrices_non_cartesian() {
+    // Review Focus 2: tty's 3 OTP and 5 Node versions must be separate jobs (8 cells, not 15).
+    let mut doc = base_document();
+    doc["acme"]["profile"] = "library".into();
+    doc["acme"]["languages"] = vec!["gleam"].into();
+    insert_key(&mut doc["acme"]["modules"]["ci"], "management", "generated");
+    insert_key(&mut doc["acme"]["modules"]["ci"], "implementation", "gleam");
+    doc["acme"]["modules"]["ci"]["commands"] = vec!["gleam format --check src test", "gleam check"].into();
+    doc["acme"]["modules"]["ci"]["step_names"] = vec!["Format", "Check"].into();
+    insert_key(
+        &mut doc["acme"]["modules"]["ci"],
+        "gleam",
+        toml::Value::Table(
+            [
+                (
+                    "erlang_versions".to_owned(),
+                    toml::Value::Array(
+                        ["26", "27", "28"]
+                            .into_iter()
+                            .map(|v| toml::Value::String(v.to_owned()))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "node_versions".to_owned(),
+                    toml::Value::Array(
+                        ["20", "22", "24", "20.0.0", "20.15.0"]
+                            .into_iter()
+                            .map(|v| toml::Value::String(v.to_owned()))
+                            .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    insert_key(
+        &mut doc["acme"]["modules"]["ci"],
+        "project_checks",
+        toml::Value::Array(vec![toml::Value::Table(
+            [
+                (
+                    "name".to_owned(),
+                    toml::Value::String("Erlang PTY tests".to_owned()),
+                ),
+                (
+                    "command".to_owned(),
+                    toml::Value::String("python3 scripts/test-erlang-tty.py".to_owned()),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )]),
+    );
+
+    let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+    let repo = TempDir::new("tty-repo");
+    // Missing gleam.toml must fail before creating destination.
+    let missing_dest = repo.0.join("out-missing");
+    assert!(
+        render_to_directory_with_compiled_inputs(&config, &repo.0, &missing_dest, None).is_err()
+    );
+    assert!(!missing_dest.exists());
+
+    fs::write(repo.0.join("gleam.toml"), "name = \"tty\"\nversion = \"1.0.0\"\n").unwrap();
+    let dest = TempDir::new("tty-dest");
+    render_to_directory_with_compiled_inputs(&config, &repo.0, &dest.0, None).unwrap();
+
+    assert!(!dest.0.join(".github/actions/setup-rust/action.yml").exists());
+    let ci = fs::read_to_string(dest.0.join(".github/workflows/ci.yml")).unwrap();
+    assert!(ci.contains("otp: [\"26\", \"27\", \"28\"]"), "{ci}");
+    assert!(
+        ci.contains("node: [\"20\", \"22\", \"24\", \"20.0.0\", \"20.15.0\"]"),
+        "{ci}"
+    );
+    assert!(ci.contains("  erlang:\n"), "{ci}");
+    assert!(ci.contains("  javascript:\n"), "{ci}");
+    assert!(ci.contains("python3 scripts/test-erlang-tty.py"), "{ci}");
+    assert!(ci.contains("needs: [checks, erlang, javascript]"), "{ci}");
+}
+
+#[test]
+fn slice_c_trellis_workspace_and_slate_reusable_workflow_ci() {
+    // Lattice: trellis_workspace
+    let mut lattice = base_document();
+    lattice["acme"]["profile"] = "library".into();
+    lattice["acme"]["languages"] = vec!["gleam"].into();
+    insert_key(&mut lattice["acme"]["modules"]["ci"], "management", "generated");
+    insert_key(
+        &mut lattice["acme"]["modules"]["ci"],
+        "implementation",
+        "trellis_workspace",
+    );
+    lattice["acme"]["modules"]["ci"]["commands"] =
+        vec!["trellis run -- gleam format --check src test"].into();
+    lattice["acme"]["modules"]["ci"]["step_names"] = vec!["Format"].into();
+    let lattice_config = FactoryConfig::from_toml(&toml::to_string(&lattice).unwrap()).unwrap();
+
+    let lattice_repo = TempDir::new("lattice-repo");
+    fs::write(
+        lattice_repo.0.join("gleam.toml"),
+        "[tools.trellis]\npackages = [\"packages/*\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        lattice_repo.0.join(".mise.toml"),
+        "[tools]\ntrellis = \"0.4.0\"\n",
+    )
+    .unwrap();
+    let lattice_dest = TempDir::new("lattice-dest");
+    render_to_directory_with_compiled_inputs(
+        &lattice_config,
+        &lattice_repo.0,
+        &lattice_dest.0,
+        None,
+    )
+    .unwrap();
+    let lattice_ci = fs::read_to_string(lattice_dest.0.join(".github/workflows/ci.yml")).unwrap();
+    assert!(lattice_ci.contains("jdx/mise-action@"), "{lattice_ci}");
+    assert!(
+        lattice_ci.contains("trellis run -- gleam format --check src test"),
+        "{lattice_ci}"
+    );
+
+    // Slate: mixed gleam + rust with local reusable workflow call
+    let mut slate = base_document();
+    slate["acme"]["profile"] = "library".into();
+    slate["acme"]["languages"] = vec!["gleam", "rust"].into();
+    insert_key(&mut slate["acme"]["modules"]["ci"], "management", "generated");
+    insert_key(&mut slate["acme"]["modules"]["ci"], "implementation", "gleam");
+    slate["acme"]["modules"]["ci"]["commands"] = vec!["gleam check"].into();
+    slate["acme"]["modules"]["ci"]["step_names"] = vec!["Check"].into();
+    insert_key(
+        &mut slate["acme"]["modules"]["ci"],
+        "workflows",
+        toml::Value::Array(vec![toml::Value::Table(
+            [
+                (
+                    "name".to_owned(),
+                    toml::Value::String("Native Qualification".to_owned()),
+                ),
+                (
+                    "path".to_owned(),
+                    toml::Value::String("./.github/workflows/native-qualify.yml".to_owned()),
+                ),
+                (
+                    "ref_input".to_owned(),
+                    toml::Value::String("commit_sha".to_owned()),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )]),
+    );
+    let slate_config = FactoryConfig::from_toml(&toml::to_string(&slate).unwrap()).unwrap();
+    let slate_repo = TempDir::new("slate-repo");
+    fs::write(
+        slate_repo.0.join("gleam.toml"),
+        "name = \"slate\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    let slate_dest = TempDir::new("slate-dest");
+    render_to_directory_with_compiled_inputs(&slate_config, &slate_repo.0, &slate_dest.0, None)
+        .unwrap();
+    let slate_ci = fs::read_to_string(slate_dest.0.join(".github/workflows/ci.yml")).unwrap();
+    assert!(
+        slate_ci.contains("uses: ./.github/workflows/native-qualify.yml"),
+        "{slate_ci}"
+    );
+    assert!(slate_ci.contains("commit_sha: ${{ github.sha }}"), "{slate_ci}");
+    assert!(!slate_ci.contains("secrets: inherit"), "{slate_ci}");
+}
+
+#[test]
+fn slice_bc_rejects_unsafe_msrv_workflow_paths_and_expressions() {
+    let mut bad_msrv = base_document();
+    insert_key(&mut bad_msrv["acme"]["modules"]["ci"], "msrv", "latest");
+    assert!(FactoryConfig::from_toml(&toml::to_string(&bad_msrv).unwrap()).is_err());
+
+    for bad_path in [
+        "owner/repo/.github/workflows/x.yml@main",
+        "./.github/workflows/../x.yml",
+        ".github/workflows/x.yml",
+        "./.github/workflows/${{ github.sha }}.yml",
+    ] {
+        let mut bad_wf = base_document();
+        insert_key(
+            &mut bad_wf["acme"]["modules"]["ci"],
+            "workflows",
+            toml::Value::Array(vec![toml::Value::Table(
+                [
+                    ("name".to_owned(), toml::Value::String("Bad".to_owned())),
+                    ("path".to_owned(), toml::Value::String(bad_path.to_owned())),
+                ]
+                .into_iter()
+                .collect(),
+            )]),
+        );
+        assert!(
+            FactoryConfig::from_toml(&toml::to_string(&bad_wf).unwrap()).is_err(),
+            "should reject {bad_path}"
+        );
+    }
+}

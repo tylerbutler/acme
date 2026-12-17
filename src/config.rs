@@ -240,6 +240,11 @@ impl FactoryConfig {
                 .validate()
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
         }
+        config
+            .modules
+            .ci
+            .validate()
+            .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
         if config.modules.intake.enabled {
             if !config.modules.labels_enabled() {
                 return Err(ConfigError::Parse(serde::de::Error::custom(
@@ -1110,11 +1115,181 @@ pub struct CiModuleConfig {
     pub enabled: bool,
     #[serde(default)]
     pub management: CiManagement,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implementation: Option<CiImplementation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msrv: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gleam: Option<GleamCiConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_checks: Vec<CiProjectCheck>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflows: Vec<CiReusableWorkflowCall>,
     pub gate: String,
     pub required_checks: Vec<String>,
     pub commands: Vec<String>,
     pub step_names: Vec<String>,
     pub provides: Vec<String>,
+}
+
+impl CiModuleConfig {
+    #[must_use]
+    pub fn effective_implementation(&self) -> CiImplementation {
+        self.implementation.unwrap_or(CiImplementation::Rust)
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.management == CiManagement::Existing
+            && (self.implementation.is_some()
+                || self.msrv.is_some()
+                || self.gleam.is_some()
+                || !self.project_checks.is_empty()
+                || !self.workflows.is_empty())
+        {
+            return Err(
+                "existing CI must not set implementation, msrv, gleam, project_checks or workflows"
+                    .to_owned(),
+            );
+        }
+        let implementation = self.effective_implementation();
+        if let Some(msrv) = &self.msrv {
+            if implementation != CiImplementation::Rust {
+                return Err("ci.msrv is valid only for Rust CI".to_owned());
+            }
+            if !is_pinned_rust_version(msrv) {
+                return Err("ci.msrv must be a pinned Rust version such as 1.88 or 1.88.0".to_owned());
+            }
+        }
+        if let Some(gleam) = &self.gleam {
+            if !matches!(
+                implementation,
+                CiImplementation::Gleam | CiImplementation::TrellisWorkspace
+            ) {
+                return Err(
+                    "ci.gleam is valid only for gleam or trellis_workspace CI".to_owned(),
+                );
+            }
+            validate_version_list("ci.gleam.erlang_versions", &gleam.erlang_versions)?;
+            validate_version_list("ci.gleam.node_versions", &gleam.node_versions)?;
+        }
+        for check in &self.project_checks {
+            validate_ci_plain_string("ci.project_checks.name", &check.name)?;
+            validate_ci_plain_string("ci.project_checks.command", &check.command)?;
+        }
+        for workflow in &self.workflows {
+            validate_ci_plain_string("ci.workflows.name", &workflow.name)?;
+            validate_local_reusable_workflow(&workflow.path)?;
+            if let Some(ref_input) = &workflow.ref_input {
+                if !is_valid_input_name(ref_input) {
+                    return Err(format!("invalid ci.workflows.ref_input {ref_input:?}"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CiImplementation {
+    Rust,
+    Gleam,
+    TrellisWorkspace,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GleamCiConfig {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub erlang_versions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub node_versions: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CiProjectCheck {
+    pub name: String,
+    pub command: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CiReusableWorkflowCall {
+    pub name: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_input: Option<String>,
+}
+
+pub(crate) fn validate_local_reusable_workflow(path: &str) -> Result<(), String> {
+    if path.contains("${{") || path.chars().any(char::is_control) {
+        return Err(format!(
+            "local reusable workflow path {path:?} must not contain control characters or expressions"
+        ));
+    }
+    let Some(filename) = path.strip_prefix("./.github/workflows/") else {
+        return Err(format!(
+            "local reusable workflow path {path:?} must start with ./.github/workflows/"
+        ));
+    };
+    let valid_ext = filename.ends_with(".yml") || filename.ends_with(".yaml");
+    let valid_chars = !filename.is_empty()
+        && !filename.contains('/')
+        && !filename.contains("..")
+        && !filename.starts_with('.')
+        && filename
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+    if !valid_ext || !valid_chars {
+        return Err(format!("invalid local reusable workflow path {path:?}"));
+    }
+    Ok(())
+}
+
+fn validate_ci_plain_string(field: &str, value: &str) -> Result<(), String> {
+    if value.trim().is_empty() || value.chars().any(char::is_control) || value.contains("${{") {
+        return Err(format!(
+            "{field} must be nonempty without control characters or GitHub Actions expressions"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_version_list(field: &str, versions: &[String]) -> Result<(), String> {
+    let mut seen = std::collections::BTreeSet::new();
+    for version in versions {
+        if version.is_empty()
+            || version.contains("${{")
+            || !version
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        {
+            return Err(format!("invalid version {version:?} in {field}"));
+        }
+        if !seen.insert(version.as_str()) {
+            return Err(format!("duplicate version {version:?} in {field}"));
+        }
+    }
+    Ok(())
+}
+
+fn is_pinned_rust_version(version: &str) -> bool {
+    let parts: Vec<_> = version.split('.').collect();
+    (2..=3).contains(&parts.len())
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && (part.len() == 1 || !part.starts_with('0'))
+        })
+}
+
+fn is_valid_input_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]

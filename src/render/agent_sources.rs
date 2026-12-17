@@ -52,12 +52,31 @@ pub fn build_agent_source_plan(
                     .map_err(|source| RenderPlanError(source.to_string()))?;
             }
             Preset::GleamLibrary => {
-                presets::preflight_gleam(repository.as_ref())
+                if config.modules.ci.management == crate::config::CiManagement::Generated {
+                    presets::preflight_gleam_generated(
+                        repository.as_ref(),
+                        config.modules.ci.effective_implementation(),
+                    )
                     .map_err(|source| RenderPlanError(source.to_string()))?;
+                } else {
+                    presets::preflight_gleam(repository.as_ref())
+                        .map_err(|source| RenderPlanError(source.to_string()))?;
+                }
             }
             Preset::Mixed => {
-                presets::preflight_mixed(repository.as_ref(), &config.languages)
+                presets::preflight_mixed(
+                    repository.as_ref(),
+                    &config.languages,
+                    config.modules.ci.management,
+                )
+                .map_err(|source| RenderPlanError(source.to_string()))?;
+                if config.modules.ci.management == crate::config::CiManagement::Generated {
+                    presets::preflight_gleam_generated(
+                        repository.as_ref(),
+                        config.modules.ci.effective_implementation(),
+                    )
                     .map_err(|source| RenderPlanError(source.to_string()))?;
+                }
             }
             Preset::RustCli
                 if config.modules.ci.management == crate::config::CiManagement::Existing =>
