@@ -1,6 +1,110 @@
 use std::process::Command;
 
 #[test]
+fn long_version_works_without_repository_or_config() {
+    assert_version_without_repository_or_config("--version");
+}
+
+#[test]
+fn short_version_works_without_repository_or_config() {
+    assert_version_without_repository_or_config("-V");
+}
+
+fn assert_version_without_repository_or_config(alias: &str) {
+    let root = std::env::temp_dir().join(format!("acme-version-{alias}-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+    let git = Command::new("git")
+        .args(["-C", root.to_str().unwrap(), "rev-parse", "--show-toplevel"])
+        .output()
+        .unwrap();
+    assert!(
+        !git.status.success(),
+        "temporary directory must be outside git"
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .current_dir(&root)
+        .env("PATH", "")
+        .arg(alias)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        format!("acme {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn version_rejects_trailing_arguments_without_printing() {
+    for alias in ["--version", "-V"] {
+        for trailing in [
+            vec!["extra"],
+            vec!["--config", "missing.toml"],
+            vec!["--version"],
+            vec!["-V"],
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+                .arg(alias)
+                .args(&trailing)
+                .output()
+                .unwrap();
+            assert!(!output.status.success(), "{alias} {trailing:?}");
+            assert!(output.stdout.is_empty(), "{alias} {trailing:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                format!("{alias} does not accept additional arguments.\n"),
+                "{alias} {trailing:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn existing_command_parsing_errors_are_preserved() {
+    for (arguments, message) in [
+        (vec![], "acme requires a command."),
+        (vec!["unknown"], "acme unknown is not implemented."),
+        (vec!["version"], "acme version is not implemented."),
+        (
+            vec!["doctor", "--unknown"],
+            "unknown doctor argument: --unknown",
+        ),
+        (
+            vec!["render", "--unknown"],
+            "unknown render argument: --unknown",
+        ),
+        (
+            vec!["compile", "--unknown"],
+            "unknown compile argument: --unknown",
+        ),
+        (
+            vec!["sync", "--unknown"],
+            "unknown sync argument: --unknown",
+        ),
+        (
+            vec!["init", "--unknown"],
+            "unknown init argument: --unknown",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+            .args(&arguments)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{arguments:?}");
+        assert!(output.stdout.is_empty(), "{arguments:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!("{message}\n"),
+            "{arguments:?}"
+        );
+    }
+}
+
+#[test]
 fn root_only_config_is_rejected_by_every_command_before_effects() {
     let document: toml::Value = toml::from_str(include_str!("../factory/factory.toml")).unwrap();
     let legacy = toml::to_string(&document["acme"]).unwrap();

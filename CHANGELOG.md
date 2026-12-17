@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+### Features
+
+- Add `acme --version` and `-V` to print the package version without a repository or config (#225).
+
 ### Bug Fixes
 
 - Write the isolated Python config to the runner temporary directory before
