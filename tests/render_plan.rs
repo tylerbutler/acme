@@ -254,6 +254,7 @@ fn plan_is_stable_and_orders_modules_paths_and_template_inputs() {
     let TemplateInputs::Ci {
         required_check,
         steps,
+        ..
     } = &ci.inputs
     else {
         panic!("CI workflow needs typed inputs");
@@ -305,6 +306,7 @@ fn mapped_fields_reach_only_their_template_inputs() {
     let TemplateInputs::Ci {
         required_check,
         steps,
+        ..
     } = &plan.outputs.last().unwrap().inputs
     else {
         panic!("missing CI inputs");

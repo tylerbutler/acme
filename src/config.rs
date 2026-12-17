@@ -57,17 +57,20 @@ struct FactoryDocument {
 fn factory_config_schema(
     generator: &mut schemars::r#gen::SchemaGenerator,
 ) -> schemars::schema::Schema {
-    let mut conditional = schemars::schema::SchemaObject::default();
-    conditional.extensions.insert(
+    let mut cargo_dist_cond = schemars::schema::SchemaObject::default();
+    cargo_dist_cond.extensions.insert(
         "if".into(),
         serde_json::json!({
             "properties": {"modules": {"properties": {"release": {
-                "required": ["enabled"],
-                "properties": {"enabled": {"const": true}}
+                "required": ["enabled", "implementation"],
+                "properties": {
+                    "enabled": {"const": true},
+                    "implementation": {"const": "cargo-dist"}
+                }
             }}}}
         }),
     );
-    conditional.extensions.insert(
+    cargo_dist_cond.extensions.insert(
         "then".into(),
         serde_json::json!({
             "properties": {
@@ -85,10 +88,56 @@ fn factory_config_schema(
             }
         }),
     );
+    let mut rust_coord_cond = schemars::schema::SchemaObject::default();
+    rust_coord_cond.extensions.insert(
+        "if".into(),
+        serde_json::json!({
+            "properties": {"modules": {"properties": {"release": {
+                "required": ["enabled", "implementation"],
+                "properties": {
+                    "enabled": {"const": true},
+                    "implementation": {"const": "rust_coordinated"}
+                }
+            }}}}
+        }),
+    );
+    rust_coord_cond.extensions.insert(
+        "then".into(),
+        serde_json::json!({
+            "properties": {
+                "profile": {"enum": ["cli", "library"]},
+                "languages": {"const": ["rust"]}
+            }
+        }),
+    );
+    let mut trellis_hex_cond = schemars::schema::SchemaObject::default();
+    trellis_hex_cond.extensions.insert(
+        "if".into(),
+        serde_json::json!({
+            "properties": {"modules": {"properties": {"release": {
+                "required": ["enabled", "implementation"],
+                "properties": {
+                    "enabled": {"const": true},
+                    "implementation": {"const": "trellis_hex"}
+                }
+            }}}}
+        }),
+    );
+    trellis_hex_cond.extensions.insert(
+        "then".into(),
+        serde_json::json!({
+            "properties": {
+                "profile": {"const": "library"},
+                "languages": {"contains": {"const": "gleam"}}
+            }
+        }),
+    );
     let mut schema = schemars::schema::SchemaObject::default();
     schema.subschemas().all_of = Some(vec![
         generator.subschema_for::<RawFactoryConfig>(),
-        conditional.into(),
+        cargo_dist_cond.into(),
+        rust_coord_cond.into(),
+        trellis_hex_cond.into(),
     ]);
     schema.into()
 }
@@ -239,6 +288,23 @@ impl FactoryConfig {
             module
                 .validate()
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        }
+        config
+            .modules
+            .ci
+            .validate()
+            .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        if config.modules.intake.enabled {
+            if !config.modules.labels_enabled() {
+                return Err(ConfigError::Parse(serde::de::Error::custom(
+                    "enabled intake requires acme.modules.labels",
+                )));
+            }
+            if !config.modules.issue_forms_enabled() {
+                return Err(ConfigError::Parse(serde::de::Error::custom(
+                    "enabled intake requires acme.modules.issue_forms",
+                )));
+            }
         }
 
         Ok(config)
@@ -743,6 +809,10 @@ pub struct ReviewEngineConfig {
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModulesConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<ToggleModuleConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_forms: Option<ToggleModuleConfig>,
     pub intake: IntakeModuleConfig,
     pub spec: SpecModuleConfig,
     pub build_cloud: BuildCloudModuleConfig,
@@ -756,6 +826,28 @@ pub struct ModulesConfig {
     pub ops: DisabledModuleConfig,
     #[serde(default, skip_serializing_if = "release_intent_is_disabled")]
     pub release_intent: Option<ReleaseIntentModuleConfig>,
+}
+
+impl ModulesConfig {
+    #[must_use]
+    pub fn labels_enabled(&self) -> bool {
+        self.labels
+            .as_ref()
+            .map_or(self.intake.enabled, |module| module.enabled)
+    }
+
+    #[must_use]
+    pub fn issue_forms_enabled(&self) -> bool {
+        self.issue_forms
+            .as_ref()
+            .map_or(self.intake.enabled, |module| module.enabled)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToggleModuleConfig {
+    pub enabled: bool,
 }
 
 #[allow(clippy::ref_option)]
@@ -820,6 +912,8 @@ pub struct ChangieReleaseIntentConfig {
     pub version_files: Vec<String>,
     #[serde(default = "default_true")]
     pub update_cargo_lock: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepare_command: Option<String>,
     #[serde(default = "default_pr_title_template")]
     pub pr_title_template: String,
     #[serde(default)]
@@ -910,6 +1004,9 @@ impl ChangieReleaseIntentConfig {
         }
         if let Some(hint) = &self.missing_entry_hint {
             validate_plain_string("missing_entry_hint", hint)?;
+        }
+        if let Some(command) = &self.prepare_command {
+            validate_ci_plain_string("prepare_command", command)?;
         }
         Ok(())
     }
@@ -1072,11 +1169,183 @@ pub struct CiModuleConfig {
     pub enabled: bool,
     #[serde(default)]
     pub management: CiManagement,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implementation: Option<CiImplementation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msrv: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gleam: Option<GleamCiConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_checks: Vec<CiProjectCheck>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflows: Vec<CiReusableWorkflowCall>,
     pub gate: String,
     pub required_checks: Vec<String>,
     pub commands: Vec<String>,
     pub step_names: Vec<String>,
     pub provides: Vec<String>,
+}
+
+impl CiModuleConfig {
+    #[must_use]
+    pub fn effective_implementation(&self) -> CiImplementation {
+        self.implementation.unwrap_or(CiImplementation::Rust)
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.management == CiManagement::Existing
+            && (self.implementation.is_some()
+                || self.msrv.is_some()
+                || self.gleam.is_some()
+                || !self.project_checks.is_empty()
+                || !self.workflows.is_empty())
+        {
+            return Err(
+                "existing CI must not set implementation, msrv, gleam, project_checks or workflows"
+                    .to_owned(),
+            );
+        }
+        let implementation = self.effective_implementation();
+        if let Some(msrv) = &self.msrv {
+            if implementation != CiImplementation::Rust {
+                return Err("ci.msrv is valid only for Rust CI".to_owned());
+            }
+            if !is_pinned_rust_version(msrv) {
+                return Err(
+                    "ci.msrv must be a pinned Rust version such as 1.88 or 1.88.0".to_owned(),
+                );
+            }
+        }
+        if let Some(gleam) = &self.gleam {
+            if !matches!(
+                implementation,
+                CiImplementation::Gleam | CiImplementation::TrellisWorkspace
+            ) {
+                return Err("ci.gleam is valid only for gleam or trellis_workspace CI".to_owned());
+            }
+            validate_version_list("ci.gleam.erlang_versions", &gleam.erlang_versions)?;
+            validate_version_list("ci.gleam.node_versions", &gleam.node_versions)?;
+        }
+        for check in &self.project_checks {
+            validate_ci_plain_string("ci.project_checks.name", &check.name)?;
+            validate_ci_plain_string("ci.project_checks.command", &check.command)?;
+        }
+        for workflow in &self.workflows {
+            validate_ci_plain_string("ci.workflows.name", &workflow.name)?;
+            validate_local_reusable_workflow(&workflow.path)?;
+            if let Some(ref_input) = &workflow.ref_input {
+                if !is_valid_input_name(ref_input) {
+                    return Err(format!("invalid ci.workflows.ref_input {ref_input:?}"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CiImplementation {
+    Rust,
+    Gleam,
+    TrellisWorkspace,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GleamCiConfig {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub erlang_versions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub node_versions: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CiProjectCheck {
+    pub name: String,
+    pub command: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CiReusableWorkflowCall {
+    pub name: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_input: Option<String>,
+}
+
+pub(crate) fn validate_local_reusable_workflow(path: &str) -> Result<(), String> {
+    if path.contains("${{") || path.chars().any(char::is_control) {
+        return Err(format!(
+            "local reusable workflow path {path:?} must not contain control characters or expressions"
+        ));
+    }
+    let Some(filename) = path.strip_prefix("./.github/workflows/") else {
+        return Err(format!(
+            "local reusable workflow path {path:?} must start with ./.github/workflows/"
+        ));
+    };
+    let valid_ext = std::path::Path::new(filename)
+        .extension()
+        .is_some_and(|ext| ext == "yml" || ext == "yaml");
+    let valid_chars = !filename.is_empty()
+        && !filename.contains('/')
+        && !filename.contains("..")
+        && !filename.starts_with('.')
+        && filename
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+    if !valid_ext || !valid_chars {
+        return Err(format!("invalid local reusable workflow path {path:?}"));
+    }
+    Ok(())
+}
+
+fn validate_ci_plain_string(field: &str, value: &str) -> Result<(), String> {
+    if value.trim().is_empty() || value.chars().any(char::is_control) || value.contains("${{") {
+        return Err(format!(
+            "{field} must be nonempty without control characters or GitHub Actions expressions"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_version_list(field: &str, versions: &[String]) -> Result<(), String> {
+    let mut seen = std::collections::BTreeSet::new();
+    for version in versions {
+        if version.is_empty()
+            || version.contains("${{")
+            || !version
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        {
+            return Err(format!("invalid version {version:?} in {field}"));
+        }
+        if !seen.insert(version.as_str()) {
+            return Err(format!("duplicate version {version:?} in {field}"));
+        }
+    }
+    Ok(())
+}
+
+fn is_pinned_rust_version(version: &str) -> bool {
+    let parts: Vec<_> = version.split('.').collect();
+    (2..=3).contains(&parts.len())
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && (part.len() == 1 || !part.starts_with('0'))
+        })
+}
+
+fn is_valid_input_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1121,6 +1390,10 @@ pub struct ReleaseModuleConfig {
     pub binary: Option<ReleaseBinaryName>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub include: Vec<ReleaseIncludePath>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rust_coordinated: Option<RustCoordinatedReleaseConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trellis_hex: Option<TrellisHexReleaseConfig>,
 }
 
 fn release_module_schema(
@@ -1129,60 +1402,84 @@ fn release_module_schema(
     let mut schema = ReleaseModuleConfig::json_schema(generator).into_object();
     schema.extensions.insert(
         "allOf".into(),
-        serde_json::json!([
-            {
-                "if": {
-                    "required": ["enabled"],
-                    "properties": {"enabled": {"const": true}}
-                },
-                "then": {
-                    "required": ["implementation", "release_label", "dist_config"],
-                    "properties": {
-                        "implementation": generator.subschema_for::<ReleaseImplementation>(),
-                        "release_label": generator.subschema_for::<ReleaseLabel>(),
-                        "dist_config": generator.subschema_for::<ReleaseDistConfig>()
-                    }
-                }
+        serde_json::Value::Array(release_module_schema_rules(generator)),
+    );
+    schema.into()
+}
+
+fn release_module_schema_rules(
+    generator: &mut schemars::r#gen::SchemaGenerator,
+) -> Vec<serde_json::Value> {
+    let impl_rules = vec![
+        serde_json::json!({
+            "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
+            "then": {
+                "required": ["implementation"],
+                "properties": {"implementation": generator.subschema_for::<ReleaseImplementation>()}
+            }
+        }),
+        serde_json::json!({
+            "if": {
+                "required": ["enabled", "implementation"],
+                "properties": {"enabled": {"const": true}, "implementation": {"const": "cargo-dist"}}
             },
-            {
-                "if": {
-                    "required": ["enabled", "dist_config"],
-                    "properties": {
-                        "enabled": {"const": true},
-                        "dist_config": {"const": "generated"}
-                    }
-                },
-                "then": {
-                    "required": ["binary", "include"],
-                    "properties": {
-                        "binary": generator.subschema_for::<ReleaseBinaryName>(),
-                        "include": {
-                            "type": "array",
-                            "minItems": 1,
-                            "uniqueItems": true,
-                            "items": generator.subschema_for::<ReleaseIncludePath>()
-                        }
-                    }
+            "then": {
+                "required": ["release_label", "dist_config"],
+                "properties": {
+                    "release_label": generator.subschema_for::<ReleaseLabel>(),
+                    "dist_config": generator.subschema_for::<ReleaseDistConfig>()
                 }
+            }
+        }),
+        serde_json::json!({
+            "if": {
+                "required": ["enabled", "implementation"],
+                "properties": {"enabled": {"const": true}, "implementation": {"const": "rust_coordinated"}}
             },
-            {
-                "if": {
-                    "required": ["enabled", "dist_config"],
-                    "properties": {
-                        "enabled": {"const": true},
-                        "dist_config": {"const": "existing"}
-                    }
-                },
-                "then": {
-                    "properties": {
-                        "binary": {"type": "null"},
-                        "include": {"maxItems": 0}
+            "then": {
+                "required": ["rust_coordinated"],
+                "properties": {"rust_coordinated": generator.subschema_for::<RustCoordinatedReleaseConfig>()}
+            }
+        }),
+        serde_json::json!({
+            "if": {
+                "required": ["enabled", "implementation"],
+                "properties": {"enabled": {"const": true}, "implementation": {"const": "trellis_hex"}}
+            },
+            "then": {
+                "required": ["trellis_hex"],
+                "properties": {"trellis_hex": generator.subschema_for::<TrellisHexReleaseConfig>()}
+            }
+        }),
+        serde_json::json!({
+            "if": {
+                "required": ["enabled", "dist_config"],
+                "properties": {"enabled": {"const": true}, "dist_config": {"const": "generated"}}
+            },
+            "then": {
+                "required": ["binary", "include"],
+                "properties": {
+                    "binary": generator.subschema_for::<ReleaseBinaryName>(),
+                    "include": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": generator.subschema_for::<ReleaseIncludePath>()
                     }
                 }
             }
-        ]),
-    );
-    schema.into()
+        }),
+        serde_json::json!({
+            "if": {
+                "required": ["enabled", "dist_config"],
+                "properties": {"enabled": {"const": true}, "dist_config": {"const": "existing"}}
+            },
+            "then": {
+                "properties": {"binary": {"type": "null"}, "include": {"maxItems": 0}}
+            }
+        }),
+    ];
+    impl_rules
 }
 
 impl ReleaseModuleConfig {
@@ -1195,9 +1492,33 @@ impl ReleaseModuleConfig {
         if !self.enabled {
             return Ok(());
         }
+        match self.implementation {
+            Some(ReleaseImplementation::CargoDist) => {
+                self.validate_cargo_dist(profile, languages, bypass_actors)
+            }
+            Some(ReleaseImplementation::RustCoordinated) => {
+                self.validate_rust_coordinated(profile, languages)
+            }
+            Some(ReleaseImplementation::TrellisHex) => {
+                self.validate_trellis_hex(profile, languages)
+            }
+            None => Err(
+                "enabled release requires an implementation (cargo-dist, rust_coordinated, or trellis_hex)",
+            ),
+        }
+    }
+
+    fn validate_cargo_dist(
+        &self,
+        profile: &str,
+        languages: &[String],
+        bypass_actors: &[BypassActorConfig],
+    ) -> Result<(), &'static str> {
+        if self.rust_coordinated.is_some() || self.trellis_hex.is_some() {
+            return Err("cargo-dist release must not set rust_coordinated or trellis_hex");
+        }
         if profile != "cli"
             || !matches!(languages, [language] if language == "rust")
-            || self.implementation != Some(ReleaseImplementation::CargoDist)
             || self.release_label.is_none()
         {
             return Err(
@@ -1236,6 +1557,147 @@ impl ReleaseModuleConfig {
         }
         Ok(())
     }
+
+    fn validate_rust_coordinated(
+        &self,
+        profile: &str,
+        languages: &[String],
+    ) -> Result<(), &'static str> {
+        if self.trellis_hex.is_some() || self.release_label.is_some() || self.dist_config.is_some()
+        {
+            return Err(
+                "rust_coordinated release must not set trellis_hex, release_label, or top-level dist_config",
+            );
+        }
+        if !matches!(profile, "cli" | "library")
+            || !matches!(languages, [language] if language == "rust")
+        {
+            return Err("rust_coordinated release requires a Rust CLI or Rust library");
+        }
+        let coordinated = self
+            .rust_coordinated
+            .as_ref()
+            .ok_or("rust_coordinated release requires a rust_coordinated table")?;
+        if !coordinated.crates_io && coordinated.cargo_dist.is_none() {
+            return Err(
+                "rust_coordinated release requires at least one of crates_io or cargo_dist",
+            );
+        }
+        if coordinated.crates_io {
+            let Some(secret) = coordinated.crates_io_token_secret.as_deref() else {
+                return Err(
+                    "rust_coordinated with crates_io = true requires crates_io_token_secret",
+                );
+            };
+            if validate_secret_name("crates_io_token_secret", secret).is_err() {
+                return Err("invalid rust_coordinated crates_io_token_secret");
+            }
+        }
+        match coordinated.cargo_dist {
+            Some(ReleaseDistConfig::Generated) => {
+                if self.binary.is_none() || self.include.is_empty() {
+                    return Err(
+                        "rust_coordinated with cargo_dist = \"generated\" requires binary and nonempty include",
+                    );
+                }
+            }
+            Some(ReleaseDistConfig::Existing) | None => {
+                if self.binary.is_some() || !self.include.is_empty() {
+                    return Err(
+                        "rust_coordinated must not set binary or include unless cargo_dist = \"generated\"",
+                    );
+                }
+            }
+        }
+        if let Some(workflow) = coordinated.post_publish_workflow.as_deref() {
+            if validate_local_reusable_workflow(workflow).is_err() {
+                return Err("invalid rust_coordinated post_publish_workflow");
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_trellis_hex(
+        &self,
+        profile: &str,
+        languages: &[String],
+    ) -> Result<(), &'static str> {
+        if self.rust_coordinated.is_some()
+            || self.release_label.is_some()
+            || self.dist_config.is_some()
+            || self.binary.is_some()
+            || !self.include.is_empty()
+        {
+            return Err("trellis_hex release must not set cargo-dist or rust_coordinated fields");
+        }
+        if profile != "library" || !languages.iter().any(|lang| lang == "gleam") {
+            return Err("trellis_hex release requires a Gleam or mixed Gleam/Rust library");
+        }
+        let hex = self
+            .trellis_hex
+            .as_ref()
+            .ok_or("trellis_hex release requires a trellis_hex table")?;
+        if validate_secret_name("hex_api_key_secret", &hex.hex_api_key_secret).is_err()
+            || validate_secret_name("app_id_secret", &hex.app_id_secret).is_err()
+            || validate_secret_name("app_private_key_secret", &hex.app_private_key_secret).is_err()
+        {
+            return Err("invalid trellis_hex secret name");
+        }
+        if let Some(workflow) = hex.qualification_workflow.as_deref() {
+            if validate_local_reusable_workflow(workflow).is_err() {
+                return Err("invalid trellis_hex qualification_workflow");
+            }
+        }
+        Ok(())
+    }
+}
+
+const fn default_crates_io_enabled() -> bool {
+    true
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn default_crates_io_token_secret() -> Option<String> {
+    Some("CARGO_REGISTRY_TOKEN".to_owned())
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RustCoordinatedReleaseConfig {
+    #[serde(default = "default_crates_io_enabled")]
+    pub crates_io: bool,
+    #[serde(
+        default = "default_crates_io_token_secret",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub crates_io_token_secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cargo_dist: Option<ReleaseDistConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_publish_workflow: Option<String>,
+}
+
+fn default_hex_api_key_secret() -> String {
+    "HEX_API_KEY".to_owned()
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrellisHexReleaseConfig {
+    #[serde(default)]
+    pub workspace: bool,
+    #[serde(default = "default_hex_api_key_secret")]
+    pub hex_api_key_secret: String,
+    #[serde(default = "default_release_app_id_secret")]
+    pub app_id_secret: String,
+    #[serde(default = "default_release_app_private_key_secret")]
+    pub app_private_key_secret: String,
+    #[serde(default)]
+    pub lockfile_refresh: bool,
+    #[serde(default)]
+    pub require_sbom_attestation: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualification_workflow: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1249,6 +1711,10 @@ pub enum ReleaseDistConfig {
 pub enum ReleaseImplementation {
     #[serde(rename = "cargo-dist")]
     CargoDist,
+    #[serde(rename = "rust_coordinated")]
+    RustCoordinated,
+    #[serde(rename = "trellis_hex")]
+    TrellisHex,
 }
 
 /// A Cargo binary target name used in generated cargo-dist configuration.

@@ -99,6 +99,8 @@ fn gleam_library_requires_existing_ci_and_library_guardrails() {
         assert!(select(&invalid).is_err());
     }
     input.languages.push("rust".into());
+    assert_eq!(select(&input).unwrap(), Preset::Mixed);
+    input.languages = vec!["gleam".into(), "python".into()];
     assert!(select(&input).is_err());
     input.languages = vec!["gleam".into(), "gleam".into()];
     assert!(select(&input).is_err());

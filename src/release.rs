@@ -1,6 +1,6 @@
 //! Local, static release prerequisites. Never execute Cargo, Git or cargo-dist.
 use crate::FactoryConfig;
-use crate::config::ReleaseDistConfig;
+use crate::config::{ReleaseDistConfig, ReleaseImplementation};
 use crate::render::{SyncError, check_directories, read_regular};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
@@ -86,6 +86,15 @@ pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
     }
     let root = std::path::absolute(root).map_err(|source| error(&source.to_string()))?;
     check_directories(&root)?;
+    match config.modules.release.implementation {
+        Some(ReleaseImplementation::RustCoordinated) => {
+            return preflight_rust_coordinated(config, &root);
+        }
+        Some(ReleaseImplementation::TrellisHex) => {
+            return preflight_trellis_hex(config, &root);
+        }
+        Some(ReleaseImplementation::CargoDist) | None => {}
+    }
     let cargo = document(&root, "Cargo.toml")?;
     let package = cargo
         .get("package")
@@ -141,6 +150,98 @@ pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
         return Err(error("changelog must be nonempty"));
     }
     overlapping_publishers(&root)
+}
+
+fn preflight_rust_coordinated(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+    let coordinated = config
+        .modules
+        .release
+        .rust_coordinated
+        .as_ref()
+        .ok_or_else(|| error("rust_coordinated requires a rust_coordinated table"))?;
+    let cargo = document(root, "Cargo.toml")?;
+    let package = cargo
+        .get("package")
+        .and_then(Value::as_table)
+        .ok_or_else(|| error("requires a root Cargo package"))?;
+    let package_name = package
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|value| name(value))
+        .ok_or_else(|| error("invalid package name"))?;
+    let version = package
+        .get("version")
+        .and_then(Value::as_str)
+        .filter(|value| stable_version(value, 3))
+        .ok_or_else(|| error("requires a literal stable package version"))?;
+    validate_lock_and_toolchain(root, package_name, version)?;
+    if let Some(dist_mode) = coordinated.cargo_dist {
+        validate_dist_profile(&cargo)?;
+        if dist_mode == ReleaseDistConfig::Existing
+            && read_regular(&root.join("dist-workspace.toml"))?.is_none()
+            && package
+                .get("metadata")
+                .and_then(|value| value.get("dist"))
+                .is_none()
+        {
+            return Err(error(
+                "cargo_dist = \"existing\" requires dist-workspace.toml or [package.metadata.dist]",
+            ));
+        }
+    }
+    if let Some(workflow) = coordinated.post_publish_workflow.as_deref() {
+        let relative = workflow.trim_start_matches("./");
+        required(root, relative)?;
+    }
+    if required(root, "CHANGELOG.md")?.is_empty() {
+        return Err(error("changelog must be nonempty"));
+    }
+    Ok(())
+}
+
+fn preflight_trellis_hex(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+    let hex = config
+        .modules
+        .release
+        .trellis_hex
+        .as_ref()
+        .ok_or_else(|| error("trellis_hex requires a trellis_hex table"))?;
+    let gleam = document(root, "gleam.toml")?;
+    if !gleam
+        .get("tools")
+        .and_then(Value::as_table)
+        .and_then(|tools| tools.get("trellis"))
+        .is_some_and(Value::is_table)
+    {
+        return Err(error("gleam.toml requires a [tools.trellis] table"));
+    }
+    let mut mise_count = 0usize;
+    let mut has_trellis = false;
+    for path in [".mise.toml", "mise.toml"] {
+        if read_regular(&root.join(path))?.is_some() {
+            let mise = document(root, path)?;
+            if mise
+                .get("tools")
+                .and_then(Value::as_table)
+                .and_then(|tools| tools.get("trellis"))
+                .and_then(Value::as_str)
+                .is_some_and(|version| !version.trim().is_empty())
+            {
+                has_trellis = true;
+            }
+            mise_count += 1;
+        }
+    }
+    if mise_count != 1 || !has_trellis {
+        return Err(error(
+            "trellis_hex requires exactly one root mise.toml or .mise.toml with pinned [tools].trellis",
+        ));
+    }
+    if let Some(workflow) = hex.qualification_workflow.as_deref() {
+        let relative = workflow.trim_start_matches("./");
+        required(root, relative)?;
+    }
+    Ok(())
 }
 
 fn validate_dist_profile(cargo: &Value) -> Result<(), SyncError> {

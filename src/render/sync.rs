@@ -326,20 +326,41 @@ fn prepare_init(
         Err(error) => return Err(io_error(&record_path, &error)),
     }
     crate::release_intent::preflight(config, root).map_err(SyncError)?;
-    let library_inputs = match preset {
-        Preset::RustCli => {
-            if config.modules.ci.management == CiManagement::Existing {
-                presets::preflight_existing_cli(root)?;
-            } else {
-                init::preflight(config, root)?;
+    let library_inputs = if config.modules.ci.enabled {
+        match preset {
+            Preset::RustCli => {
+                if config.modules.ci.management == CiManagement::Existing {
+                    presets::preflight_existing_cli(root)?;
+                } else {
+                    init::preflight(config, root)?;
+                }
+                None
             }
-            None
+            Preset::RustLibrary => Some(presets::preflight_library(root)?),
+            Preset::GleamLibrary => {
+                if config.modules.ci.management == CiManagement::Generated {
+                    presets::preflight_gleam_generated(
+                        root,
+                        config.modules.ci.effective_implementation(),
+                    )?;
+                } else {
+                    presets::preflight_gleam(root)?;
+                }
+                None
+            }
+            Preset::Mixed => {
+                presets::preflight_mixed(root, &config.languages, config.modules.ci.management)?;
+                if config.modules.ci.management == CiManagement::Generated {
+                    presets::preflight_gleam_generated(
+                        root,
+                        config.modules.ci.effective_implementation(),
+                    )?;
+                }
+                None
+            }
         }
-        Preset::RustLibrary => Some(presets::preflight_library(root)?),
-        Preset::GleamLibrary => {
-            presets::preflight_gleam(root)?;
-            None
-        }
+    } else {
+        None
     };
     let before = read_regular(&root.join("factory/factory.toml"))?;
     if before.as_deref().is_some_and(|existing| existing != bytes) {

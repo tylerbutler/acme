@@ -18,11 +18,15 @@
                 "properties": {
                   "release": {
                     "required": [
-                      "enabled"
+                      "enabled",
+                      "implementation"
                     ],
                     "properties": {
                       "enabled": {
                         "const": true
+                      },
+                      "implementation": {
+                        "const": "cargo-dist"
                       }
                     }
                   }
@@ -50,6 +54,81 @@
               },
               "profile": {
                 "const": "cli"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "modules": {
+                "properties": {
+                  "release": {
+                    "required": [
+                      "enabled",
+                      "implementation"
+                    ],
+                    "properties": {
+                      "enabled": {
+                        "const": true
+                      },
+                      "implementation": {
+                        "const": "rust_coordinated"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "languages": {
+                "const": [
+                  "rust"
+                ]
+              },
+              "profile": {
+                "enum": [
+                  "cli",
+                  "library"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "modules": {
+                "properties": {
+                  "release": {
+                    "required": [
+                      "enabled",
+                      "implementation"
+                    ],
+                    "properties": {
+                      "enabled": {
+                        "const": true
+                      },
+                      "implementation": {
+                        "const": "trellis_hex"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "languages": {
+                "contains": {
+                  "const": "gleam"
+                }
+              },
+              "profile": {
+                "const": "library"
               }
             }
           }
@@ -303,6 +382,12 @@
           "minLength": 1,
           "pattern": "^(?:[^{}\\x00-\\x1f\\x7f]|\\{version\\})+$"
         },
+        "prepare_command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "update_cargo_lock": {
           "default": true,
           "type": "boolean"
@@ -336,6 +421,14 @@
       },
       "additionalProperties": false
     },
+    "CiImplementation": {
+      "type": "string",
+      "enum": [
+        "rust",
+        "gleam",
+        "trellis_workspace"
+      ]
+    },
     "CiManagement": {
       "type": "string",
       "enum": [
@@ -366,6 +459,26 @@
         "gate": {
           "type": "string"
         },
+        "gleam": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GleamCiConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "implementation": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CiImplementation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "management": {
           "default": "generated",
           "allOf": [
@@ -373,6 +486,18 @@
               "$ref": "#/definitions/CiManagement"
             }
           ]
+        },
+        "msrv": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CiProjectCheck"
+          }
         },
         "provides": {
           "type": "array",
@@ -391,6 +516,50 @@
           "items": {
             "type": "string"
           }
+        },
+        "workflows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CiReusableWorkflowCall"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "CiProjectCheck": {
+      "type": "object",
+      "required": [
+        "command",
+        "name"
+      ],
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CiReusableWorkflowCall": {
+      "type": "object",
+      "required": [
+        "name",
+        "path"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "ref_input": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -578,6 +747,24 @@
       },
       "additionalProperties": false
     },
+    "GleamCiConfig": {
+      "type": "object",
+      "properties": {
+        "erlang_versions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "node_versions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "IntakeModuleConfig": {
       "type": "object",
       "required": [
@@ -707,6 +894,26 @@
         "intake": {
           "$ref": "#/definitions/IntakeModuleConfig"
         },
+        "issue_forms": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ToggleModuleConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labels": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ToggleModuleConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "merge": {
           "$ref": "#/definitions/MergeModuleConfig"
         },
@@ -729,19 +936,93 @@
               },
               "then": {
                 "required": [
+                  "implementation"
+                ],
+                "properties": {
+                  "implementation": {
+                    "$ref": "#/definitions/ReleaseImplementation"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "enabled",
+                  "implementation"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "cargo-dist"
+                  }
+                }
+              },
+              "then": {
+                "required": [
                   "dist_config",
-                  "implementation",
                   "release_label"
                 ],
                 "properties": {
                   "dist_config": {
                     "$ref": "#/definitions/ReleaseDistConfig"
                   },
-                  "implementation": {
-                    "$ref": "#/definitions/ReleaseImplementation"
-                  },
                   "release_label": {
                     "$ref": "#/definitions/ReleaseLabel"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "enabled",
+                  "implementation"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "rust_coordinated"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "rust_coordinated"
+                ],
+                "properties": {
+                  "rust_coordinated": {
+                    "$ref": "#/definitions/RustCoordinatedReleaseConfig"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "enabled",
+                  "implementation"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "trellis_hex"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "trellis_hex"
+                ],
+                "properties": {
+                  "trellis_hex": {
+                    "$ref": "#/definitions/TrellisHexReleaseConfig"
                   }
                 }
               }
@@ -853,6 +1134,26 @@
               "anyOf": [
                 {
                   "$ref": "#/definitions/ReleaseLabel"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rust_coordinated": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RustCoordinatedReleaseConfig"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "trellis_hex": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/TrellisHexReleaseConfig"
                 },
                 {
                   "type": "null"
@@ -974,7 +1275,9 @@
     "ReleaseImplementation": {
       "type": "string",
       "enum": [
-        "cargo-dist"
+        "cargo-dist",
+        "rust_coordinated",
+        "trellis_hex"
       ]
     },
     "ReleaseIncludePath": {
@@ -1189,6 +1492,39 @@
         "~DEFAULT_BRANCH"
       ]
     },
+    "RustCoordinatedReleaseConfig": {
+      "type": "object",
+      "properties": {
+        "cargo_dist": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReleaseDistConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "crates_io": {
+          "default": true,
+          "type": "boolean"
+        },
+        "crates_io_token_secret": {
+          "default": "CARGO_REGISTRY_TOKEN",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "post_publish_workflow": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "SpecModuleConfig": {
       "type": "object",
       "required": [
@@ -1223,6 +1559,18 @@
       },
       "additionalProperties": false
     },
+    "ToggleModuleConfig": {
+      "type": "object",
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "ToolchainConfig": {
       "type": "object",
       "required": [
@@ -1235,6 +1583,42 @@
         },
         "gh_aw": {
           "$ref": "#/definitions/GhAwToolchainConfig"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TrellisHexReleaseConfig": {
+      "type": "object",
+      "properties": {
+        "app_id_secret": {
+          "default": "RELEASE_APP_ID",
+          "type": "string"
+        },
+        "app_private_key_secret": {
+          "default": "RELEASE_APP_PRIVATE_KEY",
+          "type": "string"
+        },
+        "hex_api_key_secret": {
+          "default": "HEX_API_KEY",
+          "type": "string"
+        },
+        "lockfile_refresh": {
+          "default": false,
+          "type": "boolean"
+        },
+        "qualification_workflow": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "require_sbom_attestation": {
+          "default": false,
+          "type": "boolean"
+        },
+        "workspace": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "additionalProperties": false

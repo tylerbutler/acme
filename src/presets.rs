@@ -1,5 +1,5 @@
 use crate::FactoryConfig;
-use crate::config::CiManagement;
+use crate::config::{CiImplementation, CiManagement};
 use crate::render::RenderPlanError;
 
 mod existing_cli;
@@ -19,6 +19,7 @@ pub enum Preset {
     RustCli,
     RustLibrary,
     GleamLibrary,
+    Mixed,
 }
 
 pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
@@ -45,41 +46,25 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
         )
         .map_err(|message| RenderPlanError(message.to_owned()))?;
     let ci = &config.modules.ci;
-    match ci.management {
-        CiManagement::Generated => {
-            if preset == Preset::GleamLibrary {
-                return Err(RenderPlanError(
-                    "Gleam generated CI is unsupported; configure existing CI".into(),
-                ));
-            }
-            if preset != Preset::RustCli && (!ci.enabled || !has_strict_guardrails(config)) {
-                return Err(RenderPlanError(
-                    "library requires L3, disabled automatic dispatch and review, enabled CI and human merge".into(),
-                ));
-            }
-            if ci.enabled
-                && (ci.gate != "required-status-check"
-                    || ci.required_checks.len() != 1
-                    || ci.required_checks[0].trim().is_empty()
-                    || ci.commands.is_empty()
-                    || ci.commands.len() != ci.step_names.len()
-                    || ci
-                        .commands
-                        .iter()
-                        .chain(&ci.step_names)
-                        .any(|value| value.trim().is_empty()))
-            {
-                return Err(RenderPlanError(
-                    "unsupported CI gate or inputs: use required-status-check, one required check, and one nonempty step name per command".into()
-                ));
-            }
-            if preset == Preset::RustLibrary && ci.commands != LIBRARY_COMMANDS {
-                return Err(RenderPlanError(
-                    "generated library CI requires the four fixed library commands in order".into(),
-                ));
-            }
+    if ci.enabled {
+        match ci.management {
+            CiManagement::Generated => validate_generated_ci(config, preset)?,
+            CiManagement::Existing => validate_existing_ci(config)?,
         }
-        CiManagement::Existing => validate_existing_ci(config)?,
+    } else if ci.management == CiManagement::Existing && config.modules.merge.enabled {
+        return Err(RenderPlanError(
+            "existing CI with required-CI merge gate requires enabled CI".into(),
+        ));
+    } else if preset != Preset::RustCli
+        && (config.modules.merge.enabled
+            || config.autonomy != "L3"
+            || config.coordinator.automatic_dispatch
+            || config.engines.review.enabled
+            || config.modules.merge.auto_merge)
+    {
+        return Err(RenderPlanError(
+            "library requires L3, disabled automatic dispatch and review, and human merge".into(),
+        ));
     }
     let merge = &config.modules.merge;
     if merge.enabled
@@ -105,6 +90,67 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     Ok(preset)
 }
 
+fn validate_generated_ci(config: &FactoryConfig, preset: Preset) -> Result<(), RenderPlanError> {
+    let ci = &config.modules.ci;
+    if ci.enabled && preset == Preset::GleamLibrary && ci.implementation.is_none() {
+        return Err(RenderPlanError(
+            "Gleam generated CI is unsupported; configure existing CI".into(),
+        ));
+    }
+    if ci.enabled && preset == Preset::Mixed && ci.implementation.is_none() {
+        return Err(RenderPlanError(
+            "mixed-language generated CI requires an explicit modules.ci.implementation".into(),
+        ));
+    }
+    if let Some(implementation) = ci.implementation {
+        match implementation {
+            CiImplementation::Rust if !matches!(preset, Preset::RustCli | Preset::RustLibrary) => {
+                return Err(RenderPlanError(
+                    "Rust CI implementation requires a Rust preset".into(),
+                ));
+            }
+            CiImplementation::Gleam | CiImplementation::TrellisWorkspace
+                if !matches!(preset, Preset::GleamLibrary | Preset::Mixed) =>
+            {
+                return Err(RenderPlanError(
+                    "Gleam CI implementation requires a Gleam or mixed Gleam/Rust preset".into(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    if preset != Preset::RustCli && (!ci.enabled || !has_strict_guardrails(config)) {
+        return Err(RenderPlanError(
+            "library requires L3, disabled automatic dispatch and review, enabled CI and human merge".into(),
+        ));
+    }
+    if ci.enabled
+        && (ci.gate != "required-status-check"
+            || ci.required_checks.len() != 1
+            || ci.required_checks[0].trim().is_empty()
+            || ci.commands.is_empty()
+            || ci.commands.len() != ci.step_names.len()
+            || ci
+                .commands
+                .iter()
+                .chain(&ci.step_names)
+                .any(|value| value.trim().is_empty()))
+    {
+        return Err(RenderPlanError(
+            "unsupported CI gate or inputs: use required-status-check, one required check, and one nonempty step name per command".into(),
+        ));
+    }
+    if preset == Preset::RustLibrary
+        && ci.effective_implementation() == CiImplementation::Rust
+        && ci.commands != LIBRARY_COMMANDS
+    {
+        return Err(RenderPlanError(
+            "generated library CI requires the four fixed library commands in order".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn select_combination(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     Ok(
         match (config.profile.as_str(), config.languages.as_slice()) {
@@ -117,13 +163,118 @@ fn select_combination(config: &FactoryConfig) -> Result<Preset, RenderPlanError>
                         .into(),
                 ));
             }
+            ("cli" | "library", [first, second])
+                if (first == "gleam" && second == "rust")
+                    || (first == "rust" && second == "gleam") =>
+            {
+                Preset::Mixed
+            }
             _ => {
                 return Err(RenderPlanError(
-                "unsupported render preset: use Rust CLI, Rust library, or Gleam library with existing CI; select exactly one supported language".into(),
+                "unsupported render preset: use Rust CLI, Rust library, Gleam library, or mixed Gleam/Rust".into(),
             ));
             }
         },
     )
+}
+
+#[allow(
+    clippy::redundant_pub_crate,
+    reason = "preflight is an internal contract"
+)]
+pub(crate) fn preflight_mixed(
+    root: &std::path::Path,
+    languages: &[String],
+    ci_management: CiManagement,
+) -> Result<(), crate::render::SyncError> {
+    let root = crate::render::checked_root(root, "mixed")?;
+    if ci_management == CiManagement::Existing {
+        crate::render::read_regular(&root.join(".github/workflows/ci.yml"))?.ok_or_else(|| {
+            crate::render::SyncError(
+                "missing .github/workflows/ci.yml; prepare the authored file".into(),
+            )
+        })?;
+    }
+    let has_gleam = languages.iter().any(|language| language == "gleam");
+    let has_rust = languages.iter().any(|language| language == "rust");
+    if has_gleam {
+        crate::render::read_regular(&root.join("gleam.toml"))?.ok_or_else(|| {
+            crate::render::SyncError("missing gleam.toml; prepare the authored file".into())
+        })?;
+    } else if has_rust {
+        crate::render::read_regular(&root.join("Cargo.toml"))?.ok_or_else(|| {
+            crate::render::SyncError("missing Cargo.toml; prepare the authored file".into())
+        })?;
+    }
+    Ok(())
+}
+
+#[allow(
+    clippy::redundant_pub_crate,
+    reason = "preflight is an internal contract"
+)]
+pub(crate) fn preflight_gleam_generated(
+    root: &std::path::Path,
+    implementation: CiImplementation,
+) -> Result<(), crate::render::SyncError> {
+    let root = crate::render::checked_root(root, "gleam")?;
+    let bytes = crate::render::read_regular(&root.join("gleam.toml"))?.ok_or_else(|| {
+        crate::render::SyncError("missing gleam.toml; prepare the authored file".into())
+    })?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| crate::render::SyncError("gleam.toml must be valid UTF-8".into()))?;
+    let doc: toml::Value = toml::from_str(text)
+        .map_err(|_| crate::render::SyncError("gleam.toml must be valid TOML".into()))?;
+    match implementation {
+        CiImplementation::Gleam => {
+            if doc
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .is_none_or(|name| name.trim().is_empty())
+            {
+                return Err(crate::render::SyncError(
+                    "gleam.toml must declare a nonempty package name".into(),
+                ));
+            }
+        }
+        CiImplementation::TrellisWorkspace => {
+            if !doc
+                .get("tools")
+                .and_then(toml::Value::as_table)
+                .and_then(|tools| tools.get("trellis"))
+                .is_some_and(toml::Value::is_table)
+            {
+                return Err(crate::render::SyncError(
+                    "gleam.toml must contain a [tools.trellis] table for trellis_workspace CI"
+                        .into(),
+                ));
+            }
+            let mut mise_count = 0usize;
+            for path in [".mise.toml", "mise.toml"] {
+                if let Some(mise_bytes) = crate::render::read_regular(&root.join(path))? {
+                    let mise_text = std::str::from_utf8(&mise_bytes).map_err(|_| {
+                        crate::render::SyncError(format!("{path} must be valid UTF-8"))
+                    })?;
+                    let mise_doc: toml::Value = toml::from_str(mise_text).map_err(|_| {
+                        crate::render::SyncError(format!("{path} must be valid TOML"))
+                    })?;
+                    if !mise_doc.get("tools").is_some_and(toml::Value::is_table) {
+                        return Err(crate::render::SyncError(format!(
+                            "{path} must contain a [tools] table"
+                        )));
+                    }
+                    mise_count += 1;
+                }
+            }
+            if mise_count != 1 {
+                return Err(crate::render::SyncError(
+                    "trellis_workspace CI requires exactly one root mise.toml or .mise.toml".into(),
+                ));
+            }
+        }
+        CiImplementation::Rust => {}
+    }
+    Ok(())
 }
 
 #[allow(
@@ -150,7 +301,10 @@ fn has_strict_guardrails(config: &FactoryConfig) -> bool {
 fn validate_existing_ci(config: &FactoryConfig) -> Result<(), RenderPlanError> {
     let ci = &config.modules.ci;
     if !ci.enabled {
-        return Err(RenderPlanError("existing CI requires enabled CI".into()));
+        if config.modules.merge.enabled {
+            return Err(RenderPlanError("existing CI requires enabled CI".into()));
+        }
+        return Ok(());
     }
     if !has_strict_guardrails(config) {
         return Err(RenderPlanError(

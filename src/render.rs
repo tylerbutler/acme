@@ -1,6 +1,7 @@
 use crate::config::{
-    BypassActorConfig, CiManagement, ReleaseIntentModuleConfig, RequiredStatusCheckConfig,
-    RulesetTargetRef,
+    BypassActorConfig, CiImplementation, CiManagement, CiProjectCheck, CiReusableWorkflowCall,
+    GleamCiConfig, ReleaseImplementation, ReleaseIntentModuleConfig, RequiredStatusCheckConfig,
+    RulesetTargetRef, RustCoordinatedReleaseConfig, TrellisHexReleaseConfig,
 };
 use crate::presets::{LibraryInputs, Preset};
 use crate::{BuiltinModule, ConfigBinding, FactoryConfig, ModuleManifest, builtin_modules};
@@ -132,22 +133,50 @@ pub(crate) fn m2_byte_plan(
             .map_err(|error| RenderPlanError(error.to_string()))?;
     }
     crate::release_intent::preflight(config, root).map_err(RenderPlanError)?;
-    let library_inputs = match preset {
-        Preset::RustLibrary => Some(
-            crate::presets::preflight_library(root)
-                .map_err(|error| RenderPlanError(error.to_string()))?,
-        ),
-        Preset::GleamLibrary => {
-            crate::presets::preflight_gleam(root)
+    let library_inputs = if config.modules.ci.enabled {
+        match preset {
+            Preset::RustLibrary => Some(
+                crate::presets::preflight_library(root)
+                    .map_err(|error| RenderPlanError(error.to_string()))?,
+            ),
+            Preset::GleamLibrary => {
+                if config.modules.ci.management == CiManagement::Generated {
+                    crate::presets::preflight_gleam_generated(
+                        root,
+                        config.modules.ci.effective_implementation(),
+                    )
+                    .map_err(|error| RenderPlanError(error.to_string()))?;
+                } else {
+                    crate::presets::preflight_gleam(root)
+                        .map_err(|error| RenderPlanError(error.to_string()))?;
+                }
+                None
+            }
+            Preset::Mixed => {
+                crate::presets::preflight_mixed(
+                    root,
+                    &config.languages,
+                    config.modules.ci.management,
+                )
                 .map_err(|error| RenderPlanError(error.to_string()))?;
-            None
+                if config.modules.ci.management == CiManagement::Generated {
+                    crate::presets::preflight_gleam_generated(
+                        root,
+                        config.modules.ci.effective_implementation(),
+                    )
+                    .map_err(|error| RenderPlanError(error.to_string()))?;
+                }
+                None
+            }
+            Preset::RustCli if config.modules.ci.management == CiManagement::Existing => {
+                crate::presets::preflight_existing_cli(root)
+                    .map_err(|error| RenderPlanError(error.to_string()))?;
+                None
+            }
+            Preset::RustCli => None,
         }
-        Preset::RustCli if config.modules.ci.management == CiManagement::Existing => {
-            crate::presets::preflight_existing_cli(root)
-                .map_err(|error| RenderPlanError(error.to_string()))?;
-            None
-        }
-        Preset::RustCli => None,
+    } else {
+        None
     };
     m2_byte_plan_with_inputs(&plan, preset, library_inputs.as_ref())
 }
@@ -208,6 +237,14 @@ pub enum TemplateInputs {
         repository: String,
         label: crate::config::ReleaseLabel,
     },
+    ReleaseCoordinated {
+        repository: String,
+        config: RustCoordinatedReleaseConfig,
+    },
+    ReleaseTrellisHex {
+        repository: String,
+        config: TrellisHexReleaseConfig,
+    },
     ReleaseDist {
         binary: crate::config::ReleaseBinaryName,
         include: Vec<crate::config::ReleaseIncludePath>,
@@ -215,6 +252,11 @@ pub enum TemplateInputs {
     Ci {
         required_check: String,
         steps: Vec<CiStep>,
+        implementation: CiImplementation,
+        msrv: Option<String>,
+        gleam: Option<GleamCiConfig>,
+        project_checks: Vec<CiProjectCheck>,
+        workflows: Vec<CiReusableWorkflowCall>,
     },
     Ruleset {
         name: String,
@@ -305,11 +347,25 @@ pub fn build_render_plan_with_catalog(
         if let Some((module, manifest, true)) = modules.remove(&name) {
             let skip_ci_outputs =
                 name == "ci" && config.modules.ci.management == CiManagement::Existing;
-            let skip_dist_output = name == "github-release-execution"
-                && config.modules.release.dist_config
-                    != Some(crate::config::ReleaseDistConfig::Generated);
+            let skip_rust_setup = name == "ci"
+                && config.modules.ci.effective_implementation() != CiImplementation::Rust;
+            let generated_dist = config.modules.release.dist_config
+                == Some(crate::config::ReleaseDistConfig::Generated)
+                || config
+                    .modules
+                    .release
+                    .rust_coordinated
+                    .as_ref()
+                    .and_then(|cfg| cfg.cargo_dist)
+                    == Some(crate::config::ReleaseDistConfig::Generated);
+            let skip_dist_output = name == "github-release-execution" && !generated_dist;
             if !skip_ci_outputs {
                 for asset in module.assets {
+                    if skip_rust_setup
+                        && asset.output_path == ".github/actions/setup-rust/action.yml"
+                    {
+                        continue;
+                    }
                     if skip_dist_output && asset.output_path == "dist-workspace.toml" {
                         continue;
                     }
@@ -330,6 +386,7 @@ pub fn build_render_plan_with_catalog(
         &plan.outputs,
         &plan.modules,
         config.modules.ci.management,
+        config.modules.ci.effective_implementation(),
         config.modules.release.dist_config,
     )?;
     for output in &mut plan.outputs {
@@ -349,10 +406,15 @@ fn module_enabled(
             "required-status-check",
             config.modules.ci.enabled,
         ),
-        "labels" | "issue-forms" => (
+        "labels" => (
             ConfigBinding::EnabledDependency("modules.intake"),
             "enabled-intake",
-            config.modules.intake.enabled,
+            config.modules.labels_enabled(),
+        ),
+        "issue-forms" => (
+            ConfigBinding::EnabledDependency("modules.intake"),
+            "enabled-intake",
+            config.modules.issue_forms_enabled(),
         ),
         "ruleset" => (
             ConfigBinding::HumanMerge,
@@ -528,15 +590,45 @@ fn dependency_order(
 
 fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     match path {
-        ".github/workflows/acme-release.yml" => TemplateInputs::Release {
-            repository: config.repository.clone(),
-            label: config
-                .modules
-                .release
-                .release_label
-                .clone()
-                .expect("validated enabled release label"),
-        },
+        ".github/workflows/acme-release.yml" | ".github/acme/release.py" => {
+            match config.modules.release.implementation {
+                Some(ReleaseImplementation::RustCoordinated) => {
+                    TemplateInputs::ReleaseCoordinated {
+                        repository: config.repository.clone(),
+                        config: config
+                            .modules
+                            .release
+                            .rust_coordinated
+                            .clone()
+                            .expect("validated rust_coordinated config"),
+                    }
+                }
+                Some(ReleaseImplementation::TrellisHex) => TemplateInputs::ReleaseTrellisHex {
+                    repository: config.repository.clone(),
+                    config: config
+                        .modules
+                        .release
+                        .trellis_hex
+                        .clone()
+                        .expect("validated trellis_hex config"),
+                },
+                Some(ReleaseImplementation::CargoDist) | None => {
+                    if path == ".github/workflows/acme-release.yml" {
+                        TemplateInputs::Release {
+                            repository: config.repository.clone(),
+                            label: config
+                                .modules
+                                .release
+                                .release_label
+                                .clone()
+                                .expect("validated enabled release label"),
+                        }
+                    } else {
+                        TemplateInputs::Static
+                    }
+                }
+            }
+        }
         "dist-workspace.toml" => TemplateInputs::ReleaseDist {
             binary: config
                 .modules
@@ -559,6 +651,11 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                     command: command.clone(),
                 })
                 .collect(),
+            implementation: config.modules.ci.effective_implementation(),
+            msrv: config.modules.ci.msrv.clone(),
+            gleam: config.modules.ci.gleam.clone(),
+            project_checks: config.modules.ci.project_checks.clone(),
+            workflows: config.modules.ci.workflows.clone(),
         },
         ".github/rulesets/main.json" => {
             let settings = config.effective_ruleset_settings();
@@ -625,6 +722,7 @@ fn validate_paths(
     outputs: &[PlannedOutput],
     selected_modules: &[ModuleManifest],
     ci_management: CiManagement,
+    ci_implementation: CiImplementation,
     release_dist_config: Option<crate::config::ReleaseDistConfig>,
 ) -> Result<(), RenderPlanError> {
     validate_output_paths(outputs.iter().map(|output| output.path))?;
@@ -650,6 +748,17 @@ fn validate_paths(
             if outputs.iter().any(|output| output.path == path) {
                 return Err(RenderPlanError(format!(
                     "existing CI mode must not emit {path}"
+                )));
+            }
+            continue;
+        }
+        if owner == "ci"
+            && path == ".github/actions/setup-rust/action.yml"
+            && ci_implementation != CiImplementation::Rust
+        {
+            if outputs.iter().any(|output| output.path == path) {
+                return Err(RenderPlanError(format!(
+                    "non-Rust CI mode must not emit {path}"
                 )));
             }
             continue;
