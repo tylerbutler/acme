@@ -303,6 +303,12 @@
           "minLength": 1,
           "pattern": "^(?:[^{}\\x00-\\x1f\\x7f]|\\{version\\})+$"
         },
+        "prepare_command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "update_cargo_lock": {
           "default": true,
           "type": "boolean"

@@ -718,10 +718,18 @@ fn release_intent_substitutions(
                 ),
                 (
                     "LOCK_REFRESH",
-                    if changie.update_cargo_lock {
-                        "\n          post-batch-command: cargo update --workspace".to_owned()
-                    } else {
-                        String::new()
+                    match (changie.update_cargo_lock, changie.prepare_command.as_deref()) {
+                        (true, None) => {
+                            "\n          post-batch-command: cargo update --workspace".to_owned()
+                        }
+                        (false, None) => String::new(),
+                        (true, Some(command)) => format!(
+                            "\n          post-batch-command: {}",
+                            yaml_scalar(&format!("cargo update --workspace && {command}"))
+                        ),
+                        (false, Some(command)) => {
+                            format!("\n          post-batch-command: {}", yaml_scalar(command))
+                        }
                     },
                 ),
             ]);

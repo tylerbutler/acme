@@ -863,6 +863,8 @@ pub struct ChangieReleaseIntentConfig {
     pub version_files: Vec<String>,
     #[serde(default = "default_true")]
     pub update_cargo_lock: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepare_command: Option<String>,
     #[serde(default = "default_pr_title_template")]
     pub pr_title_template: String,
     #[serde(default)]
@@ -953,6 +955,9 @@ impl ChangieReleaseIntentConfig {
         }
         if let Some(hint) = &self.missing_entry_hint {
             validate_plain_string("missing_entry_hint", hint)?;
+        }
+        if let Some(command) = &self.prepare_command {
+            validate_ci_plain_string("prepare_command", command)?;
         }
         Ok(())
     }

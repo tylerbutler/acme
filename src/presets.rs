@@ -48,12 +48,12 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     let ci = &config.modules.ci;
     match ci.management {
         CiManagement::Generated => {
-            if preset == Preset::GleamLibrary && ci.implementation.is_none() {
+            if ci.enabled && preset == Preset::GleamLibrary && ci.implementation.is_none() {
                 return Err(RenderPlanError(
                     "Gleam generated CI is unsupported; configure existing CI".into(),
                 ));
             }
-            if preset == Preset::Mixed && ci.implementation.is_none() {
+            if ci.enabled && preset == Preset::Mixed && ci.implementation.is_none() {
                 return Err(RenderPlanError(
                     "mixed-language generated CI requires an explicit modules.ci.implementation"
                         .into(),

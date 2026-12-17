@@ -370,3 +370,131 @@ fn slice_bc_rejects_unsafe_msrv_workflow_paths_and_expressions() {
         );
     }
 }
+
+#[test]
+fn slice_d_changie_prepare_command_renders_post_batch_and_rejects_unsafe() {
+    let mut doc = base_document();
+    let changie = toml::Value::Table(
+        [
+            (
+                "version_files".to_owned(),
+                toml::Value::Array(vec![toml::Value::String("Cargo.toml:cargo".to_owned())]),
+            ),
+            ("update_cargo_lock".to_owned(), toml::Value::Boolean(true)),
+            (
+                "prepare_command".to_owned(),
+                toml::Value::String("just sync-version".to_owned()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let release_intent = toml::Value::Table(
+        [
+            ("enabled".to_owned(), toml::Value::Boolean(true)),
+            (
+                "implementation".to_owned(),
+                toml::Value::String("changie".to_owned()),
+            ),
+            ("changie".to_owned(), changie),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    insert_key(&mut doc["acme"]["modules"], "release_intent", release_intent);
+
+    let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+    let repo = TempDir::new("changie-prepare-repo");
+    fs::write(repo.0.join(".changie.yaml"), "changesDir: .changes\n").unwrap();
+    fs::write(
+        repo.0.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.0.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.85\"\n",
+    )
+    .unwrap();
+    fs::write(repo.0.join("mise.toml"), "[tools]\nchangie = \"1.24.0\"\n").unwrap();
+    let dest = TempDir::new("changie-prepare-dest");
+    render_to_directory_with_compiled_inputs(&config, &repo.0, &dest.0, None).unwrap();
+
+    let workflow = fs::read_to_string(dest.0.join(".github/workflows/release-intent.yml")).unwrap();
+    assert!(
+        workflow.contains("post-batch-command: cargo update --workspace && just sync-version"),
+        "{workflow}"
+    );
+
+    // Without update_cargo_lock, only prepare_command is rendered.
+    doc["acme"]["modules"]["release_intent"]["changie"]["update_cargo_lock"] = false.into();
+    let config_no_lock = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+    let dest_no_lock = TempDir::new("changie-prepare-nolock-dest");
+    render_to_directory_with_compiled_inputs(&config_no_lock, &repo.0, &dest_no_lock.0, None)
+        .unwrap();
+    let workflow_no_lock =
+        fs::read_to_string(dest_no_lock.0.join(".github/workflows/release-intent.yml")).unwrap();
+    assert!(
+        workflow_no_lock.contains("post-batch-command: just sync-version"),
+        "{workflow_no_lock}"
+    );
+
+    // Reject unsafe expressions and control characters.
+    doc["acme"]["modules"]["release_intent"]["changie"]["prepare_command"] =
+        "echo ${{ secrets.TOKEN }}".into();
+    assert!(FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).is_err());
+
+    doc["acme"]["modules"]["release_intent"]["changie"]["prepare_command"] =
+        "just sync\nrm -rf /".into();
+    assert!(FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).is_err());
+}
+
+#[test]
+fn slice_d_trellis_release_intent_works_for_workspace_and_mixed_native_repos() {
+    let mut doc = base_document();
+    doc["acme"]["profile"] = "library".into();
+    doc["acme"]["languages"] = vec!["gleam", "rust"].into();
+    insert_key(&mut doc["acme"]["modules"]["ci"], "implementation", "gleam");
+    doc["acme"]["modules"]["ci"]["commands"] = vec!["gleam check"].into();
+    doc["acme"]["modules"]["ci"]["step_names"] = vec!["Check"].into();
+    doc["acme"]["modules"]["intake"]["enabled"] = false.into();
+    let trellis = toml::Value::Table(
+        [(
+            "release_mode".to_owned(),
+            toml::Value::String("hex".to_owned()),
+        )]
+        .into_iter()
+        .collect(),
+    );
+    let release_intent = toml::Value::Table(
+        [
+            ("enabled".to_owned(), toml::Value::Boolean(true)),
+            (
+                "implementation".to_owned(),
+                toml::Value::String("trellis".to_owned()),
+            ),
+            ("trellis".to_owned(), trellis),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    insert_key(&mut doc["acme"]["modules"], "release_intent", release_intent);
+
+    let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+    let repo = TempDir::new("slate-intent-repo");
+    fs::write(
+        repo.0.join("gleam.toml"),
+        "name = \"slate\"\nversion = \"0.1.0\"\n\n[tools.trellis]\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.0.join("mise.toml"),
+        "[tools]\ngleam = \"1.15.2\"\ntrellis = \"0.5.0\"\n",
+    )
+    .unwrap();
+    let dest = TempDir::new("slate-intent-dest");
+    render_to_directory_with_compiled_inputs(&config, &repo.0, &dest.0, None).unwrap();
+
+    let workflow = fs::read_to_string(dest.0.join(".github/workflows/release-intent.yml")).unwrap();
+    assert!(workflow.contains("trellis-release.yml"), "{workflow}");
+}
