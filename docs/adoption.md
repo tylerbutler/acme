@@ -8,6 +8,10 @@ This guide covers local preparation. Obtain owner approval before target
 adoption, remote setup or activation. Config selection does not authorize
 paid inference, assignment, publication or merge.
 
+For the December 2026 comparisons, evidence limits and follow-up decisions, read
+the [Rust and Gleam onboarding research](onboarding-research.md). It records
+research, not adoption approval.
+
 ## Start with a supported binary and project
 
 These examples describe current `main`. The `v0.6.0` source tag predates the
