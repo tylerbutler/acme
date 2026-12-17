@@ -326,9 +326,7 @@ fn prepare_init(
         Err(error) => return Err(io_error(&record_path, &error)),
     }
     crate::release_intent::preflight(config, root).map_err(SyncError)?;
-    let library_inputs = if !config.modules.ci.enabled {
-        None
-    } else {
+    let library_inputs = if config.modules.ci.enabled {
         match preset {
             Preset::RustCli => {
                 if config.modules.ci.management == CiManagement::Existing {
@@ -361,6 +359,8 @@ fn prepare_init(
                 None
             }
         }
+    } else {
+        None
     };
     let before = read_regular(&root.join("factory/factory.toml"))?;
     if before.as_deref().is_some_and(|existing| existing != bytes) {

@@ -1162,7 +1162,9 @@ impl CiModuleConfig {
                 return Err("ci.msrv is valid only for Rust CI".to_owned());
             }
             if !is_pinned_rust_version(msrv) {
-                return Err("ci.msrv must be a pinned Rust version such as 1.88 or 1.88.0".to_owned());
+                return Err(
+                    "ci.msrv must be a pinned Rust version such as 1.88 or 1.88.0".to_owned(),
+                );
             }
         }
         if let Some(gleam) = &self.gleam {
@@ -1170,9 +1172,7 @@ impl CiModuleConfig {
                 implementation,
                 CiImplementation::Gleam | CiImplementation::TrellisWorkspace
             ) {
-                return Err(
-                    "ci.gleam is valid only for gleam or trellis_workspace CI".to_owned(),
-                );
+                return Err("ci.gleam is valid only for gleam or trellis_workspace CI".to_owned());
             }
             validate_version_list("ci.gleam.erlang_versions", &gleam.erlang_versions)?;
             validate_version_list("ci.gleam.node_versions", &gleam.node_versions)?;
@@ -1238,7 +1238,9 @@ pub(crate) fn validate_local_reusable_workflow(path: &str) -> Result<(), String>
             "local reusable workflow path {path:?} must start with ./.github/workflows/"
         ));
     };
-    let valid_ext = filename.ends_with(".yml") || filename.ends_with(".yaml");
+    let valid_ext = std::path::Path::new(filename)
+        .extension()
+        .is_some_and(|ext| ext == "yml" || ext == "yaml");
     let valid_chars = !filename.is_empty()
         && !filename.contains('/')
         && !filename.contains("..")
@@ -1351,104 +1353,84 @@ fn release_module_schema(
     let mut schema = ReleaseModuleConfig::json_schema(generator).into_object();
     schema.extensions.insert(
         "allOf".into(),
-        serde_json::json!([
-            {
-                "if": {
-                    "required": ["enabled"],
-                    "properties": {"enabled": {"const": true}}
-                },
-                "then": {
-                    "required": ["implementation"],
-                    "properties": {
-                        "implementation": generator.subschema_for::<ReleaseImplementation>()
-                    }
-                }
+        serde_json::Value::Array(release_module_schema_rules(generator)),
+    );
+    schema.into()
+}
+
+fn release_module_schema_rules(
+    generator: &mut schemars::r#gen::SchemaGenerator,
+) -> Vec<serde_json::Value> {
+    let impl_rules = vec![
+        serde_json::json!({
+            "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
+            "then": {
+                "required": ["implementation"],
+                "properties": {"implementation": generator.subschema_for::<ReleaseImplementation>()}
+            }
+        }),
+        serde_json::json!({
+            "if": {
+                "required": ["enabled", "implementation"],
+                "properties": {"enabled": {"const": true}, "implementation": {"const": "cargo-dist"}}
             },
-            {
-                "if": {
-                    "required": ["enabled", "implementation"],
-                    "properties": {
-                        "enabled": {"const": true},
-                        "implementation": {"const": "cargo-dist"}
-                    }
-                },
-                "then": {
-                    "required": ["release_label", "dist_config"],
-                    "properties": {
-                        "release_label": generator.subschema_for::<ReleaseLabel>(),
-                        "dist_config": generator.subschema_for::<ReleaseDistConfig>()
-                    }
+            "then": {
+                "required": ["release_label", "dist_config"],
+                "properties": {
+                    "release_label": generator.subschema_for::<ReleaseLabel>(),
+                    "dist_config": generator.subschema_for::<ReleaseDistConfig>()
                 }
+            }
+        }),
+        serde_json::json!({
+            "if": {
+                "required": ["enabled", "implementation"],
+                "properties": {"enabled": {"const": true}, "implementation": {"const": "rust_coordinated"}}
             },
-            {
-                "if": {
-                    "required": ["enabled", "implementation"],
-                    "properties": {
-                        "enabled": {"const": true},
-                        "implementation": {"const": "rust_coordinated"}
-                    }
-                },
-                "then": {
-                    "required": ["rust_coordinated"],
-                    "properties": {
-                        "rust_coordinated": generator.subschema_for::<RustCoordinatedReleaseConfig>()
-                    }
-                }
+            "then": {
+                "required": ["rust_coordinated"],
+                "properties": {"rust_coordinated": generator.subschema_for::<RustCoordinatedReleaseConfig>()}
+            }
+        }),
+        serde_json::json!({
+            "if": {
+                "required": ["enabled", "implementation"],
+                "properties": {"enabled": {"const": true}, "implementation": {"const": "trellis_hex"}}
             },
-            {
-                "if": {
-                    "required": ["enabled", "implementation"],
-                    "properties": {
-                        "enabled": {"const": true},
-                        "implementation": {"const": "trellis_hex"}
-                    }
-                },
-                "then": {
-                    "required": ["trellis_hex"],
-                    "properties": {
-                        "trellis_hex": generator.subschema_for::<TrellisHexReleaseConfig>()
-                    }
-                }
+            "then": {
+                "required": ["trellis_hex"],
+                "properties": {"trellis_hex": generator.subschema_for::<TrellisHexReleaseConfig>()}
+            }
+        }),
+        serde_json::json!({
+            "if": {
+                "required": ["enabled", "dist_config"],
+                "properties": {"enabled": {"const": true}, "dist_config": {"const": "generated"}}
             },
-            {
-                "if": {
-                    "required": ["enabled", "dist_config"],
-                    "properties": {
-                        "enabled": {"const": true},
-                        "dist_config": {"const": "generated"}
-                    }
-                },
-                "then": {
-                    "required": ["binary", "include"],
-                    "properties": {
-                        "binary": generator.subschema_for::<ReleaseBinaryName>(),
-                        "include": {
-                            "type": "array",
-                            "minItems": 1,
-                            "uniqueItems": true,
-                            "items": generator.subschema_for::<ReleaseIncludePath>()
-                        }
-                    }
-                }
-            },
-            {
-                "if": {
-                    "required": ["enabled", "dist_config"],
-                    "properties": {
-                        "enabled": {"const": true},
-                        "dist_config": {"const": "existing"}
-                    }
-                },
-                "then": {
-                    "properties": {
-                        "binary": {"type": "null"},
-                        "include": {"maxItems": 0}
+            "then": {
+                "required": ["binary", "include"],
+                "properties": {
+                    "binary": generator.subschema_for::<ReleaseBinaryName>(),
+                    "include": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": generator.subschema_for::<ReleaseIncludePath>()
                     }
                 }
             }
-        ]),
-    );
-    schema.into()
+        }),
+        serde_json::json!({
+            "if": {
+                "required": ["enabled", "dist_config"],
+                "properties": {"enabled": {"const": true}, "dist_config": {"const": "existing"}}
+            },
+            "then": {
+                "properties": {"binary": {"type": "null"}, "include": {"maxItems": 0}}
+            }
+        }),
+    ];
+    impl_rules
 }
 
 impl ReleaseModuleConfig {
@@ -1463,117 +1445,137 @@ impl ReleaseModuleConfig {
         }
         match self.implementation {
             Some(ReleaseImplementation::CargoDist) => {
-                if self.rust_coordinated.is_some() || self.trellis_hex.is_some() {
-                    return Err("cargo-dist release must not set rust_coordinated or trellis_hex");
-                }
-                if profile != "cli"
-                    || !matches!(languages, [language] if language == "rust")
-                    || self.release_label.is_none()
-                {
-                    return Err(
-                        "enabled release requires Rust CLI, implementation cargo-dist and a literal release_label",
-                    );
-                }
-                if !bypass_actors.is_empty() {
-                    return Err("enabled release requires empty acme.github.ruleset.bypass_actors");
-                }
-                match self.dist_config {
-                    Some(ReleaseDistConfig::Generated) => {
-                        if self.binary.is_none() || self.include.is_empty() {
-                            return Err(
-                                "dist_config = \"generated\" requires a literal binary name and nonempty include list",
-                            );
-                        }
-                        let unique: std::collections::BTreeSet<&str> = self
-                            .include
-                            .iter()
-                            .map(ReleaseIncludePath::as_str)
-                            .collect();
-                        if unique.len() != self.include.len() {
-                            return Err(
-                                "dist_config = \"generated\" include entries must be unique",
-                            );
-                        }
-                    }
-                    Some(ReleaseDistConfig::Existing) => {
-                        if self.binary.is_some() || !self.include.is_empty() {
-                            return Err(
-                                "dist_config = \"existing\" must not set binary or include; configure them in project-owned cargo-dist files",
-                            );
-                        }
-                    }
-                    None => {
-                        return Err(
-                            "enabled release requires dist_config = \"generated\" or \"existing\"",
-                        );
-                    }
-                }
-                Ok(())
+                self.validate_cargo_dist(profile, languages, bypass_actors)
             }
             Some(ReleaseImplementation::RustCoordinated) => {
-                if self.trellis_hex.is_some() {
-                    return Err("rust_coordinated release must not set trellis_hex");
-                }
-                if !matches!(profile, "cli" | "library")
-                    || !matches!(languages, [language] if language == "rust")
-                {
-                    return Err("rust_coordinated release requires a Rust CLI or Rust library");
-                }
-                let coordinated = self
-                    .rust_coordinated
-                    .as_ref()
-                    .ok_or("rust_coordinated release requires a rust_coordinated table")?;
-                if !coordinated.crates_io && !coordinated.cargo_dist {
-                    return Err(
-                        "rust_coordinated release requires at least one of crates_io or cargo_dist",
-                    );
-                }
-                if coordinated.crates_io {
-                    let Some(secret) = coordinated.crates_io_token_secret.as_deref() else {
-                        return Err(
-                            "rust_coordinated with crates_io = true requires crates_io_token_secret",
-                        );
-                    };
-                    if validate_secret_name("crates_io_token_secret", secret).is_err() {
-                        return Err("invalid rust_coordinated crates_io_token_secret");
-                    }
-                }
-                if let Some(workflow) = coordinated.post_publish_workflow.as_deref() {
-                    if validate_local_reusable_workflow(workflow).is_err() {
-                        return Err("invalid rust_coordinated post_publish_workflow");
-                    }
-                }
-                Ok(())
+                self.validate_rust_coordinated(profile, languages)
             }
             Some(ReleaseImplementation::TrellisHex) => {
-                if self.rust_coordinated.is_some() {
-                    return Err("trellis_hex release must not set rust_coordinated");
-                }
-                if profile != "library" || !languages.iter().any(|lang| lang == "gleam") {
-                    return Err("trellis_hex release requires a Gleam or mixed Gleam/Rust library");
-                }
-                let hex = self
-                    .trellis_hex
-                    .as_ref()
-                    .ok_or("trellis_hex release requires a trellis_hex table")?;
-                if validate_secret_name("hex_api_key_secret", &hex.hex_api_key_secret).is_err()
-                    || validate_secret_name("app_id_secret", &hex.app_id_secret).is_err()
-                    || validate_secret_name("app_private_key_secret", &hex.app_private_key_secret)
-                        .is_err()
-                {
-                    return Err("invalid trellis_hex secret name");
-                }
-                if let Some(workflow) = hex.qualification_workflow.as_deref() {
-                    if validate_local_reusable_workflow(workflow).is_err() {
-                        return Err("invalid trellis_hex qualification_workflow");
-                    }
-                }
-                Ok(())
+                self.validate_trellis_hex(profile, languages)
             }
             None => Err(
                 "enabled release requires an implementation (cargo-dist, rust_coordinated, or trellis_hex)",
             ),
         }
+    }
+
+    fn validate_cargo_dist(
+        &self,
+        profile: &str,
+        languages: &[String],
+        bypass_actors: &[BypassActorConfig],
+    ) -> Result<(), &'static str> {
+        if self.rust_coordinated.is_some() || self.trellis_hex.is_some() {
+            return Err("cargo-dist release must not set rust_coordinated or trellis_hex");
+        }
+        if profile != "cli"
+            || !matches!(languages, [language] if language == "rust")
+            || self.release_label.is_none()
+        {
+            return Err(
+                "enabled release requires Rust CLI, implementation cargo-dist and a literal release_label",
+            );
+        }
+        if !bypass_actors.is_empty() {
+            return Err("enabled release requires empty acme.github.ruleset.bypass_actors");
+        }
+        match self.dist_config {
+            Some(ReleaseDistConfig::Generated) => {
+                if self.binary.is_none() || self.include.is_empty() {
+                    return Err(
+                        "dist_config = \"generated\" requires a literal binary name and nonempty include list",
+                    );
+                }
+                let unique: std::collections::BTreeSet<&str> = self
+                    .include
+                    .iter()
+                    .map(ReleaseIncludePath::as_str)
+                    .collect();
+                if unique.len() != self.include.len() {
+                    return Err("dist_config = \"generated\" include entries must be unique");
+                }
+            }
+            Some(ReleaseDistConfig::Existing) => {
+                if self.binary.is_some() || !self.include.is_empty() {
+                    return Err(
+                        "dist_config = \"existing\" must not set binary or include; configure them in project-owned cargo-dist files",
+                    );
+                }
+            }
+            None => {
+                return Err("enabled release requires dist_config = \"generated\" or \"existing\"");
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_rust_coordinated(
+        &self,
+        profile: &str,
+        languages: &[String],
+    ) -> Result<(), &'static str> {
+        if self.trellis_hex.is_some() {
+            return Err("rust_coordinated release must not set trellis_hex");
+        }
+        if !matches!(profile, "cli" | "library")
+            || !matches!(languages, [language] if language == "rust")
+        {
+            return Err("rust_coordinated release requires a Rust CLI or Rust library");
+        }
+        let coordinated = self
+            .rust_coordinated
+            .as_ref()
+            .ok_or("rust_coordinated release requires a rust_coordinated table")?;
+        if !coordinated.crates_io && !coordinated.cargo_dist {
+            return Err(
+                "rust_coordinated release requires at least one of crates_io or cargo_dist",
+            );
+        }
+        if coordinated.crates_io {
+            let Some(secret) = coordinated.crates_io_token_secret.as_deref() else {
+                return Err(
+                    "rust_coordinated with crates_io = true requires crates_io_token_secret",
+                );
+            };
+            if validate_secret_name("crates_io_token_secret", secret).is_err() {
+                return Err("invalid rust_coordinated crates_io_token_secret");
+            }
+        }
+        if let Some(workflow) = coordinated.post_publish_workflow.as_deref() {
+            if validate_local_reusable_workflow(workflow).is_err() {
+                return Err("invalid rust_coordinated post_publish_workflow");
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_trellis_hex(
+        &self,
+        profile: &str,
+        languages: &[String],
+    ) -> Result<(), &'static str> {
+        if self.rust_coordinated.is_some() {
+            return Err("trellis_hex release must not set rust_coordinated");
+        }
+        if profile != "library" || !languages.iter().any(|lang| lang == "gleam") {
+            return Err("trellis_hex release requires a Gleam or mixed Gleam/Rust library");
+        }
+        let hex = self
+            .trellis_hex
+            .as_ref()
+            .ok_or("trellis_hex release requires a trellis_hex table")?;
+        if validate_secret_name("hex_api_key_secret", &hex.hex_api_key_secret).is_err()
+            || validate_secret_name("app_id_secret", &hex.app_id_secret).is_err()
+            || validate_secret_name("app_private_key_secret", &hex.app_private_key_secret).is_err()
+        {
+            return Err("invalid trellis_hex secret name");
+        }
+        if let Some(workflow) = hex.qualification_workflow.as_deref() {
+            if validate_local_reusable_workflow(workflow).is_err() {
+                return Err("invalid trellis_hex qualification_workflow");
+            }
+        }
+        Ok(())
     }
 }
 

@@ -47,68 +47,7 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
         .map_err(|message| RenderPlanError(message.to_owned()))?;
     let ci = &config.modules.ci;
     match ci.management {
-        CiManagement::Generated => {
-            if ci.enabled && preset == Preset::GleamLibrary && ci.implementation.is_none() {
-                return Err(RenderPlanError(
-                    "Gleam generated CI is unsupported; configure existing CI".into(),
-                ));
-            }
-            if ci.enabled && preset == Preset::Mixed && ci.implementation.is_none() {
-                return Err(RenderPlanError(
-                    "mixed-language generated CI requires an explicit modules.ci.implementation"
-                        .into(),
-                ));
-            }
-            if let Some(implementation) = ci.implementation {
-                match implementation {
-                    CiImplementation::Rust
-                        if !matches!(preset, Preset::RustCli | Preset::RustLibrary) =>
-                    {
-                        return Err(RenderPlanError(
-                            "Rust CI implementation requires a Rust preset".into(),
-                        ));
-                    }
-                    CiImplementation::Gleam | CiImplementation::TrellisWorkspace
-                        if !matches!(preset, Preset::GleamLibrary | Preset::Mixed) =>
-                    {
-                        return Err(RenderPlanError(
-                            "Gleam CI implementation requires a Gleam or mixed Gleam/Rust preset"
-                                .into(),
-                        ));
-                    }
-                    _ => {}
-                }
-            }
-            if preset != Preset::RustCli && (!ci.enabled || !has_strict_guardrails(config)) {
-                return Err(RenderPlanError(
-                    "library requires L3, disabled automatic dispatch and review, enabled CI and human merge".into(),
-                ));
-            }
-            if ci.enabled
-                && (ci.gate != "required-status-check"
-                    || ci.required_checks.len() != 1
-                    || ci.required_checks[0].trim().is_empty()
-                    || ci.commands.is_empty()
-                    || ci.commands.len() != ci.step_names.len()
-                    || ci
-                        .commands
-                        .iter()
-                        .chain(&ci.step_names)
-                        .any(|value| value.trim().is_empty()))
-            {
-                return Err(RenderPlanError(
-                    "unsupported CI gate or inputs: use required-status-check, one required check, and one nonempty step name per command".into()
-                ));
-            }
-            if preset == Preset::RustLibrary
-                && ci.effective_implementation() == CiImplementation::Rust
-                && ci.commands != LIBRARY_COMMANDS
-            {
-                return Err(RenderPlanError(
-                    "generated library CI requires the four fixed library commands in order".into(),
-                ));
-            }
-        }
+        CiManagement::Generated => validate_generated_ci(config, preset)?,
         CiManagement::Existing => validate_existing_ci(config)?,
     }
     let merge = &config.modules.merge;
@@ -133,6 +72,67 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
         ));
     }
     Ok(preset)
+}
+
+fn validate_generated_ci(config: &FactoryConfig, preset: Preset) -> Result<(), RenderPlanError> {
+    let ci = &config.modules.ci;
+    if ci.enabled && preset == Preset::GleamLibrary && ci.implementation.is_none() {
+        return Err(RenderPlanError(
+            "Gleam generated CI is unsupported; configure existing CI".into(),
+        ));
+    }
+    if ci.enabled && preset == Preset::Mixed && ci.implementation.is_none() {
+        return Err(RenderPlanError(
+            "mixed-language generated CI requires an explicit modules.ci.implementation".into(),
+        ));
+    }
+    if let Some(implementation) = ci.implementation {
+        match implementation {
+            CiImplementation::Rust if !matches!(preset, Preset::RustCli | Preset::RustLibrary) => {
+                return Err(RenderPlanError(
+                    "Rust CI implementation requires a Rust preset".into(),
+                ));
+            }
+            CiImplementation::Gleam | CiImplementation::TrellisWorkspace
+                if !matches!(preset, Preset::GleamLibrary | Preset::Mixed) =>
+            {
+                return Err(RenderPlanError(
+                    "Gleam CI implementation requires a Gleam or mixed Gleam/Rust preset".into(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    if preset != Preset::RustCli && (!ci.enabled || !has_strict_guardrails(config)) {
+        return Err(RenderPlanError(
+            "library requires L3, disabled automatic dispatch and review, enabled CI and human merge".into(),
+        ));
+    }
+    if ci.enabled
+        && (ci.gate != "required-status-check"
+            || ci.required_checks.len() != 1
+            || ci.required_checks[0].trim().is_empty()
+            || ci.commands.is_empty()
+            || ci.commands.len() != ci.step_names.len()
+            || ci
+                .commands
+                .iter()
+                .chain(&ci.step_names)
+                .any(|value| value.trim().is_empty()))
+    {
+        return Err(RenderPlanError(
+            "unsupported CI gate or inputs: use required-status-check, one required check, and one nonempty step name per command".into(),
+        ));
+    }
+    if preset == Preset::RustLibrary
+        && ci.effective_implementation() == CiImplementation::Rust
+        && ci.commands != LIBRARY_COMMANDS
+    {
+        return Err(RenderPlanError(
+            "generated library CI requires the four fixed library commands in order".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn select_combination(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {

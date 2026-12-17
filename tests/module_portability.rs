@@ -59,18 +59,14 @@ fn slice_a_independent_labels_and_issue_forms_without_intake_or_cargo_inputs() {
         &mut doc["acme"]["modules"],
         "labels",
         toml::Value::Table(
-            [("enabled".to_owned(), toml::Value::Boolean(true))]
-                .into_iter()
-                .collect(),
+            std::iter::once(("enabled".to_owned(), toml::Value::Boolean(true))).collect(),
         ),
     );
     insert_key(
         &mut doc["acme"]["modules"],
         "issue_forms",
         toml::Value::Table(
-            [("enabled".to_owned(), toml::Value::Boolean(true))]
-                .into_iter()
-                .collect(),
+            std::iter::once(("enabled".to_owned(), toml::Value::Boolean(true))).collect(),
         ),
     );
 
@@ -104,15 +100,16 @@ fn slice_a_rejects_disabling_labels_or_issue_forms_when_intake_enabled() {
             &mut doc["acme"]["modules"],
             module,
             toml::Value::Table(
-                [("enabled".to_owned(), toml::Value::Boolean(false))]
-                    .into_iter()
-                    .collect(),
+                std::iter::once(("enabled".to_owned(), toml::Value::Boolean(false))).collect(),
             ),
         );
         let error = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap())
             .expect_err("intake requires labels and issue_forms")
             .to_string();
-        assert!(error.contains(module) || error.contains("intake"), "{error}");
+        assert!(
+            error.contains(module) || error.contains("intake"),
+            "{error}"
+        );
     }
 }
 
@@ -161,7 +158,11 @@ fn slice_b_rust_ci_supports_msrv_and_project_checks() {
     assert!(ci.contains("cargo check --locked --all-targets"), "{ci}");
     assert!(ci.contains("just check-semver"), "{ci}");
     assert!(ci.contains("needs: [rust, msrv]"), "{ci}");
-    assert!(dest.0.join(".github/actions/setup-rust/action.yml").is_file());
+    assert!(
+        dest.0
+            .join(".github/actions/setup-rust/action.yml")
+            .is_file()
+    );
 }
 
 #[test]
@@ -172,7 +173,8 @@ fn slice_c_gleam_ci_renders_separate_otp_and_node_matrices_non_cartesian() {
     doc["acme"]["languages"] = vec!["gleam"].into();
     insert_key(&mut doc["acme"]["modules"]["ci"], "management", "generated");
     insert_key(&mut doc["acme"]["modules"]["ci"], "implementation", "gleam");
-    doc["acme"]["modules"]["ci"]["commands"] = vec!["gleam format --check src test", "gleam check"].into();
+    doc["acme"]["modules"]["ci"]["commands"] =
+        vec!["gleam format --check src test", "gleam check"].into();
     doc["acme"]["modules"]["ci"]["step_names"] = vec!["Format", "Check"].into();
     insert_key(
         &mut doc["acme"]["modules"]["ci"],
@@ -230,11 +232,20 @@ fn slice_c_gleam_ci_renders_separate_otp_and_node_matrices_non_cartesian() {
     );
     assert!(!missing_dest.exists());
 
-    fs::write(repo.0.join("gleam.toml"), "name = \"tty\"\nversion = \"1.0.0\"\n").unwrap();
+    fs::write(
+        repo.0.join("gleam.toml"),
+        "name = \"tty\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
     let dest = TempDir::new("tty-dest");
     render_to_directory_with_compiled_inputs(&config, &repo.0, &dest.0, None).unwrap();
 
-    assert!(!dest.0.join(".github/actions/setup-rust/action.yml").exists());
+    assert!(
+        !dest
+            .0
+            .join(".github/actions/setup-rust/action.yml")
+            .exists()
+    );
     let ci = fs::read_to_string(dest.0.join(".github/workflows/ci.yml")).unwrap();
     assert!(ci.contains("otp: [\"26\", \"27\", \"28\"]"), "{ci}");
     assert!(
@@ -253,7 +264,11 @@ fn slice_c_trellis_workspace_and_slate_reusable_workflow_ci() {
     let mut lattice = base_document();
     lattice["acme"]["profile"] = "library".into();
     lattice["acme"]["languages"] = vec!["gleam"].into();
-    insert_key(&mut lattice["acme"]["modules"]["ci"], "management", "generated");
+    insert_key(
+        &mut lattice["acme"]["modules"]["ci"],
+        "management",
+        "generated",
+    );
     insert_key(
         &mut lattice["acme"]["modules"]["ci"],
         "implementation",
@@ -294,8 +309,16 @@ fn slice_c_trellis_workspace_and_slate_reusable_workflow_ci() {
     let mut slate = base_document();
     slate["acme"]["profile"] = "library".into();
     slate["acme"]["languages"] = vec!["gleam", "rust"].into();
-    insert_key(&mut slate["acme"]["modules"]["ci"], "management", "generated");
-    insert_key(&mut slate["acme"]["modules"]["ci"], "implementation", "gleam");
+    insert_key(
+        &mut slate["acme"]["modules"]["ci"],
+        "management",
+        "generated",
+    );
+    insert_key(
+        &mut slate["acme"]["modules"]["ci"],
+        "implementation",
+        "gleam",
+    );
     slate["acme"]["modules"]["ci"]["commands"] = vec!["gleam check"].into();
     slate["acme"]["modules"]["ci"]["step_names"] = vec!["Check"].into();
     insert_key(
@@ -335,7 +358,10 @@ fn slice_c_trellis_workspace_and_slate_reusable_workflow_ci() {
         slate_ci.contains("uses: ./.github/workflows/native-qualify.yml"),
         "{slate_ci}"
     );
-    assert!(slate_ci.contains("commit_sha: ${{ github.sha }}"), "{slate_ci}");
+    assert!(
+        slate_ci.contains("commit_sha: ${{ github.sha }}"),
+        "{slate_ci}"
+    );
     assert!(!slate_ci.contains("secrets: inherit"), "{slate_ci}");
 }
 
@@ -401,7 +427,11 @@ fn slice_d_changie_prepare_command_renders_post_batch_and_rejects_unsafe() {
         .into_iter()
         .collect(),
     );
-    insert_key(&mut doc["acme"]["modules"], "release_intent", release_intent);
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "release_intent",
+        release_intent,
+    );
 
     let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
     let repo = TempDir::new("changie-prepare-repo");
@@ -459,11 +489,10 @@ fn slice_d_trellis_release_intent_works_for_workspace_and_mixed_native_repos() {
     doc["acme"]["modules"]["ci"]["step_names"] = vec!["Check"].into();
     doc["acme"]["modules"]["intake"]["enabled"] = false.into();
     let trellis = toml::Value::Table(
-        [(
+        std::iter::once((
             "release_mode".to_owned(),
             toml::Value::String("hex".to_owned()),
-        )]
-        .into_iter()
+        ))
         .collect(),
     );
     let release_intent = toml::Value::Table(
@@ -478,7 +507,11 @@ fn slice_d_trellis_release_intent_works_for_workspace_and_mixed_native_repos() {
         .into_iter()
         .collect(),
     );
-    insert_key(&mut doc["acme"]["modules"], "release_intent", release_intent);
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "release_intent",
+        release_intent,
+    );
 
     let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
     let repo = TempDir::new("slate-intent-repo");
@@ -505,7 +538,11 @@ fn slice_e_rust_coordinated_renders_crates_io_and_post_publish_and_rejects_inval
     let mut lib_doc = base_document();
     lib_doc["acme"]["profile"] = "library".into();
     lib_doc["acme"]["languages"] = vec!["rust"].into();
-    insert_key(&mut lib_doc["acme"]["modules"]["ci"], "management", "existing");
+    insert_key(
+        &mut lib_doc["acme"]["modules"]["ci"],
+        "management",
+        "existing",
+    );
     lib_doc["acme"]["modules"]["ci"]["commands"] = Vec::<String>::new().into();
     lib_doc["acme"]["modules"]["ci"]["step_names"] = Vec::<String>::new().into();
     lib_doc["acme"]["modules"]["intake"]["enabled"] = false.into();
@@ -566,7 +603,10 @@ fn slice_e_rust_coordinated_renders_crates_io_and_post_publish_and_rejects_inval
     assert!(wf.contains("python3 .github/acme/release.py"), "{wf}");
     assert!(lib_dest.0.join(".github/acme/release.py").is_file());
     assert!(!lib_dest.0.join("dist-workspace.toml").exists());
+}
 
+#[test]
+fn slice_e_rust_coordinated_cli_with_post_publish_and_invalid_rejections() {
     // trellis: Rust CLI with crates.io + cargo_dist + post_publish_workflow
     let mut cli_doc = base_document();
     let mut cli_release = toml::Table::new();
@@ -779,5 +819,8 @@ fn slice_g_slate_native_qualification_and_sbom_recovery_renders_and_preflights()
     assert!(wf.contains("commit_sha: ${{ github.sha }}"), "{wf}");
     assert!(wf.contains("needs: [qualify]"), "{wf}");
     let helper = fs::read_to_string(dest.0.join(".github/acme/release.py")).unwrap();
-    assert!(helper.contains("REQUIRE_SBOM_ATTESTATION = True"), "{helper}");
+    assert!(
+        helper.contains("REQUIRE_SBOM_ATTESTATION = True"),
+        "{helper}"
+    );
 }

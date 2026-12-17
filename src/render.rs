@@ -133,9 +133,7 @@ pub(crate) fn m2_byte_plan(
             .map_err(|error| RenderPlanError(error.to_string()))?;
     }
     crate::release_intent::preflight(config, root).map_err(RenderPlanError)?;
-    let library_inputs = if !config.modules.ci.enabled {
-        None
-    } else {
+    let library_inputs = if config.modules.ci.enabled {
         match preset {
             Preset::RustLibrary => Some(
                 crate::presets::preflight_library(root)
@@ -177,6 +175,8 @@ pub(crate) fn m2_byte_plan(
             }
             Preset::RustCli => None,
         }
+    } else {
+        None
     };
     m2_byte_plan_with_inputs(&plan, preset, library_inputs.as_ref())
 }
@@ -354,7 +354,8 @@ pub fn build_render_plan_with_catalog(
                     != Some(crate::config::ReleaseDistConfig::Generated);
             if !skip_ci_outputs {
                 for asset in module.assets {
-                    if skip_rust_setup && asset.output_path == ".github/actions/setup-rust/action.yml"
+                    if skip_rust_setup
+                        && asset.output_path == ".github/actions/setup-rust/action.yml"
                     {
                         continue;
                     }
@@ -584,15 +585,17 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     match path {
         ".github/workflows/acme-release.yml" | ".github/acme/release.py" => {
             match config.modules.release.implementation {
-                Some(ReleaseImplementation::RustCoordinated) => TemplateInputs::ReleaseCoordinated {
-                    repository: config.repository.clone(),
-                    config: config
-                        .modules
-                        .release
-                        .rust_coordinated
-                        .clone()
-                        .expect("validated rust_coordinated config"),
-                },
+                Some(ReleaseImplementation::RustCoordinated) => {
+                    TemplateInputs::ReleaseCoordinated {
+                        repository: config.repository.clone(),
+                        config: config
+                            .modules
+                            .release
+                            .rust_coordinated
+                            .clone()
+                            .expect("validated rust_coordinated config"),
+                    }
+                }
                 Some(ReleaseImplementation::TrellisHex) => TemplateInputs::ReleaseTrellisHex {
                     repository: config.repository.clone(),
                     config: config

@@ -110,92 +110,12 @@ pub(super) fn render_output(
     preset: Preset,
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Vec<u8>, RenderError> {
-    if let TemplateInputs::Release { repository, label } = &output.inputs {
-        return render_release(output.template, repository, label.as_str());
-    }
-    if let TemplateInputs::ReleaseCoordinated { repository, config } = &output.inputs {
-        return match output.path {
-            ".github/workflows/acme-release.yml" => {
-                render_rust_coordinated_workflow(repository, config)
-            }
-            ".github/acme/release.py" => Ok(render_rust_coordinated_helper(repository, config)),
-            _ => Err(RenderError(format!(
-                "unexpected path {} for rust_coordinated release",
-                output.path
-            ))),
-        };
-    }
-    if let TemplateInputs::ReleaseTrellisHex { repository, config } = &output.inputs {
-        return match output.path {
-            ".github/workflows/acme-release.yml" => render_trellis_hex_workflow(repository, config),
-            ".github/acme/release.py" => Ok(render_trellis_hex_helper(repository, config)),
-            _ => Err(RenderError(format!(
-                "unexpected path {} for trellis_hex release",
-                output.path
-            ))),
-        };
-    }
-    if let TemplateInputs::ReleaseDist { binary, include } = &output.inputs {
-        return render_release_dist(output.template, binary.as_str(), include);
-    }
-    if let TemplateInputs::Ci {
-        required_check,
-        steps,
-        implementation,
-        msrv,
-        gleam,
-        project_checks,
-        workflows,
-    } = &output.inputs
-    {
-        if *implementation != CiImplementation::Rust
-            || msrv.is_some()
-            || !project_checks.is_empty()
-            || !workflows.is_empty()
-        {
-            return render_ci_workflow(
-                required_check,
-                steps,
-                *implementation,
-                msrv.as_deref(),
-                gleam.as_ref(),
-                project_checks,
-                workflows,
-                preset,
-                library_inputs,
-            );
-        }
+    if let Some(rendered) = render_specialized_output(output, preset, library_inputs)? {
+        return Ok(rendered);
     }
     let substitutions = output_substitutions(output, preset, library_inputs)?;
     let pin_substitutions = crate::action_pins::substitutions().map_err(RenderError)?;
-    let template_bytes = match (&output.inputs, output.path) {
-        (
-            TemplateInputs::ReleaseIntent {
-                config:
-                    crate::config::ReleaseIntentModuleConfig {
-                        implementation: crate::config::ReleaseIntentImplementation::Trellis,
-                        ..
-                    },
-            },
-            ".github/workflows/changelog-check.yml",
-        ) => {
-            &include_bytes!("../../modules/release-intent/assets/changelog-check-trellis.yml.tmpl")
-                [..]
-        }
-        (
-            TemplateInputs::ReleaseIntent {
-                config:
-                    crate::config::ReleaseIntentModuleConfig {
-                        implementation: crate::config::ReleaseIntentImplementation::Trellis,
-                        ..
-                    },
-            },
-            ".github/workflows/release-intent.yml",
-        ) => {
-            &include_bytes!("../../modules/release-intent/assets/release-intent-trellis.yml.tmpl")[..]
-        }
-        _ => output.template,
-    };
+    let template_bytes = resolve_template_bytes(output);
     let template = std::str::from_utf8(template_bytes)
         .map_err(|error| RenderError(format!("invalid template for {}: {error}", output.path)))?;
     let template = template.replace("\r\n", "\n").replace('\r', "\n");
@@ -225,6 +145,104 @@ pub(super) fn render_output(
     }
     rendered.push_str(remaining);
     Ok(rendered.into_bytes())
+}
+
+fn render_specialized_output(
+    output: &PlannedOutput,
+    preset: Preset,
+    library_inputs: Option<&LibraryInputs>,
+) -> Result<Option<Vec<u8>>, RenderError> {
+    match &output.inputs {
+        TemplateInputs::Release { repository, label } => Ok(Some(render_release(
+            output.template,
+            repository,
+            label.as_str(),
+        )?)),
+        TemplateInputs::ReleaseCoordinated { repository, config } => match output.path {
+            ".github/workflows/acme-release.yml" => {
+                Ok(Some(render_rust_coordinated_workflow(repository, config)?))
+            }
+            ".github/acme/release.py" => {
+                Ok(Some(render_rust_coordinated_helper(repository, config)))
+            }
+            _ => Err(RenderError(format!(
+                "unexpected path {} for rust_coordinated release",
+                output.path
+            ))),
+        },
+        TemplateInputs::ReleaseTrellisHex { repository, config } => match output.path {
+            ".github/workflows/acme-release.yml" => {
+                Ok(Some(render_trellis_hex_workflow(repository, config)?))
+            }
+            ".github/acme/release.py" => Ok(Some(render_trellis_hex_helper(repository, config))),
+            _ => Err(RenderError(format!(
+                "unexpected path {} for trellis_hex release",
+                output.path
+            ))),
+        },
+        TemplateInputs::ReleaseDist { binary, include } => Ok(Some(render_release_dist(
+            output.template,
+            binary.as_str(),
+            include,
+        )?)),
+        TemplateInputs::Ci {
+            required_check,
+            steps,
+            implementation,
+            msrv,
+            gleam,
+            project_checks,
+            workflows,
+        } if *implementation != CiImplementation::Rust
+            || msrv.is_some()
+            || !project_checks.is_empty()
+            || !workflows.is_empty() =>
+        {
+            Ok(Some(render_ci_workflow(
+                required_check,
+                steps,
+                *implementation,
+                msrv.as_deref(),
+                gleam.as_ref(),
+                project_checks,
+                workflows,
+                preset,
+                library_inputs,
+            )?))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn resolve_template_bytes(output: &PlannedOutput) -> &[u8] {
+    match (&output.inputs, output.path) {
+        (
+            TemplateInputs::ReleaseIntent {
+                config:
+                    crate::config::ReleaseIntentModuleConfig {
+                        implementation: crate::config::ReleaseIntentImplementation::Trellis,
+                        ..
+                    },
+            },
+            ".github/workflows/changelog-check.yml",
+        ) => {
+            &include_bytes!("../../modules/release-intent/assets/changelog-check-trellis.yml.tmpl")
+                [..]
+        }
+        (
+            TemplateInputs::ReleaseIntent {
+                config:
+                    crate::config::ReleaseIntentModuleConfig {
+                        implementation: crate::config::ReleaseIntentImplementation::Trellis,
+                        ..
+                    },
+            },
+            ".github/workflows/release-intent.yml",
+        ) => {
+            &include_bytes!("../../modules/release-intent/assets/release-intent-trellis.yml.tmpl")[..]
+        }
+        _ => output.template,
+    }
 }
 
 fn render_release(template: &[u8], repository: &str, label: &str) -> Result<Vec<u8>, RenderError> {
@@ -268,15 +286,25 @@ fn render_rust_coordinated_workflow(
     let _ = writeln!(yaml, "      - uses: {rust_cache}");
     let _ = writeln!(yaml, "      - name: Execute coordinated Rust release");
     let _ = writeln!(yaml, "        env:");
-    let _ = writeln!(yaml, "          ACME_REPOSITORY: {}", yaml_scalar(repository));
+    let _ = writeln!(
+        yaml,
+        "          ACME_REPOSITORY: {}",
+        yaml_scalar(repository)
+    );
     let _ = writeln!(yaml, "          ACME_COMMIT_SHA: ${{{{ github.sha }}}}");
-    let _ = writeln!(yaml, "          GITHUB_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}");
+    let _ = writeln!(
+        yaml,
+        "          GITHUB_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}"
+    );
     if let Some(secret) = config
         .crates_io_token_secret
         .as_deref()
         .filter(|_| config.crates_io)
     {
-        let _ = writeln!(yaml, "          CARGO_REGISTRY_TOKEN: ${{{{ secrets.{secret} }}}}");
+        let _ = writeln!(
+            yaml,
+            "          CARGO_REGISTRY_TOKEN: ${{{{ secrets.{secret} }}}}"
+        );
     }
     let _ = writeln!(yaml, "        run: python3 .github/acme/release.py");
 
@@ -424,7 +452,11 @@ fn render_trellis_hex_workflow(
     let _ = writeln!(yaml, "      - uses: {mise}");
     let _ = writeln!(yaml, "      - name: Execute Trellis Hex release");
     let _ = writeln!(yaml, "        env:");
-    let _ = writeln!(yaml, "          ACME_REPOSITORY: {}", yaml_scalar(repository));
+    let _ = writeln!(
+        yaml,
+        "          ACME_REPOSITORY: {}",
+        yaml_scalar(repository)
+    );
     let _ = writeln!(yaml, "          ACME_COMMIT_SHA: ${{{{ github.sha }}}}");
     let _ = writeln!(
         yaml,
@@ -453,7 +485,7 @@ fn render_trellis_hex_helper(repository: &str, config: &TrellisHexReleaseConfig)
         "False"
     };
     let repo_json = json_string(repository);
-    format!(
+    let mut script = format!(
         r#"#!/usr/bin/env python3
 """Managed Trellis/Hex release helper generated by acme."""
 
@@ -469,6 +501,13 @@ REPOSITORY = {repo_json}
 WORKSPACE = {workspace}
 LOCKFILE_REFRESH = {lockfile_refresh}
 REQUIRE_SBOM_ATTESTATION = {require_sbom}
+"#
+    );
+    script.push_str(TRELLIS_HEX_HELPER_BODY);
+    script.into_bytes()
+}
+
+const TRELLIS_HEX_HELPER_BODY: &str = r#"
 
 
 class ReleaseError(RuntimeError):
@@ -493,7 +532,7 @@ class HexReleaseAdapter(Protocol):
 
 def topological_order(packages: list[WorkspacePackage]) -> list[WorkspacePackage]:
     """Order workspace packages so dependencies always publish before dependents."""
-    by_name = {{pkg.name: pkg for pkg in packages}}
+    by_name = {pkg.name: pkg for pkg in packages}
     visited: set[str] = set()
     visiting: set[str] = set()
     ordered: list[WorkspacePackage] = []
@@ -502,7 +541,7 @@ def topological_order(packages: list[WorkspacePackage]) -> list[WorkspacePackage
         if pkg_name in visited:
             return
         if pkg_name in visiting:
-            raise ReleaseError(f"dependency cycle involving {{pkg_name}}")
+            raise ReleaseError(f"dependency cycle involving {pkg_name}")
         visiting.add(pkg_name)
         pkg = by_name[pkg_name]
         for dep in pkg.dependencies:
@@ -531,28 +570,28 @@ def execute_trellis_hex_release(
     actions: list[str] = []
 
     for pkg in ordered:
-        tag = f"{{pkg.name}}/v{{pkg.version}}" if workspace else f"v{{pkg.version}}"
+        tag = f"{pkg.name}/v{pkg.version}" if workspace else f"v{pkg.version}"
         existing_sha = adapter.get_tag_sha(tag)
         if existing_sha is not None and existing_sha != commit_sha:
             raise ReleaseError(
-                f"tag {{tag}} points to {{existing_sha}}, refusing to publish {{commit_sha}}"
+                f"tag {tag} points to {existing_sha}, refusing to publish {commit_sha}"
             )
         if adapter.hex_version_exists(pkg.name, pkg.version):
-            actions.append(f"hex-skip:{{pkg.name}}@{{pkg.version}}")
+            actions.append(f"hex-skip:{pkg.name}@{pkg.version}")
         else:
             adapter.publish_hex(pkg.name, pkg.version)
-            actions.append(f"hex-publish:{{pkg.name}}@{{pkg.version}}")
+            actions.append(f"hex-publish:{pkg.name}@{pkg.version}")
         if existing_sha is None:
             adapter.create_tag(tag, commit_sha)
             adapter.create_github_release(tag, commit_sha)
-            actions.append(f"release:{{tag}}")
+            actions.append(f"release:{tag}")
         else:
-            actions.append(f"release-verified:{{tag}}")
+            actions.append(f"release-verified:{tag}")
 
     if lockfile_refresh:
         for attempt in range(1, max_lockfile_attempts + 1):
             if adapter.refresh_lockfile_pr(commit_sha):
-                actions.append(f"lockfile-refresh:attempt-{{attempt}}")
+                actions.append(f"lockfile-refresh:attempt-{attempt}")
                 break
         else:
             raise ReleaseError("lockfile refresh PR failed after max retries")
@@ -574,7 +613,7 @@ def verify_native_qualification_and_sbom(
     """Verify exact commit, checksums, and original SBOM attestation without fabricating new SBOMs."""
     if merge_commit_sha != qualified_commit_sha:
         raise ReleaseError(
-            f"qualified commit {{qualified_commit_sha}} does not match merge commit {{merge_commit_sha}}"
+            f"qualified commit {qualified_commit_sha} does not match merge commit {merge_commit_sha}"
         )
     actual_archive_sha = hashlib.sha256(archive_bytes).hexdigest()
     if actual_archive_sha != expected_archive_sha256:
@@ -597,16 +636,13 @@ def main() -> int:
     if not commit_sha:
         print("missing ACME_COMMIT_SHA", file=sys.stderr)
         return 1
-    print(f"acme trellis_hex helper ready for {{REPOSITORY}} at {{commit_sha}}")
+    print(f"acme trellis_hex helper ready for {REPOSITORY} at {commit_sha}")
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
-"#
-    )
-    .into_bytes()
-}
+"#;
 
 fn render_release_dist(
     template: &[u8],
@@ -778,196 +814,38 @@ fn render_ci_workflow(
     let mut gate_needs: Vec<String> = Vec::new();
 
     match implementation {
-        CiImplementation::Rust => {
-            let (toolchain, components) = match preset {
-                Preset::RustCli => ("1.85".to_owned(), "rustfmt,clippy".to_owned()),
-                Preset::RustLibrary => {
-                    let inputs = library_inputs.ok_or_else(|| {
-                        RenderError(
-                            "Rust library generated CI requires captured project toolchain inputs"
-                                .to_owned(),
-                        )
-                    })?;
-                    (inputs.channel.clone(), inputs.components.join(","))
-                }
-                Preset::GleamLibrary | Preset::Mixed => {
-                    return Err(RenderError("Rust CI requires a Rust preset".to_owned()));
-                }
-            };
-            let multi_job = msrv.is_some() || !workflows.is_empty();
-            let primary_id = if multi_job { "rust" } else { "ci" };
-            let primary_name = if multi_job { "Rust" } else { required_check };
-            let _ = writeln!(yaml, "  {primary_id}:");
-            let _ = writeln!(yaml, "    name: {}", yaml_scalar(primary_name));
-            let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
-            let _ = writeln!(yaml, "    steps:");
-            let _ = writeln!(yaml, "      - uses: {checkout}");
-            let _ = writeln!(yaml, "      - uses: ./.github/actions/setup-rust");
-            let _ = writeln!(yaml, "        with:");
-            let _ = writeln!(yaml, "          toolchain: {}", yaml_scalar(&toolchain));
-            let _ = writeln!(yaml, "          components: {}", yaml_scalar(&components));
-            for step in steps {
-                let _ = writeln!(yaml, "      - name: {}", yaml_scalar(&step.name));
-                let _ = writeln!(yaml, "        run: {}", yaml_scalar(&step.command));
-            }
-            for check in project_checks {
-                let _ = writeln!(yaml, "      - name: {}", yaml_scalar(&check.name));
-                let _ = writeln!(yaml, "        run: {}", yaml_scalar(&check.command));
-            }
-            if multi_job {
-                gate_needs.push(primary_id.to_owned());
-            }
-            if let Some(msrv_version) = msrv {
-                let _ = writeln!(yaml, "\n  msrv:");
-                let _ = writeln!(yaml, "    name: {}", yaml_scalar(&format!("MSRV ({msrv_version})")));
-                let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
-                let _ = writeln!(yaml, "    steps:");
-                let _ = writeln!(yaml, "      - uses: {checkout}");
-                let _ = writeln!(yaml, "      - uses: {rust_toolchain}");
-                let _ = writeln!(yaml, "        with:");
-                let _ = writeln!(yaml, "          toolchain: {}", yaml_scalar(msrv_version));
-                let _ = writeln!(yaml, "      - uses: {rust_cache}");
-                let _ = writeln!(yaml, "      - name: Check MSRV");
-                let _ = writeln!(yaml, "        run: cargo check --locked --all-targets");
-                gate_needs.push("msrv".to_owned());
-            }
-        }
-        CiImplementation::Gleam => {
-            let _ = writeln!(yaml, "  checks:");
-            let _ = writeln!(yaml, "    name: Checks");
-            let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
-            let _ = writeln!(yaml, "    steps:");
-            let _ = writeln!(yaml, "      - uses: {checkout}");
-            let _ = writeln!(yaml, "      - uses: {mise}");
-            for step in steps {
-                let _ = writeln!(yaml, "      - name: {}", yaml_scalar(&step.name));
-                let _ = writeln!(yaml, "        run: {}", yaml_scalar(&step.command));
-            }
-            for check in project_checks {
-                let _ = writeln!(yaml, "      - name: {}", yaml_scalar(&check.name));
-                let _ = writeln!(yaml, "        run: {}", yaml_scalar(&check.command));
-            }
-            gate_needs.push("checks".to_owned());
-
-            let erlang_versions: Vec<String> = gleam
-                .filter(|cfg| !cfg.erlang_versions.is_empty())
-                .map_or_else(|| vec!["27".to_owned()], |cfg| cfg.erlang_versions.clone());
-            let otp_list = erlang_versions
-                .iter()
-                .map(|v| json_string(v))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let _ = writeln!(yaml, "\n  erlang:");
-            let _ = writeln!(yaml, "    name: Test Erlang (OTP ${{{{ matrix.otp }}}})");
-            let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
-            let _ = writeln!(yaml, "    strategy:");
-            let _ = writeln!(yaml, "      fail-fast: false");
-            let _ = writeln!(yaml, "      matrix:");
-            let _ = writeln!(yaml, "        otp: [{otp_list}]");
-            let _ = writeln!(yaml, "    steps:");
-            let _ = writeln!(yaml, "      - uses: {checkout}");
-            let _ = writeln!(yaml, "      - uses: {mise}");
-            let _ = writeln!(yaml, "        env:");
-            let _ = writeln!(yaml, "          MISE_ERLANG_VERSION: ${{{{ matrix.otp }}}}");
-            let _ = writeln!(yaml, "      - name: Test Erlang");
-            let _ = writeln!(yaml, "        run: gleam test --target erlang");
-            gate_needs.push("erlang".to_owned());
-
-            if let Some(node_versions) = gleam
-                .map(|cfg| &cfg.node_versions)
-                .filter(|versions| !versions.is_empty())
-            {
-                let node_list = node_versions
-                    .iter()
-                    .map(|v| json_string(v))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let _ = writeln!(yaml, "\n  javascript:");
-                let _ = writeln!(yaml, "    name: Test JavaScript (Node ${{{{ matrix.node }}}})");
-                let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
-                let _ = writeln!(yaml, "    strategy:");
-                let _ = writeln!(yaml, "      fail-fast: false");
-                let _ = writeln!(yaml, "      matrix:");
-                let _ = writeln!(yaml, "        node: [{node_list}]");
-                let _ = writeln!(yaml, "    steps:");
-                let _ = writeln!(yaml, "      - uses: {checkout}");
-                let _ = writeln!(yaml, "      - uses: {mise}");
-                let _ = writeln!(yaml, "        env:");
-                let _ = writeln!(yaml, "          MISE_NODE_VERSION: ${{{{ matrix.node }}}}");
-                let _ = writeln!(yaml, "      - name: Test JavaScript");
-                let _ = writeln!(yaml, "        run: gleam test --target javascript");
-                gate_needs.push("javascript".to_owned());
-            }
-        }
-        CiImplementation::TrellisWorkspace => {
-            let _ = writeln!(yaml, "  workspace:");
-            let _ = writeln!(yaml, "    name: Workspace");
-            let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
-            let _ = writeln!(yaml, "    steps:");
-            let _ = writeln!(yaml, "      - uses: {checkout}");
-            let _ = writeln!(yaml, "      - uses: {mise}");
-            for step in steps {
-                let _ = writeln!(yaml, "      - name: {}", yaml_scalar(&step.name));
-                let _ = writeln!(yaml, "        run: {}", yaml_scalar(&step.command));
-            }
-            for check in project_checks {
-                let _ = writeln!(yaml, "      - name: {}", yaml_scalar(&check.name));
-                let _ = writeln!(yaml, "        run: {}", yaml_scalar(&check.command));
-            }
-            gate_needs.push("workspace".to_owned());
-
-            if let Some(erlang_versions) = gleam
-                .map(|cfg| &cfg.erlang_versions)
-                .filter(|versions| !versions.is_empty())
-            {
-                let otp_list = erlang_versions
-                    .iter()
-                    .map(|v| json_string(v))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let _ = writeln!(yaml, "\n  erlang:");
-                let _ = writeln!(yaml, "    name: Test Erlang (OTP ${{{{ matrix.otp }}}})");
-                let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
-                let _ = writeln!(yaml, "    strategy:");
-                let _ = writeln!(yaml, "      fail-fast: false");
-                let _ = writeln!(yaml, "      matrix:");
-                let _ = writeln!(yaml, "        otp: [{otp_list}]");
-                let _ = writeln!(yaml, "    steps:");
-                let _ = writeln!(yaml, "      - uses: {checkout}");
-                let _ = writeln!(yaml, "      - uses: {mise}");
-                let _ = writeln!(yaml, "        env:");
-                let _ = writeln!(yaml, "          MISE_ERLANG_VERSION: ${{{{ matrix.otp }}}}");
-                let _ = writeln!(yaml, "      - name: Workspace Erlang tests");
-                let _ = writeln!(yaml, "        run: trellis test");
-                gate_needs.push("erlang".to_owned());
-            }
-
-            if let Some(node_versions) = gleam
-                .map(|cfg| &cfg.node_versions)
-                .filter(|versions| !versions.is_empty())
-            {
-                let node_list = node_versions
-                    .iter()
-                    .map(|v| json_string(v))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let _ = writeln!(yaml, "\n  javascript:");
-                let _ = writeln!(yaml, "    name: Test JavaScript (Node ${{{{ matrix.node }}}})");
-                let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
-                let _ = writeln!(yaml, "    strategy:");
-                let _ = writeln!(yaml, "      fail-fast: false");
-                let _ = writeln!(yaml, "      matrix:");
-                let _ = writeln!(yaml, "        node: [{node_list}]");
-                let _ = writeln!(yaml, "    steps:");
-                let _ = writeln!(yaml, "      - uses: {checkout}");
-                let _ = writeln!(yaml, "      - uses: {mise}");
-                let _ = writeln!(yaml, "        env:");
-                let _ = writeln!(yaml, "          MISE_NODE_VERSION: ${{{{ matrix.node }}}}");
-                let _ = writeln!(yaml, "      - name: Workspace JavaScript tests");
-                let _ = writeln!(yaml, "        run: trellis test --target javascript");
-                gate_needs.push("javascript".to_owned());
-            }
-        }
+        CiImplementation::Rust => append_rust_ci_jobs(
+            &mut yaml,
+            &mut gate_needs,
+            required_check,
+            steps,
+            msrv,
+            project_checks,
+            !workflows.is_empty(),
+            preset,
+            library_inputs,
+            checkout,
+            rust_toolchain,
+            rust_cache,
+        )?,
+        CiImplementation::Gleam => append_gleam_ci_jobs(
+            &mut yaml,
+            &mut gate_needs,
+            steps,
+            gleam,
+            project_checks,
+            checkout,
+            mise,
+        ),
+        CiImplementation::TrellisWorkspace => append_trellis_workspace_ci_jobs(
+            &mut yaml,
+            &mut gate_needs,
+            steps,
+            gleam,
+            project_checks,
+            checkout,
+            mise,
+        ),
     }
 
     for (index, workflow) in workflows.iter().enumerate() {
@@ -993,6 +871,230 @@ fn render_ci_workflow(
     }
 
     Ok(yaml.into_bytes())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_rust_ci_jobs(
+    yaml: &mut String,
+    gate_needs: &mut Vec<String>,
+    required_check: &str,
+    steps: &[CiStep],
+    msrv: Option<&str>,
+    project_checks: &[CiProjectCheck],
+    has_workflows: bool,
+    preset: Preset,
+    library_inputs: Option<&LibraryInputs>,
+    checkout: &str,
+    rust_toolchain: &str,
+    rust_cache: &str,
+) -> Result<(), RenderError> {
+    let (toolchain, components) = match preset {
+        Preset::RustCli => ("1.85".to_owned(), "rustfmt,clippy".to_owned()),
+        Preset::RustLibrary => {
+            let inputs = library_inputs.ok_or_else(|| {
+                RenderError(
+                    "Rust library generated CI requires captured project toolchain inputs"
+                        .to_owned(),
+                )
+            })?;
+            (inputs.channel.clone(), inputs.components.join(","))
+        }
+        Preset::GleamLibrary | Preset::Mixed => {
+            return Err(RenderError("Rust CI requires a Rust preset".to_owned()));
+        }
+    };
+    let multi_job = msrv.is_some() || has_workflows;
+    let primary_id = if multi_job { "rust" } else { "ci" };
+    let primary_name = if multi_job { "Rust" } else { required_check };
+    let _ = writeln!(yaml, "  {primary_id}:");
+    let _ = writeln!(yaml, "    name: {}", yaml_scalar(primary_name));
+    let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
+    let _ = writeln!(yaml, "    steps:");
+    let _ = writeln!(yaml, "      - uses: {checkout}");
+    let _ = writeln!(yaml, "      - uses: ./.github/actions/setup-rust");
+    let _ = writeln!(yaml, "        with:");
+    let _ = writeln!(yaml, "          toolchain: {}", yaml_scalar(&toolchain));
+    let _ = writeln!(yaml, "          components: {}", yaml_scalar(&components));
+    append_ci_command_steps(yaml, steps, project_checks);
+    if multi_job {
+        gate_needs.push(primary_id.to_owned());
+    }
+    if let Some(msrv_version) = msrv {
+        let _ = writeln!(yaml, "\n  msrv:");
+        let _ = writeln!(
+            yaml,
+            "    name: {}",
+            yaml_scalar(&format!("MSRV ({msrv_version})"))
+        );
+        let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
+        let _ = writeln!(yaml, "    steps:");
+        let _ = writeln!(yaml, "      - uses: {checkout}");
+        let _ = writeln!(yaml, "      - uses: {rust_toolchain}");
+        let _ = writeln!(yaml, "        with:");
+        let _ = writeln!(yaml, "          toolchain: {}", yaml_scalar(msrv_version));
+        let _ = writeln!(yaml, "      - uses: {rust_cache}");
+        let _ = writeln!(yaml, "      - name: Check MSRV");
+        let _ = writeln!(yaml, "        run: cargo check --locked --all-targets");
+        gate_needs.push("msrv".to_owned());
+    }
+    Ok(())
+}
+
+fn append_gleam_ci_jobs(
+    yaml: &mut String,
+    gate_needs: &mut Vec<String>,
+    steps: &[CiStep],
+    gleam: Option<&GleamCiConfig>,
+    project_checks: &[CiProjectCheck],
+    checkout: &str,
+    mise: &str,
+) {
+    let _ = writeln!(yaml, "  checks:");
+    let _ = writeln!(yaml, "    name: Checks");
+    let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
+    let _ = writeln!(yaml, "    steps:");
+    let _ = writeln!(yaml, "      - uses: {checkout}");
+    let _ = writeln!(yaml, "      - uses: {mise}");
+    append_ci_command_steps(yaml, steps, project_checks);
+    gate_needs.push("checks".to_owned());
+
+    let erlang_versions: Vec<String> = gleam
+        .filter(|cfg| !cfg.erlang_versions.is_empty())
+        .map_or_else(|| vec!["27".to_owned()], |cfg| cfg.erlang_versions.clone());
+    append_mise_matrix_job(
+        yaml,
+        gate_needs,
+        "erlang",
+        "Test Erlang (OTP ${{ matrix.otp }})",
+        "otp",
+        &erlang_versions,
+        "MISE_ERLANG_VERSION",
+        "Test Erlang",
+        "gleam test --target erlang",
+        checkout,
+        mise,
+    );
+    if let Some(node_versions) = gleam
+        .map(|cfg| &cfg.node_versions)
+        .filter(|versions| !versions.is_empty())
+    {
+        append_mise_matrix_job(
+            yaml,
+            gate_needs,
+            "javascript",
+            "Test JavaScript (Node ${{ matrix.node }})",
+            "node",
+            node_versions,
+            "MISE_NODE_VERSION",
+            "Test JavaScript",
+            "gleam test --target javascript",
+            checkout,
+            mise,
+        );
+    }
+}
+
+fn append_trellis_workspace_ci_jobs(
+    yaml: &mut String,
+    gate_needs: &mut Vec<String>,
+    steps: &[CiStep],
+    gleam: Option<&GleamCiConfig>,
+    project_checks: &[CiProjectCheck],
+    checkout: &str,
+    mise: &str,
+) {
+    let _ = writeln!(yaml, "  workspace:");
+    let _ = writeln!(yaml, "    name: Workspace");
+    let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
+    let _ = writeln!(yaml, "    steps:");
+    let _ = writeln!(yaml, "      - uses: {checkout}");
+    let _ = writeln!(yaml, "      - uses: {mise}");
+    append_ci_command_steps(yaml, steps, project_checks);
+    gate_needs.push("workspace".to_owned());
+
+    if let Some(erlang_versions) = gleam
+        .map(|cfg| &cfg.erlang_versions)
+        .filter(|versions| !versions.is_empty())
+    {
+        append_mise_matrix_job(
+            yaml,
+            gate_needs,
+            "erlang",
+            "Test Erlang (OTP ${{ matrix.otp }})",
+            "otp",
+            erlang_versions,
+            "MISE_ERLANG_VERSION",
+            "Workspace Erlang tests",
+            "trellis test",
+            checkout,
+            mise,
+        );
+    }
+    if let Some(node_versions) = gleam
+        .map(|cfg| &cfg.node_versions)
+        .filter(|versions| !versions.is_empty())
+    {
+        append_mise_matrix_job(
+            yaml,
+            gate_needs,
+            "javascript",
+            "Test JavaScript (Node ${{ matrix.node }})",
+            "node",
+            node_versions,
+            "MISE_NODE_VERSION",
+            "Workspace JavaScript tests",
+            "trellis test --target javascript",
+            checkout,
+            mise,
+        );
+    }
+}
+
+fn append_ci_command_steps(yaml: &mut String, steps: &[CiStep], project_checks: &[CiProjectCheck]) {
+    for step in steps {
+        let _ = writeln!(yaml, "      - name: {}", yaml_scalar(&step.name));
+        let _ = writeln!(yaml, "        run: {}", yaml_scalar(&step.command));
+    }
+    for check in project_checks {
+        let _ = writeln!(yaml, "      - name: {}", yaml_scalar(&check.name));
+        let _ = writeln!(yaml, "        run: {}", yaml_scalar(&check.command));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_mise_matrix_job(
+    yaml: &mut String,
+    gate_needs: &mut Vec<String>,
+    job_id: &str,
+    job_name: &str,
+    matrix_key: &str,
+    versions: &[String],
+    env_var: &str,
+    step_name: &str,
+    command: &str,
+    checkout: &str,
+    mise: &str,
+) {
+    let list = versions
+        .iter()
+        .map(|v| json_string(v))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = writeln!(yaml, "\n  {job_id}:");
+    let _ = writeln!(yaml, "    name: {job_name}");
+    let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
+    let _ = writeln!(yaml, "    strategy:");
+    let _ = writeln!(yaml, "      fail-fast: false");
+    let _ = writeln!(yaml, "      matrix:");
+    let _ = writeln!(yaml, "        {matrix_key}: [{list}]");
+    let _ = writeln!(yaml, "    steps:");
+    let _ = writeln!(yaml, "      - uses: {checkout}");
+    let _ = writeln!(yaml, "      - uses: {mise}");
+    let _ = writeln!(yaml, "        env:");
+    let _ = writeln!(yaml, "          {env_var}: ${{{{ matrix.{matrix_key} }}}}");
+    let _ = writeln!(yaml, "      - name: {step_name}");
+    let _ = writeln!(yaml, "        run: {command}");
+    gate_needs.push(job_id.to_owned());
 }
 
 #[allow(clippy::fn_params_excessive_bools, clippy::too_many_arguments)]
@@ -1102,7 +1204,10 @@ fn release_intent_substitutions(
                 ),
                 (
                     "LOCK_REFRESH",
-                    match (changie.update_cargo_lock, changie.prepare_command.as_deref()) {
+                    match (
+                        changie.update_cargo_lock,
+                        changie.prepare_command.as_deref(),
+                    ) {
                         (true, None) => {
                             "\n          post-batch-command: cargo update --workspace".to_owned()
                         }

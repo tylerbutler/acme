@@ -45,48 +45,7 @@ pub fn build_agent_source_plan(
 ) -> Result<AgentSourcePlan, RenderPlanError> {
     let m2 = build_render_plan(config)?;
     validate_agent_config(config)?;
-    if config.modules.ci.enabled {
-        match presets::select(config)? {
-            Preset::RustLibrary => {
-                presets::preflight_library(repository.as_ref())
-                    .map_err(|source| RenderPlanError(source.to_string()))?;
-            }
-            Preset::GleamLibrary => {
-                if config.modules.ci.management == crate::config::CiManagement::Generated {
-                    presets::preflight_gleam_generated(
-                        repository.as_ref(),
-                        config.modules.ci.effective_implementation(),
-                    )
-                    .map_err(|source| RenderPlanError(source.to_string()))?;
-                } else {
-                    presets::preflight_gleam(repository.as_ref())
-                        .map_err(|source| RenderPlanError(source.to_string()))?;
-                }
-            }
-            Preset::Mixed => {
-                presets::preflight_mixed(
-                    repository.as_ref(),
-                    &config.languages,
-                    config.modules.ci.management,
-                )
-                .map_err(|source| RenderPlanError(source.to_string()))?;
-                if config.modules.ci.management == crate::config::CiManagement::Generated {
-                    presets::preflight_gleam_generated(
-                        repository.as_ref(),
-                        config.modules.ci.effective_implementation(),
-                    )
-                    .map_err(|source| RenderPlanError(source.to_string()))?;
-                }
-            }
-            Preset::RustCli
-                if config.modules.ci.management == crate::config::CiManagement::Existing =>
-            {
-                presets::preflight_existing_cli(repository.as_ref())
-                    .map_err(|source| RenderPlanError(source.to_string()))?;
-            }
-            Preset::RustCli => {}
-        }
-    }
+    preflight_agent_ci(config, repository.as_ref())?;
     let mut manifests: BTreeMap<_, _> = m2
         .modules
         .into_iter()
@@ -165,6 +124,49 @@ pub fn build_agent_source_plan(
     plan.ownership.sort_by_key(|entry| entry.path);
     plan.runtime_tools = runtime_tools.into_iter().collect();
     Ok(plan)
+}
+
+fn preflight_agent_ci(config: &FactoryConfig, repository: &Path) -> Result<(), RenderPlanError> {
+    if !config.modules.ci.enabled {
+        return Ok(());
+    }
+    match presets::select(config)? {
+        Preset::RustLibrary => {
+            presets::preflight_library(repository)
+                .map_err(|source| RenderPlanError(source.to_string()))?;
+        }
+        Preset::GleamLibrary => {
+            if config.modules.ci.management == crate::config::CiManagement::Generated {
+                presets::preflight_gleam_generated(
+                    repository,
+                    config.modules.ci.effective_implementation(),
+                )
+                .map_err(|source| RenderPlanError(source.to_string()))?;
+            } else {
+                presets::preflight_gleam(repository)
+                    .map_err(|source| RenderPlanError(source.to_string()))?;
+            }
+        }
+        Preset::Mixed => {
+            presets::preflight_mixed(repository, &config.languages, config.modules.ci.management)
+                .map_err(|source| RenderPlanError(source.to_string()))?;
+            if config.modules.ci.management == crate::config::CiManagement::Generated {
+                presets::preflight_gleam_generated(
+                    repository,
+                    config.modules.ci.effective_implementation(),
+                )
+                .map_err(|source| RenderPlanError(source.to_string()))?;
+            }
+        }
+        Preset::RustCli
+            if config.modules.ci.management == crate::config::CiManagement::Existing =>
+        {
+            presets::preflight_existing_cli(repository)
+                .map_err(|source| RenderPlanError(source.to_string()))?;
+        }
+        Preset::RustCli => {}
+    }
+    Ok(())
 }
 
 fn validate_agent_config(config: &FactoryConfig) -> Result<(), RenderPlanError> {
