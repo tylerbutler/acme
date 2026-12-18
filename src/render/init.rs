@@ -42,11 +42,18 @@ pub(super) fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), SyncE
             locked |= validate_command(command)?;
         }
     }
-    for path in [".cargo/config", ".cargo/config.toml"] {
-        if read_regular(&root.join(path))?.is_some() {
-            return Err(error(
-                "init does not support .cargo config overrides; review them outside init",
-            ));
+    if config.modules.release.enabled
+        && config.modules.release.implementation
+            == Some(crate::config::ReleaseImplementation::CargoDist)
+    {
+        crate::presets::validate_cargo_config(root)?;
+    } else {
+        for path in [".cargo/config", ".cargo/config.toml"] {
+            if read_regular(&root.join(path))?.is_some() {
+                return Err(error(
+                    "init does not support .cargo config overrides; review them outside init",
+                ));
+            }
         }
     }
     validate_toolchain(root)?;

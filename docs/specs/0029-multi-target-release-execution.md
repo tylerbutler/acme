@@ -113,8 +113,13 @@ same tool. Accept literal string pins or tables with a literal string `version`,
 including an exact approved `licence_audit` prerelease. Require exact Gleam
 and Erlang pins too.
 
-Require a qualified Trellis version that reports native publication outcomes.
-Do not assume Trellis 1.8.2 provides that interface.
+Require a qualified Trellis version that supplies the
+[`trellis.publish/1` report contract](https://github.com/tylerbutler/trellis/blob/984e3a8f65d0fb677a56639a9a953538aea24900/website/src/content/docs/docs/publishing.mdx#hex-publish-reports)
+and safe retries below. The merged report format does not qualify a released
+version or prove hosted signing and recovery. Do not assume Trellis 1.8.2
+provides that interface. This follows the
+[recorded decision](https://github.com/tylerbutler/acme/issues/231#issuecomment-7821999250);
+it does not authorize implementation or activation.
 
 The pilot excludes `git_only`, mixed publication, non-root packages, workspaces
 and custom native execution. Keep the workspace and native requirements below.
@@ -151,21 +156,35 @@ A failed or incomplete release must not trigger preparation.
    caller/coordinator revisions, run ID/attempt and SBOM digest. Keep the upload
    result's immutable artifact ID outside the archive. Confirm that recovery
    can retrieve the evidence and that the run holds a trusted reservation.
-3. Check that the version is absent, then allow one native package write attempt.
-   Require trusted per-package `published`, `skipped` or `unknown` outcomes.
-   Only confirmed `published` for the selected package allows fresh signing.
-   A skip, exit code, log text, existing registry version, timeout or docs
-   failure does not prove this run published it. If the write is uncertain,
-   stop for human review. Do not retry the write.
+3. Under that reservation, check that the version is absent from public and
+   staged Hex state before starting one trusted publication operation. Use
+   credentials that can read the relevant stages; hidden or unverifiable stages
+   cannot establish absence. Require a fresh `trellis.publish/1` report from
+   that operation, bound by trusted run/artifact metadata to the original
+   approved run, merge and reservation. Use a new report path outside package
+   directories. Require exactly one entry in `packages`, with the selected
+   root `package` and `version`. Only `matched` may advance to verification.
+   It requires Gleam-confirmed package and docs uploads, public docs, and
+   Trellis's inner-checksum comparison with the upload's Gleam output.
+   Stop on `skipped`, `staged`, `blocked`, `failed`, `unknown`, unrecognized
+   outcomes, missing/stale/malformed/incomplete evidence or a competing writer.
+   An exit code, log text or existing registry version cannot substitute for
+   the original report. A later public match does not resolve an uncertain
+   write. Apply only the bounded Trellis retries below; never replay the whole
+   publication after a timeout or lost response.
 4. Fetch that Hex release's metadata and tarball. Check package, version and
-   public docs. Before parsing, compare the whole download's SHA-256 with Hex's
-   outer release checksum. Stream exactly one regular `contents.tar.gz` and
-   one regular `priv/<package>.cdx.json`. Reject missing entries, duplicate names
+   independently confirm public docs; the report does not identify the served
+   docs. Before parsing, require report `sha256` = Hex outer release checksum =
+   independently downloaded whole-tarball SHA-256. Stream exactly one regular
+   `contents.tar.gz` and one regular `priv/<package>.cdx.json`.
+   Reject missing entries, duplicate names
    or aliases, links, non-regular entries, truncated compression and excessive
    input or decompression. Set reviewed read, member-count and size limits.
    Bound read retries; do not extract files to disk or call the publisher again.
-   Require the embedded SBOM to match the original bytes. Hex's checksum proves
-   registry consistency, not build provenance.
+   Require the embedded SBOM to match the original bytes. These checks establish
+   content equality, not exclusive uploader identity or CI build provenance.
+   Another publisher can upload identical bytes; any known conflict stops
+   signing and finalization.
 5. Use a separate signing job. Check artifact/run origin and transferred digests
    against the immutable record. Do not check out product code, run project
    scripts or pass Hex secrets or App credentials in that job. Use the reviewed,
@@ -195,11 +214,16 @@ Each must reference the original upload ID/digest/run, the previous receipt and
 the release identity. Check their origin through GitHub run and artifact
 metadata. A progress status alone is not evidence.
 
-Resume only missing steps under the original approved workflow revisions.
-Reuse a valid matching attestation. Stop automatic recovery if evidence is
-missing, expired, conflicting or unverifiable. Do not regenerate the original
-from current `main`, infer ownership of an existing version or attest an old
-completed release as a new publication.
+Resume only missing verification, signing or finalization steps under the
+original approved workflow revisions after validating the original `matched`
+report, reservation and content evidence. Do not rerun publication to obtain a
+replacement report. Reuse an attestation only after verifying its signer,
+source, CycloneDX predicate and subject against the original evidence.
+Stop automatic recovery if evidence is missing, expired, conflicting or
+unverifiable. Do not regenerate the original
+from current `main`, infer uploader identity from an existing version or attest
+an old completed release as a new publication. A later matching download or a
+`skipped` report cannot repair a missing or uncertain original result.
 
 Keep `.github/workflows/acme-release.yml` and `.github/acme/release.py` under
 `github-release-execution`. During a separately reviewed adoption change,
@@ -218,6 +242,22 @@ republishing are out of scope.
 
 ## Failures and retries
 
+For the required-attestation pilot, only Trellis may retry confirmed non-writes
+inside the reserved operation, within reviewed `publish.retry` attempt and
+backoff bounds. Before each retry, recheck public and staged state. A transient
+failure to start Gleam or an explicit Hex rate-limit rejection can qualify only
+when no package write took effect and the version remains absent in both
+states. A timeout, lost response or missing public version alone is not proof
+of a non-write; allow read-only checks, not another upload.
+
+If Hex explicitly rejects only the docs upload, Trellis may retry
+`gleam docs publish` from the same prepared package within those bounds.
+First verify unchanged public package bytes and no public or staged docs;
+then recheck the package digest and public docs after the retry. Do not repeat
+the package upload. Uncertain docs acceptance stops the operation. Only a
+fresh final `matched` report and all independent checks can permit signing.
+These rules do not change the separate workspace recovery contract.
+
 | Failure state | Required response |
 | --- | --- |
 | Existing tag points to a commit other than `merge_commit_sha` | Reject before any publish or release write. Do not move or delete the tag. |
@@ -227,8 +267,11 @@ republishing are out of scope.
 | Qualification failed or returned `qualified_sha != merge_commit_sha` | Reject before Hex publication or tag creation (Review Focus 4). |
 | Downloaded archive or SBOM digest differs from its qualified digest | Reject before Hex publication or tag creation (Review Focus 4). |
 | Retrying a qualified native release | Verify the original `qualified_sha`, archive digest and SBOM digest/bytes. Do not regenerate from current `main` (Review Focus 4). |
-| Hex accepts a write, but the client times out or docs fail | Stop before signing, tagging or republishing. Ask a human to resolve the uncertain result. |
-| Confirmed Hex publication; required signing, tagging or attachment failed | Verify original receipts and identity. Resume only missing work; do not repeat the package write. |
+| Hex write times out, its response is lost, or docs acceptance is uncertain | Stop before signing, tagging or republishing. A later public match does not resolve uncertainty; require human review. |
+| Confirmed non-write after a transient Gleam start failure or explicit Hex rate-limit rejection | Only Trellis may retry within bounds after public and staged absence checks under the same reservation. |
+| Package accepted, but only docs were explicitly rejected | Trellis may retry docs alone within bounds after unchanged-package and public/staged docs absence checks. Require final `matched` evidence. |
+| Report is `skipped`, `staged`, `blocked`, `failed`, `unknown`, unrecognized or invalid; or a competing writer is detected | Stop before signing or finalization. Do not replace original evidence with a later public match or replay the operation. |
+| Original `matched` and content evidence are verified; required signing, tagging or attachment failed | Verify original receipts and release identity. Resume only missing work; verify signer, source, CycloneDX predicate and subject before finalization. Do not repeat the package write. |
 | Original SBOM artifact is missing/expired, or signer/workflow revisions conflict | Stop automatic recovery. Do not regenerate evidence or mark completion. |
 
 ## Native qualification (`slate`)
@@ -285,23 +328,36 @@ before creating the tag.
 5. Switching release implementations preserves ownership and edited-file
    conflict checks. Do not leave two active publishers (Review Focus 5).
 6. A fixture with different CI and registry timestamps/member order passes when
-   Hex's outer checksum and the original embedded SBOM match. Use the downloaded
-   tarball digest as the attestation subject, not the CI digest. Keep historical
-   fixtures read-only; do not backfill attestations.
+   a trusted reservation, initial public/staged absence checks and a fresh
+   original-run `trellis.publish/1` report select exactly one root package/version
+   with `matched`. Independently verify public docs, report/Hex/download digest
+   equality and original embedded SBOM bytes. Use the downloaded tarball digest
+   as the attestation subject, not the CI digest. Claim content equality, not
+   uploader identity or build provenance. Keep historical fixtures read-only;
+   do not backfill attestations.
 7. Reject wrong package/version, malformed metadata, missing docs after bounded
    retries, changed checksums/SBOMs, duplicate or aliased paths, non-regular
    entries, truncated compression and inputs above the reviewed limits.
    Emit no verified outputs. Test each limit at and above its boundary.
    Reject before publication when possible. Otherwise, block signing, tagging,
    release finalization and success.
-8. Wrong subject/signer/revision/predicate, provenance-only evidence, and failed,
-   skipped or cancelled required signing block completion and preparation.
-   Unrelated PRs, untrusted SHAs or a second eligible package cause zero writes.
+8. Wrong subject/signer/revision/source/predicate, provenance-only evidence, and
+   failed, skipped or cancelled required signing block completion and preparation.
+   Reject every non-`matched` or unrecognized report outcome, stale/malformed/
+   incomplete reports, wrong run/reservation/package/version and competing
+   writers before signing or finalization. Unrelated PRs, untrusted SHAs or a
+   second eligible package cause zero writes.
 9. Interrupt after the original upload, Hex acceptance, signing and tagging.
-   Retry twice. Observe one package write and one release using original
-   evidence, or stop for human review if ownership is uncertain. Lost/expired
-   evidence and revision conflicts stop recovery without overwrites or a second
-   publisher.
+   Attempt recovery twice. Before publication starts, validate the original
+   SBOM evidence and reservation; after a valid original `matched`, resume only
+   missing verification, signing or finalization. Observe at most one accepted
+   package write and one release. Test bounded Trellis retries for confirmed
+   non-writes with public/staged absence, and explicitly rejected docs alone
+   with unchanged bytes and no public/staged docs. Verify no whole-operation
+   replay after timeouts or lost responses, even if a later download matches.
+   Staged uploads, uncertain acceptance, lost/expired evidence and revision
+   conflicts stop automatic recovery without overwrites or a second publisher.
+   Verify signer, source, CycloneDX predicate and subject before finalization.
 10. Callers that opt out keep their behavior and permissions. Existing Rust
     fixtures stay unchanged. Do not add generic hooks or weaken workspace/native
     qualification. Before activation, obtain separate approval to verify hosted

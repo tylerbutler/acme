@@ -491,7 +491,7 @@ struct NetConfig {
     retry: Option<u64>,
 }
 
-pub(super) fn validate_cargo_config(root: &Path) -> Result<(), SyncError> {
+pub fn validate_cargo_config(root: &Path) -> Result<(), SyncError> {
     if read_regular(&root.join(".cargo/config"))?.is_some() {
         return Err(error("legacy .cargo/config is unsupported"));
     }

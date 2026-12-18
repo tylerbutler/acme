@@ -1,3 +1,19 @@
+# BEGIN apm generated files: /
+/.agents/skills/ponytail-audit/SKILL.md linguist-generated
+/.agents/skills/ponytail-debt/SKILL.md linguist-generated
+/.agents/skills/ponytail-gain/SKILL.md linguist-generated
+/.agents/skills/ponytail-help/SKILL.md linguist-generated
+/.agents/skills/ponytail-review/SKILL.md linguist-generated
+/.agents/skills/ponytail/SKILL.md linguist-generated
+/.claude/rules/code-comments.md linguist-generated
+/.claude/skills/ponytail-audit/SKILL.md linguist-generated
+/.claude/skills/ponytail-debt/SKILL.md linguist-generated
+/.claude/skills/ponytail-gain/SKILL.md linguist-generated
+/.claude/skills/ponytail-help/SKILL.md linguist-generated
+/.claude/skills/ponytail-review/SKILL.md linguist-generated
+/.claude/skills/ponytail/SKILL.md linguist-generated
+/.github/instructions/code-comments.instructions.md linguist-generated
+# END apm generated files: /
 .github/workflows/*.lock.yml linguist-generated=true
 
 modules/**/assets/** text eol=lf
@@ -20,3 +36,4 @@ skills/** linguist-vendored=true
 apm.yml linguist-vendored=true
 apm.lock.yaml linguist-vendored=true
 apm_modules/** linguist-vendored=true
+# apm: generated-marking on

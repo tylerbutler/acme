@@ -216,6 +216,9 @@ class HandoffTests(HandoffFixture):
             self.assertEqual(self.api.writes, [])
 
     def test_generated_dist_config_validates_template_and_rejects_metadata_or_drift(self):
+        cargo_config = (ROOT / "tests/fixtures/acme-cargo-config.toml").read_bytes()
+        (self.root / ".cargo").mkdir()
+        (self.root / ".cargo/config.toml").write_bytes(cargo_config)
         template = (ROOT / "modules/github-release-execution/assets/dist-workspace.toml").read_text()
         rendered_dist = (
             template.replace("__ACME_DIST_INCLUDE__", json.dumps(["LICENSE"]))
@@ -237,6 +240,12 @@ class HandoffTests(HandoffFixture):
         self.assertEqual(candidate["binary"], "tool")
         self.assertEqual(candidate["include"], ["LICENSE"])
         self.assertEqual(candidate["policy"]["bypass_actors_visibility"], "verified_empty")
+        self.assertEqual(candidate["sources"][".cargo/config.toml"], release.digest(cargo_config))
+        release.verify_checkout(candidate, self.root)
+        (self.root / ".cargo/config.toml").write_bytes(cargo_config + b"\n")
+        with self.assertRaisesRegex(release.ReleaseError, "checkout bytes differ"):
+            release.verify_checkout(candidate, self.root)
+        (self.root / ".cargo/config.toml").write_bytes(cargo_config)
 
         (self.root / "Cargo.toml").write_text(cargo + "\n[package.metadata.dist]\ndist=true\n")
         self.git("add", ".")
@@ -254,6 +263,69 @@ class HandoffTests(HandoffFixture):
         self.pr["merge_commit_sha"] = self.revision
         with self.assertRaisesRegex(release.ReleaseError, "binary"):
             self.validate()
+
+    def test_cargo_config_overrides_and_legacy_config_fail_at_release_revision(self):
+        directory = self.root / ".cargo"
+        directory.mkdir()
+        config_path = directory / "config.toml"
+        for text in (
+            '[build]\nrustflags=["--cfg=custom"]\n',
+            '[build]\nrustc-wrapper="wrapper"\n',
+            '[build]\njobs=0\n',
+            '[build]\njobs=true\n',
+            '[alias]\nb="!custom-command"\n',
+            '[alias]\nb=["build"]\n',
+            '[net]\nretry=-1\n',
+            '[net]\nretry=true\n',
+            '[env]\nCUSTOM="value"\n',
+            '[source.crates-io]\nreplace-with="custom"\n',
+            '[target.x86_64-unknown-linux-gnu]\nlinker="custom"\n',
+            '[target.x86_64-unknown-linux-gnu]\nrunner="custom"\n',
+            '[target.aarch64-apple-darwin]\n',
+            '[build\n',
+        ):
+            with self.subTest(config=text):
+                config_path.write_text(text)
+                self.git("add", ".")
+                self.git("commit", "--quiet", "-m", "unsupported config")
+                self.revision = self.git("rev-parse", "HEAD")
+                self.pr["merge_commit_sha"] = self.revision
+                with self.assertRaisesRegex(release.ReleaseError, "Cargo config"):
+                    self.validate()
+                self.assertEqual(self.api.writes, [])
+        config_path.write_text("")
+        (directory / "config").write_text("")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "legacy config")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        with self.assertRaisesRegex(release.ReleaseError, "legacy .cargo/config"):
+            self.validate()
+        self.assertEqual(self.api.writes, [])
+
+    def test_build_checkout_rejects_unreviewed_cargo_config(self):
+        candidate = self.validate()
+        directory = self.root / ".cargo"
+        directory.mkdir()
+        for name in ("config", "config.toml"):
+            path = directory / name
+            path.write_text("")
+            with self.subTest(path=name), self.assertRaisesRegex(release.ReleaseError, "unreviewed Cargo config"):
+                release.verify_checkout(candidate, self.root)
+            path.unlink()
+
+    def test_release_revision_rejects_cargo_config_symlinks(self):
+        directory = self.root / ".cargo"
+        directory.mkdir()
+        path = directory / "config.toml"
+        path.symlink_to("../LICENSE")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "symlink config")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        with self.assertRaisesRegex(release.ReleaseError, "regular tracked file required"):
+            self.validate()
+        self.assertEqual(self.api.writes, [])
 
     def test_incomplete_ruleset_protection_blocks_without_classic_permission_probe(self):
         original = copy.deepcopy(self.policy["rules"])
@@ -959,6 +1031,9 @@ class ArtifactTests(HandoffFixture):
         native_target = host_match[1] if host_match else ""
         if native_target not in release.TARGETS:
             self.skipTest(f"unsupported native host target {native_target!r} for cargo-dist integration")
+        (self.root / ".cargo").mkdir()
+        (self.root / ".cargo/config.toml").write_bytes(
+            (ROOT / "tests/fixtures/acme-cargo-config.toml").read_bytes())
         template = (ROOT / "modules/github-release-execution/assets/dist-workspace.toml").read_text()
         rendered_dist = (
             template.replace("__ACME_DIST_INCLUDE__", json.dumps(["LICENSE"]))
