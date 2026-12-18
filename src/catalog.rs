@@ -35,6 +35,8 @@ pub struct BuiltinModule {
     pub manifest_toml: &'static str,
     pub binding: ConfigBinding,
     pub assets: &'static [ModuleAsset],
+    /// Former output paths permit cleanup of matching ownership entries only.
+    pub retired_paths: &'static [&'static str],
 }
 
 impl BuiltinModule {
@@ -47,6 +49,7 @@ const MODULES: [BuiltinModule; 6] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/ci/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.ci"),
+        retired_paths: &[],
         assets: &[
             ModuleAsset {
                 output_path: ".github/workflows/ci.yml",
@@ -61,6 +64,7 @@ const MODULES: [BuiltinModule; 6] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/labels/module.toml"),
         binding: ConfigBinding::EnabledDependency("modules.intake"),
+        retired_paths: &[],
         assets: &[ModuleAsset {
             output_path: ".github/labels.yml",
             contents: include_bytes!("../modules/labels/assets/labels.yml"),
@@ -69,6 +73,7 @@ const MODULES: [BuiltinModule; 6] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/ruleset/module.toml"),
         binding: ConfigBinding::HumanMerge,
+        retired_paths: &[],
         assets: &[ModuleAsset {
             output_path: ".github/rulesets/main.json",
             contents: include_bytes!("../modules/ruleset/assets/main.json"),
@@ -77,6 +82,7 @@ const MODULES: [BuiltinModule; 6] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/issue-forms/module.toml"),
         binding: ConfigBinding::EnabledDependency("modules.intake"),
+        retired_paths: &[],
         assets: &[
             ModuleAsset {
                 output_path: ".github/ISSUE_TEMPLATE/idea.yml",
@@ -103,6 +109,7 @@ const MODULES: [BuiltinModule; 6] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/github-release-execution/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.release"),
+        retired_paths: &[],
         assets: &[
             ModuleAsset {
                 output_path: ".github/workflows/acme-release.yml",
@@ -125,6 +132,7 @@ const MODULES: [BuiltinModule; 6] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/release-intent/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.release_intent"),
+        retired_paths: &[],
         assets: &[
             ModuleAsset {
                 output_path: ".github/workflows/changelog-check.yml",
