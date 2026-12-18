@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
-const FACTORY: &str = include_str!("../factory/factory.toml");
+const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const REPOSITORY: &str = "repos/tylerbutler/acme";
 const LABELS: &str = "repos/tylerbutler/acme/labels?per_page=100";
 const RULESETS: &str = "repos/tylerbutler/acme/rulesets?per_page=100";
@@ -689,7 +689,7 @@ fn library_doctor_fix_is_rejected_before_any_github_reads_or_writes() {
 mod compiled_fixture;
 
 fn agent_config() -> FactoryConfig {
-    let mut config = FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).unwrap();
+    let mut config = FactoryConfig::from_toml(FACTORY).unwrap();
     env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
     config
 }
@@ -2984,8 +2984,7 @@ fn authentication_and_permission_errors_are_unsuccessful_without_leaking_values(
 
 #[test]
 fn invalid_repository_identity_does_not_contact_github() {
-    let mut config =
-        FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("fixture config");
+    let mut config = agent_config();
     config.repository = "owner/repo?method=DELETE".to_owned();
     let github = FakeGitHub::matching();
 
@@ -3012,8 +3011,7 @@ fn module_configuration_must_enable_declared_bindings() {
         ),
     ];
     for (check_id, mutate_config) in cases {
-        let mut config = FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml"))
-            .expect("fixture config");
+        let mut config = agent_config();
         mutate_config(&mut config);
         let report = run_doctor(&config, Path::new(ROOT), &FakeGitHub::matching());
         assert!(
@@ -3544,7 +3542,7 @@ fn fix_preserves_unrelated_resources_and_only_patches_drifted_settings() {
         Mutation::Actions("default_workflow_permissions", json!("write")).apply(&mut state);
     }
     let before = github.state.borrow().responses.clone();
-    let config = FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("config");
+    let config = agent_config();
     assert!(!run_doctor(&config, Path::new(ROOT), &github).is_success());
     assert!(
         github.writes.borrow().is_empty(),
@@ -3639,7 +3637,7 @@ fn fix_validates_the_whole_plan_before_any_write() {
 #[test]
 fn fix_blocks_conflicting_checkout_identity_without_contacting_github() {
     let github = RepairGitHub::matching();
-    let config = FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("config");
+    let config = agent_config();
     let report = run_doctor_fix(&config, Path::new(ROOT), &github, Some("other/repo"));
     assert!(!report.is_success());
     assert!(report.to_string().contains("repair.plan"));

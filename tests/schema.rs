@@ -1,7 +1,7 @@
 use acme::{ConfigError, FactoryConfig, config::factory_schema};
 use serde_json::Value;
 
-const FACTORY: &str = include_str!("../factory/factory.toml");
+const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 
 #[test]
 fn release_fields_are_optional_typed_and_deny_unknown_in_rust_and_schema() {
@@ -91,7 +91,8 @@ fn generated_schema_declares_a_dialect_and_validates_raw_factory_toml() {
     let schema = serde_json::to_value(factory_schema()).expect("schema should serialize");
     assert!(schema["$schema"].is_string());
 
-    let toml_value: toml::Value = toml::from_str(FACTORY).expect("fixture should be valid TOML");
+    let toml_value: toml::Value = toml::from_str(include_str!("../factory/factory.toml"))
+        .expect("fixture should be valid TOML");
     let json_value = serde_json::to_value(toml_value).expect("fixture should convert to JSON");
     let validator = jsonschema::validator_for(&schema).expect("generated schema should be valid");
 

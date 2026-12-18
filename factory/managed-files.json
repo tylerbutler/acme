@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "acme_version": "0.7.0",
+  "acme_version": "0.8.0",
   "entries": [
     {
       "module": "issue-forms",
@@ -28,6 +28,11 @@
       "sha256": "7a813c03383f578bd8cf212d497de7bf24236657a55a732043101a1f7c30ab2a"
     },
     {
+      "module": "github-release-execution",
+      "path": ".github/acme/release.py",
+      "sha256": "622cc71ab6f61ca8ccc290bad4eb72c7ec63efb95e05e40483b0aa3c8e7e9c10"
+    },
+    {
       "module": "ci",
       "path": ".github/actions/setup-rust/action.yml",
       "sha256": "d66fab8a629f6f59bb1133392d4abeaaa1d97ed1ad8e6398f76c1ee5e808d826"
@@ -43,6 +48,11 @@
       "sha256": "9632ead9609e04753b81ab41063833e9c0b8827f50f1045530436b4935cbacc8"
     },
     {
+      "module": "github-release-execution",
+      "path": ".github/workflows/acme-release.yml",
+      "sha256": "0cd5c8703a945c3a31636333e806373ebe4a260d3a6f36be735b7d9fe99cf10f"
+    },
+    {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.lock.yml",
       "sha256": "02e7c49efad28e8a0e3fd104407d1484e95190e1b573d7a054b75fa2a7468d55"
@@ -51,6 +61,11 @@
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.md",
       "sha256": "c67926bf499d0e8b700bb1f580fcaed619f0734ef14509d3e0d9a93c7c626fc0"
+    },
+    {
+      "module": "release_intent",
+      "path": ".github/workflows/changelog-check.yml",
+      "sha256": "f437702bbf71568a0f9a7e3c3844044387e2dde98bbf2ee07cf7eeaafe08fd65"
     },
     {
       "module": "ci",
@@ -66,6 +81,16 @@
       "module": "intake",
       "path": ".github/workflows/intake.md",
       "sha256": "497284889496139c55cb4714d040931e0de95fdd6b11bdb73cbd3a6496bbbb3a"
+    },
+    {
+      "module": "release_intent",
+      "path": ".github/workflows/release-intent.yml",
+      "sha256": "a23ae9fd2abeaac272cae7d83bdb893e98f5c4ac4391a04ded7d2c09065c2cd0"
+    },
+    {
+      "module": "github-release-execution",
+      "path": "dist-workspace.toml",
+      "sha256": "8f8b5d1a2ef80e6d4f5187397be4f3f2e9cb6ab8f604f65d7f4b25b69ede80ed"
     },
     {
       "module": "build_cloud",

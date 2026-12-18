@@ -1,7 +1,7 @@
 use acme::render::{TemplateInputs, build_render_plan, build_render_plan_with_catalog};
 use acme::{ConfigBinding, FactoryConfig, ModuleAsset, builtin_modules};
 
-const FACTORY: &str = include_str!("../factory/factory.toml");
+const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 
 fn config() -> FactoryConfig {
     let mut config = FactoryConfig::from_toml(FACTORY).unwrap();

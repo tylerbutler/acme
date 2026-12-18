@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const FACTORY: &str = include_str!("../../factory/factory.toml");
+const FACTORY: &str = include_str!("../fixtures/factory-no-release.toml");
 const MANIFEST: &str = include_str!("../fixtures/rust-library/Cargo.toml");
 const TOOLCHAIN: &str = include_str!("../fixtures/rust-library/rust-toolchain.toml");
 

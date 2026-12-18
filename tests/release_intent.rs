@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const FACTORY: &str = include_str!("../factory/factory.toml");
+const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 static NEXT_PROJECT: AtomicU64 = AtomicU64::new(0);
 
 struct TempProject(PathBuf);

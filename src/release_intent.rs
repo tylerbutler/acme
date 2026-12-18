@@ -215,7 +215,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    const FACTORY: &str = include_str!("../factory/factory.toml");
+    const FACTORY: &str = include_str!("../tests/fixtures/factory-no-release.toml");
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
     struct Project(PathBuf);

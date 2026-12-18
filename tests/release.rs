@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const FACTORY: &str = include_str!("../factory/factory.toml");
+const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const ACME_CARGO_CONFIG: &str = include_str!("fixtures/acme-cargo-config.toml");
 
 fn release_document(settings: &str) -> String {

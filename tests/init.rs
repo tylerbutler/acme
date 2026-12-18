@@ -619,7 +619,7 @@ impl Workspace {
         workspace.write("AGENTS.md", "# Authored instructions\n");
         workspace.write("docs/specs/example.md", "# Authored spec\n");
         let mut config: toml::Value =
-            toml::from_str(include_str!("../factory/factory.toml")).unwrap();
+            toml::from_str(include_str!("fixtures/factory-no-release.toml")).unwrap();
         let document = &mut config;
         let config = &mut document["acme"];
         config["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
