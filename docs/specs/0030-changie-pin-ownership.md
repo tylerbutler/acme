@@ -21,8 +21,9 @@ maintainer's edit to `just` as Changie drift.
 - [Spec 0026](0026-release-intent-module.md): `release_intent` still owns
   exactly two whole files, `.github/workflows/changelog-check.yml` and
   `.github/workflows/release-intent.yml`. Amend its no-edit rule for one
-  opt-in version setting during `init` and `sync`. For that setting, replace
-  the format 1 restriction with the migration below. Keep the workflow
+  opt-in version setting and its guidance comment during `init` and `sync`.
+  Replace the format 1 restriction for that setting as described below.
+  Keep the workflow
   bytes, `version_source = "mise"`, trusted-base check and all other
   prerequisites unchanged.
 - [Spec 0027](0027-module-scoped-composition.md#ownership-and-safe-transitions)
@@ -76,7 +77,7 @@ compiled-input binding and existing outputs for legacy configs.
 The owner opts in by approving `pin_management = "managed"` and `pin_version`.
 That config is the source of truth from the first `acme init` or `acme sync`.
 Neither command requires a separate adoption step. If the value already
-matches, record ownership without rewriting TOML.
+matches, keep its spelling and add the guidance comment if missing.
 
 Before, in `mise.toml`:
 
@@ -92,9 +93,21 @@ After:
 ```toml
 [tools]
 just = "latest"
+# Managed by Acme. Edit acme.modules.release_intent.changie.pin_version in the factory config (default: factory/factory.toml).
 changie = "1.27.0"  # local previews
 rust = '1.89.0'
 ```
+
+Place the comment on its own line immediately above the assignment that
+contains the pin: `changie` for a string or inline table, `version` under
+`[tools.changie]`, or the corresponding dotted assignment. Keep the same
+indentation and line ending. Use the fixed text above even with `--config`;
+never embed a local path. Preserve project comments, including inline notes.
+
+Treat only that exact standalone TOML comment as Acme's marker. It grants
+no ownership. While managed, keep one copy at the assignment. Restore it
+if missing and move it with the pin if the form changes. Leave edited
+comments as project text. A second sync must not add another copy.
 
 Resolve both root names with M3 safe reads. Fail if both exist or neither
 exists. Reject unsafe ancestors, symlinks, non-regular files, invalid UTF-8
@@ -141,8 +154,8 @@ sorted by path then key segments. Example element:
 
 `table` uses the same logical key and records only its version, not sibling
 fields or a file hash. Compare decoded strings exactly, without stripping
-`v` or normalizing versions. Quote changes, comments and unrelated edits
-do not count as drift. Write format 1 without `settings` when no claims
+`v` or normalizing versions. Quote changes, project comments and unrelated
+edits do not count as drift. Write format 1 without `settings` when no claims
 remain, including after the last handoff. Older clients must reject format
 2, not discard claims. Before downgrading, use a supporting binary to
 relinquish ownership and remove unsupported config fields.
@@ -163,11 +176,12 @@ change `pin_version` or stop managing the pin before running sync.
 
 | Checkout after recording `1.27.0` | Approved `pin_version` | `sync` result |
 | --- | --- | --- |
-| `1.27.0` | `1.27.0` | No setting or record change. |
+| `1.27.0` with the marker | `1.27.0` | No setting or record change. |
+| `1.27.0` without the marker | `1.27.0` | Restore only the guidance comment. |
 | `1.27.0` | `1.28.0` | Apply the approved update and advance `last_value`. |
 | Locally changed to `1.26.0` | `1.27.0` | Report drift and overwrite `1.26.0` with `1.27.0`. |
 | Locally changed to `1.26.0` | `1.28.0` | Report both changes and write `1.28.0`. |
-| Locally changed to `1.28.0` | `1.28.0` | Update the record only. |
+| Locally changed to `1.28.0` with the marker | `1.28.0` | Update the record only. |
 | Deleted `changie` key | `1.27.0` | Restore the key using the insertion rules above. |
 
 If the project switches between supported string and table forms, keep
@@ -179,8 +193,8 @@ the entire plan before writes. Identify the file, key and reason.
 ## Commands and handoff
 
 - **Preview:** `sync --check [--config PATH]` shows the owner, file, key,
-  form, recorded, current and configured values, and proposed record changes.
-  Distinguish a new claim, approved update, local drift, relinquishment,
+  form, recorded, current and configured values, and proposed comment and
+  record changes. Distinguish a new claim, approved update, local drift, relinquishment,
   incompatibility and conflict. Exit nonzero on pending changes, metadata
   drift or error. Write nothing, including temporary files.
 - **`render --output DIR`** keeps spec 0026 preflight against the actual
@@ -192,20 +206,23 @@ the entire plan before writes. Identify the file, key and reason.
 - **`sync`** checks current inputs and the complete plan, then applies the
   configured value. Stage replacements beside their targets and write the
   record last. Report partial I/O failure without advancing the record.
-  M3 promises neither
-  rollback nor concurrent-writer protection. A second sync and a subsequent
-  check must be clean, including after an unrelated edit to `just`.
+  M3 promises neither rollback nor concurrent-writer protection.
+  A second sync and a subsequent check must be clean, including after an
+  unrelated edit to `just`.
 - **Read-only `doctor`** checks the actual checkout, not a candidate. Report
-  compatibility separately from missing claims, local drift and pending
-  changes in managed mode. Fail on any of these discrepancies. Leave
-  pending handoffs to `sync --check`. Preserve spec 0026's checks,
+  compatibility separately from missing claims, local drift (including a
+  missing or misplaced marker) and pending changes in managed mode.
+  Fail on any of these discrepancies. Leave pending handoffs to
+  `sync --check`. Preserve spec 0026's checks,
   `UNVERIFIED` limits and `--fix` restriction. Local success proves nothing
   about the PR base or execution.
 
 To relinquish ownership, approve a change to `validated` or `unmanaged`
 without `pin_version`, omit or disable the module, or switch implementation.
-On the next sync, drop the setting record without writing to the mise file.
-Leave local edits and deletions intact. Any remaining consumer must still
+On the next sync, drop the setting record and remove only the exact Acme
+marker from the recorded file. Leave the pin, project comments and local
+edits or deletions intact. Without a prior claim, `validated` and `unmanaged`
+never add, check or remove the marker. Any remaining consumer must still
 pass its compatibility checks. Disabling still removes only unmodified owned
 workflows under spec 0026; an edited workflow blocks the whole operation.
 Re-enabling management applies the configured version again.
