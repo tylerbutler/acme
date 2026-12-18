@@ -1,0 +1,22 @@
+name: Issue management (dormant delivery)
+
+# Keep this file outside .github/workflows until the owner approves activation.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: acme-issue-management-tylerbutler-acme
+  cancel-in-progress: false
+
+jobs:
+  capability-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Reject unqualified operation
+        run: |
+          echo "::error::GPT Luna 6.2 has no verified runtime mapping."
+          echo "::error::Owner settings, inference approval and live backend qualification are absent."
+          exit 1
