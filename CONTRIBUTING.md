@@ -34,8 +34,8 @@ for the existing setup commands.
 ## Making changes
 
 Use Conventional Commits. `commit-types.json` defines the supported types.
-After changing it, run `just generate-configs`. Do not edit generated
-`cliff.toml` or `.commitlintrc.json` directly.
+After changing it, run `just generate-configs`. Do not edit
+`.commitlintrc.json` directly.
 
 Keep reviewed factory fixtures and their bundled module assets consistent.
 Review rendered output before adoption.
@@ -50,6 +50,32 @@ variable gates. Either route approves a build, not a merge. See
 Keep issues short: a brief goal, three to five acceptance scenarios and
 issue-specific non-goals. Do not repeat the standing rules in `AGENTS.md`.
 See [Writing issues](AGENTS.md#writing-issues).
+
+## Changelog fragments
+
+For a user-facing change, use [mise](https://mise.jdx.dev/) to run the
+Changie version in `mise.toml` from the repository root:
+
+```sh
+mise install changie
+mise exec -- changie new
+```
+
+Describe the change from the user's perspective and commit the new YAML file
+in `.changes/unreleased/`. Skip fragments for documentation-only changes,
+tests and internal tooling. Do not edit `CHANGELOG.md` by hand.
+
+Choose the kind with care: `Fixed` and `Security` propose a patch release,
+`Added` and `Deprecated` a minor release, and `Changed` and `Removed` a major
+release. Preview the next release with `mise exec -- changie batch auto --dry-run`.
+
+During release preparation, run `changie batch auto` and `changie merge` with
+the same tool version. Keep the version files in `.changes/` so future merges
+preserve earlier releases. Set `package.version` in the root `Cargo.toml` to
+the output of `changie latest` without the `v` prefix, then run
+`cargo update --workspace` and review `Cargo.lock`. The
+[release-intent module](docs/adoption.md#prepare-release-prs) can automate
+these steps once enabled.
 
 ## Issue roles
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify that generated configs match commit-types.json (single source of truth)."""
+"""Check the generated commitlint config and action pins."""
 
 import subprocess
 import sys
@@ -34,21 +34,6 @@ def main():
     else:
         errors.append(
             ".commitlintrc.json does not exist. Run: python3 scripts/generate-commitlint-config.py"
-        )
-
-    # Check cliff config
-    cliff_path = root / "cliff.toml"
-    if cliff_path.exists():
-        expected = get_generated_content(root / "scripts" / "generate-cliff-configs.py")
-        actual = cliff_path.read_text()
-
-        if expected.strip() != actual.strip():
-            errors.append(
-                "cliff.toml out of sync. Run: python3 scripts/generate-cliff-configs.py"
-            )
-    else:
-        errors.append(
-            "cliff.toml does not exist. Run: python3 scripts/generate-cliff-configs.py"
         )
 
     # Check action pins sync
