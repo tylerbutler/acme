@@ -46,9 +46,9 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
         match module.binding {
             ConfigBinding::ModuleSection(section) => match section {
                 "modules.ci" => assert!(config.modules.ci.enabled),
-                "modules.release" => assert!(!config.modules.release.enabled),
+                "modules.release" => assert!(config.modules.release.enabled),
                 "modules.release_intent" => {
-                    assert!(config.modules.release_intent.is_none());
+                    assert!(config.modules.release_intent.as_ref().unwrap().enabled);
                 }
                 _ => panic!("unexpected module section: {section}"),
             },

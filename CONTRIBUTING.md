@@ -26,6 +26,12 @@ just check
 Rust and Python tests. These ordinary local checks do not require a PAT,
 repository secrets, or Copilot access.
 
+Acme v0.8.0 rejects the project's `.cargo/config.toml` during cargo-dist
+preflight. Until [#252](https://github.com/tylerbutler/acme/issues/252)
+is resolved, we omit that file and use Cargo's default build parallelism.
+Set `CARGO_BUILD_JOBS=-1` locally to keep the previous limit. Cargo already
+provides the same aliases and retry count.
+
 GitHub CLI with the gh-aw extension pinned to `v1.4.8` and actionlint are
 needed only to recompile agent workflows with `just workflows`, not for
 `just check`. See [Recompile workflow fixtures](docs/bootstrap.md#recompile-workflow-fixtures)
@@ -69,13 +75,17 @@ Use `Fixed` or `Security` for a patch release, `Added`, `Changed` or
 `Deprecated` for a minor release, and `Breaking` or `Removed` for a major
 release. Preview the next release with `mise exec -- changie batch auto --dry-run`.
 
-During release preparation, run `changie batch auto` and `changie merge` with
-the same tool version. Keep the version files in `.changes/` so future merges
-preserve earlier releases. Set `package.version` in the root `Cargo.toml` to
-the output of `changie latest` without the `v` prefix, then run
-`cargo update --workspace` and review `Cargo.lock`. The
-[release-intent module](docs/adoption.md#prepare-release-prs) can automate
-these steps once enabled.
+The `Changelog` check previews new fragments on PRs to `main`. The pinned
+action looks at commit subjects, not just the PR title. It expects a fragment
+for `feat`, `fix`, `refactor`, `security` and breaking changes. Use `chore`
+for internal maintenance. The required ruleset check remains `CI`.
+
+Leave batching to `Release intent`. On `main`, it runs `changie batch auto`
+and `changie merge` for pending changes and updates the `release/next` PR.
+Keep the version files in `.changes/` to preserve earlier releases. Review
+the new changelog section, `Cargo.toml` version and `Cargo.lock` diff before
+following the [release handoff](docs/bootstrap.md#releasing-acme). Do not
+bump the factory pin in a release PR.
 
 ## Issue roles
 

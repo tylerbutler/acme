@@ -9,7 +9,7 @@ solo = true
 
 [acme.toolchain.acme]
 bootstrap = false
-target_version = "0.7.0"
+target_version = "0.8.0"
 
 [acme.toolchain.gh_aw]
 version = "v1.4.8"
@@ -107,8 +107,22 @@ enabled = false
 [acme.modules.build_local]
 enabled = false
 
+[acme.modules.release_intent]
+enabled = true
+implementation = "changie"
+
+[acme.modules.release_intent.changie]
+version_files = ["Cargo.toml:package.version"]
+update_cargo_lock = true
+pr_title_template = "chore: release acme {version}"
+
 [acme.modules.release]
-enabled = false
+enabled = true
+implementation = "cargo-dist"
+dist_config = "generated"
+release_label = "release"
+binary = "acme"
+include = ["LICENSE-MIT", "LICENSE-APACHE"]
 
 [acme.modules.ops]
 enabled = false

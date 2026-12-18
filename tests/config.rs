@@ -16,7 +16,8 @@ fn loads_factory_fixture_and_disabled_module_stubs() {
     assert!(!config.modules.review.enabled);
     assert!(!config.modules.holdout.enabled);
     assert!(!config.modules.build_local.enabled);
-    assert!(!config.modules.release.enabled);
+    assert!(config.modules.release.enabled);
+    assert!(config.modules.release_intent.as_ref().unwrap().enabled);
     assert!(!config.modules.ops.enabled);
 }
 
@@ -36,7 +37,7 @@ fn loads_explicit_coordinator_limits_without_changing_the_fixture_default() {
 
 #[test]
 fn configurable_github_settings_are_typed_and_keep_explicit_presence() {
-    let input = FACTORY.replace(
+    let input = include_str!("fixtures/factory-no-release.toml").replace(
         "[acme.bootstrap]",
         r#"[acme.github.repository]
 allow_auto_merge = true

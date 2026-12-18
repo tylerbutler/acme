@@ -8,10 +8,11 @@ for reviewed migration; release and target adoption remain separate approvals.
 
 ## What is installed
 
-This is the M0 hand-built factory. Files in `.github/`, `AGENTS.md` and the
-approved draft in `factory/factory.toml` are renderer fixtures. Render produces
-the deterministic M2 inventory. Sync can adopt exact matching files with separate
-owner approval. Doctor checks supported local assets and remote settings.
+Acme uses its own [factory config](../factory/factory.toml). The
+[ownership record](../factory/managed-files.json) lists the files managed by
+`sync`. Keep project inputs such as `AGENTS.md`, `mise.toml`, `.changie.yaml`
+and `.changes/` under project control. Use read-only `doctor` for this config:
+`doctor --fix` does not support the release modules.
 
 The `main` ruleset requires a PR, the GitHub Actions `CI` check and resolved
 review threads. Branches do not have to be up to date before merging.
@@ -27,6 +28,73 @@ It checks issue detail and linked default-branch specs before proposing
 evidence. Pending implementation dependencies alone are not specification gaps.
 Unavailable evidence is reported as unverified. Existing labels remain unchanged.
 Offline fixtures check prompt requirements and authority bounds, not model compliance.
+
+### Releasing Acme
+
+**Before merging the workflows**, the owner must approve release preparation.
+`Release intent` runs on pushes to `main` and manual runs on `main`, even
+when publication is off. Install a GitHub App for this repository with write
+access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
+`RELEASE_APP_PRIVATE_KEY` as repository Actions secrets. Doctor checks the
+names, not the installation or permissions. Keep `release/next` reserved for
+this App.
+
+**Before publishing**, the owner must provide the `release` label separately
+from the managed labels. Verify squash-only merges, required `CI`, no ruleset
+bypasses and no competing publisher. After separate publication approval, the
+owner sets the repository variable `ACME_GITHUB_RELEASE_ENABLED` to `true`.
+An absent variable means off, even if doctor reports a passing gate check.
+
+1. Review the App's `release/next` PR into `main`. Check that the new
+   `CHANGELOG.md` section matches the increased root `package.version`
+   without the `v` prefix and review the `cargo update --workspace` changes
+   in `Cargo.lock`. Keep `publish = false`.
+2. Apply `release` by hand before merging. The generated Changie workflow
+   passes `labels: ''`. Confirm the label and successful `CI` on the final
+   PR head, then have a human squash-merge it.
+3. On PR close, `Acme GitHub release` checks the handoff. For an eligible
+   merge it builds `acme` with cargo-dist 0.32.0 for Linux and macOS (x64
+   and Arm64) and Windows x64. It publishes the version tag, archives with
+   both licenses and SHA-256 checksums to GitHub. It never runs `cargo publish`.
+   Do not pre-create the tag or backfill `v0.8.0`.
+
+### Upgrading Acme's factory
+
+Adopt a release in a separate change. Use a clean checkout of the verified
+release tag, not a later `main` at the same package version. For `v0.8.0`,
+check that `git rev-parse 'v0.8.0^{commit}'` and `git rev-parse HEAD` both
+print `399618ce204d41a9cfcaa3b252307265b32ee55b`. Then run
+`cargo build --locked --release --bin acme`.
+Set `ACME` to the absolute path of that binary and update
+`acme.toolchain.acme.target_version` in the adoption checkout. Keep
+`bootstrap = false`.
+
+From the adoption checkout, use the [compiler prerequisites](../README.md#agent-workflow-compilation)
+and fresh directories outside the repository:
+
+```sh
+review=$(cd "$(mktemp -d)" && pwd -P)
+preview=$(cd "$(mktemp -d)" && pwd -P)
+"$ACME" compile --output "$review"
+"$ACME" render --compiled-inputs "$review" --output "$preview"
+"$ACME" sync --check --compiled-inputs "$review"
+```
+
+Compare the preview with the checkout, including hidden paths. The first
+check exits nonzero for planned changes. Stop on unexpected drift or a
+preflight error. After approval, run:
+
+```sh
+"$ACME" sync --compiled-inputs "$review"
+"$ACME" sync --compiled-inputs "$review"
+"$ACME" sync --check --compiled-inputs "$review"
+"$ACME" doctor --compiled-inputs "$review"
+just check
+```
+
+Expect a no-op second sync and a clean check. Resolve doctor failures before
+activation. Never edit generated workflows, the helper, `dist-workspace.toml`
+or ownership hashes by hand.
 
 ### Build authorization and installed routes
 

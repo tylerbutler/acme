@@ -12,7 +12,7 @@ pub mod compiled_fixture;
 #[path = "support/shared_config.rs"]
 pub mod shared_config;
 
-const FACTORY: &str = include_str!("../factory/factory.toml");
+const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const RECORD: &str = "factory/managed-files.json";
 const CI: &str = ".github/workflows/ci.yml";
 const LABELS: &str = ".github/labels.yml";

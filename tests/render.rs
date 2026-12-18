@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[path = "support/compiled_fixture.rs"]
 pub mod compiled_fixture;
 
-const FACTORY: &str = include_str!("../factory/factory.toml");
+const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const CI: &str = ".github/workflows/ci.yml";
 const RULESET: &str = ".github/rulesets/main.json";
 const GOLDENS: &[(&str, &[u8])] = &[

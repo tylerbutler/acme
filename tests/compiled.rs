@@ -783,7 +783,8 @@ impl Workspace {
             include_bytes!("../commit-types.json"),
         )
         .unwrap();
-        let mut config = FactoryConfig::from_toml(include_str!("../factory/factory.toml")).unwrap();
+        let mut config =
+            FactoryConfig::from_toml(include_str!("fixtures/factory-no-release.toml")).unwrap();
         env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
         fs::write(path.join("factory.toml"), shared_config::document(&config)).unwrap();
         Self(path)

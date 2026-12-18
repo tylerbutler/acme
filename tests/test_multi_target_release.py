@@ -116,12 +116,12 @@ class FakeHexAdapter:
         return self.lockfile_attempts > self.lockfile_fail_times
 
 
-FACTORY = (ROOT / "factory" / "factory.toml").read_text(encoding="utf-8")
-LIVE_PIN = tomllib.loads(FACTORY)["acme"]["toolchain"]["acme"]["target_version"]
+FACTORY = (ROOT / "tests/fixtures/factory-no-release.toml").read_text(encoding="utf-8")
+FIXTURE_PIN = tomllib.loads(FACTORY)["acme"]["toolchain"]["acme"]["target_version"]
 with (ROOT / "Cargo.toml").open("rb") as manifest:
     PACKAGE_VERSION = tomllib.load(manifest)["package"]["version"]
 BASE_FACTORY = FACTORY.replace(
-    f'target_version = "{LIVE_PIN}"', f'target_version = "{PACKAGE_VERSION}"', 1
+    f'target_version = "{FIXTURE_PIN}"', f'target_version = "{PACKAGE_VERSION}"', 1
 )
 
 

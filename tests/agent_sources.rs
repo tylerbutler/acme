@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const FACTORY: &str = include_str!("../factory/factory.toml");
+const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const INTAKE: &str = ".github/workflows/intake.md";
 const BUILD: &str = ".github/workflows/build-cloud.md";
 const HELPER: &str = "scripts/check-build-approval.py";
