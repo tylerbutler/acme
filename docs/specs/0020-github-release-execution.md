@@ -114,6 +114,23 @@ lockfile, literal package version and concrete approved Rust toolchain.
 Preserve `publish = false`; do not require changing package publishing metadata.
 Cargo may download build dependencies.
 
+Repository-local `.cargo/config.toml` may be absent or contain only
+[Spec 0014's bounded Cargo settings](0014-rust-library-preset.md#bounded-cargo-config):
+the five standard aliases, nonzero integer `build.jobs`, nonnegative integer
+`net.retry`, and an empty `target.x86_64-unknown-linux-gnu` table. Apply this
+allowlist in both cargo-dist modes, including release-enabled init with
+generated CI. Preserve the authored file without adding it to module ownership.
+Reject legacy `.cargo/config`, symlinks, non-regular files and unlisted settings,
+including runners, linkers, rustflags, wrappers, environment entries and source
+replacement. Other release requirements remain unchanged.
+
+Release-time validation applies the same allowlist to the authenticated
+release revision. Include a present Cargo config in the captured source hashes
+and check those bytes before building. Reject an unreviewed local Cargo config
+in the build checkout, including a legacy config that would shadow the reviewed
+file. These checks cover repository-local inputs, not ambient Cargo config or
+environment variables, and do not provide a Cargo sandbox.
+
 Cargo workspaces, library-only packages, multiple release binaries, custom build
 commands/features, cross compilation, application signing/notarization, remote
 package publication and prereleases are outside this first implementation.

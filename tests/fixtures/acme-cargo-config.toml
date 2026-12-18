@@ -1,0 +1,16 @@
+[alias]
+b = "build"
+c = "check"
+t = "test"
+r = "run"
+d = "doc"
+
+[build]
+jobs = -1
+
+[target.x86_64-unknown-linux-gnu]
+# linker = "clang"
+# rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+
+[net]
+retry = 3

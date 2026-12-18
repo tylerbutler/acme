@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const FACTORY: &str = include_str!("../factory/factory.toml");
+const ACME_CARGO_CONFIG: &str = include_str!("fixtures/acme-cargo-config.toml");
 
 fn release_document(settings: &str) -> String {
     FACTORY.replace(
@@ -134,6 +135,100 @@ fn generated_config() -> FactoryConfig {
     )
 }
 
+#[test]
+fn generated_release_preserves_acme_cargo_config_through_render_init_and_check() {
+    let project = Project::new_fresh();
+    let cargo_config = ACME_CARGO_CONFIG;
+    project.write(".cargo/config.toml", cargo_config);
+    let config = generated_config();
+    project.write(
+        "approved.toml",
+        &toml::to_string(&std::collections::BTreeMap::from([("acme", &config)])).unwrap(),
+    );
+    let destination = project.0.join("rendered");
+    render_to_directory_with_compiled_inputs(&config, &project.0, &destination, None).unwrap();
+    let dist: toml::Value =
+        toml::from_str(&fs::read_to_string(destination.join("dist-workspace.toml")).unwrap())
+            .unwrap();
+    assert_eq!(dist["dist"]["dist"].as_bool(), Some(true));
+    acme::render::init_repository(&project.0, std::path::Path::new("approved.toml")).unwrap();
+    sync_repository(&config, &project.0, true).unwrap();
+    assert_eq!(
+        fs::read_to_string(project.0.join(".cargo/config.toml")).unwrap(),
+        cargo_config
+    );
+    let manifest: toml::Value =
+        toml::from_str(&fs::read_to_string(project.0.join("Cargo.toml")).unwrap()).unwrap();
+    assert_eq!(manifest["package"]["publish"].as_bool(), Some(false));
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.0.join("factory/managed-files.json")).unwrap())
+            .unwrap();
+    assert!(
+        !record["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == ".cargo/config.toml")
+    );
+}
+
+#[test]
+fn release_cargo_config_rejects_unsupported_overrides_before_writes() {
+    for config in [config(), generated_config()] {
+        for (path, text) in [
+            (".cargo/config", ""),
+            (
+                ".cargo/config.toml",
+                "[build]\nrustflags = [\"--cfg=custom\"]\n",
+            ),
+            (
+                ".cargo/config.toml",
+                "[build]\nrustc-wrapper = \"wrapper\"\n",
+            ),
+            (".cargo/config.toml", "[build]\njobs = 0\n"),
+            (".cargo/config.toml", "[build]\njobs = true\n"),
+            (".cargo/config.toml", "[alias]\nb = \"!custom-command\"\n"),
+            (".cargo/config.toml", "[net]\nretry = -1\n"),
+            (".cargo/config.toml", "[net]\nretry = true\n"),
+            (".cargo/config.toml", "[env]\nCUSTOM = \"value\"\n"),
+            (
+                ".cargo/config.toml",
+                "[source.crates-io]\nreplace-with = \"custom\"\n",
+            ),
+            (
+                ".cargo/config.toml",
+                "[target.x86_64-unknown-linux-gnu]\nlinker = \"custom\"\n",
+            ),
+            (
+                ".cargo/config.toml",
+                "[target.x86_64-unknown-linux-gnu]\nrunner = \"custom\"\n",
+            ),
+            (".cargo/config.toml", "[target.aarch64-apple-darwin]\n"),
+            (".cargo/config.toml", "[build\n"),
+        ] {
+            let project = if config.modules.release.dist_config
+                == Some(acme::config::ReleaseDistConfig::Generated)
+            {
+                Project::new_fresh()
+            } else {
+                Project::new()
+            };
+            project.write(".cargo/config.toml", ACME_CARGO_CONFIG);
+            project.write(path, text);
+            let destination = project.0.join("rendered");
+            let error =
+                render_to_directory_with_compiled_inputs(&config, &project.0, &destination, None)
+                    .unwrap_err()
+                    .to_string();
+            assert!(error.contains("release preflight"), "{path}: {error}");
+            assert!(!destination.exists());
+            assert!(sync_repository(&config, &project.0, false).is_err());
+            assert!(!project.0.join("factory/managed-files.json").exists());
+            assert!(!project.0.join(".github").exists());
+        }
+    }
+}
+
 fn config_with(release_settings: &str) -> FactoryConfig {
     let mut config = FactoryConfig::from_toml(&release_document(release_settings)).unwrap();
     config.toolchain.acme.bootstrap = false;
@@ -261,8 +356,16 @@ fn unowned_output_conflict_blocks_all_sync_writes() {
 #[test]
 fn release_inputs_reject_symlinks() {
     use std::os::unix::fs::symlink;
-    for path in ["Cargo.toml", "Cargo.lock", "LICENSE", "dist-workspace.toml"] {
+    for path in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "LICENSE",
+        "dist-workspace.toml",
+        ".cargo/config.toml",
+        ".cargo",
+    ] {
         let project = Project::new();
+        project.write(".cargo/config.toml", ACME_CARGO_CONFIG);
         let original = project.0.join(path);
         let moved = project.0.join("authored-input");
         fs::rename(&original, &moved).unwrap();
@@ -274,6 +377,7 @@ fn release_inputs_reject_symlinks() {
 #[test]
 fn release_init_copies_config_but_never_adopts_project_owned_inputs() {
     let project = Project::new();
+    project.write(".cargo/config.toml", ACME_CARGO_CONFIG);
     let config = config();
     let document = toml::to_string(&std::collections::BTreeMap::from([("acme", &config)])).unwrap();
     project.write("approved.toml", &document);
@@ -291,6 +395,7 @@ fn release_init_copies_config_but_never_adopts_project_owned_inputs() {
         "rust-toolchain.toml",
         "LICENSE",
         "dist-workspace.toml",
+        ".cargo/config.toml",
     ] {
         assert!(project.0.join(path).is_file());
         assert!(

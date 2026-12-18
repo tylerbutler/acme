@@ -5,7 +5,7 @@ use crate::render::RenderPlanError;
 mod existing_cli;
 mod library;
 pub use existing_cli::preflight_existing_cli;
-pub use library::{LibraryInputs, preflight_library};
+pub use library::{LibraryInputs, preflight_library, validate_cargo_config};
 
 pub const LIBRARY_COMMANDS: [&str; 4] = [
     "cargo fmt --all -- --check",

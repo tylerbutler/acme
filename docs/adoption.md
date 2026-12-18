@@ -366,6 +366,16 @@ In `generated` mode, Acme also renders and owns `dist-workspace.toml`; switching
 from `generated` to `existing` requires a manual ownership handoff. Use the same
 render/check/review/sync flow as above.
 
+Both cargo-dist modes accept an absent `.cargo/config.toml` or the
+[bounded Cargo settings](specs/0014-rust-library-preset.md#bounded-cargo-config):
+standard `b`, `c`, `t`, `r` and `d` aliases, nonzero `build.jobs` (including
+`-1`), nonnegative `net.retry` and an empty Linux x86-64 target table. The file
+stays project-owned and unchanged, including during release-enabled init.
+Legacy `.cargo/config` and execution overrides such as linkers, runners,
+rustflags, wrappers, environment entries and source replacement remain
+unsupported. Release execution validates the committed config and records its
+hash before building; this does not validate ambient Cargo configuration.
+
 Selection does not activate publication or provision credentials. Live
 publication requires the owner-configured repository variable
 `ACME_GITHUB_RELEASE_ENABLED=true`, squash-only repository merge settings, and
