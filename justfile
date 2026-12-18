@@ -28,7 +28,6 @@ fmt-check:
     cargo fmt --all -- --check
 
 generate-configs:
-    python3 scripts/generate-cliff-configs.py
     python3 scripts/generate-commitlint-config.py
     python3 scripts/sync-action-pins.py
 

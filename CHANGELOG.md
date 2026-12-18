@@ -2,8 +2,6 @@
 
 All notable changes to this project will be documented in this file.
 
-## [unreleased]
-
 ## [0.8.0] - 2026-12-17
 
 ### Features
