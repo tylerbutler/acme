@@ -2698,8 +2698,7 @@ fn library_existing_ci_opt_in_doctor_matches_unordered_sets_and_keeps_both_unver
 
 #[test]
 fn reports_each_managed_setting_drift() {
-    let config =
-        FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("fixture config");
+    let config = agent_config();
     for (check_id, mutation) in label_mutations()
         .into_iter()
         .chain(ruleset_mutations())
@@ -2872,8 +2871,7 @@ fn repository_mutations() -> [(&'static str, Mutation); 8] {
 
 #[test]
 fn duplicate_managed_rulesets_fail_and_unrelated_rulesets_are_ignored() {
-    let config =
-        FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("fixture config");
+    let config = agent_config();
     let mut github = FakeGitHub::matching();
     github.responses.insert(
         RULESETS.to_owned(),
@@ -2895,8 +2893,7 @@ fn duplicate_managed_rulesets_fail_and_unrelated_rulesets_are_ignored() {
 
 #[test]
 fn role_labels_are_checked_for_missing_color_and_description_drift() {
-    let config =
-        FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("fixture config");
+    let config = agent_config();
     for (name, check_id, color, description) in [
         (
             "tracking",
@@ -2939,8 +2936,7 @@ fn role_labels_are_checked_for_missing_color_and_description_drift() {
 
 #[test]
 fn missing_or_duplicate_managed_labels_fail() {
-    let config =
-        FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("fixture config");
+    let config = agent_config();
     for labels in [
         json!([]),
         json!([
@@ -3046,8 +3042,7 @@ fn change_merge_implementation(config: &mut FactoryConfig) {
 
 #[test]
 fn tracking_form_requires_goal_completion_and_non_goals_without_rewrites() {
-    let config =
-        FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("fixture config");
+    let config = agent_config();
     let root = temporary_root();
     copy_assets(&root);
     let path = root.join(".github/ISSUE_TEMPLATE/tracking.yml");
@@ -3078,8 +3073,7 @@ fn tracking_form_requires_goal_completion_and_non_goals_without_rewrites() {
 
 #[test]
 fn local_contract_drift_is_named_and_never_rewritten() {
-    let config =
-        FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("fixture config");
+    let config = agent_config();
     let root = temporary_root();
     copy_assets(&root);
     let form = root.join(".github/ISSUE_TEMPLATE/idea.yml");
