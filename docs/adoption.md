@@ -367,7 +367,7 @@ from `generated` to `existing` requires a manual ownership handoff. Use the same
 render/check/review/sync flow as above.
 
 Both cargo-dist modes accept an absent `.cargo/config.toml` or the
-[bounded Cargo settings](specs/0014-rust-library-preset.md#bounded-cargo-config):
+[supported Cargo settings](specs/0014-rust-library-preset.md#bounded-cargo-config):
 standard `b`, `c`, `t`, `r` and `d` aliases, nonzero `build.jobs` (including
 `-1`), nonnegative `net.retry` and an empty Linux x86-64 target table. The file
 stays project-owned and unchanged, including during release-enabled init.

@@ -115,7 +115,7 @@ Preserve `publish = false`; do not require changing package publishing metadata.
 Cargo may download build dependencies.
 
 Repository-local `.cargo/config.toml` may be absent or contain only
-[Spec 0014's bounded Cargo settings](0014-rust-library-preset.md#bounded-cargo-config):
+[Spec 0014's supported Cargo settings](0014-rust-library-preset.md#bounded-cargo-config):
 the five standard aliases, nonzero integer `build.jobs`, nonnegative integer
 `net.retry`, and an empty `target.x86_64-unknown-linux-gnu` table. Apply this
 allowlist in both cargo-dist modes, including release-enabled init with
