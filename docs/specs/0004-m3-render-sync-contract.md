@@ -146,6 +146,42 @@ required before writes in later slices.
   not call doctor `--fix`, compile gh-aw, change GitHub settings, assign work
   or merge a PR. Run read-only doctor separately to check installed settings.
 
+### Proposed amendment: retired outputs of an enabled module
+
+In v0.8.0, both sync modes reject a recorded path once it leaves the
+module's built-in inventory. Disabling a module leaves its inventory known.
+This [proposal for #259](https://github.com/tylerbutler/acme/issues/259)
+does not authorize implementation.
+
+Use a controlled upgrade fixture. Sync version N with module `M` enabled
+and keep its ownership record for `fileA`. In N+1, keep `M` enabled,
+replace `fileA` with `fileB` in its output inventory and update the project
+pin to match the N+1 binary. This fixture requires no real release or
+downstream changes. General migrations and setting-level ownership stay out of scope.
+
+1. **Cleanup only.** To remove `fileA`, require both an explicit declaration
+   of the former `(M, fileA)` pair in N+1 and a matching prior ownership entry.
+   A recorded path and hash alone cannot authorize deletion. Never render,
+   create or adopt `fileA`, even if its bytes match the old output.
+2. **Unchanged file.** With `fileA` matching its recorded hash and `fileB`
+   absent, `acme sync --check` reports removal of `fileA`, creation of
+   `fileB` and the record update. It exits unsuccessfully for drift and
+   writes nothing. `acme sync` removes `fileA`, creates `fileB`, preserves
+   unrelated files and writes the format 1 record last, replacing the old
+   entry with `(M, fileB)` and its hash. A second check passes without drift.
+3. **Missing or unowned file.** If the recorded `fileA` is missing, drop
+   its stale entry without recreating it. Leave an unowned `fileA` untouched.
+   Apply the normal rules for `fileB` in both cases.
+4. **Conflicts.** Check the entire plan before changing any output or
+   ownership metadata. Reject local edits to a recorded `fileA` or a
+   conflicting `fileB`. Keep exact-byte adoption for the new output.
+5. **Ownership and handoff.** In both modes, reject unknown paths, wrong
+   owners, duplicate or overlapping claims among current and retired paths,
+   unsafe paths, symlinks and non-regular targets before writes. A required
+   manual handoff from generated to existing [CI](0014-rust-library-preset.md)
+   or [dist configuration](0020-github-release-execution.md) takes precedence
+   even if the file is missing. Stop without deleting files or dropping entries.
+
 ## Version contract
 
 Keep the existing `[toolchain.acme]` fields. In bootstrap mode,
