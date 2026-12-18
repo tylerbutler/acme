@@ -65,8 +65,8 @@ Describe the change from the user's perspective and commit the new YAML file
 in `.changes/unreleased/`. Skip fragments for documentation-only changes,
 tests and internal tooling. Do not edit `CHANGELOG.md` by hand.
 
-Choose the kind with care: `Fixed` and `Security` propose a patch release,
-`Added` and `Deprecated` a minor release, and `Changed` and `Removed` a major
+Use `Fixed` or `Security` for a patch release, `Added`, `Changed` or
+`Deprecated` for a minor release, and `Breaking` or `Removed` for a major
 release. Preview the next release with `mise exec -- changie batch auto --dry-run`.
 
 During release preparation, run `changie batch auto` and `changie merge` with
