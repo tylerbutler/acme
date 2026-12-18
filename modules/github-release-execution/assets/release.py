@@ -205,6 +205,46 @@ def tracked_files(root, revision):
     return result
 
 
+def cargo_config_inputs(root, revision, files):
+    require(".cargo" not in files, "Cargo config requires a regular .cargo directory")
+    legacy = ".cargo/config"
+    require(not any(p == legacy or p.startswith(legacy + "/") for p in files),
+            "legacy .cargo/config is unsupported")
+    path = ".cargo/config.toml"
+    if not any(p == path or p.startswith(path + "/") for p in files):
+        return []
+    try:
+        config = tomllib.loads(git_file(root, revision, path).decode())
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise ReleaseError("invalid Cargo config: .cargo/config.toml") from error
+    require(set(config) <= {"alias", "build", "net", "target"},
+            "unsupported Cargo config table")
+    aliases = config.get("alias", {})
+    allowed = {"b": "build", "c": "check", "t": "test", "r": "run", "d": "doc"}
+    require(isinstance(aliases, dict)
+            and all(key in allowed and value == allowed[key] for key, value in aliases.items()),
+            "unsupported Cargo config alias")
+    build = config.get("build", {})
+    require(isinstance(build, dict) and set(build) <= {"jobs"},
+            "unsupported Cargo config build setting")
+    if "jobs" in build:
+        jobs = build["jobs"]
+        require(type(jobs) is int and -(2 ** 63) <= jobs < 2 ** 63 and jobs != 0,
+                "Cargo config build.jobs must be a nonzero integer")
+    net = config.get("net", {})
+    require(isinstance(net, dict) and set(net) <= {"retry"},
+            "unsupported Cargo config net setting")
+    if "retry" in net:
+        retry = net["retry"]
+        require(type(retry) is int and 0 <= retry < 2 ** 64,
+                "Cargo config net.retry must be a nonnegative integer")
+    targets = config.get("target", {})
+    require(isinstance(targets, dict) and set(targets) <= {"x86_64-unknown-linux-gnu"}
+            and all(value == {} for value in targets.values()),
+            "unsupported Cargo config target setting")
+    return [path]
+
+
 def binary_entry(cargo, package, selected, files):
     discovered = {}
     if package.get("autobins", True):
@@ -546,6 +586,7 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
         require(dist.get("include") == authored_release["include"],
                 "generated dist-workspace.toml include differs from factory.toml")
     files = tracked_files(root, revision)
+    paths.extend(cargo_config_inputs(root, revision, files))
     entry = binary_entry(cargo, package, binary, files)
     require(git_file(root, revision, entry).decode().strip(), "selected binary entry point is empty")
     paths.append(entry)
@@ -808,6 +849,11 @@ def verify_archive(candidate, root, name, data, artifact):
 def verify_checkout(candidate, root):
     require(run(["git", "rev-parse", "HEAD"], root) == candidate["revision"],
             "build checkout must be exactly the authenticated release revision")
+    for name in (".cargo/config", ".cargo/config.toml"):
+        if name not in candidate["sources"]:
+            path = Path(root) / name
+            require(not path.exists() and not path.is_symlink(),
+                    f"unreviewed Cargo config in build checkout: {name}")
     for name, expected in candidate["sources"].items():
         require(digest(regular(root, name).read_bytes()) == expected,
                 f"checkout bytes differ from reviewed release inputs: {name}")

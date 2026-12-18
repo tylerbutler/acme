@@ -1,0 +1,3 @@
+kind: Fixed
+body: Allow supported Cargo settings for cargo-dist releases and release-enabled init without changing package publication settings.
+time: 2026-12-17T16:48:04.128386-08:00

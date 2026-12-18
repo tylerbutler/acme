@@ -363,11 +363,7 @@ fn validate_lock_and_toolchain(
 }
 
 fn validate_cargo_layout(root: &Path, cargo: &Value) -> Result<(), SyncError> {
-    for path in [".cargo/config", ".cargo/config.toml"] {
-        if read_regular(&root.join(path))?.is_some() {
-            return Err(error("custom Cargo configuration is unsupported"));
-        }
-    }
+    crate::presets::validate_cargo_config(root).map_err(|source| error(&source.to_string()))?;
     if cargo.get("lib").is_some_and(|lib| {
         lib.get("proc-macro")
             .is_some_and(|value| value != &Value::Boolean(false))
