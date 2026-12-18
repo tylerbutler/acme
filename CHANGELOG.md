@@ -4,21 +4,41 @@ All notable changes to this project will be documented in this file.
 
 ## [unreleased]
 
+## [0.8.0] - 2026-12-17
+
 ### Features
 
-- Add `acme --version` and `-V` to print the package version without a repository or config (#225).
+- Add `acme --version` and `-V` to print the package version without a
+  repository or config (#225).
+- Manage labels, issue forms or both without enabling Intake. With CI
+  disabled, these modules need no project manifest (#228).
+- Support mixed Gleam/Rust projects and generate CI for Gleam packages and
+  Trellis workspaces with separate Erlang and JavaScript test matrices.
+  Add optional Rust MSRV checks, project commands and calls to local
+  reusable workflows (#228).
+- Add an optional Changie `prepare_command` after batching and support
+  Trellis release intent for workspaces and mixed Gleam/Rust projects (#228).
+- Render `rust_coordinated` release workflows for crates.io and optional
+  cargo-dist builds, and `trellis_hex` workflows for single packages and
+  workspaces. Hosted execution and production publishing remain unverified
+  (#228).
 
 ### Bug Fixes
 
+- Fix read-only `doctor` for projects that select labels or issue forms
+  with CI and merge disabled. These checks no longer require a project
+  manifest or a GitHub ruleset (#230).
 - When `.changie.yaml` is missing, warn users to back up `CHANGELOG.md`
-  before running `changie init` at the project root.
+  before running `changie init` at the project root (#249).
 - Fix Python discovery in generated Trellis changelog and release preparation
   workflows without overwriting the project's `.tool-versions` (#234).
+- Disable credential persistence in generated Rust, Gleam and Trellis CI
+  checkout steps (#247).
 - Run `trellis run test` with explicit Erlang and JavaScript targets in
   generated Trellis workspace CI jobs (#235).
 - Write the isolated Python config to the runner temporary directory before
   mise setup in generated Changie workflows. Preserve checkout tool settings
-  and trusted-base Changie version validation.
+  and trusted-base Changie version validation (#227).
 
 ## [0.7.0] - 2026-12-16
 
