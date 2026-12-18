@@ -1,0 +1,17 @@
+{
+  "name": "rust",
+  "description": "Rust development agents for highly idiomatic implementation, refactoring, debugging, review, and independent verification",
+  "version": "0.1.0",
+  "author": {
+    "name": "Tyler Butler"
+  },
+  "keywords": [
+    "rust",
+    "cargo",
+    "idiomatic",
+    "ownership",
+    "async",
+    "verification"
+  ],
+  "agents": "agents/"
+}

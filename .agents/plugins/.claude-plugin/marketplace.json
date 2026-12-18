@@ -1,0 +1,16 @@
+{
+  "name": "apm-p-9da4288d",
+  "owner": {
+    "name": "APM"
+  },
+  "plugins": [
+    {
+      "name": "rust",
+      "source": "./rust"
+    },
+    {
+      "name": "superpowers",
+      "source": "./superpowers"
+    }
+  ]
+}
