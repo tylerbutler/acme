@@ -1,0 +1,1021 @@
+"""Apply bounded issue proposals through an explicitly trusted backend."""
+
+from __future__ import annotations
+
+from contextlib import AbstractContextManager, ExitStack
+from dataclasses import asdict, dataclass, field
+import hashlib
+import json
+import math
+import re
+import time
+from typing import Any, Callable, Protocol
+
+
+LABELS = frozenset({"task", "tracking", "bug", "idea", "needs-spec"})
+ROLES = frozenset({"task", "tracking"})
+STATUSES = (
+    "complete/no changes", "complete/changes", "incomplete", "failed"
+)
+
+
+def digest(value: Any) -> str:
+    """Hash canonical JSON, not a model-supplied digest."""
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    ).hexdigest()
+
+
+@dataclass(frozen=True)
+class RunIdentity:
+    run_id: str
+    workflow_id: str
+    workflow_path: str
+    trusted_revision: str
+    event: str
+
+
+@dataclass(frozen=True)
+class Context:
+    repository: str
+    default_branch: str
+    policy_revision: str
+    observed_at: str
+    run: RunIdentity
+
+
+@dataclass(frozen=True)
+class Issue:
+    number: int
+    revision: str
+    title: str
+    body: str
+    labels: frozenset[str]
+    state: str = "open"
+    assignees: tuple[str, ...] = ()
+    is_pull_request: bool = False
+    lifecycle_source: int | None = None
+
+
+@dataclass(frozen=True)
+class Comment:
+    id: int
+    body: str
+
+
+@dataclass(frozen=True)
+class Spec:
+    path: str
+    revision: str
+    body: str
+    lifecycle_source: int | None = None
+    renamed_from: str | None = None
+    status: str = "unverified"
+    proposed_url: str | None = None
+    proposed_revision: str | None = None
+
+
+@dataclass(frozen=True)
+class Page:
+    items: tuple[Any, ...]
+    next_cursor: str | None = None
+
+
+@dataclass(frozen=True)
+class Decision:
+    """Bind reviewed evidence to one operation outside the proposal channel.
+
+    The backend must reread all cited facts and human decisions on each call.
+    A model confidence value cannot supply these fields.
+    candidate_ids contains viable, unresolved, or known mappings, not rejected leads.
+    """
+
+    id: str
+    revision: str
+    operation_digest: str
+    inventory_digest: str
+    target_revision: str | None
+    spec_revision: str | None
+    clear: bool
+    complete: bool
+    human_conflict: bool
+    candidate_ids: tuple[int, ...] = ()
+    evidence: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Lifecycle:
+    source: int
+    known_issue: int | None
+    pending: bool
+    accepted_pr: str
+    last_confirmed_write: str
+    status: str
+
+
+@dataclass(frozen=True)
+class OperationRecord:
+    """Retain this binding beyond the expiry of a run artifact."""
+
+    key: str
+    spec_revision: str
+    evidence_digest: str
+    body_digest: str
+    receipt_id: int
+    receipt_digest: str
+    run: RunIdentity
+    state: str
+    issue_number: int | None = None
+    issue_url: str | None = None
+
+
+@dataclass(frozen=True)
+class MutationRecord:
+    key: str
+    target: int
+    kind: str
+    payload_digest: str
+    run: RunIdentity
+    state: str
+
+
+class GitHubBackend(Protocol):
+    """Use authenticated reads and narrow writes, never arbitrary endpoints.
+
+    Locks must serialize external writers, not just threads in this process.
+    Lock contexts expose existing workflow coordination and make no API requests.
+    Return None when coordination or verified evidence is unavailable.
+    Each method performs at most one bounded remote request.
+    Page methods must expose every page, including empty intermediate pages.
+    Decision reads expose a trusted, validated aggregate with source bindings.
+    This aggregate capability has no production implementation in this module.
+    The adapter must reject stale facts and model-supplied certification flags.
+    Verified run reads must reject untrusted code, events, and workflow revisions.
+    Manual runs must also have verified maintainer authority.
+    Operation records must use durable storage with authenticated ownership.
+    A missing record must not hide an older receipt or known issue.
+    Honor the monotonic deadline for every request and lock context.
+    """
+
+    def set_deadline(self, deadline: float) -> None: ...
+    def repository_lock(self) -> AbstractContextManager[bool] | None: ...
+    def source_lock(self, source: int) -> AbstractContextManager[bool] | None: ...
+    def read_context(self) -> Context: ...
+    def read_issue(self, number: int) -> Issue: ...
+    def read_spec(self, path: str) -> Spec: ...
+    def read_decision(self, decision_id: str) -> Decision: ...
+    def list_issues(self, cursor: str | None) -> Page: ...
+    def list_comments(self, issue: int, cursor: str | None) -> Page: ...
+    def read_lifecycle(self, source: int) -> Lifecycle | None: ...
+    def read_operation(self, key: str) -> OperationRecord | None: ...
+    def read_mutation(self, key: str) -> MutationRecord | None: ...
+    def verify_run(self, run: RunIdentity) -> RunIdentity | None: ...
+    def retain_operation(self, record: OperationRecord) -> None: ...
+    def retain_mutation(self, record: MutationRecord) -> None: ...
+    def add_labels(self, issue: int, labels: tuple[str, ...]) -> None: ...
+    def remove_label(self, issue: int, label: str) -> None: ...
+    def add_comment(self, issue: int, body: str) -> Comment: ...
+    def create_tracker(self, title: str, body: str) -> Issue:
+        """Create an unassigned open issue with only tracking and blocked."""
+        ...
+
+
+class ConfirmedNoMutation(Exception):
+    """The backend confirmed that GitHub did not apply the request."""
+
+
+class ConfirmedNonCreation(ConfirmedNoMutation):
+    """The backend confirmed that GitHub did not create an issue."""
+
+
+class Incomplete(Exception):
+    pass
+
+
+class InvalidProposal(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class ExecutorConfig:
+    repository: str
+    report_issue: int
+    workflow_id: str
+    workflow_path: str
+    max_reads: int
+    max_writes: int
+    max_creates: int
+    max_seconds: float
+    max_operations: int
+    max_findings: int
+    max_issue_records: int
+    max_open_issues: int
+    max_comments: int
+    max_specs: int
+    max_pages: int
+    max_proposal_bytes: int
+    terminal_seconds: float = 10
+    events: tuple[str, ...] = ("schedule", "workflow_dispatch")
+
+    def __post_init__(self) -> None:
+        if self.repository != "tylerbutler/acme":
+            raise ValueError("This executor is scoped to tylerbutler/acme")
+        for name in (
+            "report_issue", "max_reads", "max_writes", "max_creates",
+            "max_operations", "max_findings", "max_issue_records",
+            "max_open_issues", "max_comments", "max_specs", "max_pages",
+            "max_proposal_bytes",
+        ):
+            if type(getattr(self, name)) is not int or getattr(self, name) <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if (
+            type(self.max_seconds) not in {int, float}
+            or type(self.terminal_seconds) not in {int, float}
+            or not math.isfinite(self.max_seconds)
+            or not math.isfinite(self.terminal_seconds)
+            or not 0 < self.terminal_seconds < self.max_seconds
+        ):
+            raise ValueError("Reserve terminal time within the deadline")
+        if not self.workflow_id or not self.workflow_path or not self.events:
+            raise ValueError("Trusted workflow identity is required")
+
+
+@dataclass
+class RunResult:
+    status: str = "complete/no changes"
+    reads: int = 0
+    writes: int = 0
+    creates: int = 0
+    pages: int = 0
+    records: int = 0
+    comments: int = 0
+    observations: list[dict[str, Any]] = field(default_factory=list)
+    changes: list[dict[str, Any]] = field(default_factory=list)
+    findings: list[dict[str, Any]] = field(default_factory=list)
+    recovery: list[str] = field(default_factory=list)
+    last_confirmed_write: str | None = None
+    context: dict[str, Any] | None = None
+    no_write: bool = False
+
+
+def inventory_digest(issues: tuple[Issue, ...]) -> str:
+    """Exclude comment timestamps, but bind issue content and protected state."""
+    return digest([
+        {
+            "number": issue.number, "title": issue.title, "body": issue.body,
+            "labels": sorted(issue.labels), "state": issue.state,
+            "assignees": issue.assignees, "is_pull_request": issue.is_pull_request,
+            "lifecycle_source": issue.lifecycle_source,
+        }
+        for issue in sorted(issues, key=lambda item: item.number)
+    ])
+
+
+def _object(value: Any, keys: set[str]) -> dict[str, Any]:
+    if type(value) is not dict or set(value) != keys:
+        raise InvalidProposal(f"Expected exactly these fields: {sorted(keys)}")
+    return value
+
+
+def _text(value: Any, *, limit: int = 10_000) -> str:
+    if type(value) is not str or not value.strip() or len(value) > limit:
+        raise InvalidProposal("Expected bounded nonempty text")
+    if any(ord(char) < 32 and char not in "\n\t" for char in value):
+        raise InvalidProposal("Control characters are not permitted")
+    return value
+
+
+def _number(value: Any) -> int:
+    if type(value) is not int or value <= 0:
+        raise InvalidProposal("Expected a positive issue number")
+    return value
+
+
+def _strings(value: Any, *, minimum: int = 0, maximum: int = 20) -> list[str]:
+    if type(value) is not list or not minimum <= len(value) <= maximum:
+        raise InvalidProposal("Invalid text list length")
+    for item in value:
+        _text(item)
+    if len(set(value)) != len(value):
+        raise InvalidProposal("Duplicate values are not permitted")
+    return value
+
+
+def validate_proposal(value: Any, config: ExecutorConfig) -> dict[str, Any]:
+    _object(value, {"repository", "policy_revision", "operations", "findings"})
+    try:
+        encoded = json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise InvalidProposal("Proposal must be finite JSON") from error
+    if len(encoded.encode()) > config.max_proposal_bytes:
+        raise InvalidProposal("Proposal exceeds the byte limit")
+    if value["repository"] != config.repository:
+        raise InvalidProposal("Repository does not match")
+    _text(value["policy_revision"], limit=200)
+    operations = value["operations"]
+    if type(operations) is not list or len(operations) > config.max_operations:
+        raise InvalidProposal("Too many operations")
+    specs: set[str] = set()
+    identities: set[tuple[str, Any]] = set()
+    for op in operations:
+        if type(op) is not dict:
+            raise InvalidProposal("Operation must be an object")
+        kind = op.get("kind")
+        fields = {
+            "labels": {"issue", "add", "remove"},
+            "reference": {"issue", "spec_path", "incorrect_reference"},
+            "coverage": {"spec_path", "title", "goal", "checks", "non_goals", "prerequisites"},
+        }
+        if type(kind) is not str or kind not in fields:
+            raise InvalidProposal("Unsupported operation")
+        _object(op, {"kind", "decision_id"} | fields[kind])
+        _text(op["decision_id"], limit=200)
+        if kind in {"labels", "reference"}:
+            _number(op["issue"])
+            if op["issue"] == config.report_issue:
+                raise InvalidProposal("The report issue is not a repair target")
+        if kind == "labels":
+            add, remove = _strings(op["add"]), _strings(op["remove"])
+            if not (set(add) | set(remove)) <= LABELS or set(add) & set(remove):
+                raise InvalidProposal("Disallowed or conflicting label delta")
+            if not add and not remove:
+                raise InvalidProposal("Empty label delta")
+        else:
+            path = _text(op["spec_path"], limit=300)
+            if not re.fullmatch(r"docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\.md", path):
+                raise InvalidProposal("Expected a canonical spec path")
+            specs.add(path)
+        if kind == "reference":
+            if op["incorrect_reference"] is not None:
+                _text(op["incorrect_reference"], limit=2000)
+        if kind == "coverage":
+            _text(op["title"], limit=240)
+            _text(op["goal"])
+            _strings(op["checks"], minimum=3, maximum=5)
+            _strings(op["non_goals"], minimum=1)
+            _strings(op["prerequisites"])
+        identity = (kind, op.get("issue", op.get("spec_path")))
+        if identity in identities:
+            raise InvalidProposal("Duplicate operation target")
+        identities.add(identity)
+    if len(specs) > config.max_specs:
+        raise InvalidProposal("Too many specs")
+    findings = value["findings"]
+    if type(findings) is not list or len(findings) > config.max_findings:
+        raise InvalidProposal("Too many findings")
+    seen: set[str] = set()
+    for finding in findings:
+        _object(finding, {"key", "content", "resolved"})
+        _text(finding["key"], limit=300)
+        _text(finding["content"])
+        if not re.fullmatch(
+            r"(issue:[1-9][0-9]*|spec:docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\.md)",
+            finding["key"],
+        ):
+            raise InvalidProposal("Finding keys must identify a canonical issue or spec scope")
+        if type(finding["resolved"]) is not bool or finding["key"] in seen:
+            raise InvalidProposal("Invalid finding identity or resolution")
+        seen.add(finding["key"])
+    return json.loads(encoded)
+
+
+class Executor:
+    def __init__(
+        self, backend: GitHubBackend, config: ExecutorConfig,
+        *, clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.backend = backend
+        self.config = config
+        self.clock = clock
+
+    def _time(self, *, terminal: bool = False) -> None:
+        reserve = 0 if terminal else self.config.terminal_seconds
+        if self.clock() - self.started >= self.config.max_seconds - reserve:
+            raise Incomplete("Time budget exhausted; retain pending receipts")
+
+    def _read(self, name: str, *args: Any, terminal: bool = False) -> Any:
+        self._time(terminal=terminal or self.finishing)
+        if self.result.reads >= self.config.max_reads:
+            raise Incomplete("Read budget exhausted")
+        self.result.reads += 1
+        try:
+            value = getattr(self.backend, name)(*args)
+        except Incomplete:
+            raise
+        except Exception as error:
+            raise Incomplete(f"Evidence read {name} is unavailable: {type(error).__name__}: {error}") from error
+        self._time(terminal=terminal or self.finishing)
+        return value
+
+    def _write(self, name: str, *args: Any, terminal: bool = False) -> Any:
+        self._time(terminal=terminal or self.finishing)
+        if self.no_write:
+            raise RuntimeError("No-write mode reached a write")
+        if self.result.writes >= self.config.max_writes:
+            raise Incomplete("Write budget exhausted")
+        self.result.writes += 1
+        value = getattr(self.backend, name)(*args)
+        self.result.last_confirmed_write = name
+        self.result.changes.append({"method": name, "target": args[0] if type(args[0]) is int else name})
+        return value
+
+    def _reserve(self, writes: int, reads: int = 1) -> None:
+        self._time()
+        if self.config.max_writes - self.result.writes < writes:
+            raise Incomplete("Insufficient write budget for terminal receipts and reporting")
+        if self.config.max_reads - self.result.reads < reads:
+            raise Incomplete("Insufficient read budget for terminal verification")
+
+    def _pages(self, name: str, *args: Any) -> tuple[Any, ...]:
+        cursor = None
+        seen: set[str] = set()
+        items: list[Any] = []
+        numbers: set[int] = set()
+        while True:
+            if self.result.pages >= self.config.max_pages:
+                raise Incomplete("Pagination budget exhausted")
+            page = self._read(name, *args, cursor)
+            self.result.pages += 1
+            if not isinstance(page, Page) or type(page.items) is not tuple:
+                raise Incomplete("Invalid or truncated page")
+            if name == "list_issues":
+                self.result.records += len(page.items)
+                if self.result.records > self.config.max_issue_records:
+                    raise Incomplete("All-state issue bound exhausted")
+                for issue in page.items:
+                    if not isinstance(issue, Issue) or issue.number in numbers:
+                        raise Incomplete("Issue scan changed or contains duplicate records")
+                    numbers.add(issue.number)
+                if sum(issue.state == "open" and not issue.is_pull_request for issue in items + list(page.items)) > self.config.max_open_issues:
+                    raise Incomplete("Open issue bound exhausted")
+            else:
+                self.result.comments += len(page.items)
+                if self.result.comments > self.config.max_comments:
+                    raise Incomplete("Comment bound exhausted")
+                if any(not isinstance(item, Comment) for item in page.items):
+                    raise Incomplete("Invalid comment page")
+            items.extend(page.items)
+            if page.next_cursor is None:
+                return tuple(items)
+            if type(page.next_cursor) is not str or not page.next_cursor or page.next_cursor in seen:
+                raise Incomplete("Pagination did not advance")
+            seen.add(page.next_cursor)
+            cursor = page.next_cursor
+
+    def _context(self) -> Context:
+        context = self._read("read_context")
+        if not isinstance(context, Context) or context.repository != self.config.repository:
+            raise Incomplete("Authenticated repository identity does not match")
+        if context.policy_revision != self.proposal["policy_revision"]:
+            raise Incomplete("Policy revision changed; reassessment is required")
+        if hasattr(self, "context") and (
+            context.default_branch != self.context.default_branch
+            or context.run != self.context.run
+        ):
+            raise Incomplete("Default branch or trusted run changed")
+        run = context.run
+        if (
+            run.workflow_id != self.config.workflow_id
+            or run.workflow_path != self.config.workflow_path
+            or run.event not in self.config.events
+            or run.trusted_revision != context.policy_revision
+            or self._read("verify_run", run) != run
+        ):
+            raise Incomplete("Trusted workflow/run provenance is unavailable")
+        return context
+
+    def _report_target(self) -> Issue:
+        target = self._read("read_issue", self.config.report_issue)
+        if (
+            target.number != self.config.report_issue or target.state != "open"
+            or target.is_pull_request or "tracking" not in target.labels
+            or "task" in target.labels
+        ):
+            raise Incomplete("The designated report issue is not an open tracking issue")
+        return target
+
+    def _fresh(
+        self, op: dict[str, Any], baseline: Decision | None = None,
+        expected_target: Issue | None = None,
+    ) -> tuple[Decision, Issue | None, Spec | None, tuple[Issue, ...]]:
+        self._context()
+        decision = self._read("read_decision", op["decision_id"])
+        if (
+            not isinstance(decision, Decision) or decision.id != op["decision_id"]
+            or decision.operation_digest != digest(op)
+            or not decision.clear or not decision.complete or decision.human_conflict
+            or not decision.evidence
+        ):
+            raise Incomplete("Clear, complete decision evidence is unavailable or conflicts with a human choice")
+        if baseline is not None and decision != baseline:
+            raise Incomplete("Decision evidence changed")
+        issues = self._pages("list_issues")
+        if inventory_digest(issues) != decision.inventory_digest:
+            restored = issues
+            if self.created_issue is not None:
+                restored = tuple(item for item in restored if item.number != self.created_issue.number)
+            if expected_target is not None:
+                restored = tuple(
+                    self.original_target if item.number == expected_target.number else item
+                    for item in restored
+                )
+            if inventory_digest(restored) != decision.inventory_digest:
+                raise Incomplete("Candidate inventory changed")
+        if self.created_issue is not None:
+            known = self._read("read_issue", self.created_issue.number)
+            if known != self.created_issue:
+                raise Incomplete("The known created issue changed; preserve it and reconcile")
+        target = None
+        if "issue" in op:
+            target = self._read("read_issue", op["issue"])
+            self._pages("list_comments", target.number)
+            if target.number != op["issue"] or target.state != "open" or target.is_pull_request:
+                raise Incomplete("Repair target is not an open issue")
+            expected_revision = expected_target.revision if expected_target else decision.target_revision
+            if target.revision != expected_revision or (expected_target and target != expected_target):
+                raise Incomplete("Target changed; preserve the current human state")
+            if next((item for item in issues if item.number == target.number), None) != target:
+                raise Incomplete("Target changed during the candidate scan")
+        spec = None
+        if "spec_path" in op:
+            spec = self._read("read_spec", op["spec_path"])
+            if (
+                not isinstance(spec, Spec) or spec.path != op["spec_path"]
+                or spec.revision != decision.spec_revision or spec.renamed_from is not None
+                or spec.status not in {"accepted", "proposed", "paused", "deferred", "superseded"}
+                or (spec.proposed_url is None) != (spec.proposed_revision is None)
+            ):
+                raise Incomplete("Spec changed, is missing, or needs rename reconciliation")
+            if spec.proposed_url is not None and (
+                not re.fullmatch(r"[a-f0-9]{40}", spec.proposed_revision or "")
+                or spec.proposed_url != (
+                    f"https://github.com/{self.config.repository}/blob/"
+                    f"{spec.proposed_revision}/{spec.path}"
+                )
+            ):
+                raise Incomplete("Proposed spec URL lacks its captured same-repository revision")
+        source = self._source(target, spec)
+        if source is not None:
+            self._lifecycle(source, target)
+        return decision, target, spec, issues
+
+    def _source(self, target: Issue | None, spec: Spec | None) -> int | None:
+        sources = {item.lifecycle_source for item in (target, spec) if item and item.lifecycle_source is not None}
+        if len(sources) > 1:
+            raise Incomplete("Conflicting lifecycle mappings require reconciliation")
+        return next(iter(sources), None)
+
+    def _lifecycle(self, source: int, target: Issue | None) -> None:
+        state = self._read("read_lifecycle", source)
+        if state is None:
+            raise Incomplete(f"Lifecycle 0022 runtime/mapping unavailable for source #{source}; no fallback")
+        if state.source != source:
+            raise Incomplete("Lifecycle source identity changed; reconcile the original mapping")
+        self.result.observations.append({"lifecycle": asdict(state)})
+        if state.pending or state.known_issue is None:
+            raise Incomplete(
+                f"Lifecycle 0022 recovery required: {state.accepted_pr}; "
+                f"last write {state.last_confirmed_write}; no fallback"
+            )
+        known = self._read("read_issue", state.known_issue)
+        if known.number != state.known_issue:
+            raise Incomplete("Known lifecycle issue is missing; reconcile, never replace")
+        if target and target.number not in {source, state.known_issue}:
+            raise Incomplete("Target does not match the known lifecycle mapping")
+
+    def _reference_body(self, op: dict[str, Any], spec: Spec) -> str:
+        url = f"https://github.com/{self.config.repository}/blob/{self.context.default_branch}/{spec.path}"
+        incorrect = op["incorrect_reference"]
+        return (
+            f"Canonical specification: {url}\n\n"
+            + (f"Incorrect reference: {incorrect}\n\n" if incorrect else "")
+            + f"Evidence: {spec.path} at {spec.revision}. "
+            "This comment does not change scope, readiness, or build authorization."
+        )
+
+    def _tracker_body(self, op: dict[str, Any], spec: Spec) -> str:
+        return (
+            f"## Goal\n\n{op['goal']}\n\n## Completion checks\n\n"
+            + "\n".join(f"- [ ] {item}" for item in op["checks"])
+            + "\n\n## Non-goals\n\n"
+            + "\n".join(f"- {item}" for item in op["non_goals"])
+            + "\n\n## Prerequisites\n\n"
+            + ("\n".join(f"- {item}" for item in op["prerequisites"]) or "None")
+            + f"\n\nSpec: https://github.com/{self.config.repository}/blob/"
+            f"{self.context.default_branch}/{spec.path}\n\n"
+            f"Observed spec revision: {spec.revision}.\n\n"
+            f"Observed scope status: {spec.status}.\n\n"
+            + (
+                f"Proposed spec URL: {spec.proposed_url}\n\n"
+                f"Captured PR revision: {spec.proposed_revision}.\n\n"
+                if spec.proposed_url else ""
+            )
+            + "This issue coordinates existing uncovered scope only. It grants no "
+            "implementation, assignment, readiness, or activation authority.\n\n"
+            f"{self._coverage_key(spec.path)}"
+        )
+
+    def _coverage_key(self, path: str) -> str:
+        return f"<!-- acme-issue-coverage:{self.config.repository}:{path} -->"
+
+    def _journal(
+        self, key: str, target: int, kind: str, payload: Any,
+    ) -> MutationRecord:
+        existing = self._read("read_mutation", key)
+        if existing is not None:
+            if (
+                not isinstance(existing, MutationRecord) or existing.key != key
+                or existing.target != target or existing.kind != kind
+                or existing.payload_digest != digest(payload)
+                or existing.run.workflow_id != self.config.workflow_id
+                or existing.run.workflow_path != self.config.workflow_path
+                or existing.run.event not in self.config.events
+                or self._read("verify_run", existing.run) != existing.run
+                or existing.state not in {"pending", "confirmed", "rejected"}
+            ):
+                raise Incomplete("Mutation record provenance is inconsistent; reconcile")
+            if existing.state != "rejected":
+                raise Incomplete(
+                    f"Mutation {key} has a retained {existing.state} outcome but its desired state is absent; "
+                    "reconcile the original request or a human reversal before any retry"
+                )
+        record = MutationRecord(key, target, kind, digest(payload), self.context.run, "pending")
+        if self.active is not None:
+            self._fresh(*self.active)
+        else:
+            self._context()
+            self._report_target()
+        self._write("retain_mutation", record, terminal=self.finishing)
+        if self._read("read_mutation", key) != record:
+            raise RuntimeError("Mutation intent was not durably confirmed")
+        return record
+
+    def _confirm_mutation(self, record: MutationRecord) -> None:
+        confirmed = MutationRecord(
+            record.key, record.target, record.kind, record.payload_digest, record.run, "confirmed"
+        )
+        self._write("retain_mutation", confirmed, terminal=self.finishing)
+        if self._read("read_mutation", record.key) != confirmed:
+            raise RuntimeError("Mutation outcome was not durably confirmed")
+
+    def _comment(
+        self, issue: int, body: str, *, deduplicate: bool = True,
+        journal_key: str | None = None,
+    ) -> Comment | None:
+        comments = self._pages("list_comments", issue)
+        if deduplicate and any(comment.body == body for comment in comments):
+            return None
+        record = self._journal(
+            journal_key or f"comment:{issue}:{digest(body)}", issue, "comment", body,
+        )
+        if self.active is not None:
+            self._fresh(*self.active)
+        else:
+            self._context()
+            self._report_target()
+        try:
+            comment = self._write("add_comment", issue, body)
+        except ConfirmedNoMutation:
+            rejected = MutationRecord(
+                record.key, record.target, record.kind, record.payload_digest, record.run, "rejected"
+            )
+            self._write("retain_mutation", rejected, terminal=True)
+            if self._read("read_mutation", record.key, terminal=True) != rejected:
+                raise RuntimeError("Confirmed comment rejection was not durably recorded")
+            raise
+        except Exception:
+            self.result.recovery.append(f"Comment outcome on #{issue} is uncertain; reread exact content before any retry")
+            raise
+        try:
+            confirmed = self._pages("list_comments", issue)
+        except Incomplete as error:
+            raise RuntimeError(f"Comment publication readback is unavailable on #{issue}: {error}") from error
+        if comment not in confirmed or comment.body != body:
+            raise RuntimeError(f"Comment readback failed on #{issue}; do not retry blindly")
+        self._confirm_mutation(record)
+        return comment
+
+    def _labels(self, op: dict[str, Any], decision: Decision, target: Issue) -> None:
+        result = (target.labels | set(op["add"])) - set(op["remove"])
+        if (set(op["add"]) | set(op["remove"])) & ROLES and len(result & ROLES) != 1:
+            raise Incomplete("A role correction must leave exactly one role")
+        self.original_target = target
+        actions = []
+        additions = tuple(sorted(set(op["add"]) - target.labels))
+        if additions:
+            actions.append(("add_labels", additions))
+        actions.extend(("remove_label", label) for label in sorted(set(op["remove"]) & target.labels))
+        for method, labels in actions:
+            self._reserve(4, 25)
+            _, current, _, _ = self._fresh(op, decision, target)
+            expected = current.labels | set(labels) if method == "add_labels" else current.labels - {labels}
+            record = self._journal(
+                f"labels:{target.number}:{method}:{digest(labels)}", target.number, method, labels,
+            )
+            self._fresh(op, decision, target)
+            observation = {
+                "issue": target.number, "before_labels": sorted(current.labels),
+                "expected_labels": sorted(expected), "observed_labels": None,
+                "before_revision": current.revision, "observed_revision": None,
+            }
+            self.result.observations.append(observation)
+            try:
+                self._write(method, target.number, labels)
+            except Exception:
+                try:
+                    actual = self._read("read_issue", target.number, terminal=True)
+                    observation["observed_labels"] = sorted(actual.labels)
+                    observation["observed_revision"] = actual.revision
+                except Exception:
+                    pass
+                self.result.recovery.append(f"Label outcome on #{target.number} is uncertain; reread labels before reassessment")
+                raise
+            observed = self._read("read_issue", target.number)
+            observation["observed_labels"] = sorted(observed.labels)
+            observation["observed_revision"] = observed.revision
+            if (
+                observed.labels != expected
+                or asdict(observed) | {"revision": current.revision, "labels": current.labels} != asdict(current)
+            ):
+                raise RuntimeError("Concurrent edit or partial label repair; stop without undoing human changes")
+            target = observed
+            self.active = (op, decision, target)
+            self._confirm_mutation(record)
+
+    def _validate_record(
+        self, record: OperationRecord, comments: tuple[Comment, ...],
+        key: str, body: str, spec: Spec,
+    ) -> None:
+        if (
+            not isinstance(record, OperationRecord) or record.key != key
+            or record.body_digest != digest(body) or record.spec_revision != spec.revision
+            or not re.fullmatch(r"[a-f0-9]{64}", record.evidence_digest)
+            or record.state not in {"pending", "rejected", "links pending", "created"}
+            or record.run.workflow_id != self.config.workflow_id
+            or record.run.workflow_path != self.config.workflow_path
+            or record.run.event not in self.config.events
+            or self._read("verify_run", record.run) != record.run
+            or not any(item.id == record.receipt_id and digest(item.body) == record.receipt_digest for item in comments)
+        ):
+            raise Incomplete("Receipt provenance or retained content binding is inconsistent; reconcile")
+        expected = (
+            f"{key}\n\nCreation pending.\nSpec revision: {record.spec_revision}\n"
+            f"Evidence digest: {record.evidence_digest}\n"
+            f"Body digest: {record.body_digest}\nRun: {record.run.run_id}"
+        )
+        if digest(expected) != record.receipt_digest:
+            raise Incomplete("Pending receipt content does not match the retained operation")
+
+    def _terminal_body(self, record: OperationRecord) -> str:
+        return (
+            f"{record.key}\n\nCreation {'created' if record.state == 'links pending' else record.state}.\n"
+            f"Known issue: {record.issue_url or 'unknown'}\n"
+            f"Pending receipt: {record.receipt_id}\n"
+            f"Body digest: {record.body_digest}"
+        )
+
+    def _terminal(self, record: OperationRecord) -> None:
+        was_finishing = self.finishing
+        self.finishing = True
+        self._context()
+        self._report_target()
+        body = self._terminal_body(record)
+        comment = self._comment(
+            self.config.report_issue, body, journal_key=f"{record.key}:terminal:{record.receipt_id}",
+        )
+        if comment is not None:
+            self.result.last_confirmed_write = f"receipt #{comment.id}: {record.state}"
+        self.finishing = was_finishing
+
+    def _coverage(
+        self, op: dict[str, Any], decision: Decision, spec: Spec,
+        issues: tuple[Issue, ...],
+    ) -> None:
+        key = self._coverage_key(spec.path)
+        body = self._tracker_body(op, spec)
+        if (
+            self.config.repository == "tylerbutler/acme"
+            and spec.path == "docs/specs/0023-scheduled-issue-management.md"
+        ):
+            known = self._read("read_issue", 186)
+            self.result.observations.append({"known_issue": 186, "state": known.state})
+            raise Incomplete("Spec 0023 already has coverage in #186; reconcile there, never create another tracker")
+        comments = self._pages("list_comments", self.config.report_issue)
+        record = self._read("read_operation", key)
+        candidates = tuple(
+            issue for issue in issues if not issue.is_pull_request
+            and (key in issue.body or issue.number in decision.candidate_ids)
+        )
+        if record:
+            self._validate_record(record, comments, key, body, spec)
+            if record.issue_number is not None:
+                known = self._read("read_issue", record.issue_number)
+                expected_url = f"https://github.com/{self.config.repository}/issues/{known.number}"
+                if (
+                    known.number != record.issue_number or record.issue_url != expected_url
+                    or key not in known.body or digest(known.body) != record.body_digest
+                    or any(item.number != known.number for item in candidates)
+                ):
+                    raise Incomplete("Known issue mapping changed or has multiple candidates; reconcile")
+                self.result.observations.append({"known_issue": expected_url, "state": known.state})
+                if record.state == "created":
+                    if not any(item.body == self._terminal_body(record) for item in comments):
+                        raise Incomplete("Known issue return receipt is missing; reconcile the human deletion or failed link")
+                    return
+                if record.state != "links pending":
+                    raise Incomplete("Recorded create outcome requires reconciliation")
+                if not self.no_write:
+                    self._reserve(4, 50)
+                    self._fresh(op, decision)
+                    self._terminal(record)
+                    completed = OperationRecord(**(asdict(record) | {"run": record.run, "state": "created"}))
+                    self._write("retain_operation", completed, terminal=True)
+                    if self._read("read_operation", key, terminal=True) != completed:
+                        raise RuntimeError("Recovered terminal record was not confirmed")
+                return
+            if record.state != "rejected":
+                raise Incomplete("Creation pending or uncertain; reconcile the original operation, never create again")
+        if candidates or decision.candidate_ids:
+            raise Incomplete("Existing, closed, or ambiguous coverage candidates require reuse or reconciliation")
+        if record is None and any(key in comment.body for comment in comments):
+            raise Incomplete("Receipt marker has no verified retained provenance; reconcile")
+        if self.no_write:
+            self.result.observations.append({"would_create": spec.path})
+            return
+        if self.result.creates >= self.config.max_creates:
+            raise Incomplete("Creation bound exhausted")
+        self._reserve(10 + 3, 150)
+        self._fresh(op, decision)
+        self._report_target()
+        pending_body = (
+            f"{key}\n\nCreation pending.\nSpec revision: {spec.revision}\n"
+            f"Evidence digest: {digest(asdict(decision))}\n"
+            f"Body digest: {digest(body)}\nRun: {self.context.run.run_id}"
+        )
+        pending = self._comment(
+            self.config.report_issue, pending_body,
+            journal_key=f"{key}:pending:{record.receipt_id if record else 'initial'}",
+        )
+        if pending is None:
+            raise Incomplete("Pending receipt already exists without a completed mapping; reconcile")
+        record = OperationRecord(
+            key, spec.revision, digest(asdict(decision)), digest(body),
+            pending.id, digest(pending_body), self.context.run, "pending",
+        )
+        self._fresh(op, decision)
+        self._write("retain_operation", record)
+        if self._read("read_operation", key) != record:
+            raise RuntimeError("Pending operation record was not durably confirmed")
+        self._validate_record(record, self._pages("list_comments", self.config.report_issue), key, body, spec)
+        self._fresh(op, decision)
+        self.result.creates += 1
+        try:
+            created = self._write("create_tracker", op["title"], body)
+        except ConfirmedNonCreation:
+            rejected = OperationRecord(**(asdict(record) | {"run": record.run, "state": "rejected"}))
+            self._write("retain_operation", rejected, terminal=True)
+            self._terminal(rejected)
+            raise
+        except Exception:
+            self.result.recovery.append(
+                f"{key}: creation outcome is uncertain; retain pending receipt #{pending.id}; "
+                "reconcile the original run or record a maintainer resolution before another create"
+            )
+            raise
+        url = f"https://github.com/{self.config.repository}/issues/{created.number}"
+        self.result.observations.append({"created_issue": url})
+        self.created_issue = created
+        self.finishing = True
+        record = OperationRecord(**(
+            asdict(record) | {
+                "run": record.run, "state": "links pending",
+                "issue_number": created.number, "issue_url": url,
+            }
+        ))
+        self._context()
+        self._write("retain_operation", record, terminal=True)
+        if self._read("read_operation", key, terminal=True) != record:
+            raise RuntimeError(f"Known issue {url} was not durably confirmed")
+        observed = self._read("read_issue", created.number, terminal=True)
+        if (
+            observed != created or created.body != body
+            or created.labels != frozenset({"tracking", "blocked"})
+            or created.assignees or created.state != "open" or created.is_pull_request
+        ):
+            raise RuntimeError(f"Created issue {url} differs from the bounded payload; reconcile")
+        self._terminal(record)
+        record = OperationRecord(**(asdict(record) | {"run": record.run, "state": "created"}))
+        self._fresh(op, decision)
+        self._write("retain_operation", record, terminal=True)
+        if self._read("read_operation", key, terminal=True) != record:
+            raise RuntimeError(f"Terminal operation for {url} was not durably confirmed")
+
+    def _operation(self, op: dict[str, Any]) -> None:
+        decision, target, spec, issues = self._fresh(op)
+        self.active = (op, decision, target)
+        source = self._source(target, spec)
+        with ExitStack() as stack:
+            if source is not None:
+                self._lifecycle(source, target)
+                if op["kind"] == "coverage":
+                    raise Incomplete("Lifecycle 0022 owns this mapping; no fallback coverage tracker")
+                lock = self.backend.source_lock(source)
+                if lock is None or stack.enter_context(lock) is not True:
+                    raise Incomplete("Per-source lifecycle coordination unavailable; skip mapping repair")
+                self._lifecycle(source, target)
+                decision, target, spec, issues = self._fresh(op, decision)
+            if op["kind"] == "labels":
+                final = (target.labels | set(op["add"])) - set(op["remove"])
+                if (set(op["add"]) | set(op["remove"])) & ROLES and len(final & ROLES) != 1:
+                    raise Incomplete("A role correction must leave exactly one role")
+                if not self.no_write:
+                    self._labels(op, decision, target)
+                else:
+                    self.result.observations.append({"would_label": target.number, "labels": sorted(final)})
+            elif op["kind"] == "reference":
+                body = self._reference_body(op, spec)
+                if not self.no_write:
+                    self._reserve(4, 30)
+                    self._fresh(op, decision)
+                    self._comment(target.number, body)
+            else:
+                self._coverage(op, decision, spec, issues)
+
+    def _publish(self) -> None:
+        for finding in self.proposal["findings"]:
+            content = {"key": finding["key"], "content": finding["content"], "resolved": finding["resolved"]}
+            self.result.findings.append(content)
+            if finding["key"].startswith("issue:"):
+                number = int(finding["key"].split(":", 1)[1])
+                affected = self._read("read_issue", number)
+                if affected.number != number or affected.is_pull_request:
+                    raise Incomplete("Finding scope is not a known issue")
+            else:
+                path = finding["key"].split(":", 1)[1]
+                affected = self._read("read_spec", path)
+                if affected.path != path:
+                    raise Incomplete("Finding scope is not a known spec")
+            marker = f"<!-- acme-issue-finding:{digest(finding['key'])}:"
+            body = f"{marker}{digest(content)} -->\n\n"
+            body += ("Resolved: " if finding["resolved"] else "") + finding["content"]
+            self._context()
+            self._report_target()
+            comments = self._pages("list_comments", self.config.report_issue)
+            previous = next((item for item in reversed(comments) if item.body.startswith(marker)), None)
+            if previous is not None and previous.body == body:
+                continue
+            if not self.no_write:
+                self._reserve(3, 15)
+                self._context()
+                self._report_target()
+                self._comment(
+                    self.config.report_issue, body, deduplicate=False,
+                    journal_key=f"finding:{digest(finding['key'])}:{previous.id if previous else 'initial'}",
+                )
+
+    def execute(self, proposal: dict[str, Any], *, no_write: bool = False) -> RunResult:
+        self.started = self.clock()
+        self.result = RunResult(no_write=no_write)
+        self.no_write = no_write
+        self.finishing = False
+        self.active = None
+        self.created_issue = None
+        if hasattr(self, "context"):
+            del self.context
+        try:
+            if type(no_write) is not bool:
+                raise InvalidProposal("no_write must be boolean")
+            self.proposal = validate_proposal(proposal, self.config)
+            self.backend.set_deadline(self.started + self.config.max_seconds)
+            lock = self.backend.repository_lock()
+            if lock is None:
+                raise Incomplete("Repository-wide writer coordination is unavailable; no writes")
+            with lock as acquired:
+                if acquired is not True:
+                    raise Incomplete("Repository-wide writer coordination was not acquired; no writes")
+                self.context = self._context()
+                self.result.context = asdict(self.context)
+                self._report_target()
+                for op in self.proposal["operations"]:
+                    writes_before = self.result.writes
+                    try:
+                        self._operation(op)
+                    except Incomplete as error:
+                        self.result.status = "incomplete"
+                        self.result.recovery.append(str(error))
+                        if self.result.writes != writes_before:
+                            break
+                    finally:
+                        self.active = None
+                        self.created_issue = None
+                        self.finishing = False
+                self._publish()
+        except Incomplete as error:
+            self.result.status = "incomplete"
+            self.result.recovery.insert(0, str(error))
+        except Exception as error:
+            self.result.status = "failed"
+            self.result.recovery.insert(0, f"{type(error).__name__}: {error}")
+        if self.result.status.startswith("complete/") and self.result.writes:
+            self.result.status = "complete/changes"
+        return self.result
