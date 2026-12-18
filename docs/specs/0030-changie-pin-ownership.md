@@ -41,7 +41,7 @@ The project selects a mode, never a path, selector or editing operation.
 
 | `pin_management` | What the project can expect |
 | --- | --- |
-| `managed` | Require `pin_version`. After adoption, compare the setting with its record, report drift and apply approved version changes. |
+| `managed` | Require `pin_version`. `init` and `sync` write that version. `sync --check` and read-only `doctor` report drift without writing. |
 | `validated` (default) | Check the project's pin against spec 0026. Accept any compatible exact version. Report incompatibility, never setting ownership drift. Do not claim or edit the key. |
 | `unmanaged` | Preserve the setting without a desired value, ownership check or optional policy. Enforce only mandatory safety requirements of enabled consumers. |
 
@@ -51,7 +51,7 @@ Enabled Changie requires one exact pin in **all** modes. Use the same
 Changie has no additional optional compatibility policy. With no enabled
 consumer and no claim to release, skip this check.
 
-## First adoption
+## Managing the pin
 
 Proposed `factory/factory.toml` excerpt, not accepted by today's CLI:
 
@@ -73,6 +73,11 @@ wrong types and these fields on the Trellis definition. Validate disabled
 config but grant no writes from it. Preserve omitted-field serialization,
 compiled-input binding and existing outputs for legacy configs.
 
+The owner opts in by approving `pin_management = "managed"` and `pin_version`.
+That config is the source of truth from the first `acme init` or `acme sync`.
+Neither command requires a separate adoption step. If the value already
+matches, record ownership without rewriting TOML.
+
 Before, in `mise.toml`:
 
 ```toml
@@ -91,23 +96,6 @@ changie = "1.27.0"  # local previews
 rust = '1.89.0'
 ```
 
-Require both approved managed config and a one-time owner-reviewed adoption
-argument on the applying command. For example, preview with `acme sync --check`,
-then apply with the proposed command:
-
-```sh
-acme sync --adopt-changie-pin mise.toml:string:latest:1.27.0
-```
-
-The argument confirms the discovered filename, form, observed version and
-desired version. It cannot select a file. Accept `string` or `table` with
-`latest` or an exact old pin. Even an exact match needs consent
-(`mise.toml:string:1.27.0:1.27.0`); record it without rewriting TOML.
-For an absent key use `mise.toml:absent:-:1.27.0`. Reject missing, stale,
-duplicate or inapplicable consent before writes. A recorded claim cannot
-be adopted again. Never persist the argument or infer consent from a
-matching value, a missing record or a previous run.
-
 Resolve both root names with M3 safe reads. Fail if both exist or neither
 exists. Reject unsafe ancestors, symlinks, non-regular files, invalid UTF-8
 and malformed TOML, including duplicate definitions. Do not create a root
@@ -117,9 +105,9 @@ Parse the entire document and resolve TOML key segments, not text matches.
 - For a string, replace only its contents. For `changie = { version = "latest",
   os = ["linux"] }` or `[tools.changie]` with `version = "latest"`, replace
   only the version string. Keep the form, quotes and sibling options.
-- For an absent `changie`, insert `changie = "1.27.0"` as the first line
-  under an explicit `[tools]` header. If `tools` is absent, append a new
-  `[tools]` section with that line. Use the file's line ending (first one,
+- For an absent `changie`, insert the configured pin as a string on the
+  first line under an explicit `[tools]` header. If `tools` is absent,
+  append a `[tools]` section with that line. Use the file's line ending (first one,
   LF if none) and preserve its final-newline convention.
 - Reject insertion into implicit or inline `tools` tables, a non-table
   `tools`, arrays, missing or non-string table versions and other unsupported
@@ -133,7 +121,7 @@ the owner replace `latest` or add a missing key. Reparse the candidate and
 verify the intended change and all selected prerequisites against it. If
 safe editing is impossible, stop before writing anything.
 
-## Ownership record and conflicts
+## Ownership record, drift and conflicts
 
 Read `factory/managed-files.json` format 1 as whole-file `entries` with zero
 setting claims. Do not infer claims or migrate on read. On the first
@@ -168,39 +156,45 @@ claim on `tools` or `tools.changie.version` overlaps `tools.changie`.
 A retained claim by the same owner counts once. Never retarget a claim to
 the other root name. The record cannot extend the built-in declaration.
 
-| Recorded `1.27.0` | Approved config | Result |
-| --- | --- | --- |
-| Same file, form and version | `1.27.0` | No setting or record change. |
-| Same file, form and version | `1.28.0` | Update only the version and `last_value`; retain edits to other tools and table options. |
-| Locally changed to `1.28.0` | Either version | Conflict, even if the local value matches the new request. |
-| Deleted key, changed form, missing or renamed file | Still managed | Conflict. Never recreate or move an owned setting. |
+Use `last_value` to distinguish local edits from config changes. A local
+edit does not block sync. Running `acme sync` reconciles the setting with
+the approved config, even without a preview. To keep a local version,
+change `pin_version` or stop managing the pin before running sync.
 
-On conflict report the path, key, recorded state, observed state and desired
-action. Block the entire write plan. To reconcile, review the local change,
-restore the recorded setting and put the desired change in approved config
-before retrying. To keep a local edit instead, use the handoff below.
-No force overwrite or automatic record refresh.
+| Checkout after recording `1.27.0` | Approved `pin_version` | `sync` result |
+| --- | --- | --- |
+| `1.27.0` | `1.27.0` | No setting or record change. |
+| `1.27.0` | `1.28.0` | Apply the approved update and advance `last_value`. |
+| Locally changed to `1.26.0` | `1.27.0` | Report drift and overwrite `1.26.0` with `1.27.0`. |
+| Locally changed to `1.26.0` | `1.28.0` | Report both changes and write `1.28.0`. |
+| Locally changed to `1.28.0` | `1.28.0` | Update the record only. |
+| Deleted `changie` key | `1.27.0` | Restore the key using the insertion rules above. |
+
+If the project switches between supported string and table forms, keep
+the current form, set its version and update the record. A different value
+is drift, not an ownership conflict. An unsafe or ambiguous file, a changed
+root filename, an unsupported structure or overlapping claims still block
+the entire plan before writes. Identify the file, key and reason.
 
 ## Commands and handoff
 
-- **Preview:** `sync --check [--config PATH]` requires no consent. Show the
-  owner, file, key, form, old and proposed values, required consent and
-  record changes. Distinguish pending adoption, update, release,
+- **Preview:** `sync --check [--config PATH]` shows the owner, file, key,
+  form, recorded, current and configured values, and proposed record changes.
+  Distinguish a new claim, approved update, local drift, relinquishment,
   incompatibility and conflict. Exit nonzero on pending changes, metadata
   drift or error. Write nothing, including temporary files.
 - **`render --output DIR`** keeps spec 0026 preflight against the actual
   pin. Emit only the normal whole-file inventory to a new or empty
   destination, never a copy of the mise file or a claim.
-- **`init`** accepts the same one-time argument for a new project. Preview
-  with `sync --check --config PATH` against the approved source for the
-  setting delta; this does not verify init eligibility. Keep [M4](0005-m4-init-template-contract.md)
-  restrictions and approved config bytes. Reject an existing installation.
-- **`sync`** rechecks the current inputs, consent and complete plan. Stage
-  replacements beside their targets and write the record last. Report
-  partial I/O failure without advancing the record. M3 promises neither
-  rollback nor concurrent-writer protection. A second sync without the
-  adoption argument and a subsequent check must be clean, including after
-  an unrelated edit to `just`.
+- **`init`** applies the managed pin and records it alongside the workflow
+  entries. Keep [M4](0005-m4-init-template-contract.md) restrictions and
+  approved config bytes. Reject an existing installation.
+- **`sync`** checks current inputs and the complete plan, then applies the
+  configured value. Stage replacements beside their targets and write the
+  record last. Report partial I/O failure without advancing the record.
+  M3 promises neither
+  rollback nor concurrent-writer protection. A second sync and a subsequent
+  check must be clean, including after an unrelated edit to `just`.
 - **Read-only `doctor`** checks the actual checkout, not a candidate. Report
   compatibility separately from missing claims, local drift and pending
   changes in managed mode. Fail on any of these discrepancies. Leave
@@ -210,15 +204,11 @@ No force overwrite or automatic record refresh.
 
 To relinquish ownership, approve a change to `validated` or `unmanaged`
 without `pin_version`, omit or disable the module, or switch implementation.
-Preview and review the recorded and current states. On sync drop only the
-setting record, never the key, table or file. If the value or form changed
-or the key disappeared, require one-time `--release-changie-pin` confirmation
-to leave that local state intact and drop the claim. Reject this flag outside
-a pending handoff with drift. It cannot edit TOML, bypass file checks or
-waive a remaining consumer's requirements. Restore a missing or renamed
-file before handoff. Disabling still removes only unmodified owned workflows
-under spec 0026; an edited workflow blocks the whole operation. Re-enabling
-management requires fresh adoption.
+On the next sync, drop the setting record without writing to the mise file.
+Leave local edits and deletions intact. Any remaining consumer must still
+pass its compatibility checks. Disabling still removes only unmodified owned
+workflows under spec 0026; an edited workflow blocks the whole operation.
+Re-enabling management applies the configured version again.
 
 ## Pin-first rollout and acceptance
 
@@ -227,9 +217,9 @@ change first, leaving dependent workflows inactive. Use the previewed edit
 as a guide for that project-owned change. Applying `init` or `sync` locally
 can prepare both changes but cannot verify the remote base. Do not ship the
 workflows alongside the first pin. After verifying the trusted base, review
-workflow adoption separately. If management is desired, claim the matching
-pin with explicit consent. A local plan, factory config, ownership record
-or PR-head pin cannot satisfy `Changelog`.
+workflow adoption separately. Projects can leave the matching pin under
+validation or select `managed` in the approved config. A local plan, factory
+config, ownership record or PR-head pin cannot satisfy `Changelog`.
 
 Read-only rehearsal evidence for the two Rust projects using Changie:
 
@@ -249,8 +239,8 @@ result and logs. Refresh on either revision change. Missing evidence leaves
 execution unverified; a stale run against `latest` cannot qualify. Do not
 trigger runs or treat these snapshots as activation approval.
 
-Owner review must settle first-claim consent, conflict reconciliation and
-non-destructive release before implementation. Future acceptance must exercise
+Owner review must cover config-based consent, overwriting local pin edits
+and non-destructive handoff before implementation. Future acceptance must exercise
 the modes, before/after examples, record transitions and command outcomes
 above with local fixtures. Compare entire checkout bytes on conflicts and
 checks, and verify that a head-only pin fails with a simulated `latest`
