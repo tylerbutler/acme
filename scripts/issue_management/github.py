@@ -29,6 +29,7 @@ def issue(item):
         item["number"], item["updated_at"], item["title"], item["body"] or "",
         frozenset(label["name"] for label in item["labels"]), item["state"],
         tuple(user["login"] for user in item["assignees"]), "pull_request" in item,
+        comment_count=item.get("comments") if type(item.get("comments")) is int else None,
     )
 
 
@@ -119,6 +120,7 @@ class Backend:
                 self.proposals[item["url"]] = proposal["pull"]
                 self.specs.setdefault(item["path"], item)
         self.reader = Inventory(self.api, RUN_LIMITS)
+        self.origins = {}
         if self.api.write:
             self.key = os.environ["ACME_ISSUE_JOURNAL_KEY"].encode()
             if len(self.key) < 32:
@@ -171,6 +173,17 @@ class Backend:
             return item["revision"], digest(item["text"])
         raise Incomplete("Unsupported source URL")
 
+    def spec_origin(self, path, revision):
+        # Check the first commit at this path before creating a new identity.
+        history = list(self.reader.paginate(f"{ROOT}/commits?sha={revision}&path={quote(path)}"))
+        if not history or not re.fullmatch("[a-f0-9]{40}", history[-1]["sha"]):
+            raise Incomplete(f"{path}: missing spec history; check for a rename")
+        first = self.reader.read(f"{ROOT}/commits/{history[-1]['sha']}")
+        entry = next((item for item in first["files"] if item["filename"] == path), None)
+        if first["sha"] != history[-1]["sha"] or not entry or entry["status"] not in ("added", "renamed"):
+            raise Incomplete(f"{path}: cannot verify the original spec path")
+        return entry["previous_filename"] if entry["status"] == "renamed" else None
+
     def read_spec(self, path):
         item = self.specs[path]
         if self.read_source(item["url"]) != (item["revision"], digest(item["text"])):
@@ -179,7 +192,10 @@ class Backend:
             raise Incomplete(f"{path}: lifecycle 0022 coordination unavailable; reconcile the handoff")
         row = self.coverage[path, item["revision"]]
         proposed = item["url"] in self.proposals
+        if row["next_action"] == "create" and path not in self.origins:
+            self.origins[path] = self.spec_origin(path, item["revision"])
         return Spec(path, item["revision"], item["text"], status=row["acceptance"],
+                    renamed_from=self.origins.get(path),
                     proposed_url=item["url"] if proposed else None,
                     proposed_revision=item["revision"] if proposed else None)
 
@@ -254,6 +270,13 @@ class Backend:
         body = f"{JOURNAL}{json.dumps(data).encode().hex()}:{self.signature(data)} -->"
         comment = self.add_comment(REPORT, body)
         self.pending = comment
+        return comment
+
+    def pending_coverage(self):
+        for record in self.records.values():
+            if isinstance(record, OperationRecord) and record.state in ("pending", "links pending"):
+                yield (f"{record.key}: {record.state}; reconcile receipt #{record.receipt_id} "
+                       f"from run {record.run.run_id} for {record.issue_url or 'unknown issue'} before retrying")
 
     def read_record(self, key):
         if self.pending:

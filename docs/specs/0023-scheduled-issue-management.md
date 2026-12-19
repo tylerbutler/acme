@@ -395,6 +395,11 @@ no GitHub write token and no repository tools. The executor checks the same
 run attempt, validates the proposal and rereads evidence before writing.
 Actions serializes manual and scheduled runs. The proposed bounds above
 are hard ceilings for this implementation, not approved live settings.
+Before a create, the executor checks the spec's path history and reserves
+reads for candidate discussions and receipts. Renames, missing history or
+insufficient capacity require reconciliation. Apply reports unresolved
+creation receipts even when the next assessment recommends reusing the
+tracker. Preview has no signing key and cannot verify the journal.
 Review `report.json` in the run artifacts for the result and recovery steps.
 The workflow requests 14 days of artifact retention. Receipts do not rely
 on that retention period.

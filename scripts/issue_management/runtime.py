@@ -200,6 +200,10 @@ def run(stage):
                 report.update(reconcile_inventory(
                     inventory, lambda _: assessment, backend, config, no_write=not api.write,
                 ))
+                for pending in backend.pending_coverage():
+                    report["recovery"].append(pending)
+                    if report["status"].startswith("complete/"):
+                        report["status"] = "incomplete"
         if stage in ("capture", "assess"):
             state_file.write_text(json.dumps(state))
             report["status"] = "captured" if stage == "capture" else "assessed"

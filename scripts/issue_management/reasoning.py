@@ -267,8 +267,8 @@ def validate_assessment(inventory, assessment):
                 raise AssessmentError("Unverified evidence cannot remove needs-spec")
             for label in operation["remove"]:
                 if (
-                    label in ("task", "tracking") and item["role"] == label
-                    or label in ("bug", "idea") and item["category"] == label
+                    label in ("task", "tracking") and item["role"] in (label, "unverified")
+                    or label in ("bug", "idea") and item["category"] in (label, "unverified")
                 ):
                     raise AssessmentError("Label removal contradicts the assessment")
         elif operation["kind"] == "reference" and operation["spec_path"] not in spec_paths:

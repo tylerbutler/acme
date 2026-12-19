@@ -174,6 +174,19 @@ class ReasoningContractTests(unittest.TestCase):
         with self.assertRaisesRegex(AssessmentError, "contradicts"):
             validate_assessment(inventory, assessment)
 
+    def test_unverified_classification_cannot_remove_a_label_even_with_a_finding(self):
+        for field, label in (("role", "task"), ("category", "bug")):
+            inventory, assessment = example()
+            assessment["issues"][0][field] = "unverified"
+            assessment["proposal"]["findings"].append({
+                "key": "issue:1", "content": "Confirm classification", "resolved": False,
+            })
+            assessment["proposal"]["operations"].append({
+                "kind": "labels", "decision_id": "remove", "issue": 1, "add": [], "remove": [label],
+            })
+            with self.subTest(label=label), self.assertRaises(AssessmentError):
+                validate_assessment(inventory, assessment)
+
     def test_all_specs_and_issues_require_reviews_and_inventory_binding(self):
         for field in ("issues", "coverage"):
             inventory, assessment = example()

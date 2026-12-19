@@ -61,6 +61,7 @@ def _bindings(inventory, assessment):
             digest(op), snapshot, issues[number].revision if number else None,
             spec_revision(path) if path else None, discussions.get(number),
             tuple(sorted(evidence[key])),
+            tuple(discussions.items()) if op["kind"] == "coverage" else (),
         )
     findings = {}
     for finding in assessment["proposal"]["findings"]:
@@ -69,7 +70,7 @@ def _bindings(inventory, assessment):
         number = int(subject) if kind == "issue" else None
         findings[key] = FindingEvidence(
             digest(finding), (issues[number].revision,) if number else tuple(sorted(revisions[subject])),
-            discussions.get(number), tuple(sorted(evidence[key])),
+            discussions.get(number), tuple(sorted(evidence[key])), issues.get(number),
         )
     return decisions, findings
 

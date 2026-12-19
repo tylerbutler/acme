@@ -92,6 +92,9 @@ class WorkflowTests(unittest.TestCase):
         self.model = "gpt-6-luna"
         self.permission = "admin"
         self.create = False
+        self.reuse = False
+        self.finding_subject = 3
+        self.origin = {"filename": SPEC, "status": "added"}
         self.lose = False
         self.extra_reads = 0
 
@@ -113,6 +116,10 @@ class WorkflowTests(unittest.TestCase):
             return {"permission": self.permission, "role_name": self.permission}, None
         if path == "/commits/main":
             return {"sha": SHA}, None
+        if path == "/commits":
+            return [{"sha": SHA}], None
+        if path == f"/commits/{SHA}":
+            return {"sha": SHA, "files": [self.origin]}, None
         if path == "/contents/docs/specs":
             return ([{"type": "file", "path": SPEC}] if self.create else []), None
         if path.startswith("/contents/"):
@@ -198,8 +205,12 @@ class WorkflowTests(unittest.TestCase):
                 "evidence": [{"url": inventory["specs"][0]["url"], "revision": SHA, "kind": "fact",
                               "quote": "Deliver the importer", "explanation": "Uncovered scope"}],
             })
+        if self.reuse:
+            operations = []
+            coverage[0].update(coverage="covered", next_action="reuse")
+            next(c for c in coverage[0]["candidates"] if c["issue"] == 88)["relation"] = "suitable"
         proposal = {"repository": self.repo, "policy_revision": SHA, "operations": operations,
-                    "findings": [] if self.create else [{"key": "issue:3", "resolved": False,
+                    "findings": [] if self.create else [{"key": f"issue:{self.finding_subject}", "resolved": False,
                                                          "content": "Verify crash reproduction."}]}
         result = {"repository": self.repo, "inventory_digest": inventory["digest"], "policy_revision": SHA,
                   "proposal": proposal, "issues": rows, "coverage": coverage}
@@ -207,13 +218,22 @@ class WorkflowTests(unittest.TestCase):
 
     def stages(self, apply=True):
         self.env["APPLY"] = "true" if apply else "false"
-        with patch.dict(os.environ, self.env, clear=True), \
-                patch.object(self.runtime, "request", self.request), \
-                patch.object(subprocess, "run", self.copilot):
+        report = self.output / "report.json"
+        with patch.object(self.runtime, "request", self.request), \
+                patch.object(subprocess, "run", self.copilot), tempfile.TemporaryDirectory() as writer:
             for stage in ("capture", "assess", "apply" if apply else "preview"):
-                if self.runtime.run(stage):
-                    break
-        return json.loads((self.output / "report.json").read_text())
+                env = self.env.copy()
+                if stage == "apply":
+                    env["RUNNER_TEMP"] = writer
+                    bundle = shutil.copytree(self.output, Path(writer) / "issue-management")
+                    report = bundle / "report.json"
+                else:
+                    del env["ACME_ISSUE_JOURNAL_KEY"]
+                del env["GH_TOKEN" if stage == "assess" else "COPILOT_GITHUB_TOKEN"]
+                with patch.dict(os.environ, env, clear=True):
+                    if self.runtime.run(stage):
+                        break
+            return json.loads(report.read_text())
 
     def test_two_installations_preview_apply_and_replay(self):
         for repo, number in [("example/first", 42), ("other/second", 12)]:
@@ -244,6 +264,92 @@ class WorkflowTests(unittest.TestCase):
         self.permission = "admin"
         self.model = "other-model"
         self.assertEqual(self.stages()["status"], "failed")
+        self.assertEqual(self.writes, [])
+
+    def test_finding_on_report_issue_ignores_only_this_runs_confirmed_comments(self):
+        self.setup_repo()
+        self.finding_subject = self.report
+        result = self.stages()
+        self.assertEqual(result["status"], "complete/changes", result["recovery"])
+        self.assertEqual(sum("Verify crash" in c["body"] for c in self.comments[self.report]), 1)
+        self.writes.clear()
+        self.assertEqual(self.stages()["status"], "complete/no changes")
+        self.assertEqual(self.writes, [])
+
+    def test_new_discussion_after_capture_blocks_coverage_creation(self):
+        self.setup_repo()
+        self.create = True
+        assess = self.copilot
+
+        def new_comment(*args, **kwargs):
+            self.comments[1].append({"id": 123, "body": f"Already tracking {SPEC} here."})
+            return assess(*args, **kwargs)
+
+        self.copilot = new_comment
+        self.assertEqual(self.stages()["status"], "incomplete")
+        self.assertEqual(self.writes, [])
+
+    def test_empty_candidate_discussions_fit_the_shared_read_budget(self):
+        self.setup_repo()
+        self.create = True
+        for number in range(100, 150):
+            self.issues[number] = dict(self.issues[1], number=number, comments=0)
+            self.comments[number] = []
+        result = self.stages()
+        self.assertEqual(result["status"], "complete/changes", result["recovery"])
+        self.assertIn(88, self.issues)
+
+    def test_coverage_reserves_all_discussion_rechecks_before_writing(self):
+        self.setup_repo()
+        self.create = True
+        for number in range(100, 150):
+            self.issues[number] = dict(self.issues[1], number=number, comments=1)
+            self.comments[number] = [{"id": number, "body": "Separate work."}]
+        result = self.stages()
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(len(self.writes), 0)
+
+    def test_human_reply_on_report_issue_still_invalidates_its_finding(self):
+        self.setup_repo()
+        self.finding_subject = self.report
+        request = self.request
+
+        def reply(method, endpoint, payload, timeout):
+            response = request(method, endpoint, payload, timeout)
+            if method == "POST" and endpoint.endswith("/comments") and len(self.comments[self.report]) == 1:
+                self.comments[self.report].append({"id": 2, "body": "Keep the current classification."})
+                self.issues[self.report]["updated_at"] += "+"
+            return response
+
+        self.request = reply
+        self.assertEqual(self.stages()["status"], "incomplete")
+        self.assertFalse(any("Verify crash" in c["body"] for c in self.comments[self.report]))
+
+    def test_renamed_default_branch_spec_needs_identity_review(self):
+        self.setup_repo()
+        self.create = True
+        self.origin.update(status="renamed", previous_filename="docs/specs/old.md")
+        self.assertEqual(self.stages()["status"], "incomplete")
+        self.assertEqual(self.writes, [])
+
+    def test_reuse_cannot_hide_an_interrupted_return_link(self):
+        self.setup_repo()
+        self.create = True
+        request = self.request
+
+        def interrupt(method, endpoint, payload, timeout):
+            if payload and "Known issue:" in payload.get("body", ""):
+                raise TimeoutError("lost return link")
+            return request(method, endpoint, payload, timeout)
+
+        self.request = interrupt
+        self.assertEqual(self.stages()["status"], "failed")
+        self.request = request
+        self.reuse = True
+        self.writes.clear()
+        result = self.stages()
+        self.assertEqual(result["status"], "incomplete")
+        self.assertIn("https://github.com/other/project/issues/88", " ".join(result["recovery"]))
         self.assertEqual(self.writes, [])
 
     def test_existing_mapping_and_lost_create_never_issue_a_second_create(self):

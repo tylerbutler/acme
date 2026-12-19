@@ -13,6 +13,7 @@ from scripts.issue_management.executor import (
     FindingEvidence,
     Issue,
     Lifecycle,
+    MutationRecord,
     Page,
     Review,
     RunIdentity,
@@ -322,6 +323,13 @@ class ExecutorTests(unittest.TestCase):
         result = self.execute(self.proposal(self.labels()))
         self.assertEqual(result.status, "complete/changes", result.recovery)
         self.assertEqual(result.writes, 6)
+
+    def test_pending_removal_blocks_the_entire_role_swap(self):
+        key = f"labels:1:remove_label:{digest('task')}"
+        self.github.mutation_records[key] = MutationRecord(
+            key, 1, "remove_label", digest("task"), self.github.run, "pending",
+        )
+        self.assert_no_writes(self.execute(self.proposal(self.labels())))
 
     def test_short_role_budget_preserves_space_for_independent_report(self):
         self.config = replace(self.config, max_writes=8)

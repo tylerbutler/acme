@@ -57,6 +57,7 @@ class Issue:
     assignees: tuple[str, ...] = ()
     is_pull_request: bool = False
     lifecycle_source: int | None = None
+    comment_count: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,7 @@ class Decision:
     spec_revision: str | None
     comments_digest: str | None
     sources: tuple[tuple[str, str, str], ...]
+    candidate_discussions: tuple[tuple[int, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,7 @@ class FindingEvidence:
     subject_revisions: tuple[str, ...]
     comments_digest: str | None
     sources: tuple[tuple[str, str, str], ...] = ()
+    subject: Issue | None = None
 
 
 @dataclass(frozen=True)
@@ -190,8 +193,8 @@ class GitHubBackend(Protocol):
     def read_operation(self, key: str) -> OperationRecord | None: ...
     def read_mutation(self, key: str) -> MutationRecord | None: ...
     def verify_run(self, run: RunIdentity) -> RunIdentity | None: ...
-    def retain_operation(self, record: OperationRecord) -> None: ...
-    def retain_mutation(self, record: MutationRecord) -> None: ...
+    def retain_operation(self, record: OperationRecord) -> Comment | None: ...
+    def retain_mutation(self, record: MutationRecord) -> Comment | None: ...
     def add_labels(self, issue: int, labels: tuple[str, ...]) -> None: ...
     def remove_label(self, issue: int, label: str) -> None: ...
     def add_comment(self, issue: int, body: str) -> Comment: ...
@@ -445,6 +448,8 @@ class Executor:
             raise Incomplete("Write budget exhausted")
         self.result.writes += 1
         value = getattr(self.backend, name)(*args)
+        if isinstance(value, Comment) and (name != "add_comment" or args[0] == self.config.report_issue):
+            self.report_comments.add(value)
         self.result.last_confirmed_write = name
         self.result.changes.append({"method": name, "target": args[0] if type(args[0]) is int else name})
         return value
@@ -532,13 +537,21 @@ class Executor:
     ) -> None:
         for url, revision, text_digest in sources:
             if (
-                target and target.number in self.confirmed
+                target and (target.number in self.confirmed or target.number == self.config.report_issue)
                 and url == f"https://github.com/{self.config.repository}/issues/{target.number}"
             ):
-                # A confirmed label change can advance the revision without changing the cited body.
+                # Confirmed writes can change the revision without changing the cited body.
                 revision = target.revision
             if self._read("read_source", url) != (revision, text_digest):
                 raise Incomplete(f"Evidence is stale: {url}; reassess before writing")
+
+    def _discussion(self, number: int) -> str:
+        comments = self._pages("list_comments", number)
+        if number == self.config.report_issue and self.report_comments:
+            if not self.report_comments.issubset(comments):
+                raise Incomplete("A report comment changed or disappeared; reconcile before writing")
+            comments = tuple(item for item in comments if item not in self.report_comments)
+        return digest([asdict(item) for item in comments])
 
     def _fresh(
         self, op: dict[str, Any], baseline: Review | None = None,
@@ -570,11 +583,15 @@ class Executor:
                 restored[number] = original
         if inventory_digest(tuple(restored.values())) != decision.inventory_digest:
             raise Incomplete("Candidate inventory changed")
+        for number, discussion in decision.candidate_discussions:
+            if number != self.config.report_issue and restored[number].comment_count == 0 and discussion == digest([]):
+                continue
+            if self._discussion(number) != discussion:
+                raise Incomplete(f"Candidate #{number} discussion changed; reassess coverage")
         target = None
         if "issue" in op:
             target = self._read("read_issue", op["issue"])
-            comments = self._pages("list_comments", target.number)
-            if digest([asdict(item) for item in comments]) != decision.comments_digest:
+            if self._discussion(target.number) != decision.comments_digest:
                 raise Incomplete("Issue discussion changed; reassess before writing")
             if target.number != op["issue"] or target.state != "open" or target.is_pull_request:
                 raise Incomplete("Repair target is not an open issue")
@@ -672,10 +689,7 @@ class Executor:
             if finding is not None:
                 self._fresh_finding(finding)
 
-    def _journal(
-        self, key: str, target: int, kind: str, payload: Any,
-        finding: dict[str, Any] | None = None,
-    ) -> MutationRecord:
+    def _check_mutation(self, key: str, target: int, kind: str, payload: Any) -> None:
         existing = self._read("read_mutation", key)
         if existing is not None:
             if (
@@ -694,6 +708,12 @@ class Executor:
                     f"Mutation {key} has a retained {existing.state} outcome but its desired state is absent; "
                     "reconcile the original request or a human reversal before any retry"
                 )
+
+    def _journal(
+        self, key: str, target: int, kind: str, payload: Any,
+        finding: dict[str, Any] | None = None,
+    ) -> MutationRecord:
+        self._check_mutation(key, target, kind, payload)
         record = MutationRecord(key, target, kind, digest(payload), self.context.run, "pending")
         self._before_write(finding)
         self._write("retain_mutation", record, terminal=self.finishing)
@@ -775,6 +795,12 @@ class Executor:
         scan_pages = scans * (self.result.pages - before.pages)
         scan_records = scans * (self.result.records - before.records)
         scan_comments = scans * (self.result.comments - before.comments)
+        requests = [
+            (f"labels:{target.number}:{method}:{digest(labels)}", target.number, method, labels)
+            for method, labels in actions
+        ]
+        for request in requests:
+            self._check_mutation(*request)
         reports = self.proposal["findings"]
         pages, comments = self._report_scans(reports, 3)
         if (
@@ -789,12 +815,11 @@ class Executor:
             3 * len(actions) + max(1, 3 * len(reports)),
             scan_reads + 5 * len(actions) + report_reads + pages,
         )
-        for method, labels in actions:
+        for request in requests:
+            _, _, method, labels = request
             _, current, _, _ = self._fresh(op, review, target)
             expected = current.labels | set(labels) if method == "add_labels" else current.labels - {labels}
-            record = self._journal(
-                f"labels:{target.number}:{method}:{digest(labels)}", target.number, method, labels,
-            )
+            record = self._journal(*request)
             self._fresh(op, review, target)
             observation = {
                 "issue": target.number, "before_labels": sorted(current.labels),
@@ -871,9 +896,22 @@ class Executor:
             self.result.last_confirmed_write = f"receipt #{comment.id}: {record.state}"
         self.finishing = was_finishing
 
+    def _reserve_coverage(self, before: RunResult, scans: int, writes: int) -> None:
+        # Include repeated candidate scans, receipt reads and growth from the new tracker and journal.
+        pages, comments = self.comment_scans[self.config.report_issue]
+        extra_pages = scans * (self.result.pages - before.pages + 2) + 5 * (pages + 1)
+        extra_comments = scans * (self.result.comments - before.comments + writes) + 5 * (comments + writes)
+        if (
+            self.result.pages + extra_pages > self.config.max_pages
+            or self.result.comments + extra_comments > self.config.max_comments
+            or self.result.records + scans * (self.result.records - before.records + 1) > self.config.max_issue_records
+        ):
+            raise Incomplete("Insufficient inventory budget for coverage receipts")
+        self._reserve(writes, scans * (self.result.reads - before.reads + 2) + 5 * (pages + 1) + 30)
+
     def _coverage(
         self, op: dict[str, Any], decision: Review, spec: Spec,
-        issues: tuple[Issue, ...],
+        issues: tuple[Issue, ...], before: RunResult,
     ) -> None:
         key = self._coverage_key(spec.path)
         body = self._tracker_body(op, spec)
@@ -907,7 +945,7 @@ class Executor:
                 if record.state != "links pending":
                     raise Incomplete("Recorded create outcome requires reconciliation")
                 if not self.no_write:
-                    self._reserve(4, 50)
+                    self._reserve_coverage(before, 3, 4)
                     self._fresh(op, decision)
                     self._terminal(record)
                     completed = OperationRecord(**(asdict(record) | {"run": record.run, "state": "created"}))
@@ -926,7 +964,7 @@ class Executor:
             return
         if self.result.creates >= self.config.max_creates:
             raise Incomplete("Creation bound exhausted")
-        self._reserve(10 + 3, 150)
+        self._reserve_coverage(before, 8, 10 + 3)
         self._fresh(op, decision)
         self._report_target()
         evidence_digest = digest([asdict(decision), asdict(self.decisions[op["decision_id"]])])
@@ -1023,7 +1061,7 @@ class Executor:
                     self._fresh(op, decision)
                     self._comment(target.number, body)
             else:
-                self._coverage(op, decision, spec, issues)
+                self._coverage(op, decision, spec, issues, before)
 
     def _fresh_finding(self, finding: dict[str, Any]) -> None:
         key = finding["key"]
@@ -1032,20 +1070,24 @@ class Executor:
         if not binding or binding.payload_digest != digest(finding) or not binding.subject_revisions:
             raise Incomplete(stale)
         kind, subject = key.split(":", 1)
+        report = None
         if kind == "issue":
             issue = self._read("read_issue", int(subject))
-            comments = self._pages("list_comments", issue.number)
+            if issue.number == self.config.report_issue and self.report_comments:
+                if replace(issue, revision=binding.subject_revisions[0]) != binding.subject:
+                    raise Incomplete(stale)
+                report = issue
             if (
                 issue.number != int(subject) or issue.is_pull_request
-                or (issue.revision,) != binding.subject_revisions
-                or digest([asdict(item) for item in comments]) != binding.comments_digest
+                or (not report and (issue.revision,) != binding.subject_revisions)
+                or self._discussion(issue.number) != binding.comments_digest
             ):
                 raise Incomplete(stale)
         else:
             spec = self._read("read_spec", subject)
             if spec.path != subject or spec.revision not in binding.subject_revisions:
                 raise Incomplete(stale)
-        self._check_sources(binding.sources)
+        self._check_sources(binding.sources, report)
 
     def _publish(self) -> None:
         for finding in self.proposal["findings"]:
@@ -1085,6 +1127,7 @@ class Executor:
         self.finishing = False
         self.active = None
         self.comment_scans: dict[int, tuple[int, int]] = {}
+        self.report_comments: set[Comment] = set()
         self.confirmed: dict[int, tuple[Issue | None, Issue]] = {}
         if hasattr(self, "context"):
             del self.context
