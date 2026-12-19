@@ -274,6 +274,9 @@ fn make_record(
         let manifest = module
             .manifest()
             .map_err(|source| error(source.to_string()))?;
+        if manifest.name == "issue-management" && !config.modules.issue_management_enabled() {
+            continue;
+        }
         if manifest.name == "release_intent"
             && !config
                 .modules

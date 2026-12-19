@@ -316,6 +316,36 @@ fn independent_config(labels: bool, forms: bool) -> FactoryConfig {
 }
 
 #[test]
+fn issue_management_doctor_compares_rendered_repository_settings() {
+    let mut config = independent_config(true, false);
+    config.modules.spec.enabled = true;
+    config.modules.spec.needs.clear();
+    let input = format!(
+        "{}\n[acme.modules.issue_management]\nenabled = true\nreport_issue = 42\n",
+        shared_config::document(&config)
+    );
+    let config = FactoryConfig::from_toml(&input).unwrap();
+    let root = temporary_root();
+    fs::create_dir(&root).unwrap();
+    acme::render::sync_repository(&config, &root, false).unwrap();
+    let github = FakeGitHub::matching();
+    let clean = run_doctor(&config, &root, &github);
+    assert!(clean.is_success(), "{clean}");
+    fs::write(
+        root.join(".github/acme/issue_management/settings.json"),
+        "{}",
+    )
+    .unwrap();
+    let drift = run_doctor(&config, &root, &github);
+    assert!(
+        !drift.is_success() && drift.to_string().contains("settings"),
+        "{drift}"
+    );
+    assert!(github.writes.borrow().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn independent_modules_check_only_selected_assets_and_global_settings() {
     use acme::config::CiManagement;
     use acme::render::{init_repository, sync_repository};

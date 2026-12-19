@@ -24,6 +24,7 @@ This catalog describes current `main` (see [version prerequisites](docs/adoption
 | --- | --- | --- |
 | CI | `ci`: `management = "generated"` (Rust) or `"existing"` (Rust, Gleam) | Generated: `.github/workflows/ci.yml`, `.github/actions/setup-rust/action.yml`. Existing: no CI files. |
 | Issue intake | `intake`: bundled Copilot `gh-aw` workflow | `.github/workflows/intake.{md,lock.yml}`, `.github/labels.yml`, `.github/ISSUE_TEMPLATE/*`. |
+| Issue management | Optional `issue_management`, requires `labels` and `approved-spec` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
 | Spec and build auth | `spec`: `implementation = "human"` | No generated files. A human defines scope under [build routes](AGENTS.md#build-routes). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Review and merge | `merge`: `implementation = "human"` | `.github/rulesets/main.json`. Human review and merge at L3 autonomy. |
@@ -32,6 +33,34 @@ This catalog describes current `main` (see [version prerequisites](docs/adoption
 | Deferred modules | `review`, `holdout`, `build_local`, `ops` | Unimplemented stubs; keep them disabled. Automatic dispatch remains paused. |
 
 Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) and the [SDLC module proposal](docs/sdlc-factory-module-proposal.md) for module contracts.
+
+### Issue management
+
+Choose an open `tracking` issue in `acme.repository` for reports. Enable the
+labels module and the human spec provider. Without Intake, set `needs = []`
+on the spec provider if it has no other prerequisites. Build-cloud is optional.
+For example, in the approved factory config:
+
+```toml
+[acme.modules.issue_management]
+enabled = true
+report_issue = 42
+schedule = { day = 2, hour = 6, minute = 15 }
+
+[acme.modules.issue_management.coverage]
+"docs/specs/demo.md" = 43
+```
+
+Use your own issue numbers. Omit `coverage` if you have no known mappings.
+The example schedules Tuesday at 06:15 UTC (Sunday is 0). Omit `schedule`
+for manual runs only. Review the `acme render` output before adoption.
+`acme sync --check` and read-only `acme doctor` detect local drift. Disabling
+the module removes its unchanged managed files on the next sync.
+
+The installed workflow reads `AGENTS.md` and `docs/specs/` from the default
+branch. Manual runs default to preview. Preview makes no issue writes but
+uses paid inference. The owner must approve each [operational gate](docs/specs/0023-scheduled-issue-management.md#workflow-installation-and-qualification-193)
+before use. The Rust CLI never runs Copilot.
 
 ## Shared factory configuration
 

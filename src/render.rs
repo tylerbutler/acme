@@ -233,6 +233,10 @@ pub struct PlannedOutput {
 #[derive(Debug, Eq, PartialEq)]
 pub enum TemplateInputs {
     Static,
+    IssueManagement {
+        repository: String,
+        config: crate::config::IssueManagementConfig,
+    },
     Release {
         repository: String,
         label: crate::config::ReleaseLabel,
@@ -319,6 +323,11 @@ pub fn build_render_plan_with_catalog(
         if !modules.contains_key(name) {
             return Err(RenderPlanError(format!("missing catalog module {name}")));
         }
+    }
+    if config.modules.issue_management_enabled() && !modules.contains_key("issue-management") {
+        return Err(RenderPlanError(
+            "missing catalog module issue-management".into(),
+        ));
     }
 
     let mut external_stages = external_stages(config);
@@ -416,6 +425,11 @@ fn module_enabled(
             "enabled-intake",
             config.modules.issue_forms_enabled(),
         ),
+        "issue-management" => (
+            ConfigBinding::ModuleSection("modules.issue_management"),
+            "enabled-issue-management",
+            config.modules.issue_management_enabled(),
+        ),
         "ruleset" => (
             ConfigBinding::HumanMerge,
             "human-merge",
@@ -448,7 +462,15 @@ fn module_enabled(
 
 pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     config.validate_github_settings().map_err(RenderPlanError)?;
-    if config.modules.release.enabled {
+    if let Some(module) = config
+        .modules
+        .issue_management
+        .as_ref()
+        .filter(|m| m.enabled)
+    {
+        module.validate().map_err(RenderPlanError)?;
+    }
+    if config.modules.release.enabled || config.modules.issue_management_enabled() {
         let valid_segment = |segment: &str| {
             !segment.is_empty()
                 && !matches!(segment, "." | "..")
@@ -460,7 +482,7 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
             [owner, repository] if valid_segment(owner) && valid_segment(repository))
         {
             return Err(RenderPlanError(
-                "release requires a literal owner/repository identity".into(),
+                "enabled module requires a literal owner/repository identity".into(),
             ));
         }
     }
@@ -589,14 +611,19 @@ fn dependency_order(
 }
 
 fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
+    let modules = &config.modules;
     match path {
+        ".github/workflows/issue-management.yml"
+        | ".github/acme/issue_management/settings.json" => TemplateInputs::IssueManagement {
+            repository: config.repository.clone(),
+            config: modules.issue_management.clone().expect("selected module"),
+        },
         ".github/workflows/acme-release.yml" | ".github/acme/release.py" => {
-            match config.modules.release.implementation {
+            match modules.release.implementation {
                 Some(ReleaseImplementation::RustCoordinated) => {
                     TemplateInputs::ReleaseCoordinated {
                         repository: config.repository.clone(),
-                        config: config
-                            .modules
+                        config: modules
                             .release
                             .rust_coordinated
                             .clone()
@@ -605,8 +632,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 }
                 Some(ReleaseImplementation::TrellisHex) => TemplateInputs::ReleaseTrellisHex {
                     repository: config.repository.clone(),
-                    config: config
-                        .modules
+                    config: modules
                         .release
                         .trellis_hex
                         .clone()
@@ -616,8 +642,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                     if path == ".github/workflows/acme-release.yml" {
                         TemplateInputs::Release {
                             repository: config.repository.clone(),
-                            label: config
-                                .modules
+                            label: modules
                                 .release
                                 .release_label
                                 .clone()
@@ -630,32 +655,30 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
             }
         }
         "dist-workspace.toml" => TemplateInputs::ReleaseDist {
-            binary: config
-                .modules
+            binary: modules
                 .release
                 .binary
                 .clone()
                 .expect("validated generated release binary"),
-            include: config.modules.release.include.clone(),
+            include: modules.release.include.clone(),
         },
         ".github/workflows/ci.yml" => TemplateInputs::Ci {
-            required_check: config.modules.ci.required_checks[0].clone(),
-            steps: config
-                .modules
+            required_check: modules.ci.required_checks[0].clone(),
+            steps: modules
                 .ci
                 .step_names
                 .iter()
-                .zip(&config.modules.ci.commands)
+                .zip(&modules.ci.commands)
                 .map(|(name, command)| CiStep {
                     name: name.clone(),
                     command: command.clone(),
                 })
                 .collect(),
-            implementation: config.modules.ci.effective_implementation(),
-            msrv: config.modules.ci.msrv.clone(),
-            gleam: config.modules.ci.gleam.clone(),
-            project_checks: config.modules.ci.project_checks.clone(),
-            workflows: config.modules.ci.workflows.clone(),
+            implementation: modules.ci.effective_implementation(),
+            msrv: modules.ci.msrv.clone(),
+            gleam: modules.ci.gleam.clone(),
+            project_checks: modules.ci.project_checks.clone(),
+            workflows: modules.ci.workflows.clone(),
         },
         ".github/rulesets/main.json" => {
             let settings = config.effective_ruleset_settings();
@@ -667,22 +690,19 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 required_linear_history: settings.required_linear_history,
                 dismiss_stale_reviews_on_push: settings.dismiss_stale_reviews_on_push,
                 required_review_thread_resolution: settings.required_review_thread_resolution,
-                required_approvals: config.modules.merge.required_approvals,
-                require_extra_approval_for_unattributed_changes: config
-                    .modules
+                required_approvals: modules.merge.required_approvals,
+                require_extra_approval_for_unattributed_changes: modules
                     .merge
                     .require_extra_approval_for_unattributed_changes,
             }
         }
-        ".github/workflows/changelog-check.yml" | ".github/workflows/release-intent.yml" => config
-            .modules
+        ".github/workflows/changelog-check.yml" | ".github/workflows/release-intent.yml" => modules
             .release_intent
             .as_ref()
             .filter(|module| module.enabled)
+            .cloned()
             .map_or(TemplateInputs::Static, |config| {
-                TemplateInputs::ReleaseIntent {
-                    config: config.clone(),
-                }
+                TemplateInputs::ReleaseIntent { config }
             }),
         _ => TemplateInputs::Static,
     }

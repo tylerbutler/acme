@@ -810,6 +810,57 @@
       },
       "additionalProperties": false
     },
+    "IssueManagementConfig": {
+      "type": "object",
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "report_issue"
+        ]
+      },
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "coverage": {
+          "default": {},
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 1.0
+          },
+          "propertyNames": {
+            "maxLength": 300,
+            "pattern": "^docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\\.md$"
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "report_issue": {
+          "default": null,
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1.0
+        },
+        "schedule": {
+          "default": null,
+          "allOf": [
+            {
+              "$ref": "#/definitions/WeeklySchedule"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "MergeModuleConfig": {
       "type": "object",
       "required": [
@@ -903,6 +954,9 @@
               "type": "null"
             }
           ]
+        },
+        "issue_management": {
+          "$ref": "#/definitions/IssueManagementConfig"
         },
         "labels": {
           "anyOf": [
@@ -1686,6 +1740,35 @@
         "git_only",
         "mixed"
       ]
+    },
+    "WeeklySchedule": {
+      "type": "object",
+      "required": [
+        "day",
+        "hour",
+        "minute"
+      ],
+      "properties": {
+        "day": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 6.0,
+          "minimum": 0.0
+        },
+        "hour": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 23.0,
+          "minimum": 0.0
+        },
+        "minute": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 59.0,
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

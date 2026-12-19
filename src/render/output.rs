@@ -867,6 +867,26 @@ fn output_substitutions(
         | TemplateInputs::ReleaseCoordinated { .. }
         | TemplateInputs::ReleaseTrellisHex { .. }
         | TemplateInputs::ReleaseDist { .. } => Ok(Vec::new()),
+        TemplateInputs::IssueManagement { repository, config } => {
+            let schedule = config.schedule.as_ref().map_or_else(String::new, |s| {
+                format!(
+                    "  schedule:\n    - cron: '{} {} * * {}'",
+                    s.minute, s.hour, s.day
+                )
+            });
+            let settings = serde_json::json!({
+                "repository": repository,
+                "report_issue": config.report_issue,
+                "coverage": config.coverage,
+                "schedule": config.schedule,
+                "instructions": ["AGENTS.md"],
+            });
+            Ok(vec![
+                ("ISSUE_SETTINGS", settings.to_string()),
+                ("ISSUE_REPOSITORY", repository.clone()),
+                ("ISSUE_SCHEDULE", schedule),
+            ])
+        }
         TemplateInputs::Ci {
             required_check,
             steps,

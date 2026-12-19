@@ -6,6 +6,16 @@ action = "actions/checkout"
 sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 ref = "v7"
 
+[pins.actions_upload_artifact]
+action = "actions/upload-artifact"
+sha = "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+ref = "v7.0.2"
+
+[pins.actions_download_artifact]
+action = "actions/download-artifact"
+sha = "9000827ccba6bdab643e8b6fd33ac0654aef8333"
+ref = "v8.0.2"
+
 [pins.actions_create_github_app_token]
 action = "actions/create-github-app-token"
 sha = "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"

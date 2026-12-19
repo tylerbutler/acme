@@ -46,6 +46,114 @@ fn insert_key(table: &mut toml::Value, key: &str, value: impl Into<toml::Value>)
 }
 
 #[test]
+fn issue_management_is_opt_in_and_scoped_to_each_repository() {
+    use acme::render::sync_repository;
+
+    let mut doc = base_document();
+    doc["acme"]["modules"]["ci"]["enabled"] = false.into();
+    doc["acme"]["modules"]["merge"]["enabled"] = false.into();
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "labels",
+        toml::from_str::<toml::Value>("enabled = true").unwrap(),
+    );
+    let parse =
+        |doc: &toml::Value| FactoryConfig::from_toml(&toml::to_string(doc).unwrap()).unwrap();
+    let omitted = parse(&doc);
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "issue_management",
+        toml::from_str::<toml::Value>("enabled = false").unwrap(),
+    );
+    let disabled = parse(&doc);
+    assert_eq!(
+        serde_json::to_value(&omitted).unwrap(),
+        serde_json::to_value(&disabled).unwrap()
+    );
+    assert_eq!(
+        build_render_plan(&omitted).unwrap(),
+        build_render_plan(&disabled).unwrap()
+    );
+
+    for (repository, report, known) in [("example/first", 42, 43), ("other/second", 12, 13)] {
+        doc["acme"]["repository"] = repository.into();
+        doc["acme"]["modules"]["issue_management"] = toml::from_str(&format!(
+            "enabled = true\nreport_issue = {report}\nschedule = {{ day = 2, hour = 6, minute = 15 }}\n[coverage]\n\"docs/specs/demo.md\" = {known}"
+        )).unwrap();
+        let config = parse(&doc);
+        let root = TempDir::new("issue-management");
+        sync_repository(&config, &root.0, false).unwrap();
+        assert!(sync_repository(&config, &root.0, true).unwrap().is_clean());
+        let tools = root.0.join(".github/acme");
+        let workflow = root.0.join(".github/workflows/issue-management.yml");
+        let yaml = fs::read_to_string(&workflow).unwrap();
+        assert!(yaml.contains("15 6 * * 2") && yaml.contains(repository));
+        let local = serde_json::from_slice::<serde_json::Value>(
+            &fs::read(tools.join("issue_management/settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(local["repository"], repository);
+        assert_eq!(local["report_issue"], report);
+        assert_eq!(local["coverage"]["docs/specs/demo.md"], known);
+        let output = std::process::Command::new("python3")
+            .current_dir(&tools)
+            .args(["-B", "issue-management.py", "task"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let task = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            task.contains(repository)
+                && !task.contains("tylerbutler/acme")
+                && !task.contains("#186")
+        );
+        fs::write(tools.join("unrelated"), "keep").unwrap();
+        doc["acme"]["modules"]["issue_management"]["enabled"] = false.into();
+        sync_repository(&parse(&doc), &root.0, false).unwrap();
+        assert!(!workflow.exists() && !tools.join("issue_management/executor.py").exists());
+        assert!(tools.join("unrelated").exists() && root.0.join(".github/labels.yml").exists());
+    }
+}
+
+#[test]
+fn issue_management_rejects_unsafe_bindings_and_missing_providers() {
+    let mut doc = base_document();
+    let parse = |doc: &toml::Value| FactoryConfig::from_toml(&toml::to_string(doc).unwrap());
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "labels",
+        toml::from_str::<toml::Value>("enabled = true").unwrap(),
+    );
+    for fields in [
+        "",
+        "report_issue = 0",
+        "report_issue = 1\nschedule = {day=7,hour=0,minute=0}",
+        "report_issue = 1\n[coverage]\n\"../evil.md\" = 3",
+    ] {
+        insert_key(
+            &mut doc["acme"]["modules"],
+            "issue_management",
+            toml::from_str::<toml::Value>(&format!("enabled = true\n{fields}")).unwrap(),
+        );
+        assert!(parse(&doc).is_err(), "{fields}");
+    }
+    doc["acme"]["modules"]["issue_management"] =
+        toml::from_str("enabled = true\nreport_issue = 9").unwrap();
+    let mut config = parse(&doc).unwrap();
+    config.repository = "../other".into();
+    assert!(build_render_plan(&config).is_err());
+    for provider in ["labels", "spec"] {
+        let mut invalid = doc.clone();
+        invalid["acme"]["modules"][provider]["enabled"] = false.into();
+        assert!(build_render_plan(&parse(&invalid).unwrap()).is_err());
+    }
+}
+
+#[test]
 fn slice_a_independent_labels_and_issue_forms_without_intake_or_cargo_inputs() {
     let mut doc = base_document();
     doc["acme"]["profile"] = "library".into();
