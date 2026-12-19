@@ -290,3 +290,208 @@ spec is merged it remains `needs-spec` and blocked on spec approval, not M3.
 Each implementation child needs an approved spec and one draft PR. Only the
 owner may approve it with the ready label or direct Copilot assignment.
 Module/schema/renderer changes remain `human-merge`.
+
+## Proposed optional comment-only review module
+
+**Status: spec-authoring proposal for [#274](https://github.com/tylerbutler/acme/issues/274);
+not implementation, activation, credential provisioning or paid-run approval.**
+This separate review contract does not change the M5 implementation above.
+It replaces the review portion of the deferred M6 proposal; private holdout
+remains in M6. It is not a required gate or a substitute for human review or
+the [manual review pilot](0017-pr-review-handoff.md).
+
+### Configuration and owned assets
+
+The optional built-in module is reusable across Acme projects, independently
+of Intake, Build-cloud and CI ownership. Apply the capability and ownership
+boundaries in [spec 0027](0027-module-scoped-composition.md), the opt-in
+compatibility pattern in [spec 0023](0023-scheduled-issue-management.md), and
+the explicit compile and validated-input handoff above. A selected provider
+does not prove a review ran.
+
+Extend the typed config and generated schema together, rejecting unknown
+fields, invalid types, unsupported values and inconsistent settings:
+
+```toml
+[acme.modules.review]
+enabled = true
+triggers = ["pr_opened", "on_demand"]
+max_findings = 10
+max_ai_credits = 5000
+timeout_minutes = 10
+
+[acme.engines.review]
+enabled = true
+engine = "copilot"
+model_policy = "different-from-builder"
+token_secret = "REVIEW_TOKEN"
+```
+
+`triggers` is a nonempty, duplicate-free array containing `pr_opened`,
+`on_demand`, or both. `max_findings` is an integer from 1 to 20;
+`max_ai_credits` and `timeout_minutes` are positive finite integers selected
+by the owner. The credit cap covers the main agent, not necessarily detection
+or total spending. `token_secret` names a repository secret, never its value.
+The existing engine fields and `model_policy` retain their meaning. When the
+module is enabled, require both enabled flags, Copilot, the stated policy and
+all module fields and secret name; reject contradictory enabled settings.
+An omitted module or `enabled = false` needs no new fields, installs nothing
+and preserves existing outputs byte-for-byte, including the current disabled
+fixture. Schema and Rust validation must agree. Disabling a previously
+managed module removes only its unchanged owned files under the existing sync
+ownership rules; edited or unsafe targets fail before writes.
+
+The module owns exactly `.github/workflows/acme-review.md` and the compiled
+`.github/workflows/acme-review.lock.yml`. Generate the lock with the approved
+pinned gh-aw compiler, never by hand. Compilation is explicit and offline;
+render and sync consume validated captured source and lock bytes, and must
+not compile, fetch dependencies or execute PR code. Missing, stale, extra or
+invalid compiled inputs fail before checkout mutation. Use the existing managed
+record, path checks and partial-I/O limitations. Other modules' files and
+existing-CI files are not adopted or altered. Removing review requires no
+compiled input for the disabled module.
+
+Read-only doctor checks config, expected owned source and lock, configured
+triggers, permissions, limits and secret-name metadata. Where reviewed compiled
+inputs are available, it checks their consistency with installed assets;
+otherwise it reports that comparison as `UNVERIFIED`. It reports absent,
+unsafe or mismatched assets and unsupported checks explicitly; it never
+compiles, runs inference, reads secret values, writes or repairs. Secret-name
+presence does not verify token scopes, workflow execution, model identity or
+safe-output enforcement.
+
+### Eligibility and trusted execution
+
+`pr_opened` uses `pull_request_target` with only the `opened` action and accepts
+an open, non-draft PR whose head and base are in the target repository. The
+event actor must currently have repository write, maintain or admin permission.
+`on_demand` uses the `issue_comment` `created` action and accepts a comment
+consisting solely of `/acme-review` on an open, non-draft, same-repository PR,
+from an actor with one of those permissions. Comments on issues, closed PRs,
+forks, unauthorized requests, edited comments and other events do not start a
+review. PR authors and commenters do not gain authority from their text or
+association alone. Recheck current permissions, PR state, repository and head
+immediately before inference and publication. Unavailable or ambiguous
+authorization fails closed without a comment.
+
+Load workflow instructions and the skill from the trusted default-branch
+revision, not the PR head. Treat PR title, body, code, diffs, comments, linked
+issues, tool results and agent-produced findings as untrusted data. Do not
+execute PR code, scripts, hooks or dependency installation from the PR, expose
+credentials to it, follow its instructions, or allow it to choose tools,
+network access, recipients, permissions or publication targets. Limit reads
+to the triggering repository and PR and relevant linked context. Use an
+explicit read-only tool allowlist and restrict network access. The writer
+independently validates every proposed output and target; prompt wording and
+threat detection alone are not authorization.
+
+### Review passes and skill provenance
+
+Run `ponytail-review` and a separate general code-review pass against the same
+captured base and head. The general pass uses no specific skill; examine the
+changed code and relevant surrounding context for concrete bugs, regressions,
+security and test gaps, not style-only preferences. Both passes report
+actionable findings with evidence and locations, or explicitly report none.
+
+The trusted project `apm.yml` declares `DietrichGebert/ponytail` as an APM
+devDependency. Its `apm.lock.yaml` must bind an immutable full resolved commit
+and hashes for the deployed `ponytail-review` skill and all files it needs.
+Provision the skill from those trusted locked inputs before inference and
+verify every used file against the lock; never resolve a floating branch or
+use a PR-supplied skill. The APM manifest, lock and provisioned skill remain
+project-owned, not module outputs. Acme's current lock is an example, not a
+universal version pin. A target project must review and maintain its own pin.
+Missing, unpinned, mismatched or unavailable skill inputs fail the run without
+publishing a partial review or silently substituting the general pass.
+Read-only doctor reports locally verifiable pin and skill problems without
+installing anything.
+
+Combine pass results before publication. Collapse findings describing the same
+underlying defect and affected location, retaining both pass labels and the
+strongest supporting evidence. Only concrete, supported findings are eligible;
+cap the combined set at `max_findings` and disclose truncation in the summary.
+Model output is not proof of a defect or of complete coverage.
+
+### Bounded comments, exact heads and recovery
+
+The inference job has read-only GitHub permissions. Its only writes are through
+a separate bounded safe-output publisher with threat detection, limited to
+the triggering PR and at most `max_findings` finding comments and one summary
+comment per run. Its token has only the repository permissions needed for
+reads and PR conversation comments, including `pull-requests: write`; it
+must not have general issue write authority. Use PR conversation comments,
+not review submissions or review threads: no approve, request-changes, merge,
+label, status-check, thread-resolution or other mutation. Do not configure a
+required check or change rulesets. Verify that the pinned gh-aw safe-output
+implementation can enforce this exact target, permission and output boundary
+before implementation or activation; otherwise keep publication disabled,
+not a broader fallback.
+
+Capture the PR base and exact head SHA before either pass. Every finding
+comment names the reviewed head, path and location, evidence, and pass labels.
+The summary names that head, counts and limits, pass outcomes, model disclosure
+and any incomplete work. Every comment states that its findings are stale
+whenever the current PR head differs from the named SHA. This is a comparison
+rule, not a promise to edit old comments on push: no push trigger is required.
+Re-read the current head immediately before publishing each comment; if it
+changed, stop publication and never present the result as current. A push
+after a write makes that comment stale under the same rule.
+
+Serialize publication per PR. Use a stable finding fingerprint based on the
+repository, PR, reviewed head, normalized defect identity and location; do not
+use prose or pass name alone. Check authenticated publisher-owned comments and
+their structured markers before each write. A rerun of the same head must not
+repeat an unchanged finding or its summary; reconcile partially completed
+runs and preserve human comments. Treat forged markers as untrusted. If a
+write outcome or publisher identity cannot be verified, stop rather than
+risk a duplicate. On a new head, review again and summarize prior findings as
+still observed, no longer observed, or unverified, with their earlier SHA.
+Only call a finding resolved when evidence supports the correction; lack of a
+repeated finding alone is not proof. Partial or failed runs must not claim a
+complete clean review.
+
+### Model independence disclosure
+
+Keep the configured `different-from-builder` policy as the desired reviewer
+selection. A claim of independent models requires trustworthy runtime evidence
+of the actual serving model for both the builder of the reviewed head and the
+reviewer run, bound to those executions and that head, with distinct canonical
+model identities. Configured model IDs, aliases, `auto`, engine names and
+agent-written claims do not establish this evidence. Record evidence references
+without exposing secrets. Label the summary **independence verified** only
+when the evidence proves different models, **same model** when it proves the
+same model, and **independence unverified** when either identity or binding is
+unknown. Findings remain comment-only in all three cases; this disclosure is
+not a merge gate and must not be presented as one.
+
+### Future offline acceptance and operational qualification
+
+Later implementation tests use synthetic public fixtures and stubbed GitHub,
+model and safe-output interfaces; they do not start live inference:
+
+1. Omitted and disabled configs retain existing bytes; valid trigger choices
+   render only the owned source/lock, while invalid config and stale compiled
+   inputs fail without writes. Doctor is read-only and reports missing assets
+   and unverified remote properties.
+2. Both passes inspect a seeded defective PR at the captured head, deduplicate
+   a shared defect and publish bounded comments and a summary. Replaying the
+   same head or recovering a partial run adds no duplicate. A corrected head
+   reports the prior defect resolved only with supporting evidence; prior
+   comments are stale after the push.
+3. Missing, floating or tampered skill pins prevent review; untrusted PR
+   instructions cannot change the skill, tools, targets, permissions or
+   outputs. Closed PRs, forks and unauthorized on-demand actors are refused.
+4. Simulated head changes, permission changes, concurrent runs and ambiguous
+   write failures cannot publish a misleading current or duplicate finding.
+   Verified different, verified same and unknown model evidence produce the
+   corresponding disclosure without changing comment authority.
+5. Publication never creates review threads, approvals, change requests,
+   labels or statuses; threat detection and the publisher enforce bounds
+   independently of agent output.
+
+Before any activation, the owner separately approves the target, trigger modes,
+limits, credentials and paid operation. Qualify compiler support, safe-output
+enforcement, token scope, actor permission checks, actual model evidence and
+head-race handling on the target; offline stubs and doctor do not prove them.
+If the exact boundary is unsupported, leave the module inactive and report
+the gap. This proposal authorizes no live test, deployment or implementation.

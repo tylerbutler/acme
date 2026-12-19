@@ -73,7 +73,8 @@ Automatic dispatch stays paused.
 | M5 | Rendered intake and build-cloud | No manual workflow drift; staged then live |
 | Ongoing PR review pilot | Builder links each acceptance claim to evidence or identifies the gap | Owner compares review effort and missed criteria, then keeps, revises or stops the practice |
 | Bounded Rust-library delivery | Merged contract #161; bounded #116 then #117 with recorded authorization and dependencies | Library support is available only after integrated command checks and a supporting release |
-| M6 (deferred proposal) | Review and isolated holdout | Future exact-head, independent and isolated evidence; no core-onboarding dependency |
+| Optional automated review (proposed) | Comment-only review for human consideration | [Review contract](0006-m5-agent-modules-contract.md#proposed-optional-comment-only-review-module); separate implementation and activation approval |
+| M6 (deferred proposal) | Isolated private holdout | Future exact-head and isolated evidence; no core-onboarding dependency |
 | M7 (optional independent tracks) | Local workers, automated provenance and ops | Select and verify each bounded track; no whole-milestone onboarding gate |
 | M8 (draft acceptance direction) | Core existing-project onboarding, with a separate fresh-template route | No rendered-file hand fixes; distinguish core portability from optional advanced qualification |
 

@@ -194,8 +194,11 @@ CI, scope existing-CLI compatibility separately, then onboard trellis and collec
 useful routine-change evidence. Selecting those goals grants no additional
 build or target-operation approval.
 
-M6 independent review/holdout remains a
-[deferred proposal](https://github.com/tylerbutler/acme/pull/36); M7 remains
+M6 private holdout remains a
+[deferred proposal](https://github.com/tylerbutler/acme/pull/36). The proposed
+[comment-only review module](../specs/0006-m5-agent-modules-contract.md#proposed-optional-comment-only-review-module)
+is separate from M6 and does not authorize implementation or activation; M7
+remains
 [independent optional tracks](https://github.com/tylerbutler/acme/pull/40).
 The [M8 draft](https://github.com/tylerbutler/acme/pull/37) separates core
 onboarding from advanced qualification. Their whole milestones do not block
