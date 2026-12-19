@@ -1,9 +1,10 @@
 # Scheduled reasoning-based issue management
 
-**Status: owner-selected direction and proposed delivery settings for
-[#185](https://github.com/tylerbutler/acme/issues/185).
-Documentation only; this spec does not authorize implementation, operational
-writes or activation. Track future delivery in
+**Status: reusable module amendment for
+[#193](https://github.com/tylerbutler/acme/issues/193) in
+[#263](https://github.com/tylerbutler/acme/pull/263).
+The specification does not authorize deployment, operational writes or
+activation. Track acme qualification in
 [#186](https://github.com/tylerbutler/acme/issues/186).**
 
 ## Goal and basis
@@ -58,7 +59,7 @@ The following settings are author proposals, not owner decisions:
 
 | Setting | Proposed first delivery |
 | --- | --- |
-| Placement | One acme-local scheduled workflow with a read-only reasoning job and a bounded write executor |
+| Placement | One managed workflow per opted-in repository with a read-only reasoning job and a bounded write executor |
 | Cadence | Weekly; owner selects the day/time before activation. Manual checks use the same scope and limits. |
 | Reporting | Actions summary and retained run artifact, plus changed findings in one owner-designated open `tracking` issue |
 | Bounds | Ten minutes, 500 read requests, 2,000 open issues, 200 specs, 5,000 all-state issue records, 20 mutation requests and three new coverage trackers per run |
@@ -73,8 +74,28 @@ and approve operational qualification and activation. Existing Intake and
 Build-cloud continuous-operation approval does not cover this future task.
 No inference credential availability or supported workflow integration is
 assumed. Missing capability blocks rollout rather than weakening the contract.
-Reusable modules, renderer/config/schema additions and other repositories need
-separate scope.
+
+### Reusable module contract
+
+The owner approved amending the [original spec](https://github.com/tylerbutler/acme/blob/ded6e018926859a6ea9819c1c34d8efe96e861d5/docs/specs/0023-scheduled-issue-management.md)
+and implementing that amendment together in #263. Select the module with
+`[acme.modules.issue_management]`. Omission and `enabled = false` preserve
+existing configurations and outputs. Enabling requires the labels and
+approved-spec capabilities, not Intake or Build-cloud. Use the existing
+schema, render, ownership, sync, removal and read-only doctor contracts.
+
+Install the manual and scheduled workflow, offline tools and repository-bound
+settings. Use `acme.repository`, the repository's own `report_issue` and a
+`coverage` table of canonical spec paths to known issue numbers. Reject
+cross-repository evidence and operations. Do not copy acme-specific tracker
+or policy assumptions to another project.
+
+Separate inference, scheduled execution and write activation. Manual preview
+and bounded apply use the same authenticated inventory, GPT-6 Luna assessment,
+freshness checks, run limits and reporting. Retain the existing finite write
+set, duplicate prevention, durable receipts and recovery requirements.
+Qualify the integration with fake dependencies in two repositories before
+separate live qualification. No other repository installation is part of #193.
 
 ## Inventory, reasoning and evidence
 
@@ -174,8 +195,8 @@ New trackers follow the existing tracking form: goal, three to five completion
 checks, existing child links if any, full default-branch spec URL,
 spec-PR/prerequisite links and non-goals. Identify a draft URL as proposed and
 include its captured PR revision. Record the observed scope/status and evidence
-gaps without asserting build authorization. This spec already has coverage in
-#186; do not create another reconciler tracker.
+gaps without asserting build authorization. In `tylerbutler/acme` this spec
+already has coverage in #186; do not create another reconciler tracker there.
 
 ## Identity, lifecycle ownership and recovery
 
@@ -308,7 +329,7 @@ offline checks and existing workflow approval prove none of those live claims.
    and runtime delivery with pending adoption evidence. Distinguish tracking
    coverage from completion. A clear uncovered scope creates one
    `tracking`/`blocked` issue without per-gap confirmation; suitable manual
-   trackers, #186 and ambiguous candidates prevent duplicates.
+   trackers, configured coverage and ambiguous candidates prevent duplicates.
 3. **Identity and uncertain writes:** Repeated/concurrent runs, renamed specs,
    forged receipts, closed/deleted mappings, pending 0022 handoffs and lost
    create/comment responses preserve one known identity or report reconciliation.
