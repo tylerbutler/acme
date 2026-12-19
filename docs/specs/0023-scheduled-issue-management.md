@@ -345,14 +345,14 @@ choices; do not treat their proposals as accepted settings.
 
 ### Dormant implementation and qualification record (#193)
 
-The acme-local implementation lives in `scripts/issue_management/`.
-`inventory.py` captures bounded all-state issues and comments, default-branch
-instructions/spec bytes, proposed spec revisions and referenced PR metadata.
-`reasoning.py` checks evidence-bound semantic assessments; it does not replace
-reasoning with link matching. `task.txt` defines the read-only reasoning task.
-`executor.py` separates untrusted proposals from typed fresh-read decisions and
-the finite write interface. Its injectable backend is exercised with fake
-GitHub; there is no production write adapter or inference invocation.
+`scripts/issue_management/reconcile.py` provides the run function for a future
+workflow. It captures the inventory, passes a copy to a read-only assessor,
+validates the response and binds operations and findings to captured evidence.
+The executor checks those bindings against fresh backend reads and independent
+review evidence. The run returns the inventory boundaries, assessment rows,
+proposed actions, observed changes, findings and recovery instructions.
+`task.txt` defines the assessment contract. No production adapter calls GitHub
+or a model.
 
 The workflow delivery file is `.github/issue-management/workflow.yml`, outside
 Actions' workflow discovery directory. It has no scheduled trigger, credentials
@@ -376,23 +376,23 @@ until authoritative mapping evidence is available; there is no guessed
 `gpt-6.2-luna`, `auto`, alternate engine or fallback invocation.
 The delivered task ran no inference, and no serving-model claim is made.
 
-The following checks are offline evidence only:
-
-Observed on this implementation revision: all 54 executor, 11 inventory and
-16 reasoning-contract tests passed. `just check` passed, including 182 Python
-tests with six skipped checks. Skipped checks are not qualification evidence.
-These Python checks need pinned workflow/runtime, attestation SDK or cargo-dist
-prerequisites. Two Rust compiler-integration tests remain ignored; they need
-gh-aw v1.4.8 and actionlint.
-No live model, token, issue-write or scheduling check ran.
+To reproduce the offline run, use
+`python3 -m unittest discover -s tests -p test_issue_management_reconcile.py -v`.
+The fixture supplies a canned assessment and one fake GitHub state for both
+capture and execution. Preview showed two proposed repairs with zero writes.
+Apply replaced `task` with `tracking` on one issue, added `bug` to another and
+published one finding. The executor recorded 12 fake writes, including the
+pending and confirmed records for each request. Replay captured the updated
+state and proposed the same actions. It returned `complete/no changes` with
+zero writes. No live model, token, issue-write or scheduling check ran.
 
 | Acceptance scenario | Check and scope | Remaining gap |
 | --- | --- | --- |
 | 1: reasoning/authority | `python3 -m unittest discover -s tests -p test_issue_management_reasoning.py -v` checks captured evidence bindings, proposal/assessment consistency, hostile operation rejection and the model gate. Executor tests independently check the write allowlist. | Authoritative model identifier, runtime integration and separately approved serving-model examples remain unavailable. |
 | 2: useful reconciliation | Authored semantic examples cover clear/ambiguous roles, stale `needs-spec`, unlinked candidates, closed authoring, partial/proposed/paused/deferred/superseded scope and pending release/adoption. | These are contract examples, not evidence that a live model will assess scope correctly. |
 | 3: identity/recovery | `python3 -m unittest discover -s tests -p test_issue_management_executor.py -v` exercises fake-GitHub identity, receipts, serialization and interrupted-write outcomes. | Real retained provenance, token capabilities and Actions serialization are unqualified. Lifecycle #182 has no shared runtime helper here; affected mapping writes must stop. |
-| 4: freshness/bounds | Executor faults and `python3 -m unittest discover -s tests -p test_issue_management_inventory.py -v` inject denied/truncated inventories, changed revisions and exhausted budgets. | GitHub does not provide an atomic snapshot. A production read adapter must supply trustworthy pagination evidence and fresh typed decisions. |
-| 5: reporting/dormancy | Executor tests check deduplicated changed/resolved findings, failed publication and zero-mutation no-write execution. The offline CLI has no remote transport or write option. | There is no live reporting destination or retained Actions artifact integration. No schedule or manual production invocation was qualified. |
+| 4: freshness/bounds | Executor cases cover human reversals after confirmed repairs and insufficient capacity for a full role change. `python3 -m unittest discover -s tests -p test_issue_management_inventory.py -v` covers denied/truncated inventories and head or base changes during PR file pagination. | GitHub does not provide an atomic snapshot. A production adapter must supply trustworthy pagination evidence and fresh review decisions. |
+| 5: reporting/dormancy | Executor cases cover stale evidence before and during publication, changed/resolved finding deduplication and failed delivery. Preview uses the same run function as apply. | There is no live reporting destination or retained Actions artifact integration. No schedule or manual production invocation was qualified. |
 
 Use `python3 scripts/issue-management.py task` to inspect the reasoning task.
 `python3 scripts/issue-management.py model --engine copilot --model gpt-6.2-luna`

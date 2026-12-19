@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager, ExitStack
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import hashlib
 import json
 import math
@@ -82,7 +82,7 @@ class Page:
 
 
 @dataclass(frozen=True)
-class Decision:
+class Review:
     """Bind reviewed evidence to one operation outside the proposal channel.
 
     The backend must reread all cited facts and human decisions on each call.
@@ -93,14 +93,21 @@ class Decision:
     id: str
     revision: str
     operation_digest: str
-    inventory_digest: str
-    target_revision: str | None
-    spec_revision: str | None
     clear: bool
     complete: bool
     human_conflict: bool
     candidate_ids: tuple[int, ...] = ()
     evidence: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Decision:
+    operation_digest: str
+    inventory_digest: str
+    target_revision: str | None
+    spec_revision: str | None
+    comments_digest: str | None
+    sources: tuple[tuple[str, str, str], ...]
 
 
 @dataclass(frozen=True)
@@ -171,7 +178,7 @@ class GitHubBackend(Protocol):
     def read_context(self) -> Context: ...
     def read_issue(self, number: int) -> Issue: ...
     def read_spec(self, path: str) -> Spec: ...
-    def read_decision(self, decision_id: str) -> Decision: ...
+    def read_decision(self, decision_id: str) -> Review: ...
     def read_source(self, url: str) -> tuple[str, str]:
         """Return the current source revision and the digest of its captured text."""
         ...
@@ -513,20 +520,36 @@ class Executor:
             raise Incomplete("The designated report issue is not an open tracking issue")
         return target
 
+    def _check_sources(
+        self, sources: tuple[tuple[str, str, str], ...], target: Issue | None = None,
+    ) -> None:
+        for url, revision, text_digest in sources:
+            if (
+                target and target.number in self.confirmed
+                and url == f"https://github.com/{self.config.repository}/issues/{target.number}"
+            ):
+                # A confirmed label change can advance the revision without changing the cited body.
+                revision = target.revision
+            if self._read("read_source", url) != (revision, text_digest):
+                raise Incomplete(f"Evidence is stale: {url}; reassess before writing")
+
     def _fresh(
-        self, op: dict[str, Any], baseline: Decision | None = None,
+        self, op: dict[str, Any], baseline: Review | None = None,
         expected_target: Issue | None = None,
-    ) -> tuple[Decision, Issue | None, Spec | None, tuple[Issue, ...]]:
+    ) -> tuple[Review, Issue | None, Spec | None, tuple[Issue, ...]]:
         self._context()
-        decision = self._read("read_decision", op["decision_id"])
+        decision = self.decisions.get(op["decision_id"])
+        if decision is None or decision.operation_digest != digest(op):
+            raise Incomplete("Missing or inconsistent captured decision")
+        review = self._read("read_decision", op["decision_id"])
         if (
-            not isinstance(decision, Decision) or decision.id != op["decision_id"]
-            or decision.operation_digest != digest(op)
-            or not decision.clear or not decision.complete or decision.human_conflict
-            or not decision.evidence
+            not isinstance(review, Review) or review.id != op["decision_id"]
+            or review.operation_digest != decision.operation_digest
+            or not review.clear or not review.complete or review.human_conflict
+            or not review.evidence
         ):
             raise Incomplete("Clear, complete decision evidence is unavailable or conflicts with a human choice")
-        if baseline is not None and decision != baseline:
+        if baseline is not None and review != baseline:
             raise Incomplete("Decision evidence changed")
         issues = self._pages("list_issues")
         # Compare the original inventory only after each confirmed change still matches.
@@ -543,7 +566,9 @@ class Executor:
         target = None
         if "issue" in op:
             target = self._read("read_issue", op["issue"])
-            self._pages("list_comments", target.number)
+            comments = self._pages("list_comments", target.number)
+            if digest([asdict(item) for item in comments]) != decision.comments_digest:
+                raise Incomplete("Issue discussion changed; reassess before writing")
             if target.number != op["issue"] or target.state != "open" or target.is_pull_request:
                 raise Incomplete("Repair target is not an open issue")
             expected_revision = expected_target.revision if expected_target else decision.target_revision
@@ -572,7 +597,8 @@ class Executor:
         source = self._source(target, spec)
         if source is not None:
             self._lifecycle(source, target)
-        return decision, target, spec, issues
+        self._check_sources(decision.sources, target)
+        return review, target, spec, issues
 
     def _source(self, target: Issue | None, spec: Spec | None) -> int | None:
         sources = {item.lifecycle_source for item in (target, spec) if item and item.lifecycle_source is not None}
@@ -709,7 +735,7 @@ class Executor:
         self._confirm_mutation(record)
         return comment
 
-    def _labels(self, op: dict[str, Any], decision: Decision, target: Issue) -> None:
+    def _labels(self, op: dict[str, Any], review: Review, target: Issue, before: RunResult) -> None:
         original = target
         actions = []
         additions = tuple(sorted(set(op["add"]) - target.labels))
@@ -718,17 +744,29 @@ class Executor:
         actions.extend(("remove_label", label) for label in sorted(set(op["remove"]) & target.labels))
         if not actions:
             return
+        # Each request repeats the initial scan before preparation, journaling and the label write.
+        scans = 3 * len(actions)
+        used = self.result
+        if (
+            used.pages + scans * (used.pages - before.pages) > self.config.max_pages
+            or used.records + scans * (used.records - before.records) > self.config.max_issue_records
+            or used.comments + scans * (used.comments - before.comments) > self.config.max_comments
+        ):
+            raise Incomplete("Insufficient inventory budget for the complete label correction")
         # Each label request and report needs a pending record and a confirmed record.
-        reports = len(self.proposal["findings"])
-        self._reserve(3 * len(actions) + max(1, 3 * reports), 25 * len(actions) + 15 * reports)
+        reports = self.proposal["findings"]
+        report_reads = sum(22 + 3 * len(binding.sources) for binding in self.finding_evidence.values())
+        self._reserve(
+            3 * len(actions) + max(1, 3 * len(reports)),
+            scans * (used.reads - before.reads) + 5 * len(actions) + report_reads,
+        )
         for method, labels in actions:
-            self._reserve(4, 25)
-            _, current, _, _ = self._fresh(op, decision, target)
+            _, current, _, _ = self._fresh(op, review, target)
             expected = current.labels | set(labels) if method == "add_labels" else current.labels - {labels}
             record = self._journal(
                 f"labels:{target.number}:{method}:{digest(labels)}", target.number, method, labels,
             )
-            self._fresh(op, decision, target)
+            self._fresh(op, review, target)
             observation = {
                 "issue": target.number, "before_labels": sorted(current.labels),
                 "expected_labels": sorted(expected), "observed_labels": None,
@@ -755,7 +793,7 @@ class Executor:
             ):
                 raise RuntimeError("Concurrent edit or partial label repair; stop without undoing human changes")
             target = observed
-            self.active = (op, decision, target)
+            self.active = (op, review, target)
             self._confirm_mutation(record)
             self.confirmed[target.number] = (original, observed)
 
@@ -805,7 +843,7 @@ class Executor:
         self.finishing = was_finishing
 
     def _coverage(
-        self, op: dict[str, Any], decision: Decision, spec: Spec,
+        self, op: dict[str, Any], decision: Review, spec: Spec,
         issues: tuple[Issue, ...],
     ) -> None:
         key = self._coverage_key(spec.path)
@@ -864,9 +902,10 @@ class Executor:
         self._reserve(10 + 3, 150)
         self._fresh(op, decision)
         self._report_target()
+        evidence_digest = digest([asdict(decision), asdict(self.decisions[op["decision_id"]])])
         pending_body = (
             f"{key}\n\nCreation pending.\nSpec revision: {spec.revision}\n"
-            f"Evidence digest: {digest(asdict(decision))}\n"
+            f"Evidence digest: {evidence_digest}\n"
             f"Body digest: {digest(body)}\nRun: {self.context.run.run_id}"
         )
         pending = self._comment(
@@ -876,7 +915,7 @@ class Executor:
         if pending is None:
             raise Incomplete("Pending receipt already exists without a completed mapping; reconcile")
         record = OperationRecord(
-            key, spec.revision, digest(asdict(decision)), digest(body),
+            key, spec.revision, evidence_digest, digest(body),
             pending.id, digest(pending_body), self.context.run, "pending",
         )
         self._fresh(op, decision)
@@ -928,6 +967,7 @@ class Executor:
             raise RuntimeError(f"Terminal operation for {url} was not durably confirmed")
 
     def _operation(self, op: dict[str, Any]) -> None:
+        before = replace(self.result)
         decision, target, spec, issues = self._fresh(op)
         self.active = (op, decision, target)
         source = self._source(target, spec)
@@ -946,7 +986,7 @@ class Executor:
                 if (set(op["add"]) | set(op["remove"])) & ROLES and len(final & ROLES) != 1:
                     raise Incomplete("A role correction must leave exactly one role")
                 if not self.no_write:
-                    self._labels(op, decision, target)
+                    self._labels(op, decision, target, before)
                 else:
                     self.result.observations.append({"would_label": target.number, "labels": sorted(final)})
             elif op["kind"] == "reference":
@@ -978,9 +1018,7 @@ class Executor:
             spec = self._read("read_spec", subject)
             if spec.path != subject or spec.revision != binding.subject_revision:
                 raise Incomplete(stale)
-        for url, revision, text_digest in binding.sources:
-            if self._read("read_source", url) != (revision, text_digest):
-                raise Incomplete(stale)
+        self._check_sources(binding.sources)
 
     def _publish(self) -> None:
         for finding in self.proposal["findings"]:
@@ -1002,11 +1040,14 @@ class Executor:
 
     def execute(
         self, proposal: dict[str, Any], *, no_write: bool = False,
+        decisions: dict[str, Decision] | None = None,
         finding_evidence: dict[str, FindingEvidence] | None = None,
+        captured_branch: str | None = None,
     ) -> RunResult:
         self.started = self.clock()
         self.result = RunResult(no_write=no_write)
         self.no_write = no_write
+        self.decisions = decisions or {}
         self.finding_evidence = finding_evidence or {}
         self.finishing = False
         self.active = None
@@ -1026,6 +1067,8 @@ class Executor:
                     raise Incomplete("Repository-wide writer coordination was not acquired; no writes")
                 self.context = self._context()
                 self.result.context = asdict(self.context)
+                if captured_branch is not None and self.context.default_branch != captured_branch:
+                    raise Incomplete("Default branch changed since inventory capture")
                 self._report_target()
                 for op in self.proposal["operations"]:
                     writes_before = self.result.writes

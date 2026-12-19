@@ -14,6 +14,7 @@ from scripts.issue_management.executor import (
     Issue,
     Lifecycle,
     Page,
+    Review,
     RunIdentity,
     Spec,
     digest,
@@ -112,6 +113,11 @@ class FakeGitHub:
         self.call("read_decision")
         return self.decisions[decision_id]
 
+    def read_source(self, url):
+        self.call("read_source")
+        issue = self.issues[int(url.rsplit("/", 1)[1])]
+        return issue.revision, digest(issue.body)
+
     def list_issues(self, cursor):
         self.call("list_issues")
         offset = int(cursor or 0)
@@ -172,12 +178,8 @@ class FakeGitHub:
         return issue
 
     def assess(self, operation, **changes):
-        target = self.issues.get(operation.get("issue"))
-        spec = self.specs.get(operation.get("spec_path"))
-        decision = Decision(
+        decision = Review(
             operation["decision_id"], "decision-1", digest(operation),
-            inventory_digest(tuple(self.issues.values())),
-            target.revision if target else None, spec.revision if spec else None,
             True, True, False, (), ("Captured goal, checks, human discussion, spec, and candidate evidence",),
         )
         self.decisions[decision.id] = replace(decision, **changes)
@@ -219,8 +221,17 @@ class ExecutorTests(unittest.TestCase):
         }
 
     def proposal(self, *operations, findings=None):
+        self.decisions = {}
         for operation in operations:
             self.github.assess(operation)
+            target = self.github.issues.get(operation.get("issue"))
+            spec = self.github.specs.get(operation.get("spec_path"))
+            self.decisions[operation["decision_id"]] = Decision(
+                digest(operation), inventory_digest(tuple(self.github.issues.values())),
+                target.revision if target else None, spec.revision if spec else None,
+                digest([asdict(c) for c in self.github.comments.get(target.number, [])]) if target else None,
+                (),
+            )
         self.finding_evidence = {}
         for finding in findings or []:
             key = finding["key"]
@@ -240,7 +251,7 @@ class ExecutorTests(unittest.TestCase):
 
     def execute(self, proposal, **options):
         return Executor(self.github, self.config).execute(
-            proposal, finding_evidence=self.finding_evidence, **options
+            proposal, decisions=self.decisions, finding_evidence=self.finding_evidence, **options
         )
 
     def assert_no_writes(self, result, status="incomplete"):
@@ -278,6 +289,10 @@ class ExecutorTests(unittest.TestCase):
         self.assertIn("tracking", self.github.issues[1].labels)
         self.assertIn("idea", self.github.issues[2].labels)
 
+    def test_executor_rejects_missing_capture_even_with_a_trusted_review(self):
+        proposal = self.proposal(self.labels())
+        self.assert_no_writes(Executor(self.github, self.config).execute(proposal))
+
     def test_human_reversal_of_confirmed_repair_is_not_hidden(self):
         original = self.github.issues[1]
         self.github.issues[2] = replace(original, number=2, revision="second")
@@ -313,6 +328,15 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(result.status, "incomplete")
         self.assertEqual(self.github.issues[1], before)
         self.assertEqual(len(self.github.comments[99]), 1)
+
+    def test_role_preflight_accounts_for_repeated_inventory_scans(self):
+        for limits in ({"max_issue_records": 10}, {"max_pages": 26}, {"max_reads": 64}):
+            with self.subTest(limits=limits):
+                self.setUp()
+                self.github.page_size = 1
+                self.github.comments[1] = [Comment(n, "Discussion") for n in range(3)]
+                self.config = replace(self.config, **limits)
+                self.assert_no_writes(self.execute(self.proposal(self.labels())))
 
     def test_strict_schema_rejects_smuggled_payloads_before_reads(self):
         cases = []
@@ -443,7 +467,7 @@ class ExecutorTests(unittest.TestCase):
         self.github.comments[1] = [Comment(7, "Human content")]
         proposal = self.proposal(self.reference())
         first = self.execute(proposal)
-        second = self.execute(proposal)
+        second = self.execute(self.proposal(self.reference()))
         self.assertEqual(first.status, "complete/changes", first.recovery)
         self.assertEqual(second.status, "complete/no changes", second.recovery)
         self.assertEqual(len(self.github.comments[1]), 2)
@@ -467,7 +491,7 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(result.status, "failed")
         self.assertEqual(len(self.github.comments[1]), 1)
         self.assertTrue(any("uncertain" in item for item in result.recovery))
-        result = self.execute(proposal)
+        result = self.execute(self.proposal(self.reference()))
         self.assertEqual(result.status, "complete/no changes", result.recovery)
         self.assertEqual(len(self.github.comments[1]), 1)
 
@@ -774,7 +798,7 @@ class ExecutorTests(unittest.TestCase):
         proposal = self.proposal(self.coverage())
         ticks = iter([0, 591, 591, 591, 591])
         executor = Executor(self.github, self.config, clock=lambda: next(ticks, 591))
-        self.assert_no_writes(executor.execute(proposal))
+        self.assert_no_writes(executor.execute(proposal, decisions=self.decisions))
 
     def test_invalid_budget_configuration_is_rejected(self):
         for changes in (
@@ -935,7 +959,8 @@ class ExecutorTests(unittest.TestCase):
             return created
 
         self.github.create_tracker = near_deadline
-        result = Executor(self.github, self.config, clock=lambda: current[0]).execute(self.proposal(self.coverage()))
+        proposal = self.proposal(self.coverage())
+        result = Executor(self.github, self.config, clock=lambda: current[0]).execute(proposal, decisions=self.decisions)
         self.assertEqual(result.status, "complete/changes", result.recovery)
         self.assertEqual(next(iter(self.github.operations.values())).state, "created")
         self.assertEqual(self.github.deadline, 600)
@@ -943,7 +968,8 @@ class ExecutorTests(unittest.TestCase):
     def test_late_backend_read_is_incomplete_before_any_write(self):
         current = [0]
         self.github.hooks["read_context", 1] = lambda: current.__setitem__(0, 601)
-        result = Executor(self.github, self.config, clock=lambda: current[0]).execute(self.proposal(self.coverage()))
+        proposal = self.proposal(self.coverage())
+        result = Executor(self.github, self.config, clock=lambda: current[0]).execute(proposal, decisions=self.decisions)
         self.assert_no_writes(result)
         self.assertEqual(result.reads, 1)
 
