@@ -104,6 +104,14 @@ class Decision:
 
 
 @dataclass(frozen=True)
+class FindingEvidence:
+    payload_digest: str
+    subject_revision: str
+    comments_digest: str | None
+    sources: tuple[tuple[str, str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class Lifecycle:
     source: int
     known_issue: int | None
@@ -164,6 +172,9 @@ class GitHubBackend(Protocol):
     def read_issue(self, number: int) -> Issue: ...
     def read_spec(self, path: str) -> Spec: ...
     def read_decision(self, decision_id: str) -> Decision: ...
+    def read_source(self, url: str) -> tuple[str, str]:
+        """Return the current source revision and the digest of its captured text."""
+        ...
     def list_issues(self, cursor: str | None) -> Page: ...
     def list_comments(self, issue: int, cursor: str | None) -> Page: ...
     def read_lifecycle(self, source: int) -> Lifecycle | None: ...
@@ -619,8 +630,18 @@ class Executor:
     def _coverage_key(self, path: str) -> str:
         return f"<!-- acme-issue-coverage:{self.config.repository}:{path} -->"
 
+    def _before_write(self, finding: dict[str, Any] | None) -> None:
+        if self.active is not None:
+            self._fresh(*self.active)
+        else:
+            self._context()
+            self._report_target()
+            if finding is not None:
+                self._fresh_finding(finding)
+
     def _journal(
         self, key: str, target: int, kind: str, payload: Any,
+        finding: dict[str, Any] | None = None,
     ) -> MutationRecord:
         existing = self._read("read_mutation", key)
         if existing is not None:
@@ -641,11 +662,7 @@ class Executor:
                     "reconcile the original request or a human reversal before any retry"
                 )
         record = MutationRecord(key, target, kind, digest(payload), self.context.run, "pending")
-        if self.active is not None:
-            self._fresh(*self.active)
-        else:
-            self._context()
-            self._report_target()
+        self._before_write(finding)
         self._write("retain_mutation", record, terminal=self.finishing)
         if self._read("read_mutation", key) != record:
             raise RuntimeError("Mutation intent was not durably confirmed")
@@ -661,19 +678,15 @@ class Executor:
 
     def _comment(
         self, issue: int, body: str, *, deduplicate: bool = True,
-        journal_key: str | None = None,
+        journal_key: str | None = None, finding: dict[str, Any] | None = None,
     ) -> Comment | None:
         comments = self._pages("list_comments", issue)
         if deduplicate and any(comment.body == body for comment in comments):
             return None
         record = self._journal(
-            journal_key or f"comment:{issue}:{digest(body)}", issue, "comment", body,
+            journal_key or f"comment:{issue}:{digest(body)}", issue, "comment", body, finding,
         )
-        if self.active is not None:
-            self._fresh(*self.active)
-        else:
-            self._context()
-            self._report_target()
+        self._before_write(finding)
         try:
             comment = self._write("add_comment", issue, body)
         except ConfirmedNoMutation:
@@ -945,42 +958,56 @@ class Executor:
             else:
                 self._coverage(op, decision, spec, issues)
 
+    def _fresh_finding(self, finding: dict[str, Any]) -> None:
+        key = finding["key"]
+        binding = self.finding_evidence.get(key)
+        stale = f"Finding {key} is stale or lacks evidence; reassess before publication"
+        if not binding or binding.payload_digest != digest(finding) or not binding.subject_revision:
+            raise Incomplete(stale)
+        kind, subject = key.split(":", 1)
+        if kind == "issue":
+            issue = self._read("read_issue", int(subject))
+            comments = self._pages("list_comments", issue.number)
+            if (
+                issue.number != int(subject) or issue.is_pull_request
+                or issue.revision != binding.subject_revision
+                or digest([asdict(item) for item in comments]) != binding.comments_digest
+            ):
+                raise Incomplete(stale)
+        else:
+            spec = self._read("read_spec", subject)
+            if spec.path != subject or spec.revision != binding.subject_revision:
+                raise Incomplete(stale)
+        for url, revision, text_digest in binding.sources:
+            if self._read("read_source", url) != (revision, text_digest):
+                raise Incomplete(stale)
+
     def _publish(self) -> None:
         for finding in self.proposal["findings"]:
-            content = {"key": finding["key"], "content": finding["content"], "resolved": finding["resolved"]}
-            self.result.findings.append(content)
-            if finding["key"].startswith("issue:"):
-                number = int(finding["key"].split(":", 1)[1])
-                affected = self._read("read_issue", number)
-                if affected.number != number or affected.is_pull_request:
-                    raise Incomplete("Finding scope is not a known issue")
-            else:
-                path = finding["key"].split(":", 1)[1]
-                affected = self._read("read_spec", path)
-                if affected.path != path:
-                    raise Incomplete("Finding scope is not a known spec")
             marker = f"<!-- acme-issue-finding:{digest(finding['key'])}:"
-            body = f"{marker}{digest(content)} -->\n\n"
+            body = f"{marker}{digest(finding)} -->\n\n"
             body += ("Resolved: " if finding["resolved"] else "") + finding["content"]
             self._context()
             self._report_target()
             comments = self._pages("list_comments", self.config.report_issue)
             previous = next((item for item in reversed(comments) if item.body.startswith(marker)), None)
-            if previous is not None and previous.body == body:
-                continue
-            if not self.no_write:
-                self._reserve(3, 15)
-                self._context()
-                self._report_target()
+            self._fresh_finding(finding)
+            if not self.no_write and (previous is None or previous.body != body):
+                self._reserve(3, 15 + 2 * len(self.finding_evidence[finding["key"]].sources))
                 self._comment(
-                    self.config.report_issue, body, deduplicate=False,
+                    self.config.report_issue, body, deduplicate=False, finding=finding,
                     journal_key=f"finding:{digest(finding['key'])}:{previous.id if previous else 'initial'}",
                 )
+            self.result.findings.append(finding)
 
-    def execute(self, proposal: dict[str, Any], *, no_write: bool = False) -> RunResult:
+    def execute(
+        self, proposal: dict[str, Any], *, no_write: bool = False,
+        finding_evidence: dict[str, FindingEvidence] | None = None,
+    ) -> RunResult:
         self.started = self.clock()
         self.result = RunResult(no_write=no_write)
         self.no_write = no_write
+        self.finding_evidence = finding_evidence or {}
         self.finishing = False
         self.active = None
         self.confirmed: dict[int, tuple[Issue | None, Issue]] = {}

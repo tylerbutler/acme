@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 import unittest
 
 from scripts.issue_management.executor import (
@@ -10,6 +10,7 @@ from scripts.issue_management.executor import (
     Decision,
     Executor,
     ExecutorConfig,
+    FindingEvidence,
     Issue,
     Lifecycle,
     Page,
@@ -220,13 +221,27 @@ class ExecutorTests(unittest.TestCase):
     def proposal(self, *operations, findings=None):
         for operation in operations:
             self.github.assess(operation)
+        self.finding_evidence = {}
+        for finding in findings or []:
+            key = finding["key"]
+            if key == "issue:1":
+                self.finding_evidence[key] = FindingEvidence(
+                    digest(finding), self.github.issues[1].revision,
+                    digest([asdict(item) for item in self.github.comments[1]]),
+                )
+            elif key.startswith("spec:") and key[5:] in self.github.specs:
+                self.finding_evidence[key] = FindingEvidence(
+                    digest(finding), self.github.specs[key[5:]].revision, None,
+                )
         return {
             "repository": "tylerbutler/acme", "policy_revision": "policy-1",
             "operations": list(operations), "findings": findings or [],
         }
 
     def execute(self, proposal, **options):
-        return Executor(self.github, self.config).execute(proposal, **options)
+        return Executor(self.github, self.config).execute(
+            proposal, finding_evidence=self.finding_evidence, **options
+        )
 
     def assert_no_writes(self, result, status="incomplete"):
         self.assertEqual(result.status, status, result.recovery)
@@ -685,6 +700,37 @@ class ExecutorTests(unittest.TestCase):
             self.assertIn(result.status, {"complete/changes", "complete/no changes"}, result.recovery)
         self.assertEqual(len(self.github.comments[99]), 4)
         self.assertIn("Resolved:", self.github.comments[99][2].body)
+
+    def test_stale_resolution_is_not_published_or_previewed(self):
+        for key in ("issue:1", "spec:docs/specs/0099-example.md"):
+            for preview in (False, True):
+                with self.subTest(key=key, preview=preview):
+                    self.setUp()
+                    proposal = self.proposal(findings=[{"key": key, "content": "Gap closed", "resolved": True}])
+                    if key.startswith("issue:"):
+                        self.github.issues[1] = replace(self.github.issues[1], body="Gap reopened", revision="new")
+                    else:
+                        path = key.split(":", 1)[1]
+                        self.github.specs[path] = replace(self.github.specs[path], revision="new")
+                    result = self.execute(proposal, no_write=preview)
+                    self.assert_no_writes(result)
+                    self.assertEqual(result.findings, [])
+                    self.assertIn("stale", result.recovery[0])
+
+    def test_changed_discussion_after_finding_intent_blocks_publication(self):
+        self.github.comments[1].append(Comment(7, "Gap closed"))
+        proposal = self.proposal(findings=[{"key": "issue:1", "content": "Gap closed", "resolved": True}])
+        self.github.hooks["retain_mutation", 1] = lambda: self.github.comments[1].append(Comment(8, "Reopened"))
+        result = self.execute(proposal)
+        self.assertEqual(result.status, "incomplete", result.recovery)
+        self.assertEqual(result.findings, [])
+        self.assertEqual(self.github.comments[99], [])
+        self.assertIn("stale", result.recovery[0])
+
+    def test_changed_resolution_cannot_reuse_an_evidence_binding(self):
+        proposal = self.proposal(findings=[{"key": "issue:1", "content": "Review", "resolved": False}])
+        proposal["findings"][0]["resolved"] = True
+        self.assert_no_writes(self.execute(proposal))
 
     def test_reporting_failure_is_failed_not_durable_success(self):
         def denied():
