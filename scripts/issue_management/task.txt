@@ -52,7 +52,8 @@ Explain why plausible alternatives do not apply before proposing a correction.
 Bind each correction to a captured fact about its own issue or spec.
 
 The proposal has repository, policy_revision, operations and findings. Operation
-schemas are validated independently by executor.py. Never propose arbitrary API
+schemas use the same checks in offline validation and execution. Include one
+coverage operation per create row and no others. Never propose arbitrary API
 payloads, assignment, readiness changes, implementation tasks, closure/reopening,
 body rewrites, files, settings, dispatch, merge or activation. Label deltas are
 limited to task, tracking, bug, idea and needs-spec. Removing needs-spec asserts

@@ -150,10 +150,10 @@ class ReasoningContractTests(unittest.TestCase):
 
     def test_stale_needs_spec_requires_verified_coverage_not_unknown_evidence(self):
         inventory, assessment = example()
-        assessment["proposal"]["operations"] = [{
+        assessment["proposal"]["operations"].append({
             "kind": "labels", "decision_id": "stale-spec-gap", "issue": 1,
             "add": [], "remove": ["needs-spec"],
-        }]
+        })
         validate_assessment(inventory, assessment)
         assessment["issues"][0]["specification"] = "unverified"
         with self.assertRaisesRegex(AssessmentError, "Unverified"):
@@ -162,10 +162,10 @@ class ReasoningContractTests(unittest.TestCase):
     def test_clear_role_category_corrections_and_conflicting_human_choice(self):
         inventory, assessment = example()
         assessment["issues"][0].update(role="task", category="bug", human_decision="none")
-        assessment["proposal"]["operations"] = [{
+        assessment["proposal"]["operations"].append({
             "kind": "labels", "decision_id": "clear-bug", "issue": 1,
             "add": ["task", "bug"], "remove": ["tracking"],
-        }]
+        })
         validate_assessment(inventory, assessment)
         assessment["issues"][0]["human_decision"] = "conflicting"
         with self.assertRaisesRegex(AssessmentError, "unambiguous"):
@@ -209,9 +209,31 @@ class ReasoningContractTests(unittest.TestCase):
              "spec_path": PATH, "incorrect_reference": None},
         ):
             inventory, assessment = example()
-            assessment["proposal"]["operations"] = [operation]
+            assessment["proposal"]["operations"].append(operation)
             with self.subTest(operation=operation), self.assertRaises(AssessmentError):
                 validate_assessment(inventory, assessment)
+
+    def test_create_rows_and_operations_must_match_in_both_directions(self):
+        inventory, assessment = example()
+        operations = assessment["proposal"]["operations"]
+        operation = operations.pop()
+        with self.assertRaises(AssessmentError):
+            validate_assessment(inventory, assessment)
+        operations.append(operation)
+        assessment["coverage"][0]["next_action"] = "none"
+        with self.assertRaises(AssessmentError):
+            validate_assessment(inventory, assessment)
+
+    def test_offline_validation_enforces_executor_tracker_limits(self):
+        inventory, assessment = example()
+        op = assessment["proposal"]["operations"][0]
+        op["title"] = "a" * 240
+        validate_assessment(inventory, assessment)
+        for field, value in (("title", "a" * 241), ("goal", "bad\0text"), ("checks", ["a", "a", "b"])):
+            with self.subTest(field=field), self.assertRaises(AssessmentError):
+                candidate = copy.deepcopy(assessment)
+                candidate["proposal"]["operations"][0][field] = value
+                validate_assessment(inventory, candidate)
 
     def test_create_requires_subject_facts_and_semantic_candidate_review(self):
         for change in ("unknown", "unrelated", "empty_candidates", "duplicate"):

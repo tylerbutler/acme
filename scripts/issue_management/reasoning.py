@@ -1,9 +1,9 @@
 """Validate captured semantic assessments without running inference."""
 
 import json
-import re
 from pathlib import Path
 
+from .executor import InvalidProposal, validate_proposal_shape
 from .inventory import REPOSITORY, digest
 
 
@@ -77,70 +77,6 @@ def validate_evidence(items, sources):
         if quote not in source[1]:
             raise AssessmentError("Evidence quote does not match captured bytes")
         text(item["explanation"], "evidence explanation")
-
-
-def validate_proposal_shape(proposal):
-    exact(proposal, ("repository", "policy_revision", "operations", "findings"), "proposal")
-    if not isinstance(proposal["operations"], list) or not isinstance(proposal["findings"], list):
-        raise AssessmentError("Invalid proposal lists")
-    identities = set()
-    allowed = {"task", "tracking", "bug", "idea", "needs-spec"}
-    for operation in proposal["operations"]:
-        if not isinstance(operation, dict):
-            raise AssessmentError("Invalid operation")
-        kind = operation.get("kind")
-        fields = {
-            "labels": ("issue", "add", "remove"),
-            "reference": ("issue", "spec_path", "incorrect_reference"),
-            "coverage": ("spec_path", "title", "goal", "checks", "non_goals", "prerequisites"),
-        }
-        if not isinstance(kind, str) or kind not in fields:
-            raise AssessmentError("Disallowed operation")
-        exact(operation, ("kind", "decision_id", *fields[kind]), "operation")
-        text(operation["decision_id"], "decision identity")
-        if kind in ("labels", "reference"):
-            if type(operation["issue"]) is not int or operation["issue"] <= 0:
-                raise AssessmentError("Invalid issue identity")
-            identity = (kind, operation["issue"])
-        else:
-            identity = (kind, operation["spec_path"])
-        if identity in identities:
-            raise AssessmentError("Duplicate operation target")
-        identities.add(identity)
-        if kind == "labels":
-            for field in ("add", "remove"):
-                strings(operation[field], "label delta")
-                if (
-                    len(set(operation[field])) != len(operation[field])
-                    or not set(operation[field]) <= allowed
-                ):
-                    raise AssessmentError("Disallowed label delta")
-            if (
-                set(operation["add"]) & set(operation["remove"])
-                or not operation["add"] + operation["remove"]
-            ):
-                raise AssessmentError("Empty or conflicting label delta")
-        else:
-            path = text(operation["spec_path"], "spec path")
-            if not re.fullmatch(r"docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\.md", path):
-                raise AssessmentError("Invalid spec path")
-        if kind == "reference" and operation["incorrect_reference"] is not None:
-            text(operation["incorrect_reference"], "incorrect reference")
-        if kind == "coverage":
-            text(operation["title"], "tracker title")
-            text(operation["goal"], "tracker goal")
-            for field in ("checks", "non_goals", "prerequisites"):
-                strings(operation[field], field)
-            if not 3 <= len(operation["checks"]) <= 5 or not operation["non_goals"]:
-                raise AssessmentError("Tracker needs three to five checks and non-goals")
-    findings = set()
-    for finding in proposal["findings"]:
-        exact(finding, ("key", "content", "resolved"), "finding")
-        text(finding["key"], "finding key")
-        text(finding["content"], "finding content")
-        if type(finding["resolved"]) is not bool or finding["key"] in findings:
-            raise AssessmentError("Invalid finding identity or resolution")
-        findings.add(finding["key"])
 
 
 def require_subject_fact(items, urls):
@@ -284,23 +220,21 @@ def validate_assessment(inventory, assessment):
     if set(coverage) != set(specs):
         raise AssessmentError("Every captured spec revision needs a coverage row")
     proposal = assessment["proposal"]
-    validate_proposal_shape(proposal)
+    try:
+        validate_proposal_shape(proposal)
+    except InvalidProposal as error:
+        raise AssessmentError(str(error)) from error
     if (
         proposal["repository"] != REPOSITORY
         or proposal["policy_revision"] != inventory["revision"]
-        or not isinstance(proposal["operations"], list)
-        or not isinstance(proposal["findings"], list)
     ):
         raise AssessmentError("Invalid executor proposal")
+    creates = {row["path"]: row for row in coverage.values() if row["next_action"] == "create"}
+    if creates.keys() != {op["spec_path"] for op in proposal["operations"] if op["kind"] == "coverage"}:
+        raise AssessmentError("Each create row requires one matching coverage operation")
     for operation in proposal["operations"]:
         if operation.get("kind") == "coverage":
-            matching = [
-                row for row in coverage.values()
-                if row["path"] == operation["spec_path"] and row["next_action"] == "create"
-            ]
-            if len(matching) != 1:
-                raise AssessmentError("Coverage creation lacks a clear semantic decision")
-            row = matching[0]
+            row = creates[operation["spec_path"]]
             require_subject_fact(
                 row["evidence"], {specs[(row["path"], row["revision"])]["url"]}
             )

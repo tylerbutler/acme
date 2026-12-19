@@ -301,21 +301,13 @@ def _strings(value: Any, *, minimum: int = 0, maximum: int = 20) -> list[str]:
     return value
 
 
-def validate_proposal(value: Any, config: ExecutorConfig) -> dict[str, Any]:
+def validate_proposal_shape(value: Any) -> None:
     _object(value, {"repository", "policy_revision", "operations", "findings"})
-    try:
-        encoded = json.dumps(value, allow_nan=False)
-    except (TypeError, ValueError, RecursionError) as error:
-        raise InvalidProposal("Proposal must be finite JSON") from error
-    if len(encoded.encode()) > config.max_proposal_bytes:
-        raise InvalidProposal("Proposal exceeds the byte limit")
-    if value["repository"] != config.repository:
-        raise InvalidProposal("Repository does not match")
+    _text(value["repository"])
     _text(value["policy_revision"], limit=200)
     operations = value["operations"]
-    if type(operations) is not list or len(operations) > config.max_operations:
-        raise InvalidProposal("Too many operations")
-    specs: set[str] = set()
+    if type(operations) is not list:
+        raise InvalidProposal("Expected an operation list")
     identities: set[tuple[str, Any]] = set()
     for op in operations:
         if type(op) is not dict:
@@ -327,13 +319,11 @@ def validate_proposal(value: Any, config: ExecutorConfig) -> dict[str, Any]:
             "coverage": {"spec_path", "title", "goal", "checks", "non_goals", "prerequisites"},
         }
         if type(kind) is not str or kind not in fields:
-            raise InvalidProposal("Unsupported operation")
+            raise InvalidProposal("Disallowed operation")
         _object(op, {"kind", "decision_id"} | fields[kind])
         _text(op["decision_id"], limit=200)
         if kind in {"labels", "reference"}:
             _number(op["issue"])
-            if op["issue"] == config.report_issue:
-                raise InvalidProposal("The report issue is not a repair target")
         if kind == "labels":
             add, remove = _strings(op["add"]), _strings(op["remove"])
             if not (set(add) | set(remove)) <= LABELS or set(add) & set(remove):
@@ -344,7 +334,6 @@ def validate_proposal(value: Any, config: ExecutorConfig) -> dict[str, Any]:
             path = _text(op["spec_path"], limit=300)
             if not re.fullmatch(r"docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\.md", path):
                 raise InvalidProposal("Expected a canonical spec path")
-            specs.add(path)
         if kind == "reference":
             if op["incorrect_reference"] is not None:
                 _text(op["incorrect_reference"], limit=2000)
@@ -358,11 +347,9 @@ def validate_proposal(value: Any, config: ExecutorConfig) -> dict[str, Any]:
         if identity in identities:
             raise InvalidProposal("Duplicate operation target")
         identities.add(identity)
-    if len(specs) > config.max_specs:
-        raise InvalidProposal("Too many specs")
     findings = value["findings"]
-    if type(findings) is not list or len(findings) > config.max_findings:
-        raise InvalidProposal("Too many findings")
+    if type(findings) is not list:
+        raise InvalidProposal("Expected a finding list")
     seen: set[str] = set()
     for finding in findings:
         _object(finding, {"key", "content", "resolved"})
@@ -372,10 +359,31 @@ def validate_proposal(value: Any, config: ExecutorConfig) -> dict[str, Any]:
             r"(issue:[1-9][0-9]*|spec:docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\.md)",
             finding["key"],
         ):
-            raise InvalidProposal("Finding keys must identify a canonical issue or spec scope")
+            raise InvalidProposal("Findings require a stable captured issue or spec scope")
         if type(finding["resolved"]) is not bool or finding["key"] in seen:
             raise InvalidProposal("Invalid finding identity or resolution")
         seen.add(finding["key"])
+
+
+def validate_proposal(value: Any, config: ExecutorConfig) -> dict[str, Any]:
+    try:
+        encoded = json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise InvalidProposal("Proposal must be finite JSON") from error
+    if len(encoded.encode()) > config.max_proposal_bytes:
+        raise InvalidProposal("Proposal exceeds the byte limit")
+    validate_proposal_shape(value)
+    if value["repository"] != config.repository:
+        raise InvalidProposal("Repository does not match")
+    operations = value["operations"]
+    if len(operations) > config.max_operations:
+        raise InvalidProposal("Too many operations")
+    if len(value["findings"]) > config.max_findings:
+        raise InvalidProposal("Too many findings")
+    if len({op["spec_path"] for op in operations if "spec_path" in op}) > config.max_specs:
+        raise InvalidProposal("Too many specs")
+    if any(op.get("issue") == config.report_issue for op in operations):
+        raise InvalidProposal("The report issue is not a repair target")
     return json.loads(encoded)
 
 
