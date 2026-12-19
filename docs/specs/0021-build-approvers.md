@@ -1,6 +1,7 @@
 # Build approvers: build approval by more than one maintainer
 
-**Status: owner-selected design decisions; pending spec merge. No implementation
+**Status: owner-selected design decisions; merged through
+[#171](https://github.com/tylerbutler/acme/pull/171). No implementation
 or rollout approval.**
 
 ## Goal and basis
