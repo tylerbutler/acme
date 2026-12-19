@@ -284,13 +284,15 @@ class ReasoningContractTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(AssessmentError, "stable captured"):
                 validate_assessment(inventory, assessment)
 
-    def test_model_gate_rejects_guessed_identifiers_without_substitution(self):
+    def test_model_gate_blocks_unqualified_luna_and_rejects_substitutes(self):
+        with self.assertRaisesRegex(AssessmentError, "GPT-6 Luna.*not qualified"):
+            require_model("copilot", "gpt-6-luna")
         for engine, model in (
             ("copilot", "gpt-6.2-luna"), ("copilot", "auto"),
-            ("other", "GPT Luna 6.2"),
+            ("copilot", "GPT-6 Luna"), ("other", "gpt-6-luna"),
         ):
             with self.subTest(engine=engine, model=model):
-                with self.assertRaisesRegex(AssessmentError, "No substitution"):
+                with self.assertRaisesRegex(AssessmentError, "requires copilot/gpt-6-luna"):
                     require_model(engine, model)
 
     def test_duplicate_json_keys_and_oversized_inputs_are_rejected(self):
@@ -320,7 +322,9 @@ class ReasoningContractTests(unittest.TestCase):
             report = json.loads(result.stdout)
             self.assertEqual(report["mutations"], 0)
             self.assertEqual(report["coverage"], assessment["coverage"])
-            self.assertIsNone(report["model"]["observed_serving_model"])
+            self.assertEqual(report["model"], {
+                "requested": "GPT-6 Luna", "configured": None, "observed_serving_model": None,
+            })
             result = subprocess.run(
                 command + ["--write"], capture_output=True, text=True, timeout=10
             )

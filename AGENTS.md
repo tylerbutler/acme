@@ -349,8 +349,8 @@ has a separate, bounded correction contract. Once separately qualified and
 activated, it may infer clear roles/categories, remove stale `needs-spec` and
 create blocked, unassigned coverage trackers without per-gap confirmation.
 It must preserve current explicit human choices and report ambiguity.
-Its implementation is dormant: no model mapping, inference use or activation
-is approved by merging the tooling. This exception does not expand Intake,
+Its implementation is dormant. Identifying the model does not authorize
+inference, live writes or activation. This exception does not expand Intake,
 Build-cloud, dispatch or ordinary agents' issue-editing authority.
 
 For ordinary tasks, this is an authoring convention, not a machine-enforced

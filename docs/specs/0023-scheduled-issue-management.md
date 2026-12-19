@@ -48,11 +48,9 @@ paused.
 | Deterministic-only link/label reconciler | Superseded: explicit references cannot establish semantic coverage or completion |
 | Extend Intake or a general ops/dispatch agent | Out of scope: would change independent workflow authority or resume paused work |
 
-Use the requested model name **GPT Luna 6.2** for the future reasoning task.
-During implementation, verify its exact supported engine/model identifier and
-integration against the runtime's supported configuration. Record the mapping
-and evidence before qualification. This display name is not a verified API
-identifier. If support is unavailable or unclear, report the blocker; do not
+Use **GPT-6 Luna** for the future reasoning task. Record the supported engine
+and model identifier before qualification. Verify access for the workflow
+integration separately. If support is unavailable or unclear, report the blocker; do not
 substitute another model, use an automatic fallback or claim compliance.
 The selection does not choose this specification-authoring session's model.
 
@@ -361,20 +359,23 @@ explicitly. It is not a qualified scheduled/manual workflow. Existing Intake
 and Build-cloud sources, compiled workflows, variable gates and permissions
 remain unchanged.
 
-**Model capability check, 2026-12-18:** the pinned gh-aw v1.4.8 supports the
+**Model capability check:** gh-aw v1.4.8 supports the
 `copilot` engine and propagates an explicitly configured model via
 `COPILOT_MODEL`; see the pinned upstream
 [engine definition](https://github.com/github/gh-aw/blob/8320375318b28229673a6b518c5208d774f7f30c/pkg/workflow/copilot_engine.go)
 and [execution integration](https://github.com/github/gh-aw/blob/8320375318b28229673a6b518c5208d774f7f30c/pkg/workflow/copilot_engine_execution.go).
-That establishes an engine configuration mechanism, not model availability.
 GitHub's [supported-model reference](https://docs.github.com/en/copilot/reference/ai-models/supported-models)
-lists GPT-6 Luna and GPT-6.2 Astra/Sol, but does not establish an identifier for
-the requested **GPT Luna 6.2**. Neither an internal tool catalog nor a
-syntactically valid string proves availability in this workflow runtime.
-The exact mapping is **unverified**. The model gate rejects every configuration
-until authoritative mapping evidence is available; there is no guessed
-`gpt-6.2-luna`, `auto`, alternate engine or fallback invocation.
-The delivered task ran no inference, and no serving-model claim is made.
+lists **GPT-6 Luna**. The [generated workflow](../../.github/workflows/intake.lock.yml)
+identifies [Copilot CLI v1.0.115](https://github.com/github/copilot-cli/releases/tag/v1.0.115)
+and pins the release checksums. With that verified binary and
+`COPILOT_AUTO_UPDATE=false`, `copilot --version` reported `1.0.115`,
+`copilot help config` listed `gpt-6-luna`, and `copilot help environment`
+documented `COPILOT_MODEL`. The required mapping is `copilot` with
+`COPILOT_MODEL=gpt-6-luna`.
+
+The CLI catalog does not prove [workflow integration access or serving identity](https://github.com/github/gh-aw/blob/8320375318b28229673a6b518c5208d774f7f30c/docs/adr/68819-fail-closed-on-copilot-model-substitution.md).
+The gate rejects other engines, model names and `auto`. It also stops the
+exact selection because the workflow lacks qualification. No inference ran.
 
 To reproduce the offline run, use
 `python3 -m unittest discover -s tests -p test_issue_management_reconcile.py -v`.
@@ -388,15 +389,16 @@ zero writes. No live model, token, issue-write or scheduling check ran.
 
 | Acceptance scenario | Check and scope | Remaining gap |
 | --- | --- | --- |
-| 1: reasoning/authority | `python3 -m unittest discover -s tests -p test_issue_management_reasoning.py -v` checks captured evidence bindings, proposal/assessment consistency, hostile operation rejection and the model gate. Executor tests independently check the write allowlist. | Authoritative model identifier, runtime integration and separately approved serving-model examples remain unavailable. |
+| 1: reasoning/authority | `python3 -m unittest discover -s tests -p test_issue_management_reasoning.py -v` checks captured evidence bindings, proposal/assessment consistency, hostile operation rejection and the model gate. Executor tests independently check the write allowlist. | Workflow access and serving-model examples still require separate qualification. |
 | 2: useful reconciliation | Authored semantic examples cover clear/ambiguous roles, stale `needs-spec`, unlinked candidates, closed authoring, partial/proposed/paused/deferred/superseded scope and pending release/adoption. | These are contract examples, not evidence that a live model will assess scope correctly. |
 | 3: identity/recovery | `python3 -m unittest discover -s tests -p test_issue_management_executor.py -v` exercises fake-GitHub identity, receipts, serialization and interrupted-write outcomes. | Real retained provenance, token capabilities and Actions serialization are unqualified. Lifecycle #182 has no shared runtime helper here; affected mapping writes must stop. |
 | 4: freshness/bounds | Executor cases cover human reversals after confirmed repairs and insufficient capacity for a full role change. `python3 -m unittest discover -s tests -p test_issue_management_inventory.py -v` covers denied/truncated inventories and head or base changes during PR file pagination. | GitHub does not provide an atomic snapshot. A production adapter must supply trustworthy pagination evidence and fresh review decisions. |
 | 5: reporting/dormancy | Executor cases cover stale evidence before and during publication, changed/resolved finding deduplication and failed delivery. Preview uses the same run function as apply. | There is no live reporting destination or retained Actions artifact integration. No schedule or manual production invocation was qualified. |
 
 Use `python3 scripts/issue-management.py task` to inspect the reasoning task.
-`python3 scripts/issue-management.py model --engine copilot --model gpt-6.2-luna`
-must fail explicitly. `python3 scripts/issue-management.py validate --inventory
+`python3 scripts/issue-management.py model --engine copilot --model gpt-6-luna`
+must report that inference is disabled and exit with status 2.
+`python3 scripts/issue-management.py validate --inventory
 INVENTORY.json --assessment ASSESSMENT.json` validates captured offline
 artifacts without remote access or writes; it does not claim that executor
 freshness/provenance checks or model qualification passed.

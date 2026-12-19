@@ -7,7 +7,8 @@ from .executor import InvalidProposal, validate_proposal_shape
 from .inventory import REPOSITORY, digest
 
 
-REQUESTED_MODEL = "GPT Luna 6.2"
+REQUESTED_MODEL = "GPT-6 Luna"
+MODEL_ID = "gpt-6-luna"
 
 
 class AssessmentError(ValueError):
@@ -15,10 +16,14 @@ class AssessmentError(ValueError):
 
 
 def require_model(engine, model):
+    if (engine, model) != ("copilot", MODEL_ID):
+        raise AssessmentError(
+            f"{REQUESTED_MODEL} requires copilot/{MODEL_ID}; "
+            f"received engine={engine!r}, model={model!r}. "
+            "No substitution or fallback is permitted."
+        )
     raise AssessmentError(
-        f"{REQUESTED_MODEL} has no verified engine/model mapping in gh-aw v1.4.8; "
-        f"requested engine={engine!r}, model={model!r}. "
-        "Inference is unavailable. No substitution or fallback is permitted."
+        f"{REQUESTED_MODEL} is not qualified for this workflow. Inference is disabled."
     )
 
 

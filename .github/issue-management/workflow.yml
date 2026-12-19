@@ -17,6 +17,6 @@ jobs:
     steps:
       - name: Reject unqualified operation
         run: |
-          echo "::error::GPT Luna 6.2 has no verified runtime mapping."
+          echo "::error::GPT-6 Luna (copilot/gpt-6-luna) is not qualified for this workflow."
           echo "::error::Owner settings, inference approval and live backend qualification are absent."
           exit 1
