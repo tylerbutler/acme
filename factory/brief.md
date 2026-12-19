@@ -15,13 +15,14 @@ minimum loop by hand: issue forms, labels, CI, ruleset, staged intake and
 owner-authorized cloud assignment. Use Copilot for all agent stages. The later
 review stage must use a different model from the builder.
 
-Use L3 autonomy. A human approves the config and authorizes bounded builds
-through an implementation-ready spec merge or the existing owner routes.
+Use L3 autonomy. A human approves the config. The owner authorizes each
+bounded build through the [installed routes](../AGENTS.md#build-routes).
+Merging a spec settles the design without authorizing assignment.
 Direct owner approval may cover a concrete existing-spec amendment and its
 bounded implementation in one PR under the
 [amendment exception](../AGENTS.md#approved-amendments-to-existing-specs).
-Agents may assign spec-authorized tasks after verifying prerequisites, without
-a second approval. PR merge-metadata and prerequisite verification runs at
+An agent may assign a task only at the owner's explicit direction.
+PR merge-metadata and prerequisite verification runs at
 [dispatch time](../AGENTS.md#dispatch-time-verification); for an assigned issue
 dispatched through Build-cloud or owner direct assignment, the builder verifies
 only locally inspectable checkout and visible issue/PR context under
@@ -32,8 +33,9 @@ Secrets and private holdout scenarios must never be changed or exposed by agents
 Use a 5000-AI-credit cap per main agent run. Do not configure monthly or daily
 budgets at this stage. The owner approved leaving Intake and Build-cloud enabled
 with live safe outputs and both variable gates on. Qualifying events can use
-paid inference. Build-cloud still requires an owner-applied ready label;
-spec-authorized agent assignment uses an available direct route instead.
+paid inference. Build-cloud still requires an owner-applied ready label.
+[Spec 0031](../docs/specs/0031-intake-validated-bug-assignment.md) proposes
+opt-in assignment of Intake-validated bugs. It grants no standing approval.
 Follow [build authorization](../AGENTS.md#build-authorization). Research/design-only
 documents and roadmaps must state that they do not authorize implementation.
 Historical documentation merges do not gain retroactive build authorization.
@@ -49,7 +51,7 @@ complete the bounded Rust-library slices (#116 then #117), onboard
 tiny-update-check with its authored CI/toolchain intact, scope existing-CLI
 compatibility separately, and then onboard trellis. Collect evidence from useful
 routine changes rather than treating more installed modules as success.
-Bounded implementation follows the spec-merge authorization policy.
+Bounded implementation follows the owner authorization policy.
 Release publication, credential provisioning, target operations and automation
 activation retain their separate owner approvals.
 

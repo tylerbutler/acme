@@ -65,6 +65,10 @@ assignment gate. Existing Build-cloud and direct owner assignment remain
 unchanged. Do not claim that a `tracking` label mechanically prevents either
 route from assigning work.
 
+[Spec 0031](0031-intake-validated-bug-assignment.md) would require `task`
+without `tracking` for its proposed automatic bug route only. The role
+would not authorize a build or change either existing route.
+
 ## Authoring and managed assets
 
 Add `.github/ISSUE_TEMPLATE/tracking.yml` with:

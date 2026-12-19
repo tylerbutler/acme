@@ -16,6 +16,11 @@ modules without changing their behavior or current live operation. Follow the
 [implemented M3 contract](0004-m3-render-sync-contract.md).
 The M0 loop is a behavior fixture, not permission to broaden agent authority.
 
+[Spec 0031](0031-intake-validated-bug-assignment.md) proposes an optional
+module that would add a deterministic safe-output job to the Intake run.
+It would reuse the configured builder without changing Build-cloud's
+ready-label path. The contract below remains the installed default.
+
 ## Contract
 
 - Add manifests, assets, config/schema support and doctor checks for both
