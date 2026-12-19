@@ -518,21 +518,17 @@ class Executor:
         if baseline is not None and decision != baseline:
             raise Incomplete("Decision evidence changed")
         issues = self._pages("list_issues")
-        if inventory_digest(issues) != decision.inventory_digest:
-            restored = issues
-            if self.created_issue is not None:
-                restored = tuple(item for item in restored if item.number != self.created_issue.number)
-            if expected_target is not None:
-                restored = tuple(
-                    self.original_target if item.number == expected_target.number else item
-                    for item in restored
-                )
-            if inventory_digest(restored) != decision.inventory_digest:
-                raise Incomplete("Candidate inventory changed")
-        if self.created_issue is not None:
-            known = self._read("read_issue", self.created_issue.number)
-            if known != self.created_issue:
-                raise Incomplete("The known created issue changed; preserve it and reconcile")
+        # Compare the original inventory only after each confirmed change still matches.
+        restored = {item.number: item for item in issues}
+        for number, (original, confirmed) in self.confirmed.items():
+            if restored.get(number) != confirmed:
+                raise Incomplete(f"Confirmed issue #{number} changed; preserve it and reconcile")
+            if original is None:
+                del restored[number]
+            else:
+                restored[number] = original
+        if inventory_digest(tuple(restored.values())) != decision.inventory_digest:
+            raise Incomplete("Candidate inventory changed")
         target = None
         if "issue" in op:
             target = self._read("read_issue", op["issue"])
@@ -597,8 +593,7 @@ class Executor:
         return (
             f"Canonical specification: {url}\n\n"
             + (f"Incorrect reference: {incorrect}\n\n" if incorrect else "")
-            + f"Evidence: {spec.path} at {spec.revision}. "
-            "This comment does not change scope, readiness, or build authorization."
+            + f"Evidence: {spec.path} at {spec.revision}."
         )
 
     def _tracker_body(self, op: dict[str, Any], spec: Spec) -> str:
@@ -618,9 +613,7 @@ class Executor:
                 f"Captured PR revision: {spec.proposed_revision}.\n\n"
                 if spec.proposed_url else ""
             )
-            + "This issue coordinates existing uncovered scope only. It grants no "
-            "implementation, assignment, readiness, or activation authority.\n\n"
-            f"{self._coverage_key(spec.path)}"
+            + self._coverage_key(spec.path)
         )
 
     def _coverage_key(self, path: str) -> str:
@@ -704,15 +697,17 @@ class Executor:
         return comment
 
     def _labels(self, op: dict[str, Any], decision: Decision, target: Issue) -> None:
-        result = (target.labels | set(op["add"])) - set(op["remove"])
-        if (set(op["add"]) | set(op["remove"])) & ROLES and len(result & ROLES) != 1:
-            raise Incomplete("A role correction must leave exactly one role")
-        self.original_target = target
+        original = target
         actions = []
         additions = tuple(sorted(set(op["add"]) - target.labels))
         if additions:
             actions.append(("add_labels", additions))
         actions.extend(("remove_label", label) for label in sorted(set(op["remove"]) & target.labels))
+        if not actions:
+            return
+        # Each label request and report needs a pending record and a confirmed record.
+        reports = len(self.proposal["findings"])
+        self._reserve(3 * len(actions) + max(1, 3 * reports), 25 * len(actions) + 15 * reports)
         for method, labels in actions:
             self._reserve(4, 25)
             _, current, _, _ = self._fresh(op, decision, target)
@@ -749,6 +744,7 @@ class Executor:
             target = observed
             self.active = (op, decision, target)
             self._confirm_mutation(record)
+            self.confirmed[target.number] = (original, observed)
 
     def _validate_record(
         self, record: OperationRecord, comments: tuple[Comment, ...],
@@ -892,7 +888,6 @@ class Executor:
             raise
         url = f"https://github.com/{self.config.repository}/issues/{created.number}"
         self.result.observations.append({"created_issue": url})
-        self.created_issue = created
         self.finishing = True
         record = OperationRecord(**(
             asdict(record) | {
@@ -911,6 +906,7 @@ class Executor:
             or created.assignees or created.state != "open" or created.is_pull_request
         ):
             raise RuntimeError(f"Created issue {url} differs from the bounded payload; reconcile")
+        self.confirmed[created.number] = (None, observed)
         self._terminal(record)
         record = OperationRecord(**(asdict(record) | {"run": record.run, "state": "created"}))
         self._fresh(op, decision)
@@ -987,7 +983,7 @@ class Executor:
         self.no_write = no_write
         self.finishing = False
         self.active = None
-        self.created_issue = None
+        self.confirmed: dict[int, tuple[Issue | None, Issue]] = {}
         if hasattr(self, "context"):
             del self.context
         try:
@@ -1015,7 +1011,6 @@ class Executor:
                             break
                     finally:
                         self.active = None
-                        self.created_issue = None
                         self.finishing = False
                 self._publish()
         except Incomplete as error:

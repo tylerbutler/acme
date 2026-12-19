@@ -252,6 +252,53 @@ class ExecutorTests(unittest.TestCase):
         result = self.execute(self.proposal(self.labels(add=["task"], remove=["bug"])))
         self.assert_no_writes(result, "complete/no changes")
 
+    def test_verified_repairs_do_not_invalidate_independent_decisions(self):
+        self.github.issues[2] = replace(self.github.issues[1], number=2, revision="second")
+        result = self.execute(self.proposal(
+            self.coverage(), self.labels(),
+            self.labels(issue=2, decision_id="second", add=["idea"], remove=[]),
+        ))
+        self.assertEqual(result.status, "complete/changes", result.recovery)
+        self.assertEqual(result.creates, 1)
+        self.assertIn("tracking", self.github.issues[1].labels)
+        self.assertIn("idea", self.github.issues[2].labels)
+
+    def test_human_reversal_of_confirmed_repair_is_not_hidden(self):
+        original = self.github.issues[1]
+        self.github.issues[2] = replace(original, number=2, revision="second")
+        proposal = self.proposal(
+            self.labels(add=["bug"], remove=[]),
+            self.labels(issue=2, decision_id="second", add=["idea"], remove=[]),
+        )
+        self.github.hooks["retain_mutation", 2] = lambda: self.github.issues.update({
+            1: replace(original, revision="human"),
+        })
+        result = self.execute(proposal)
+        self.assertEqual(result.status, "incomplete")
+        self.assertNotIn("bug", self.github.issues[1].labels)
+        self.assertNotIn("idea", self.github.issues[2].labels)
+
+    def test_role_change_requires_capacity_for_both_requests_and_reporting(self):
+        for writes in (5, 6):
+            with self.subTest(writes=writes):
+                self.config = replace(self.config, max_writes=writes)
+                before = self.github.issues[1]
+                self.assert_no_writes(self.execute(self.proposal(self.labels())))
+                self.assertEqual(self.github.issues[1], before)
+        self.config = replace(self.config, max_writes=7)
+        result = self.execute(self.proposal(self.labels()))
+        self.assertEqual(result.status, "complete/changes", result.recovery)
+        self.assertEqual(result.writes, 6)
+
+    def test_short_role_budget_preserves_space_for_independent_report(self):
+        self.config = replace(self.config, max_writes=8)
+        finding = {"key": "spec:docs/specs/0099-example.md", "content": "Check evidence", "resolved": False}
+        before = self.github.issues[1]
+        result = self.execute(self.proposal(self.labels(), findings=[finding]))
+        self.assertEqual(result.status, "incomplete")
+        self.assertEqual(self.github.issues[1], before)
+        self.assertEqual(len(self.github.comments[99]), 1)
+
     def test_strict_schema_rejects_smuggled_payloads_before_reads(self):
         cases = []
         for key, value in (
@@ -387,6 +434,9 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(len(self.github.comments[1]), 2)
         self.assertEqual(self.github.comments[1][0].body, "Human content")
         self.assertIn("https://github.com/tylerbutler/acme/blob/main/docs/specs/0099-example.md", self.github.comments[1][1].body)
+        self.assertIn("old-spec.md", self.github.comments[1][1].body)
+        self.assertIn("spec-1", self.github.comments[1][1].body)
+        self.assertNotIn("authorization", self.github.comments[1][1].body)
 
     def test_lost_comment_response_is_not_retried_and_next_run_rereads(self):
         original = self.github.add_comment
@@ -418,6 +468,8 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(created.labels, frozenset({"tracking", "blocked"}))
         self.assertEqual(created.assignees, ())
         self.assertIn("## Completion checks", created.body)
+        self.assertIn("## Prerequisites", created.body)
+        self.assertNotIn("grants no", created.body)
         record = next(iter(self.github.operations.values()))
         self.assertEqual(record.state, "created")
         self.assertEqual(record.issue_number, 200)
