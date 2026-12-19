@@ -112,8 +112,22 @@ distinct literal required status-check contexts your existing CI reports.
 Keep `merge` enabled with the canonical human implementation, required-CI gate
 and `auto_merge = false`. Leave automatic dispatch off; omission of the optional
 coordinator table uses that default. If you have that table, keep
-`acme.coordinator.automatic_dispatch = false`. Review inherited bootstrap
-metadata rather than copying Acme's live-loop claims to your project.
+`acme.coordinator.automatic_dispatch = false`.
+
+Omit `[acme.bootstrap]` if your project has no bootstrap history to record.
+Do not copy Acme's milestone or live-loop claims. This optional metadata table
+does not control bootstrap mode or managed asset contents. If you include it,
+all four fields are required: `milestone` and `golden_source` are strings,
+`live_loop_verified` is a boolean, and `deferred` is an array of strings.
+Unknown fields are rejected. `init` preserves your config bytes, including
+omitted metadata and any existing metadata.
+
+The separate `acme.toolchain.acme.bootstrap` flag controls bootstrap mode.
+Keep it `false` for adoption; a concrete `target_version` matching the binary
+is still required, and `init` still rejects bootstrap mode. Removing metadata
+alone does not change managed assets or cause ownership drift. If agent modules
+are enabled, it does change the normalized `config_sha256` binding, so recompile
+and review compiled inputs before render or sync.
 
 This baseline manages the ruleset fixture but no CI workflow or setup action.
 Doctor reports authored CI structure and execution as `UNVERIFIED`; matching
