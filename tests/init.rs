@@ -717,6 +717,38 @@ fn succeeds(output: &Output) {
 }
 
 #[test]
+fn bootstrap_metadata_omission_is_preserved_and_does_not_change_managed_assets() {
+    for make_workspace in [Workspace::new, existing_cli_workspace] {
+        let with_metadata = make_workspace();
+        let without_metadata = make_workspace();
+        without_metadata.change(|config| {
+            config.as_table_mut().unwrap().remove("bootstrap");
+        });
+        for workspace in [&with_metadata, &without_metadata] {
+            let original = fs::read(workspace.0.join(CONFIG)).unwrap();
+            succeeds(&workspace.run(&["init"]));
+            assert_eq!(fs::read(workspace.0.join(CONFIG)).unwrap(), original);
+            succeeds(&workspace.run(&["sync", "--check"]));
+            succeeds(&workspace.run(&["render", "--output", "rendered"]));
+        }
+        assert_eq!(
+            tree(&with_metadata.0.join("rendered")),
+            tree(&without_metadata.0.join("rendered"))
+        );
+        assert_eq!(
+            fs::read(with_metadata.0.join(RECORD)).unwrap(),
+            fs::read(without_metadata.0.join(RECORD)).unwrap()
+        );
+        with_metadata.change(|config| {
+            config.as_table_mut().unwrap().remove("bootstrap");
+        });
+        let before = tree(&with_metadata.0);
+        succeeds(&with_metadata.run(&["sync", "--check"]));
+        assert_eq!(tree(&with_metadata.0), before);
+    }
+}
+
+#[test]
 fn init_matches_render_and_sync_and_preserves_authored_inputs_without_programs() {
     let workspace = Workspace::new();
     let before = tree(&workspace.0);

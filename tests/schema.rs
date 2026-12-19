@@ -4,6 +4,72 @@ use serde_json::Value;
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 
 #[test]
+fn bootstrap_metadata_is_optional_but_present_tables_remain_strict() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let original: toml::Value = toml::from_str(FACTORY).unwrap();
+    let metadata = original["acme"]["bootstrap"].clone();
+
+    for present in [true, false] {
+        let mut document = original.clone();
+        if !present {
+            document["acme"].as_table_mut().unwrap().remove("bootstrap");
+        }
+        let input = toml::to_string(&document).unwrap();
+        let config = FactoryConfig::from_toml(&input).unwrap();
+        assert!(validator.is_valid(&serde_json::to_value(&document).unwrap()));
+        assert_eq!(config.bootstrap.is_some(), present);
+        let serialized = serde_json::to_value(&config).unwrap();
+        if present {
+            assert_eq!(
+                serialized["bootstrap"],
+                serde_json::to_value(&metadata).unwrap()
+            );
+        } else {
+            assert!(serialized.get("bootstrap").is_none());
+            assert!(
+                toml::from_str::<toml::Value>(&toml::to_string(&config).unwrap())
+                    .unwrap()
+                    .get("bootstrap")
+                    .is_none()
+            );
+        }
+    }
+
+    let mut invalid = vec![toml::Value::Table(toml::Table::new()), false.into()];
+    for (field, wrong_type) in [
+        ("milestone", false.into()),
+        ("golden_source", false.into()),
+        ("live_loop_verified", "true".into()),
+        ("deferred", "later".into()),
+        ("deferred", toml::Value::Array(vec![1.into()])),
+    ] {
+        let mut partial = metadata.clone();
+        partial.as_table_mut().unwrap().remove(field);
+        invalid.push(partial);
+        let mut wrong = metadata.clone();
+        wrong[field] = wrong_type;
+        invalid.push(wrong);
+    }
+    let mut unknown = metadata;
+    unknown
+        .as_table_mut()
+        .unwrap()
+        .insert("unknown".into(), true.into());
+    invalid.push(unknown);
+    for metadata in invalid {
+        let mut document = original.clone();
+        document["acme"]["bootstrap"] = metadata;
+        let input = toml::to_string(&document).unwrap();
+        assert!(FactoryConfig::from_toml(&input).is_err(), "{input}");
+        assert!(
+            !validator.is_valid(&serde_json::to_value(&document).unwrap()),
+            "{input}"
+        );
+    }
+}
+
+#[test]
 fn release_fields_are_optional_typed_and_deny_unknown_in_rust_and_schema() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     for settings in [

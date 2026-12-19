@@ -1186,7 +1186,6 @@
       "type": "object",
       "required": [
         "autonomy",
-        "bootstrap",
         "budget",
         "engines",
         "languages",
