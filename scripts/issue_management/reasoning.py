@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from .executor import InvalidProposal, validate_proposal_shape
-from .inventory import REPOSITORY, digest
+from .inventory import REPOSITORY, SETTINGS, digest
 
 
 REQUESTED_MODEL = "GPT-6 Luna"
@@ -298,7 +298,9 @@ def validate_assessment(inventory, assessment):
 
 
 def task_text():
-    return Path(__file__).with_name("task.txt").read_text()
+    return Path(__file__).with_name("task.txt").read_text().replace(
+        "{repository}", REPOSITORY
+    ) + "\nKnown coverage: " + json.dumps(SETTINGS["coverage"], sort_keys=True)
 
 
 def load_json(path, max_bytes=8_000_000):
@@ -306,7 +308,10 @@ def load_json(path, max_bytes=8_000_000):
         raw = stream.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise AssessmentError("Input byte budget exhausted")
+    return parse_json(raw)
 
+
+def parse_json(raw):
     def unique(pairs):
         result = {}
         for key, value in pairs:

@@ -175,6 +175,7 @@ fn run_checks(
         && !config.modules.ci.enabled
         && !config.modules.merge.enabled;
     if independent
+        || config.modules.issue_management_enabled()
         || config.profile == "library"
         || config.languages != ["rust"]
         || config.modules.ci.management == CiManagement::Existing
@@ -187,7 +188,8 @@ fn run_checks(
             }
             Ok(Preset::RustCli)
                 if config.modules.ci.management == CiManagement::Existing
-                    || config.modules.release.enabled =>
+                    || config.modules.release.enabled
+                    || config.modules.issue_management_enabled() =>
             {
                 run_existing_cli_doctor(config, root, github, compiled_inputs, &mut report);
                 return report;
@@ -661,7 +663,7 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
             .as_ref()
             .map_or("invalid-manifest", |value| value.name.as_str());
         // The release doctor checks typed templates only when the release module is selected.
-        if name == "github-release-execution" {
+        if matches!(name, "github-release-execution" | "issue-management") {
             continue;
         }
         if name == "release_intent"
@@ -810,6 +812,9 @@ fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorRep
 fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: &str) -> bool {
     match binding {
         ConfigBinding::ModuleSection("modules.ci") => name == "ci" && config.modules.ci.enabled,
+        ConfigBinding::ModuleSection("modules.issue_management") => {
+            name == "issue-management" && config.modules.issue_management_enabled()
+        }
         ConfigBinding::ModuleSection("modules.release") => {
             name == "github-release-execution" && config.modules.release.enabled
         }

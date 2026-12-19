@@ -344,13 +344,13 @@ and history, remove the old role and apply the new one. Do not change readiness
 or assignment as a side effect. API, `gh` and blank-editor authors must select
 the role explicitly.
 
-The acme-local reconciler under [spec 0023](docs/specs/0023-scheduled-issue-management.md)
+The opt-in issue-management module under [spec 0023](docs/specs/0023-scheduled-issue-management.md)
 has a separate, bounded correction contract. Once separately qualified and
 activated, it may infer clear roles/categories, remove stale `needs-spec` and
 create blocked, unassigned coverage trackers without per-gap confirmation.
 It must preserve current explicit human choices and report ambiguity.
-Its implementation is dormant. Identifying the model does not authorize
-inference, live writes or activation. This exception does not expand Intake,
+Rendering installs a manual workflow and an optional schedule. Keep inference,
+scheduling and writes off without separate owner approval. This exception does not expand Intake,
 Build-cloud, dispatch or ordinary agents' issue-editing authority.
 
 For ordinary tasks, this is an authoring convention, not a machine-enforced

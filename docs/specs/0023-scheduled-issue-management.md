@@ -316,7 +316,7 @@ schedule activation. Record sample findings, actual model support, token
 capability and recovery evidence before claiming operation. Code delivery,
 offline checks and existing workflow approval prove none of those live claims.
 
-## Acceptance scenarios for future implementation
+## Acceptance scenarios
 
 1. **Reasoning and classification:** Mixed linked/unlinked issue prose lets the
    selected model explain clear roles, categories and spec coverage and propose
@@ -351,34 +351,53 @@ Use focused fake-GitHub outcome/fault-injection checks for deterministic tools
 and owner-reviewed model examples for semantic judgments. Offline fixtures
 cannot prove model compliance, live token capability or schedule operation.
 Run `just check` for implementation; obtain separate approval for live checks.
-This authoring task runs none of these future operational scenarios.
 
 ## Implementation tracking and non-goals
 
-#185 authors this spec. #186 retains future implementation/qualification
-tracking; it is not an executable build task. Establish bounded implementation
-issues, current prerequisites and authorization after design review. This
-design-only spec has no `Implementation handoff` section and grants no build
-approval. Cadence, report destination, run limits and rollout remain owner
-choices; do not treat their proposals as accepted settings.
+The owner approved the reusable-module amendment and bounded implementation
+for #193 in one draft, #263. The base commit is `ded6e018926859a6ea9819c1c34d8efe96e861d5`
+(spec blob `452f4067c09f8542d53bfd0995bc38a337bceff1`). #189 merged the
+original specification. #186 tracks qualification and adoption in acme.
+The amendment leaves Intake, Build-cloud and the 0022 handoff unchanged.
 
-### Dormant implementation and qualification record (#193)
+### Workflow installation and qualification (#193)
 
-`scripts/issue_management/reconcile.py` provides the run function for a future
-workflow. It captures the inventory, passes a copy to a read-only assessor,
-validates the response and binds operations and findings to captured evidence.
-The executor checks those bindings against fresh backend reads and independent
-review evidence. The run returns the inventory boundaries, assessment rows,
-proposed actions, observed changes, findings and recovery instructions.
-`task.txt` defines the assessment contract. No production adapter calls GitHub
-or a model.
+Follow the [configuration example](../../README.md#issue-management).
+The native Actions template in `modules/issue-management/assets/` renders
+to `.github/workflows/issue-management.yml` only in selected projects.
+The source fixture in `scripts/issue_management/settings.json` has no live
+report target. Rendered settings use the destination repository and its
+approved map. For acme, keep `docs/specs/0023-scheduled-issue-management.md`
+mapped to #186. Do not transfer an existing journal to another report issue.
 
-The workflow delivery file is `.github/issue-management/workflow.yml`, outside
-Actions' workflow discovery directory. It has no scheduled trigger, credentials
-or permissions. Even if copied into the discovery directory, its gate fails
-explicitly. It is not a qualified scheduled/manual workflow. Existing Intake
-and Build-cloud sources, compiled workflows, variable gates and permissions
-remain unchanged.
+Keep the following repository variables unset until the owner approves each
+operation. Use the literal value `true` to open a gate.
+
+| Variable | Effect |
+| --- | --- |
+| `ACME_ISSUE_INFERENCE` | Allow the read job to use `ACME_ISSUE_COPILOT_TOKEN`, a dedicated Copilot-only secret. Manual runs require a maintainer or administrator on the default branch. |
+| `ACME_ISSUE_SCHEDULE` | Allow the configured weekly UTC event. Without a configured schedule, Actions has no cron trigger. |
+| `ACME_ISSUE_WRITES` | Allow the separate issue-write job for explicit manual apply and enabled scheduled runs. Scheduled runs preview when writes are off. |
+
+Use a unique random `ACME_ISSUE_JOURNAL_KEY` secret of at least 32 bytes
+for writes. The executor appends authenticated records to the report issue
+and confirms their contents by ID. Each signature binds the repository,
+report destination, previous record ID, request and workflow run. Preserve
+the key and comments. Stop writes and reconcile before migrating, restoring
+or rotating them. A signature chain detects altered records and interior
+deletions, but cannot prove that nobody removed the entire tail. Retain
+independent evidence of the last record during qualification. GitHub does
+not guarantee exactly-once delivery.
+
+`runtime.py` captures repository identity, default-branch instructions,
+issue discussions, specs and PRs. The Copilot process receives a data copy,
+no GitHub write token and no repository tools. The executor checks the same
+run attempt, validates the proposal and rereads evidence before writing.
+Actions serializes manual and scheduled runs. The proposed bounds above
+are hard ceilings for this implementation, not approved live settings.
+Review `report.json` in the run artifacts for the result and recovery steps.
+The workflow requests 14 days of artifact retention. Receipts do not rely
+on that retention period.
 
 **Model capability check:** gh-aw v1.4.8 supports the
 `copilot` engine and propagates an explicitly configured model via
@@ -395,8 +414,9 @@ documented `COPILOT_MODEL`. The required mapping is `copilot` with
 `COPILOT_MODEL=gpt-6-luna`.
 
 The CLI catalog does not prove [workflow integration access or serving identity](https://github.com/github/gh-aw/blob/8320375318b28229673a6b518c5208d774f7f30c/docs/adr/68819-fail-closed-on-copilot-model-substitution.md).
-The gate rejects other engines, model names and `auto`. It also stops the
-exact selection because the workflow lacks qualification. No inference ran.
+The workflow selects `gpt-6-luna` explicitly and rejects missing or mixed
+model usage and missing credit totals. CLI usage metadata does not attest
+to the serving model. The offline model command cannot start inference.
 
 To reproduce the offline run, use
 `python3 -m unittest discover -s tests -p test_issue_management_reconcile.py -v`.
@@ -413,8 +433,8 @@ zero writes. No live model, token, issue-write or scheduling check ran.
 | 1: reasoning/authority | `python3 -m unittest discover -s tests -p test_issue_management_reasoning.py -v` checks captured evidence bindings, proposal/assessment consistency, hostile operation rejection and the model gate. Executor tests independently check the write allowlist. | Workflow access and serving-model examples still require separate qualification. |
 | 2: useful reconciliation | Authored semantic examples cover clear/ambiguous roles, stale `needs-spec`, unlinked candidates, closed authoring, partial/proposed/paused/deferred/superseded scope and pending release/adoption. | These are contract examples, not evidence that a live model will assess scope correctly. |
 | 3: identity/recovery | `python3 -m unittest discover -s tests -p test_issue_management_executor.py -v` exercises fake-GitHub identity, receipts, serialization and interrupted-write outcomes. | Real retained provenance, token capabilities and Actions serialization are unqualified. Lifecycle #182 has no shared runtime helper here; affected mapping writes must stop. |
-| 4: freshness/bounds | Executor cases cover human reversals after confirmed repairs and insufficient capacity for a full role change. `python3 -m unittest discover -s tests -p test_issue_management_inventory.py -v` covers denied/truncated inventories and head or base changes during PR file pagination. | GitHub does not provide an atomic snapshot. A production adapter must supply trustworthy pagination evidence and fresh review decisions. |
-| 5: reporting/dormancy | Executor cases cover stale evidence before and during publication, changed/resolved finding deduplication and failed delivery. Preview uses the same run function as apply. | There is no live reporting destination or retained Actions artifact integration. No schedule or manual production invocation was qualified. |
+| 4: freshness/bounds | Executor cases cover human reversals after confirmed repairs and insufficient capacity for a full role change. `python3 -m unittest discover -s tests -p test_issue_management_inventory.py -v` covers denied/truncated inventories and head or base changes during PR file pagination. | GitHub does not provide an atomic snapshot. Qualify rate limits and workload size before use. |
+| 5: reporting/installation | `python3 -m unittest discover -s tests -p test_issue_management_runtime.py -v` runs rendered stages with fake GitHub and Copilot transports in two repositories. It covers manual preview, apply, replay, scheduled creation and lost responses. | The owner has not qualified live events, artifact delivery, inference, credentials or issue writes. |
 
 Use `python3 scripts/issue-management.py task` to inspect the reasoning task.
 `python3 scripts/issue-management.py model --engine copilot --model gpt-6-luna`
@@ -427,22 +447,10 @@ The executor's no-write path uses its normal fresh-read validation but sends
 no mutations, including receipts or report comments.
 
 Before any operational qualification, the owner must accept settings, select
-the report issue, and separately approve inference use. Integration must then
-provide an authenticated read adapter, shared writer serialization, durable
-run/receipt provenance and the finite executor backend. No model output may
-populate trusted backend decisions or capabilities without independent reads.
-That integration must share one run budget across inventory, inference/tool
-steps, execution, recovery and reporting; separate offline component limits
-do not establish an end-to-end operational limit.
+the report issue, and separately approve inference use. Check model access,
+CLI usage evidence, journal retention and workload size in the target project.
 Missing or uncertain lifecycle coordination blocks mapping writes, not unrelated
 findings. Qualification must verify manual caller authority, trusted workflow
 revision/event and token permissions before any finite live write test.
 Activation needs its own approval after this evidence exists. No proposed
 cadence, budgets, credentials or rollout settings became owner decisions here.
-This partial delivery does not close the model/integration/operational gaps.
-
-The original specification-authoring change included no runtime/workflow
-changes, schedule creation, backlog sweep, target operations, automatic
-assignment, issue closure/reopening, authorization-policy changes, credential
-provisioning, new ops framework or dispatch resumption. Human merge and separate
-operational approvals remain in force for the dormant implementation too.

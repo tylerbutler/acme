@@ -6,11 +6,13 @@ import json
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import quote
 
 
-REPOSITORY = "tylerbutler/acme"
-INSTRUCTIONS = ("AGENTS.md", "factory/brief.md", "docs/specs/0001-bootstrap.md")
+SETTINGS = json.loads(Path(__file__).with_name("settings.json").read_text(encoding="utf-8"))
+REPOSITORY = SETTINGS["repository"]
+INSTRUCTIONS = tuple(SETTINGS["instructions"])
 
 
 def digest(value):
@@ -55,6 +57,9 @@ class Limits:
             or not 0 < self.seconds <= 86400
         ):
             raise ValueError("seconds must be finite and positive")
+
+
+RUN_LIMITS = Limits(500, 5000, 2000, 200, 500, 8_000_000, 600)
 
 
 class Inventory:

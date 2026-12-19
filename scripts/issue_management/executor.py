@@ -11,6 +11,8 @@ import re
 import time
 from typing import Any, Callable, Protocol
 
+from .inventory import REPOSITORY, SETTINGS
+
 
 LABELS = frozenset({"task", "tracking", "bug", "idea", "needs-spec"})
 ROLES = frozenset({"task", "tracking"})
@@ -160,10 +162,9 @@ class GitHubBackend(Protocol):
     Locks must serialize external writers, not just threads in this process.
     Lock contexts expose existing workflow coordination and make no API requests.
     Return None when coordination or verified evidence is unavailable.
-    Each method performs at most one bounded remote request.
+    Count each request in aggregate reads against the shared budget.
     Page methods must expose every page, including empty intermediate pages.
     Decision reads expose a trusted, validated aggregate with source bindings.
-    This aggregate capability has no production implementation in this module.
     The adapter must reject stale facts and model-supplied certification flags.
     Verified run reads must reject untrusted code, events, and workflow revisions.
     Manual runs must also have verified maintainer authority.
@@ -173,6 +174,7 @@ class GitHubBackend(Protocol):
     """
 
     def set_deadline(self, deadline: float) -> None: ...
+    def request_count(self) -> int: ...
     def repository_lock(self) -> AbstractContextManager[bool] | None: ...
     def source_lock(self, source: int) -> AbstractContextManager[bool] | None: ...
     def read_context(self) -> Context: ...
@@ -236,8 +238,8 @@ class ExecutorConfig:
     events: tuple[str, ...] = ("schedule", "workflow_dispatch")
 
     def __post_init__(self) -> None:
-        if self.repository != "tylerbutler/acme":
-            raise ValueError("This executor is scoped to tylerbutler/acme")
+        if self.repository != REPOSITORY or SETTINGS["report_issue"] not in (None, self.report_issue):
+            raise ValueError("Executor target does not match the approved repository settings")
         for name in (
             "report_issue", "max_reads", "max_writes", "max_creates",
             "max_operations", "max_findings", "max_issue_records",
@@ -423,13 +425,15 @@ class Executor:
         self._time(terminal=terminal or self.finishing)
         if self.result.reads >= self.config.max_reads:
             raise Incomplete("Read budget exhausted")
-        self.result.reads += 1
+        before = self.backend.request_count()
         try:
             value = getattr(self.backend, name)(*args)
         except Incomplete:
             raise
         except Exception as error:
             raise Incomplete(f"Evidence read {name} is unavailable: {type(error).__name__}: {error}") from error
+        finally:
+            self.result.reads += max(1, self.backend.request_count() - before)
         self._time(terminal=terminal or self.finishing)
         return value
 
@@ -873,13 +877,11 @@ class Executor:
     ) -> None:
         key = self._coverage_key(spec.path)
         body = self._tracker_body(op, spec)
-        if (
-            self.config.repository == "tylerbutler/acme"
-            and spec.path == "docs/specs/0023-scheduled-issue-management.md"
-        ):
-            known = self._read("read_issue", 186)
-            self.result.observations.append({"known_issue": 186, "state": known.state})
-            raise Incomplete("Spec 0023 already has coverage in #186; reconcile there, never create another tracker")
+        if spec.path in SETTINGS["coverage"]:
+            number = SETTINGS["coverage"][spec.path]
+            known = self._read("read_issue", number)
+            self.result.observations.append({"known_issue": number, "state": known.state})
+            raise Incomplete(f"{spec.path} already has coverage in #{number}; reconcile there")
         comments = self._pages("list_comments", self.config.report_issue)
         record = self._read("read_operation", key)
         candidates = tuple(

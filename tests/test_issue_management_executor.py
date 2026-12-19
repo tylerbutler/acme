@@ -55,6 +55,9 @@ class FakeGitHub:
     def set_deadline(self, deadline):
         self.deadline = deadline
 
+    def request_count(self):
+        return sum(self.calls.values())
+
     def call(self, name):
         self.calls[name] = self.calls.get(name, 0) + 1
         hook = self.hooks.get((name, self.calls[name]))

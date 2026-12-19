@@ -119,9 +119,9 @@ For explicit role changes, preserve links and history, remove the old role and
 add the new one without changing status labels or assignment. See the
 [role contract](AGENTS.md#issue-roles) for the approval boundaries.
 
-The dormant acme-local [issue reconciler](docs/specs/0023-scheduled-issue-management.md)
-has a separate bounded correction contract, not general agent authority.
-Its offline tooling does not enable scheduled runs, inference or live repairs.
+The opt-in [issue reconciler](docs/specs/0023-scheduled-issue-management.md)
+has a separate bounded correction contract. Installing the workflow does
+not authorize scheduled runs, inference or live repairs.
 
 ### Role-asset rollout
 

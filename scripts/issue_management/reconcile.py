@@ -76,6 +76,10 @@ def _bindings(inventory, assessment):
 
 def reconcile(reader, assess, backend, limits, config, *, observed_at, no_write):
     inventory = Inventory(reader, limits).capture(observed_at)
+    return reconcile_inventory(inventory, assess, backend, config, no_write=no_write)
+
+
+def reconcile_inventory(inventory, assess, backend, config, *, no_write):
     report = {
         "inventory": {k: v for k, v in inventory.items() if k in {
             "repository", "repository_id", "revision", "observed_at", "complete",

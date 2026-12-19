@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate offline issue-management evidence without remote access."""
+"""Inspect offline evidence or run one gated Actions stage."""
 
 import argparse
 import json
@@ -18,6 +18,9 @@ from issue_management.reasoning import (
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    stages = ("capture", "assess", "preview", "apply")
+    for stage in stages:
+        commands.add_parser(stage, help="Run the installed workflow stage")
     commands.add_parser("task", help="Print the read-only reasoning task")
     model = commands.add_parser("model", help="Check the required model integration")
     model.add_argument("--engine", required=True)
@@ -26,6 +29,9 @@ def main(argv=None):
     validate.add_argument("--inventory", required=True)
     validate.add_argument("--assessment", required=True)
     args = parser.parse_args(argv)
+    if args.command in stages:
+        from issue_management.runtime import run
+        return run(args.command)
     try:
         if args.command == "task":
             print(task_text())
@@ -56,7 +62,7 @@ def main(argv=None):
                 "gaps": [
                     "Semantic judgments are supplied evidence, not qualified model behavior.",
                     "Executor fresh-read, identity and provenance validation is still required.",
-                    "Model integration, live backend and operational settings are unavailable.",
+                    "Offline validation does not check live credentials or operational settings.",
                 ],
             }, indent=2, sort_keys=True))
     except (AssessmentError, OSError, TypeError, KeyError) as error:
