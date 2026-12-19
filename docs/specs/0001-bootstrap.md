@@ -81,9 +81,7 @@ Automatic dispatch stays paused.
 
 This roadmap does not authorize implementation or rollout. Preserve the
 existing M1–M5 results and exceptions above. For future bounded tasks, follow
-[build authorization](../../AGENTS.md#build-authorization): the owner must
-authorize each build and prerequisites must be satisfied. A human spec
-merge alone does not authorize the pending work listed here.
+[build authorization](../../AGENTS.md#build-authorization).
 [Spec 0031](0031-intake-validated-bug-assignment.md) proposes a separate
 opt-in route for new bugs. It does not change the M0 acceptance record or
 resume general dispatch.

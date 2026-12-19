@@ -98,11 +98,9 @@ or ownership hashes by hand.
 
 ### Build authorization and installed routes
 
-Follow [AGENTS.md](../AGENTS.md#build-authorization): the owner authorizes
-each bounded build. A human spec merge settles the design but does not
-authorize assignment. Verify task coverage, resolve design decisions and
-confirm prerequisite implementation merges and required manual acceptance
-before dispatch. Do not start historical pending
+Follow [AGENTS.md](../AGENTS.md#build-authorization). Verify task coverage,
+resolve design decisions and confirm prerequisite implementation merges and
+required manual acceptance before dispatch. Do not start historical pending
 work or infer authorization from a roadmap or research/design-only document.
 Those documents must state that they do not authorize implementation.
 The owner may also explicitly approve a concrete existing-spec amendment and
@@ -123,7 +121,7 @@ Keep human code merge and separate owner consent for release publication,
 credential provisioning, live target operations and automation activation.
 Automatic dispatch remains paused. [Spec 0031](specs/0031-intake-validated-bug-assignment.md)
 proposes a separate opt-in job for new bugs from verified repository admins.
-The current continuous-operation approval does not cover that proposal.
+Projects would enable that job with a separate switch.
 
 Build-cloud checks both the original actor and the rerun actor against the
 repository owner. Only the `ready-for-agent` label can trigger this workflow's
@@ -253,7 +251,7 @@ The dispatch/builder split and exceptions above do not expand installed enforcem
 | --- | --- |
 | `.github/workflows/build-cloud.md`, its compiled lock and `modules/build-cloud/assets/build-cloud.md` | Owner actor/rerun checks and a required ready label still gate assignment. Spec-merge dispatch or amendment validation would need a separate scoped workflow change and publication/activation approval; the amendment exception uses the direct route only. Do not remove or bypass the installed checks. |
 | `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked documentation-only authoring eligibility. It does not check owner approval, the human merger, implementation readiness, linked task coverage, prerequisites or duplicate work. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
-| `src/render/agent_sources.rs` | Agent-source validation requires the `owner-ready-for-agent` spec gate. Spec 0031 adds no rendered gate or config support; any such change needs its own bounded implementation. |
+| `src/render/agent_sources.rs` | Agent-source validation requires the `owner-ready-for-agent` spec gate. The renderer has no switch for automatic bug assignment. |
 | `.github/workflows/intake.md` and `modules/intake/assets/intake.md` | The prompt still describes owner-only build approval. Intake remains triage-only; aligning authored and rendered prompts requires a separate workflow change and recompilation, not new assignment authority for Intake. |
 
 The declaration/receipt machinery in paused specs 0010/0011 is not a

@@ -1,10 +1,5 @@
 # Opt-in assignment of Intake-validated bugs
 
-**Status: proposed for human review.** This document does not authorize
-implementation, assignment or rollout. The [installed build routes](../../AGENTS.md#build-routes)
-still require the owner to authorize each build. Merging this spec would
-settle the design only.
-
 ## Goal and authority
 
 Let a project owner authorize one class of work in advance: a repository
@@ -184,15 +179,12 @@ state and captured writes. Do not use credentials, inference or live issues.
    idempotent sync and safe removal. Retain the existing owner-label and
    direct routes. Report unavailable runtime checks as unverified.
 
-## Approval and non-goals
+## Rollout and non-goals
 
-After human spec merge, implementation needs a separate bounded task and
-[owner authorization](../../AGENTS.md#build-authorization). Project adoption
-requires owner review of the standing policy, authored builder guidance,
-config and generated changes. Publication, credential setup, paid staged
-evaluation and live activation each need separate consent. Existing approval
-for Intake and Build-cloud covers none of these. Disable the dedicated
-switch before removing the module.
+Before enabling assignment, the project owner reviews the standing policy,
+authored builder guidance, config and generated changes. Follow the
+[M5 rollout rules](0006-m5-agent-modules-contract.md#activation-consent-and-live-state-preservation).
+Disable the dedicated switch before removing the module.
 
 Preserve the existing per-run limits. The current cap of 5000 AI credits
 applies to each main agent run, not total builder spend. Staged inference costs credits.

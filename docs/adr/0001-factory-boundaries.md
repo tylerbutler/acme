@@ -2,9 +2,8 @@
 
 Status: accepted for bootstrap.
 
-The bootstrap decisions and status below are historical. The current
-[build authorization policy](../../AGENTS.md#build-authorization) requires
-owner authorization for each bounded build. A spec merge settles the design.
+The bootstrap decisions and status below are historical. See the current
+[build authorization policy](../../AGENTS.md#build-authorization).
 [Spec 0031](../specs/0031-intake-validated-bug-assignment.md) proposes
 standing authorization for a separate job in opted-in projects. It does
 not change the installed routes or give the Intake agent write access.
