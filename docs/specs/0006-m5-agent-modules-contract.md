@@ -324,17 +324,19 @@ timeout_minutes = 10
 enabled = true
 engine = "copilot"
 model_policy = "different-from-builder"
-token_secret = "REVIEW_TOKEN"
+token_secret = "REVIEW_ENGINE_TOKEN"
+comment_token_secret = "REVIEW_COMMENT_TOKEN"
 ```
 
 `triggers` is a nonempty, duplicate-free array containing `pr_opened`,
 `on_demand`, or both. `max_findings` is an integer from 1 to 20;
-`max_ai_credits` and `timeout_minutes` are positive finite integers selected
-by the owner. The credit cap covers the main agent, not necessarily detection
-or total spending. `token_secret` names a repository secret, never its value.
-The existing engine fields and `model_policy` retain their meaning. When the
-module is enabled, require both enabled flags, Copilot, the stated policy and
-all module fields and secret name; reject contradictory enabled settings.
+`max_ai_credits` and `timeout_minutes` are positive integers selected by the
+owner. The credit cap covers the main agent, not necessarily detection or
+total spending. `token_secret` and `comment_token_secret` name separate
+repository secrets, never their values. The existing engine fields and
+`model_policy` retain their meaning. When the module is enabled, require both
+enabled flags, Copilot, the stated policy and all module fields and secret
+names; reject contradictory enabled settings.
 An omitted module or `enabled = false` needs no new fields, installs nothing
 and preserves existing outputs byte-for-byte, including the current disabled
 fixture. Schema and Rust validation must agree. Disabling a previously
@@ -372,7 +374,16 @@ forks, unauthorized requests, edited comments and other events do not start a
 review. PR authors and commenters do not gain authority from their text or
 association alone. Recheck current permissions, PR state, repository and head
 immediately before inference and publication. Unavailable or ambiguous
-authorization fails closed without a comment.
+authorization fails closed without a comment. A skipped event is recorded in
+the workflow log, not as a PR comment. Drafts that later become ready are not
+automatically reviewed; an authorized actor can request an on-demand review
+if that trigger is enabled. Bot actors must meet the same permission check.
+
+Serialize runs per PR. A completed review of the same head may be reused, but
+repeated requests can incur additional inference costs. Before activation the
+owner must select and qualify an enforceable run-frequency or spend limit
+outside this module; if none is available, leave the module inactive. The
+per-run cap does not establish a total or monthly spending cap.
 
 Load workflow instructions and the skill from the trusted default-branch
 revision, not the PR head. Treat PR title, body, code, diffs, comments, linked
@@ -385,6 +396,18 @@ explicit read-only tool allowlist and restrict network access. The writer
 independently validates every proposed output and target; prompt wording and
 threat detection alone are not authorization.
 
+Under `pull_request_target`, never check out the PR head or fetch PR refs onto
+the runner. Retrieve the diff and relevant files as data through read-only APIs
+using the captured base and head commit SHAs, not a mutable PR ref or an
+unpinned PR-diff endpoint. Bind all code and diff reads to those captured
+commits and abort if the head changes during collection. If a complete
+SHA-bound comparison is unavailable, do not claim a complete review. The
+inference job receives only an engine credential without repository write
+permissions and read-scoped data; the comment token and all other write
+credentials exist only in the publisher job.
+Do not pass them through artifacts, environment variables or tool responses to
+the agent. Keep trusted provisioning separate from PR data.
+
 ### Review passes and skill provenance
 
 Run `ponytail-review` and a separate general code-review pass against the same
@@ -392,6 +415,10 @@ captured base and head. The general pass uses no specific skill; examine the
 changed code and relevant surrounding context for concrete bugs, regressions,
 security and test gaps, not style-only preferences. Both passes report
 actionable findings with evidence and locations, or explicitly report none.
+Record omitted or truncated diffs, binary files, inaccessible context and
+context-window limits as coverage gaps. If either pass fails or times out,
+publish no review comments or summary; log the incomplete run. A complete run
+with known coverage gaps must disclose them and must not claim full coverage.
 
 The trusted project `apm.yml` declares `DietrichGebert/ponytail` as an APM
 devDependency. Its `apm.lock.yaml` must bind an immutable full resolved commit
@@ -427,6 +454,12 @@ implementation can enforce this exact target, permission and output boundary
 before implementation or activation; otherwise keep publication disabled,
 not a broader fallback.
 
+The publisher's API allowlist is limited to reading the triggering PR and its
+conversation comments and creating conversation comments on that PR. The
+write token must not be available to the inference job. Render agent text as
+data: neutralize mentions, active links and images, command lines and embedded
+publisher markers. Only the trusted publisher constructs structured markers.
+
 Capture the PR base and exact head SHA before either pass. Every finding
 comment names the reviewed head, path and location, evidence, and pass labels.
 The summary names that head, counts and limits, pass outcomes, model disclosure
@@ -437,10 +470,13 @@ Re-read the current head immediately before publishing each comment; if it
 changed, stop publication and never present the result as current. A push
 after a write makes that comment stale under the same rule.
 
-Serialize publication per PR. Use a stable finding fingerprint based on the
-repository, PR, reviewed head, normalized defect identity and location; do not
-use prose or pass name alone. Check authenticated publisher-owned comments and
-their structured markers before each write. A rerun of the same head must not
+Serialize publication per PR. Match related findings across heads using the
+repository, PR, normalized defect identity and affected location, accounting
+for moved lines with supporting evidence. Record the reviewed head separately
+and use the head and defect identity as the publication deduplication key;
+do not use prose or pass name alone. An ambiguous cross-head match remains
+unverified. Check authenticated publisher-owned comments and their structured
+markers before each write. A rerun of the same head must not
 repeat an unchanged finding or its summary; reconcile partially completed
 runs and preserve human comments. Treat forged markers as untrusted. If a
 write outcome or publisher identity cannot be verified, stop rather than
@@ -480,9 +516,11 @@ model and safe-output interfaces; they do not start live inference:
    comments are stale after the push.
 3. Missing, floating or tampered skill pins prevent review; untrusted PR
    instructions cannot change the skill, tools, targets, permissions or
-   outputs. Closed PRs, forks and unauthorized on-demand actors are refused.
-4. Simulated head changes, permission changes, concurrent runs and ambiguous
-   write failures cannot publish a misleading current or duplicate finding.
+   outputs, access the comment token or cause PR code execution. Closed PRs,
+   forks and unauthorized on-demand actors are refused.
+4. SHA-bound reads and simulated head changes during collection or publication,
+   permission changes, concurrent runs and ambiguous write failures cannot
+   publish a misleading current or duplicate finding.
    Verified different, verified same and unknown model evidence produce the
    corresponding disclosure without changing comment authority.
 5. Publication never creates review threads, approvals, change requests,
