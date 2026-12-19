@@ -149,11 +149,16 @@ evidence identifiers without secrets or raw issue text. On a timeout,
 failure, cancellation or unknown result, do not retry. The owner must check
 actual assignment and PR state before deciding on any manual retry.
 
-The final read and write are not atomic. Direct assignment outside Actions
-can race the job. The model can misclassify a bug, and the builder can see
-later edits and comments. The digest does not isolate the builder or enforce
-scope. Human review must compare the PR with the opening scope. A project
-that requires atomic exclusion across routes must leave the module off.
+### Accepted limit: changes after the final check
+
+The owner accepts this race for the opt-in design: someone can edit the
+issue or assign it directly between the job's final check and its assignment
+request. Keep the final check, prohibit automatic retries and require a
+human to compare the PR with the opening scope before merge. Projects that
+require atomic exclusion across routes must leave the module off.
+
+The model can misclassify a bug, and the builder can see later edits and
+comments. The digest does not isolate the builder or enforce scope.
 
 ## Offline acceptance for a future implementation
 
