@@ -23,6 +23,19 @@ class InventoryError(ValueError):
     pass
 
 
+def pull_revision(pull):
+    base = pull["base"]
+    head_sha = pull["head"]["sha"]
+    if (
+        base["repo"]["full_name"] != REPOSITORY
+        or not isinstance(base["ref"], str) or not base["ref"]
+        or not re.fullmatch("[0-9a-f]{40}", base["sha"])
+        or not re.fullmatch("[0-9a-f]{40}", head_sha)
+    ):
+        raise InventoryError("Invalid PR identity or revision")
+    return pull["number"], base["ref"], base["sha"], head_sha
+
+
 @dataclass(frozen=True)
 class Limits:
     requests: int
@@ -134,6 +147,21 @@ class Inventory:
             "url": f"https://github.com/{REPOSITORY}/blob/{revision}/{path}",
         }
 
+    def pull_files(self, number, listed=None):
+        endpoint = f"repos/{REPOSITORY}/pulls/{number}"
+        pull = self.read(endpoint)
+        revision = pull_revision(pull)
+        if pull["number"] != number or (listed is not None and pull_revision(listed) != revision):
+            raise InventoryError(f"PR #{number} changed before file enumeration")
+        count = pull.get("changed_files")
+        files = list(self.paginate(f"{endpoint}/files"))
+        current = self.read(endpoint)
+        if pull_revision(current) != revision or current.get("changed_files") != count:
+            raise InventoryError(f"PR #{number} changed during file enumeration")
+        if type(count) is not int or count != len(files):
+            raise InventoryError(f"PR #{number} file enumeration is incomplete")
+        return pull, files
+
     def capture(self, observed_at):
         result = {
             "repository": REPOSITORY,
@@ -201,6 +229,7 @@ class Inventory:
                     raise InventoryError("Spec inventory budget exhausted")
                 result["specs"].append(self.content(path, revision))
             seen_pulls = set()
+            snapshots = {}
             for pull in self.paginate(f"repos/{REPOSITORY}/pulls?state=open"):
                 number = pull.get("number")
                 if type(number) is not int or number <= 0 or number in seen_pulls:
@@ -212,29 +241,14 @@ class Inventory:
                 ):
                     self.exclusions.append({"pull_request": number, "reason": "other base"})
                     continue
-                details = self.read(f"repos/{REPOSITORY}/pulls/{number}")
-                if (
-                    details.get("number") != number
-                    or details.get("head", {}).get("sha") != pull.get("head", {}).get("sha")
-                    or details.get("base", {}).get("ref") != branch
-                    or details.get("base", {}).get("repo", {}).get("full_name") != REPOSITORY
-                ):
-                    raise InventoryError("Proposal changed during inventory")
-                files = list(self.paginate(f"repos/{REPOSITORY}/pulls/{number}/files"))
-                if (
-                    type(details.get("changed_files")) is not int
-                    or details["changed_files"] != len(files)
-                ):
-                    raise InventoryError("Proposed PR file enumeration is incomplete")
+                pull, files = snapshots[number] = self.pull_files(number, pull)
                 changed = [
                     item for item in files
                     if item.get("filename", "").startswith("docs/specs/")
                     and item["filename"].endswith(".md")
                 ]
                 if changed:
-                    head = pull.get("head", {}).get("sha")
-                    if not isinstance(head, str) or not re.fullmatch("[0-9a-f]{40}", head):
-                        raise InventoryError("Missing proposed spec revision")
+                    head = pull["head"]["sha"]
                     proposed = []
                     for item in changed:
                         if item.get("status") == "removed":
@@ -277,18 +291,7 @@ class Inventory:
             for number in sorted(references):
                 if number in seen:
                     continue
-                pull = self.read(f"repos/{REPOSITORY}/pulls/{number}")
-                if (
-                    pull.get("number") != number
-                    or pull.get("base", {}).get("repo", {}).get("full_name") != REPOSITORY
-                ):
-                    raise InventoryError("Linked PR identity mismatch")
-                files = list(self.paginate(f"repos/{REPOSITORY}/pulls/{number}/files"))
-                if (
-                    type(pull.get("changed_files")) is not int
-                    or pull["changed_files"] != len(files)
-                ):
-                    raise InventoryError("Linked PR file enumeration is incomplete")
+                pull, files = snapshots.get(number) or self.pull_files(number)
                 result["linked_pulls"].append({"pull": pull, "files": files})
             current = self.read(f"repos/{REPOSITORY}/commits/{quote(branch, safe='')}")
             if current.get("sha") != revision:

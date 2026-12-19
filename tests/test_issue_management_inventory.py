@@ -129,7 +129,7 @@ class InventoryTests(unittest.TestCase):
         head = "c" * 40
         self.responses[f"{ROOT}/pulls?state=open&per_page=100&page=1"] = page([{
             "number": 10,
-            "base": {"repo": {"full_name": REPOSITORY}, "ref": "main"},
+            "base": {"repo": {"full_name": REPOSITORY}, "ref": "main", "sha": REVISION},
             "head": {"sha": head},
         }])
         self.responses[f"{ROOT}/pulls/10"] = copy.deepcopy(
@@ -161,7 +161,8 @@ class InventoryTests(unittest.TestCase):
         self.responses[f"{ROOT}/pulls/42"] = {
             "number": 42, "merged": True, "merge_commit_sha": "d" * 40,
             "changed_files": 1,
-            "base": {"repo": {"full_name": REPOSITORY}, "ref": "main"},
+            "base": {"repo": {"full_name": REPOSITORY}, "ref": "main", "sha": REVISION},
+            "head": {"sha": "c" * 40},
         }
         self.responses[f"{ROOT}/pulls/42/files?per_page=100&page=1"] = page(
             [{"filename": "src/example.rs", "status": "modified"}]
@@ -174,6 +175,35 @@ class InventoryTests(unittest.TestCase):
         incomplete = self.capture()
         self.assertFalse(incomplete["complete"])
         self.assertIn("enumeration", incomplete["gaps"][0])
+
+    def test_same_count_file_replacement_invalidates_proposed_and_linked_pulls(self):
+        for linked in (False, True):
+            for side in ("head", "base"):
+                with self.subTest(linked=linked, side=side):
+                    self.setUp()
+                    pull = {
+                        "number": 42, "changed_files": 1,
+                        "base": {"repo": {"full_name": REPOSITORY}, "ref": "main", "sha": REVISION},
+                        "head": {"sha": "c" * 40},
+                    }
+                    if linked:
+                        self.responses[f"{ROOT}/contents/{SPEC_PATH}?ref={REVISION}"] = file(
+                            SPEC_PATH, "Implementation PR #42"
+                        )
+                    else:
+                        self.responses[f"{ROOT}/pulls?state=open&per_page=100&page=1"] = page([pull])
+                    self.responses[f"{ROOT}/pulls/42"] = pull
+                    files = f"{ROOT}/pulls/42/files?per_page=100&page=1"
+                    self.responses[files] = page([{"filename": "src/replacement.rs"}])
+
+                    def read(endpoint):
+                        if endpoint == files:
+                            pull[side]["sha"] = "d" * 40
+                        return self.read(endpoint)
+
+                    result = Inventory(read, self.limits).capture("now")
+                    self.assertFalse(result["complete"])
+                    self.assertIn("changed", result["gaps"][0])
 
     def test_unsafe_spec_path_never_selects_an_endpoint(self):
         self.responses[f"{ROOT}/contents/docs/specs?ref={REVISION}"] = [
