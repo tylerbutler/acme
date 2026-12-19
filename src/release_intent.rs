@@ -3,7 +3,6 @@ use crate::render::read_regular;
 use std::path::Path;
 
 const CHANGIE_CONFIG: &str = ".changie.yaml";
-const MISE_CONFIGS: [&str; 2] = [".mise.toml", "mise.toml"];
 
 pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), String> {
     let Some(module) = config
@@ -16,12 +15,62 @@ pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), String> {
     };
 
     match module.implementation {
-        ReleaseIntentImplementation::Changie => preflight_changie(module, root),
+        ReleaseIntentImplementation::Changie => preflight_changie(module, root, None),
+        ReleaseIntentImplementation::Trellis => preflight_trellis(module, root),
+    }
+}
+
+pub fn preflight_with_mise(
+    config: &FactoryConfig,
+    root: &Path,
+    mise_contents: &[u8],
+) -> Result<(), String> {
+    let Some(module) = config
+        .modules
+        .release_intent
+        .as_ref()
+        .filter(|module| module.enabled)
+    else {
+        return Ok(());
+    };
+    match module.implementation {
+        ReleaseIntentImplementation::Changie => {
+            preflight_changie(module, root, Some(mise_contents))
+        }
+        ReleaseIntentImplementation::Trellis => preflight_trellis(module, root),
+    }
+}
+
+pub fn preflight_authored_inputs(config: &FactoryConfig, root: &Path) -> Result<(), String> {
+    let Some(module) = config
+        .modules
+        .release_intent
+        .as_ref()
+        .filter(|module| module.enabled)
+    else {
+        return Ok(());
+    };
+    match module.implementation {
+        ReleaseIntentImplementation::Changie => preflight_changie_inputs(module, root),
         ReleaseIntentImplementation::Trellis => preflight_trellis(module, root),
     }
 }
 
 fn preflight_changie(
+    module: &crate::config::ReleaseIntentModuleConfig,
+    root: &Path,
+    mise_contents: Option<&[u8]>,
+) -> Result<(), String> {
+    preflight_changie_inputs(module, root)?;
+    let mise = match mise_contents {
+        Some(contents) => parse_mise(contents, "planned root mise config")?,
+        None => read_mise(root)?,
+    };
+    exact_tool_version(&mise, "changie")?;
+    Ok(())
+}
+
+fn preflight_changie_inputs(
     module: &crate::config::ReleaseIntentModuleConfig,
     root: &Path,
 ) -> Result<(), String> {
@@ -55,8 +104,6 @@ fn preflight_changie(
             );
         }
     }
-    let mise = read_mise(root)?;
-    exact_tool_version(&mise, "changie")?;
     Ok(())
 }
 
@@ -98,21 +145,14 @@ fn preflight_trellis(
 }
 
 fn read_mise(root: &Path) -> Result<toml::Value, String> {
-    let mut existing = Vec::new();
-    for path in MISE_CONFIGS {
-        if let Some(bytes) = read_regular(&root.join(path)).map_err(|error| error.to_string())? {
-            let text = std::str::from_utf8(&bytes)
-                .map_err(|_| format!("{path} must contain valid UTF-8 TOML"))?;
-            let value: toml::Value = toml::from_str(text)
-                .map_err(|_| format!("{path} must contain valid UTF-8 TOML"))?;
-            existing.push((path, value));
-        }
-    }
-    match existing.as_slice() {
-        [(_, value)] => Ok(value.clone()),
-        [] => Err("expected exactly one root mise.toml or .mise.toml".to_owned()),
-        _ => Err("both root mise.toml and .mise.toml are present".to_owned()),
-    }
+    let (path, bytes) = crate::mise_pin::read_root(root)?;
+    parse_mise(&bytes, &path)
+}
+
+fn parse_mise(contents: &[u8], path: &str) -> Result<toml::Value, String> {
+    let text = std::str::from_utf8(contents)
+        .map_err(|_| format!("{path} must contain valid UTF-8 TOML"))?;
+    toml::from_str(text).map_err(|_| format!("{path} must contain valid UTF-8 TOML"))
 }
 
 fn read_toml(root: &Path, path: &str) -> Result<toml::Value, String> {
@@ -173,7 +213,7 @@ fn is_pinned_rust_channel(channel: &str) -> bool {
         })
 }
 
-pub(crate) fn is_exact_tool_version(version: &str) -> bool {
+pub fn is_exact_tool_version(version: &str) -> bool {
     let version = version.strip_prefix('v').unwrap_or(version);
     if version.is_empty() || version.trim() != version {
         return false;

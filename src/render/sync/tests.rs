@@ -60,6 +60,7 @@ impl Workspace {
                 }],
             },
             &inventory,
+            None,
         )
     }
 
@@ -222,6 +223,7 @@ fn agent_retirement_declaration_requires_its_exact_former_owner() {
             path: OLD.to_owned(),
             sha256: hash(BYTES),
         }],
+        settings: None,
     };
     assert!(
         inventory
@@ -331,6 +333,7 @@ fn retired_path_cannot_be_used_as_a_planned_output() {
                 }],
             },
             &inventory,
+            None,
         );
         assert!(result.unwrap_err().0.contains("current inventory"));
         assert!(!workspace.0.join(OLD).exists());
@@ -431,4 +434,157 @@ fn retired_symlink_and_non_regular_targets_fail_without_writes() {
 fn builtin_catalog_claims_are_valid() {
     let inventory = OwnershipInventory::builtin().unwrap();
     assert!(!inventory.current.is_empty());
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn ownership_records_read_format_one_and_validate_format_two_setting_claims() {
+    let inventory = OwnershipInventory::builtin().unwrap();
+    let legacy = serde_json::json!({
+        "format_version": 1,
+        "acme_version": "N",
+        "entries": []
+    });
+    let old = inventory
+        .read_record(Some(&serde_json::to_vec(&legacy).unwrap()))
+        .unwrap();
+    assert!(old.entries.is_empty());
+    assert!(old.settings.is_empty());
+
+    let setting = serde_json::json!({
+        "module": "release_intent",
+        "path": "mise.toml",
+        "key": ["tools", "changie"],
+        "form": "string",
+        "last_value": "1.27.0"
+    });
+    let format_two = serde_json::json!({
+        "format_version": 2,
+        "acme_version": "N",
+        "entries": [],
+        "settings": [setting]
+    });
+    let current = inventory
+        .read_record(Some(&serde_json::to_vec(&format_two).unwrap()))
+        .unwrap();
+    assert_eq!(current.settings.len(), 1);
+    assert_eq!(current.settings[0].path, "mise.toml");
+
+    for (record, message) in [
+        (
+            serde_json::json!({
+                "format_version": 2,
+                "acme_version": "N",
+                "entries": []
+            }),
+            "requires setting claims",
+        ),
+        (
+            serde_json::json!({
+                "format_version": 1,
+                "acme_version": "N",
+                "entries": [],
+                "settings": [setting]
+            }),
+            "must not contain setting claims",
+        ),
+        (
+            serde_json::json!({
+                "format_version": 2,
+                "acme_version": "N",
+                "entries": [],
+                "settings": [{
+                    "module": "other",
+                    "path": "mise.toml",
+                    "key": ["tools", "changie"],
+                    "form": "string",
+                    "last_value": "1.27.0"
+                }]
+            }),
+            "unsupported setting ownership claim",
+        ),
+        (
+            serde_json::json!({
+                "format_version": 2,
+                "acme_version": "N",
+                "entries": [],
+                "settings": [{
+                    "module": "release_intent",
+                    "path": ".mise.toml",
+                    "key": ["tools", "changie", "version"],
+                    "form": "table",
+                    "last_value": "1.27.0"
+                }]
+            }),
+            "unsupported setting ownership claim",
+        ),
+        (
+            serde_json::json!({
+                "format_version": 2,
+                "acme_version": "N",
+                "entries": [],
+                "settings": [{
+                    "module": "release_intent",
+                    "path": "mise.toml",
+                    "key": ["tools", "changie"],
+                    "form": "future",
+                    "last_value": "1.27.0"
+                }]
+            }),
+            "malformed ownership record",
+        ),
+        (
+            serde_json::json!({
+                "format_version": 2,
+                "acme_version": "N",
+                "entries": [],
+                "settings": [{
+                    "module": "release_intent",
+                    "path": "mise.toml",
+                    "key": ["tools", "changie"],
+                    "form": "string",
+                    "last_value": "latest"
+                }]
+            }),
+            "unsupported setting ownership claim",
+        ),
+        (
+            serde_json::json!({
+                "format_version": 2,
+                "acme_version": "N",
+                "entries": [],
+                "settings": [setting, setting]
+            }),
+            "duplicate or overlapping setting ownership claims",
+        ),
+    ] {
+        let error = inventory
+            .read_record(Some(&serde_json::to_vec(&record).unwrap()))
+            .unwrap_err()
+            .0;
+        assert!(error.contains(message), "{error}");
+    }
+
+    let whole_file_inventory = OwnershipInventory::new(
+        vec![("mise.toml".to_owned(), "release_intent".to_owned())],
+        vec![],
+    )
+    .unwrap();
+    let overlapping = serde_json::json!({
+        "format_version": 2,
+        "acme_version": "N",
+        "entries": [{
+            "module": "release_intent",
+            "path": "mise.toml",
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        }],
+        "settings": [setting]
+    });
+    assert!(
+        whole_file_inventory
+            .read_record(Some(&serde_json::to_vec(&overlapping).unwrap()))
+            .unwrap_err()
+            .0
+            .contains("overlap")
+    );
 }

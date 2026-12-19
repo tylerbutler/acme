@@ -5,12 +5,14 @@ use acme::{
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
+const MANAGED_MARKER: &str = "# Managed by Acme. Edit acme.modules.release_intent.changie.pin_version in the factory config (default: factory/factory.toml).";
 static NEXT_PROJECT: AtomicU64 = AtomicU64::new(0);
 
 struct TempProject(PathBuf);
@@ -65,6 +67,15 @@ update_cargo_lock = false
     )
 }
 
+fn managed_changie_config(version: &str) -> String {
+    changie_config(true, "ubuntu-24.04").replace(
+        "version_files = [\"Cargo.toml:package.version\"]",
+        &format!(
+            "version_files = [\"Cargo.toml:package.version\"]\npin_management = \"managed\"\npin_version = \"{version}\""
+        ),
+    )
+}
+
 fn trellis_config() -> String {
     format!(
         "{}
@@ -113,6 +124,25 @@ fn changie_project(project: &TempProject, mise_name: &str, mise_contents: &str) 
         "[package]\nname = \"fixture\"\nversion = \"1.0.0\"\n",
     );
     project.write(mise_name, mise_contents);
+}
+
+fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn visit(root: &Path, path: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                visit(root, &path, files);
+            } else {
+                files.insert(
+                    path.strip_prefix(root).unwrap().to_owned(),
+                    fs::read(path).unwrap(),
+                );
+            }
+        }
+    }
+    let mut files = BTreeMap::new();
+    visit(root, root, &mut files);
+    files
 }
 
 fn assert_workflow_pins(workflow: &str) {
@@ -312,6 +342,296 @@ fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
                 .contains("${{ secrets.RELEASE_APP_ID }}")
         );
     }
+}
+
+#[test]
+#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
+fn managed_changie_sync_reconciles_pin_marker_record_and_form() {
+    let project = TempProject::new();
+    changie_project(
+        &project,
+        "mise.toml",
+        "[tools]\njust = \"latest\"\nchangie = '1.27.0' # local preview\n",
+    );
+    let config = managed_changie_config("1.27.0");
+    sync(&changie_config(true, "ubuntu-24.04"), &project.0, false).unwrap();
+    let mise_path = project.0.join("mise.toml");
+    let mise = fs::read_to_string(&mise_path)
+        .unwrap()
+        .replace("'1.27.0'", "'latest'");
+    fs::write(&mise_path, mise).unwrap();
+    let rendered = project.0.join("rendered");
+    assert!(render(&config, &project.0, &rendered).is_err());
+    assert!(!rendered.exists());
+
+    let before_check = snapshot(&project.0);
+    let preview = sync(&config, &project.0, true).unwrap();
+    assert!(!preview.is_clean());
+    assert_eq!(snapshot(&project.0), before_check);
+    let preview_text = preview.to_string();
+    assert!(preview_text.contains("release_intent mise.toml key=tools.changie"));
+    assert!(preview_text.contains("form=string"));
+    assert!(preview_text.contains("current=\"latest\""));
+    assert!(preview_text.contains("configured=\"1.27.0\""));
+
+    sync(&config, &project.0, false).unwrap();
+    let mut mise = fs::read_to_string(&mise_path).unwrap();
+    assert!(mise.contains(&format!(
+        "{MANAGED_MARKER}\nchangie = '1.27.0' # local preview"
+    )));
+    let record_path = project.0.join("factory/managed-files.json");
+    let mut record: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+    assert_eq!(record["format_version"], 2);
+    assert_eq!(
+        record["settings"],
+        json!([{
+            "module": "release_intent",
+            "path": "mise.toml",
+            "key": ["tools", "changie"],
+            "form": "string",
+            "last_value": "1.27.0"
+        }])
+    );
+    assert!(sync(&config, &project.0, true).unwrap().is_clean());
+
+    let rendered = project.0.join("rendered");
+    render(&config, &project.0, &rendered).unwrap();
+    assert!(!rendered.join("mise.toml").exists());
+    assert!(!rendered.join(".mise.toml").exists());
+    assert!(!rendered.join("factory/managed-files.json").exists());
+
+    mise = mise.replace(&format!("{MANAGED_MARKER}\n"), "");
+    fs::write(&mise_path, &mise).unwrap();
+    let before_check = snapshot(&project.0);
+    let preview = sync(&config, &project.0, true).unwrap();
+    assert!(preview.to_string().contains("marker=restore"));
+    assert_eq!(snapshot(&project.0), before_check);
+    sync(&config, &project.0, false).unwrap();
+
+    let next = managed_changie_config("1.28.0");
+    let before_check = snapshot(&project.0);
+    let preview = sync(&next, &project.0, true).unwrap();
+    assert!(preview.to_string().contains("recorded=\"1.27.0\""));
+    assert!(preview.to_string().contains("configured=\"1.28.0\""));
+    assert_eq!(snapshot(&project.0), before_check);
+    sync(&next, &project.0, false).unwrap();
+    assert!(
+        fs::read_to_string(&mise_path)
+            .unwrap()
+            .contains("changie = '1.28.0' # local preview")
+    );
+
+    mise = fs::read_to_string(&mise_path)
+        .unwrap()
+        .replace("'1.28.0'", "'1.26.0'");
+    fs::write(&mise_path, &mise).unwrap();
+    let preview = sync(&next, &project.0, true).unwrap();
+    assert!(preview.to_string().contains("recorded=\"1.28.0\""));
+    assert!(preview.to_string().contains("current=\"1.26.0\""));
+    assert_eq!(fs::read_to_string(&mise_path).unwrap(), mise);
+    sync(&next, &project.0, false).unwrap();
+    assert!(
+        fs::read_to_string(&mise_path)
+            .unwrap()
+            .contains("changie = '1.28.0' # local preview")
+    );
+
+    let update_and_drift = managed_changie_config("1.29.0");
+    mise = fs::read_to_string(&mise_path)
+        .unwrap()
+        .replace("'1.28.0'", "'1.26.0'");
+    fs::write(&mise_path, &mise).unwrap();
+    sync(&update_and_drift, &project.0, false).unwrap();
+    assert!(
+        fs::read_to_string(&mise_path)
+            .unwrap()
+            .contains("changie = '1.29.0' # local preview")
+    );
+
+    let record_only = managed_changie_config("1.30.0");
+    mise = fs::read_to_string(&mise_path)
+        .unwrap()
+        .replace("'1.29.0'", "'1.30.0'");
+    fs::write(&mise_path, &mise).unwrap();
+    let before_check = snapshot(&project.0);
+    let preview = sync(&record_only, &project.0, true).unwrap();
+    assert!(preview.metadata_changed);
+    assert!(preview.updates.is_empty());
+    assert!(preview.to_string().contains("recorded=\"1.29.0\""));
+    assert!(preview.to_string().contains("current=\"1.30.0\""));
+    assert_eq!(snapshot(&project.0), before_check);
+    sync(&record_only, &project.0, false).unwrap();
+    assert_eq!(
+        fs::read(&mise_path).unwrap(),
+        before_check[Path::new("mise.toml")]
+    );
+
+    mise = fs::read_to_string(&mise_path)
+        .unwrap()
+        .replace(&format!("{MANAGED_MARKER}\n"), "")
+        .replace("changie = '1.30.0' # local preview\n", "");
+    fs::write(&mise_path, &mise).unwrap();
+    sync(&record_only, &project.0, false).unwrap();
+    mise = fs::read_to_string(&mise_path).unwrap();
+    assert!(mise.contains(&format!("{MANAGED_MARKER}\nchangie = \"1.30.0\"")));
+
+    mise = mise.replace(
+        &format!("{MANAGED_MARKER}\nchangie = \"1.30.0\"\n"),
+        &format!("{MANAGED_MARKER}\nchangie = {{ version = \"1.30.0\", source = \"aqua\" }}\n"),
+    );
+    fs::write(&mise_path, &mise).unwrap();
+    let preview = sync(&record_only, &project.0, true).unwrap();
+    assert!(preview.metadata_changed);
+    assert!(preview.to_string().contains("form=table"));
+    sync(&record_only, &project.0, false).unwrap();
+    record = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+    assert_eq!(record["settings"][0]["form"], "table");
+
+    mise = format!(
+        "[tools]\njust = \"latest\"\n{MANAGED_MARKER}\n[tools.changie]\nversion = \"1.30.0\" # local\nsource = \"aqua\"\n"
+    );
+    fs::write(&mise_path, &mise).unwrap();
+    let preview = sync(&record_only, &project.0, true).unwrap();
+    assert!(!preview.is_clean());
+    assert_eq!(
+        snapshot(&project.0)[Path::new("mise.toml")],
+        mise.as_bytes()
+    );
+    sync(&record_only, &project.0, false).unwrap();
+    mise = fs::read_to_string(&mise_path).unwrap();
+    assert!(mise.contains(&format!(
+        "[tools.changie]\n{MANAGED_MARKER}\nversion = \"1.30.0\" # local"
+    )));
+    assert!(!mise.contains(&format!("{MANAGED_MARKER}\n[tools.changie]")));
+    assert!(sync(&record_only, &project.0, true).unwrap().is_clean());
+
+    let validated = changie_config(true, "ubuntu-24.04");
+    sync(&validated, &project.0, false).unwrap();
+    mise = fs::read_to_string(&mise_path).unwrap();
+    assert!(mise.contains("version = \"1.30.0\" # local"));
+    assert!(!mise.contains(MANAGED_MARKER));
+    record = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+    assert_eq!(record["format_version"], 1);
+    assert!(record.get("settings").is_none());
+}
+
+#[test]
+fn managed_changie_conflicts_fail_before_any_checkout_changes() {
+    for (mise, alternate, message) in [
+        (
+            "[tools]\nchangie = { os = [\"linux\"] }\n",
+            None,
+            "needs a string version",
+        ),
+        (
+            "[tools.other]\njust = \"latest\"\n",
+            None,
+            "implicit [tools] table",
+        ),
+        (
+            "[tools]\nchangie = \"latest\"\n",
+            Some("[tools]\nchangie = \"1.27.0\"\n"),
+            "both root mise.toml and .mise.toml",
+        ),
+        ("[tools\nchangie = \"latest\"\n", None, "valid UTF-8 TOML"),
+    ] {
+        let project = TempProject::new();
+        changie_project(&project, "mise.toml", mise);
+        if let Some(alternate) = alternate {
+            project.write(".mise.toml", alternate);
+        }
+        let before = snapshot(&project.0);
+        for check in [true, false] {
+            let error = sync(&managed_changie_config("1.27.0"), &project.0, check)
+                .expect_err("unsafe or unsupported mise input must fail");
+            assert!(error.contains(message), "{error}");
+            assert_eq!(snapshot(&project.0), before);
+        }
+    }
+}
+
+#[test]
+fn unmanaged_changie_keeps_an_exact_pin_without_claim_or_marker() {
+    let project = TempProject::new();
+    changie_project(
+        &project,
+        "mise.toml",
+        "[tools]\nchangie = '1.27.0' # project\n",
+    );
+    let config = changie_config(true, "ubuntu-24.04").replace(
+        "version_files = [\"Cargo.toml:package.version\"]",
+        "version_files = [\"Cargo.toml:package.version\"]\npin_management = \"unmanaged\"",
+    );
+    let before = fs::read(project.0.join("mise.toml")).unwrap();
+    sync(&config, &project.0, false).unwrap();
+    assert_eq!(fs::read(project.0.join("mise.toml")).unwrap(), before);
+    let record: Value =
+        serde_json::from_slice(&fs::read(project.0.join("factory/managed-files.json")).unwrap())
+            .unwrap();
+    assert_eq!(record["format_version"], 1);
+    assert!(record.get("settings").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn changelog_check_rejects_a_head_only_pin_when_the_trusted_base_is_latest() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.28.0\"\n");
+    let output = project.0.join("rendered");
+    render(&changie_config(true, "ubuntu-24.04"), &project.0, &output).unwrap();
+    let workflow =
+        fs::read_to_string(output.join(".github/workflows/changelog-check.yml")).unwrap();
+    let step = workflow
+        .split("      - name: ")
+        .find(|step| step.starts_with("Validate trusted Changie pin before setup\n"))
+        .unwrap();
+    let script = literal_block_scalar(step, "run").unwrap();
+
+    let runner = TempProject::new();
+    let runner_temp = runner.0.join("runner temp");
+    let bin = runner.0.join("bin");
+    fs::create_dir(&runner_temp).unwrap();
+    fs::create_dir(&bin).unwrap();
+    fs::write(
+        runner_temp.join("acme-trusted-mise.toml"),
+        "[tools]\nchangie = \"latest\"\n",
+    )
+    .unwrap();
+    let python = Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()
+        .unwrap();
+    assert!(python.status.success());
+    let python = String::from_utf8(python.stdout).unwrap().trim().to_owned();
+    let mise = bin.join("mise");
+    fs::write(&mise, format!("#!/bin/sh\nprintf '%s\\n' '{python}'\n")).unwrap();
+    let mut permissions = fs::metadata(&mise).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&mise, permissions).unwrap();
+
+    let output = Command::new("/bin/bash")
+        .args(["-euo", "pipefail", "-c", &script])
+        .current_dir(&project.0)
+        .env("PATH", &bin)
+        .env("RUNNER_TEMP", &runner_temp)
+        .env("GITHUB_WORKSPACE", &project.0)
+        .env("GITHUB_ENV", runner_temp.join("github-env"))
+        .env("GITHUB_OUTPUT", runner_temp.join("github-output"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("Trusted mise config must define one exact Changie version.")
+    );
+    assert!(project.0.join("mise.toml").is_file());
+    assert!(
+        fs::read_to_string(project.0.join("mise.toml"))
+            .unwrap()
+            .contains("changie = \"1.28.0\"")
+    );
 }
 
 fn assert_python_config_is_isolated(project: &TempProject, config: &str, workflow_path: &str) {
@@ -850,6 +1170,72 @@ fn doctor_checks_rendered_release_workflows_and_ignores_disabled_module() {
             .iter()
             .any(|check| check.id.starts_with("github.release-intent."))
     );
+}
+
+#[test]
+fn doctor_separates_managed_pin_compatibility_claim_drift_and_pending_changes() {
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    let managed = managed_changie_config("1.27.0");
+    sync(&managed, &project.0, false).unwrap();
+    let config = FactoryConfig::from_toml(&managed).unwrap();
+    let github = ReleaseGitHub {
+        response: Err(GitHubError::ApiFailure),
+        calls: RefCell::new(Vec::new()),
+    };
+
+    let before = snapshot(&project.0);
+    let report = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
+    assert!(check_doctor(&report, "local.release-intent.pin.compatibility").passed);
+    assert!(check_doctor(&report, "local.release-intent.pin.claim").passed);
+    assert!(check_doctor(&report, "local.release-intent.pin.drift").passed);
+    assert!(check_doctor(&report, "local.release-intent.pin.pending").passed);
+    assert_eq!(snapshot(&project.0), before);
+
+    let changed_config = FactoryConfig::from_toml(&managed_changie_config("1.28.0")).unwrap();
+    let report = run_doctor_with_compiled_inputs(&changed_config, &project.0, &github, None);
+    assert!(check_doctor(&report, "local.release-intent.pin.compatibility").passed);
+    assert!(check_doctor(&report, "local.release-intent.pin.claim").passed);
+    assert!(check_doctor(&report, "local.release-intent.pin.drift").passed);
+    assert!(!check_doctor(&report, "local.release-intent.pin.pending").passed);
+
+    let mise_path = project.0.join("mise.toml");
+    let mise = fs::read_to_string(&mise_path)
+        .unwrap()
+        .replace("1.27.0", "1.26.0");
+    fs::write(&mise_path, mise).unwrap();
+    let report = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
+    assert!(check_doctor(&report, "local.release-intent.pin.compatibility").passed);
+    assert!(check_doctor(&report, "local.release-intent.pin.claim").passed);
+    assert!(!check_doctor(&report, "local.release-intent.pin.drift").passed);
+    assert!(!check_doctor(&report, "local.release-intent.pin.pending").passed);
+
+    let mise = fs::read_to_string(&mise_path)
+        .unwrap()
+        .replace("changie = \"1.26.0\"", "changie = { version = \"1.26.0\" }");
+    fs::write(&mise_path, mise).unwrap();
+    let report = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
+    assert!(check_doctor(&report, "local.release-intent.pin.compatibility").passed);
+    assert!(check_doctor(&report, "local.release-intent.pin.claim").passed);
+    assert!(!check_doctor(&report, "local.release-intent.pin.drift").passed);
+    assert!(!check_doctor(&report, "local.release-intent.pin.pending").passed);
+
+    fs::remove_file(project.0.join("factory/managed-files.json")).unwrap();
+    let report = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
+    assert!(!check_doctor(&report, "local.release-intent.pin.claim").passed);
+    assert!(!check_doctor(&report, "local.release-intent.pin.pending").passed);
+
+    let disabled_project = TempProject::new();
+    changie_project(
+        &disabled_project,
+        "mise.toml",
+        "[tools]\nchangie = \"1.27.0\"\n",
+    );
+    sync(&managed, &disabled_project.0, false).unwrap();
+    let disabled = FactoryConfig::from_toml(&changie_config(false, "ubuntu-24.04")).unwrap();
+    let report = run_doctor_with_compiled_inputs(&disabled, &disabled_project.0, &github, None);
+    assert!(!check_doctor(&report, "local.release-intent.pin.claim").passed);
+    assert!(!check_doctor(&report, "local.release-intent.pin.pending").passed);
 }
 
 fn check_doctor<'a>(report: &'a acme::DoctorReport, id: &str) -> &'a acme::Check {

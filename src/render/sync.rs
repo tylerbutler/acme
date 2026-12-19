@@ -36,6 +36,7 @@ pub struct SyncReport {
     pub updates: Vec<String>,
     pub removals: Vec<String>,
     pub metadata_changed: bool,
+    pub settings: Vec<SettingPreview>,
 }
 
 impl SyncReport {
@@ -45,6 +46,7 @@ impl SyncReport {
             && self.updates.is_empty()
             && self.removals.is_empty()
             && !self.metadata_changed
+            && self.settings.iter().all(|setting| !setting.pending)
     }
 }
 
@@ -60,11 +62,44 @@ impl fmt::Display for SyncReport {
         for (path, action) in changes {
             writeln!(formatter, "{action} {path}")?;
         }
+        for setting in &self.settings {
+            writeln!(
+                formatter,
+                "setting {} {} key={} form={} recorded={} current={} configured={} marker={} record={}",
+                setting.module,
+                setting.path,
+                setting.key.join("."),
+                setting.form,
+                display_value(setting.recorded.as_deref()),
+                display_value(setting.current.as_deref()),
+                display_value(setting.configured.as_deref()),
+                setting.marker_action,
+                setting.record_action,
+            )?;
+        }
         if self.metadata_changed {
             writeln!(formatter, "update {RECORD}")?;
         }
         Ok(())
     }
+}
+
+#[derive(Debug)]
+pub struct SettingPreview {
+    pub module: String,
+    pub path: String,
+    pub key: Vec<String>,
+    pub form: String,
+    pub recorded: Option<String>,
+    pub current: Option<String>,
+    pub configured: Option<String>,
+    pub marker_action: String,
+    pub record_action: String,
+    pub pending: bool,
+}
+
+fn display_value(value: Option<&str>) -> String {
+    value.map_or_else(|| "-".to_owned(), |value| format!("{value:?}"))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -73,9 +108,34 @@ struct OwnershipRecord {
     format_version: u32,
     acme_version: String,
     entries: Vec<OwnedFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settings: Option<Vec<OwnedSetting>>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct OwnedSetting {
+    module: String,
+    path: String,
+    key: Vec<String>,
+    form: crate::mise_pin::PinForm,
+    last_value: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SettingClaim {
+    pub path: String,
+    pub form: crate::mise_pin::PinForm,
+    pub last_value: String,
+}
+
+#[derive(Debug, Default)]
+struct OwnershipState {
+    entries: Vec<OwnedFile>,
+    settings: Vec<OwnedSetting>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct OwnedFile {
     module: String,
@@ -116,9 +176,16 @@ pub fn sync_repository_with_compiled_inputs(
     let inventory = OwnershipInventory::builtin()?;
     reject_existing_ci_handoff(config, &root, &inventory)?;
     reject_existing_release_dist_handoff(config, &root, &inventory)?;
-    let plan = final_byte_plan(config, &root, compiled_inputs)
+    let plan = final_byte_plan(config, &root, compiled_inputs, false)
         .map_err(|error| SyncError(error.to_string()))?;
-    synchronize_with_inventory(&root, check, BTreeMap::new(), plan, &inventory)
+    synchronize_with_inventory(
+        &root,
+        check,
+        BTreeMap::new(),
+        plan,
+        &inventory,
+        Some(config),
+    )
 }
 
 /// Initialize from explicitly approved bytes without replacing existing config.
@@ -150,7 +217,7 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     let library_inputs = prepare_init(&config, preset, &root, &bytes, &mut changes)?;
     let plan = m2_byte_plan_with_inputs(&render_plan, preset, library_inputs.as_ref())
         .map_err(|error| SyncError(error.to_string()))?;
-    synchronize_with_changes(&root, false, changes, plan)
+    synchronize_with_changes(&root, false, changes, plan, &config)
 }
 
 pub fn checked_root(root: &Path, label: &str) -> Result<PathBuf, SyncError> {
@@ -180,13 +247,36 @@ pub fn checked_root(root: &Path, label: &str) -> Result<PathBuf, SyncError> {
     Ok(root)
 }
 
+pub fn release_intent_pin_claim(root: &Path) -> Result<Option<SettingClaim>, SyncError> {
+    let inventory = OwnershipInventory::builtin()?;
+    let bytes = read_regular(&root.join(RECORD))?;
+    let state = inventory.read_record(bytes.as_deref())?;
+    Ok(state
+        .settings
+        .into_iter()
+        .find(|setting| setting.module == "release_intent")
+        .map(|setting| SettingClaim {
+            path: setting.path,
+            form: setting.form,
+            last_value: setting.last_value,
+        }))
+}
+
 fn synchronize_with_changes(
     root: &Path,
     check: bool,
     changes: BTreeMap<String, Change>,
     plan: BytePlan,
+    config: &FactoryConfig,
 ) -> Result<SyncReport, SyncError> {
-    synchronize_with_inventory(root, check, changes, plan, &OwnershipInventory::builtin()?)
+    synchronize_with_inventory(
+        root,
+        check,
+        changes,
+        plan,
+        &OwnershipInventory::builtin()?,
+        Some(config),
+    )
 }
 
 fn synchronize_with_inventory(
@@ -195,10 +285,16 @@ fn synchronize_with_inventory(
     mut changes: BTreeMap<String, Change>,
     plan: BytePlan,
     inventory: &OwnershipInventory,
+    config: Option<&FactoryConfig>,
 ) -> Result<SyncReport, SyncError> {
     let record_path = root.join(RECORD);
     let old_bytes = read_regular(&record_path)?;
     let old = inventory.read_record(old_bytes.as_deref())?;
+    let settings = if let Some(config) = config {
+        plan_settings(root, config, &old.entries, &old.settings, &mut changes)?
+    } else {
+        SettingPlan::default()
+    };
     let mut desired = BTreeMap::new();
     let mut entries = Vec::new();
     super::validate_byte_outputs(&plan.outputs).map_err(|error| SyncError(error.to_string()))?;
@@ -217,7 +313,7 @@ fn synchronize_with_inventory(
         });
         desired.insert(path, output.contents);
     }
-    for entry in old {
+    for entry in old.entries {
         let before = read_regular(&root.join(&entry.path))?;
         if let Some(bytes) = &before {
             if hash(bytes) != entry.sha256 {
@@ -244,10 +340,12 @@ fn synchronize_with_inventory(
             );
         }
     }
+    validate_setting_collisions(&entries, &settings.claims)?;
     let record = OwnershipRecord {
-        format_version: 1,
+        format_version: if settings.claims.is_empty() { 1 } else { 2 },
         acme_version: plan.acme_version.to_owned(),
         entries,
+        settings: (!settings.claims.is_empty()).then_some(settings.claims),
     };
     let mut new_bytes = serde_json::to_vec_pretty(&record)
         .map_err(|error| SyncError(format!("cannot encode ownership record: {error}")))?;
@@ -263,6 +361,7 @@ fn synchronize_with_inventory(
         updates: Vec::new(),
         removals: Vec::new(),
         metadata_changed: old_bytes.as_ref() != Some(&new_bytes),
+        settings: settings.previews,
     };
     for (path, change) in &changes {
         match (&change.before, &change.after) {
@@ -284,6 +383,165 @@ fn synchronize_with_inventory(
     Ok(report)
 }
 
+#[derive(Default)]
+struct SettingPlan {
+    claims: Vec<OwnedSetting>,
+    previews: Vec<SettingPreview>,
+}
+
+#[allow(clippy::too_many_lines)]
+fn plan_settings(
+    root: &Path,
+    config: &FactoryConfig,
+    previous_files: &[OwnedFile],
+    previous: &[OwnedSetting],
+    changes: &mut BTreeMap<String, Change>,
+) -> Result<SettingPlan, SyncError> {
+    let previous = previous
+        .iter()
+        .find(|setting| setting.module == "release_intent");
+    let managed = config
+        .modules
+        .release_intent
+        .as_ref()
+        .filter(|module| module.enabled)
+        .filter(|module| {
+            module.implementation == crate::config::ReleaseIntentImplementation::Changie
+        })
+        .and_then(|module| module.changie.as_ref())
+        .filter(|changie| changie.pin_management == crate::config::ChangiePinManagement::Managed);
+
+    if let Some(changie) = managed {
+        let configured = changie
+            .pin_version
+            .as_deref()
+            .expect("managed pin configuration is validated");
+        let (path, before) = crate::mise_pin::read_root(root).map_err(SyncError)?;
+        if previous.is_some_and(|claim| claim.path != path) {
+            return Err(SyncError(format!(
+                "managed Changie pin root changed from {}; hand off the existing claim before changing the root mise filename",
+                previous.unwrap().path
+            )));
+        }
+        if previous_files.iter().any(|entry| entry.path == path) {
+            return Err(SyncError(format!(
+                "whole-file ownership and setting ownership overlap at {path}"
+            )));
+        }
+        let after = crate::mise_pin::manage(&path, &before, configured).map_err(SyncError)?;
+        crate::release_intent::preflight_with_mise(config, root, &after).map_err(SyncError)?;
+        let current = crate::mise_pin::observe(&path, &before).map_err(SyncError)?;
+        let updated = crate::mise_pin::observe(&path, &after).map_err(SyncError)?;
+        let claim = OwnedSetting {
+            module: "release_intent".to_owned(),
+            path: path.clone(),
+            key: vec!["tools".to_owned(), "changie".to_owned()],
+            form: updated.form.unwrap_or(crate::mise_pin::PinForm::String),
+            last_value: configured.to_owned(),
+        };
+        let record_action = match previous {
+            None => "claim",
+            Some(previous) if previous == &claim => "keep",
+            Some(_) => "update",
+        };
+        let pending = before != after || previous != Some(&claim);
+        if before != after {
+            changes.insert(
+                path.clone(),
+                Change {
+                    before: Some(before),
+                    after: Some(after),
+                },
+            );
+        }
+        return Ok(SettingPlan {
+            claims: vec![claim.clone()],
+            previews: vec![SettingPreview {
+                module: claim.module,
+                path,
+                key: claim.key,
+                form: format!("{:?}", claim.form).to_lowercase(),
+                recorded: previous.map(|setting| setting.last_value.clone()),
+                current: current.value,
+                configured: Some(configured.to_owned()),
+                marker_action: if current.marker { "keep" } else { "restore" }.to_owned(),
+                record_action: record_action.to_owned(),
+                pending,
+            }],
+        });
+    }
+
+    crate::release_intent::preflight(config, root).map_err(SyncError)?;
+    let Some(previous) = previous else {
+        return Ok(SettingPlan::default());
+    };
+    let (path, before) = crate::mise_pin::read_root(root).map_err(SyncError)?;
+    if previous.path != path {
+        return Err(SyncError(format!(
+            "managed Changie pin root changed from {}; hand off the existing claim before changing the root mise filename",
+            previous.path
+        )));
+    }
+    let after = crate::mise_pin::relinquish(&path, &before).map_err(SyncError)?;
+    let current = crate::mise_pin::observe(&path, &before).map_err(SyncError)?;
+    if before != after {
+        changes.insert(
+            path.clone(),
+            Change {
+                before: Some(before),
+                after: Some(after),
+            },
+        );
+    }
+    Ok(SettingPlan {
+        claims: Vec::new(),
+        previews: vec![SettingPreview {
+            module: previous.module.clone(),
+            path,
+            key: previous.key.clone(),
+            form: format!("{:?}", previous.form).to_lowercase(),
+            recorded: Some(previous.last_value.clone()),
+            current: current.value,
+            configured: None,
+            marker_action: if current.marker { "remove" } else { "none" }.to_owned(),
+            record_action: "relinquish".to_owned(),
+            pending: true,
+        }],
+    })
+}
+
+fn validate_setting_collisions(
+    entries: &[OwnedFile],
+    settings: &[OwnedSetting],
+) -> Result<(), SyncError> {
+    for setting in settings {
+        if entries.iter().any(|entry| entry.path == setting.path) {
+            return Err(SyncError(format!(
+                "whole-file ownership and setting ownership overlap at {}",
+                setting.path
+            )));
+        }
+    }
+    for (index, setting) in settings.iter().enumerate() {
+        for other in settings.iter().skip(index + 1) {
+            if setting.path == other.path && setting_keys_overlap(&setting.key, &other.key) {
+                return Err(SyncError(format!(
+                    "overlapping setting ownership claims at {}:{}",
+                    setting.path,
+                    setting.key.join(".")
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn setting_keys_overlap(left: &[String], right: &[String]) -> bool {
+    left.iter()
+        .zip(right)
+        .all(|(left_part, right_part)| left_part == right_part)
+}
+
 fn reject_existing_ci_handoff(
     config: &FactoryConfig,
     root: &Path,
@@ -295,6 +553,7 @@ fn reject_existing_ci_handoff(
     let record_path = root.join(RECORD);
     let old = inventory.read_record(read_regular(&record_path)?.as_deref())?;
     let owned_ci: Vec<&str> = old
+        .entries
         .iter()
         .filter(|entry| entry.module == "ci")
         .map(|entry| entry.path.as_str())
@@ -320,7 +579,11 @@ fn reject_existing_release_dist_handoff(
     }
     let record_path = root.join(RECORD);
     let old = inventory.read_record(read_regular(&record_path)?.as_deref())?;
-    if old.iter().any(|entry| entry.path == "dist-workspace.toml") {
+    if old
+        .entries
+        .iter()
+        .any(|entry| entry.path == "dist-workspace.toml")
+    {
         return Err(SyncError(format!(
             "cannot switch acme.modules.release.dist_config from generated to existing while ownership record owns dist-workspace.toml; hand off or remove dist-workspace.toml and update {RECORD} manually before running acme sync"
         )));
@@ -346,7 +609,6 @@ fn prepare_init(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_error(&record_path, &error)),
     }
-    crate::release_intent::preflight(config, root).map_err(SyncError)?;
     let library_inputs = if config.modules.ci.enabled {
         match preset {
             Preset::RustCli => {
@@ -489,17 +751,30 @@ impl OwnershipInventory {
         Self::new(current, retired)
     }
 
-    fn read_record(&self, bytes: Option<&[u8]>) -> Result<Vec<OwnedFile>, SyncError> {
+    fn read_record(&self, bytes: Option<&[u8]>) -> Result<OwnershipState, SyncError> {
         let Some(bytes) = bytes else {
-            return Ok(Vec::new());
+            return Ok(OwnershipState::default());
         };
         let record: OwnershipRecord = serde_json::from_slice(bytes)
             .map_err(|error| SyncError(format!("malformed ownership record: {error}")))?;
-        if record.format_version != 1 {
-            return Err(SyncError(format!(
-                "unsupported ownership record format version: {}",
-                record.format_version
-            )));
+        let settings = record.settings.unwrap_or_default();
+        match record.format_version {
+            1 if !settings.is_empty() => {
+                return Err(SyncError(
+                    "format 1 ownership record must not contain setting claims".to_owned(),
+                ));
+            }
+            2 if settings.is_empty() => {
+                return Err(SyncError(
+                    "format 2 ownership record requires setting claims".to_owned(),
+                ));
+            }
+            1 | 2 => {}
+            version => {
+                return Err(SyncError(format!(
+                    "unsupported ownership record format version: {version}"
+                )));
+            }
         }
         if record.acme_version.is_empty()
             || record
@@ -542,8 +817,58 @@ impl OwnershipInventory {
                 )));
             }
         }
-        Ok(record.entries)
+        validate_record_settings(&record.entries, &settings)?;
+        Ok(OwnershipState {
+            entries: record.entries,
+            settings,
+        })
     }
+}
+
+fn validate_record_settings(
+    entries: &[OwnedFile],
+    settings: &[OwnedSetting],
+) -> Result<(), SyncError> {
+    let mut previous: Option<(&str, &[String])> = None;
+    for setting in settings {
+        if setting.module != "release_intent"
+            || !matches!(setting.path.as_str(), ".mise.toml" | "mise.toml")
+            || setting.key != ["tools", "changie"]
+            || !crate::release_intent::is_exact_tool_version(&setting.last_value)
+        {
+            return Err(SyncError(format!(
+                "unsupported setting ownership claim: {}:{}",
+                setting.path,
+                setting.key.join(".")
+            )));
+        }
+        if entries.iter().any(|entry| entry.path == setting.path) {
+            return Err(SyncError(format!(
+                "whole-file ownership and setting ownership overlap at {}",
+                setting.path
+            )));
+        }
+        if previous.is_some_and(|(path, key)| {
+            (path, key) > (setting.path.as_str(), setting.key.as_slice())
+        }) {
+            return Err(SyncError(
+                "setting ownership claims must be sorted by path and key".to_owned(),
+            ));
+        }
+        previous = Some((&setting.path, &setting.key));
+    }
+    for (index, setting) in settings.iter().enumerate() {
+        for other in settings.iter().skip(index + 1) {
+            if setting.path == other.path && setting_keys_overlap(&setting.key, &other.key) {
+                return Err(SyncError(format!(
+                    "duplicate or overlapping setting ownership claims at {}:{}",
+                    setting.path,
+                    setting.key.join(".")
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn hash(bytes: &[u8]) -> String {

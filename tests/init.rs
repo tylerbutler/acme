@@ -1156,6 +1156,41 @@ fn changie_init_preflights_and_records_both_stable_release_intent_outputs() {
 }
 
 #[test]
+fn changie_managed_init_edits_and_claims_the_pin_once() {
+    let workspace = Workspace::new();
+    workspace.change(|config| {
+        let release_intent: toml::Value = toml::from_str(
+            "[modules.release_intent]\nenabled = true\nimplementation = \"changie\"\n\
+             [modules.release_intent.changie]\nversion_files = [\"Cargo.toml:package.version\"]\n\
+             update_cargo_lock = false\npin_management = \"managed\"\npin_version = \"1.28.0\"\n",
+        )
+        .unwrap();
+        config["modules"].as_table_mut().unwrap().insert(
+            "release_intent".to_owned(),
+            release_intent["modules"]["release_intent"].clone(),
+        );
+    });
+    workspace.write(".changie.yaml", "changesDir: .changes\n");
+    workspace.write(
+        ".mise.toml",
+        "[tools]\njust = \"latest\"\nchangie = \"latest\"\n",
+    );
+
+    succeeds(&workspace.run(&["init"]));
+    let mise = fs::read_to_string(workspace.0.join(".mise.toml")).unwrap();
+    assert!(mise.contains(
+        "# Managed by Acme. Edit acme.modules.release_intent.changie.pin_version in the factory config (default: factory/factory.toml).\nchangie = \"1.28.0\""
+    ));
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(workspace.0.join(RECORD)).unwrap()).unwrap();
+    assert_eq!(record["format_version"], 2);
+    assert_eq!(record["settings"][0]["last_value"], "1.28.0");
+    succeeds(&workspace.run(&["sync", "--check"]));
+
+    workspace.rejects(&["init"], "ownership record");
+}
+
+#[test]
 fn invalid_release_intent_prerequisite_blocks_init_before_writes() {
     let workspace = Workspace::new();
     workspace.change(|config| {

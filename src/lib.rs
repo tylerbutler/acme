@@ -11,6 +11,7 @@ pub mod dispatch;
 pub mod doctor;
 pub mod github_state;
 pub mod manifest;
+pub(crate) mod mise_pin;
 mod presets;
 mod release;
 pub(crate) mod release_intent;

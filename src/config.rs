@@ -983,6 +983,7 @@ fn default_release_branch() -> String {
     "release/pending".to_owned()
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)]
 const fn changie_pin_management_is_validated(value: &ChangiePinManagement) -> bool {
     matches!(value, ChangiePinManagement::Validated)
 }
@@ -1044,7 +1045,7 @@ impl ChangieReleaseIntentConfig {
         validate_plain_string("pr_title_template", &self.pr_title_template)?;
         if self.pr_title_template.is_empty() || !valid_title_template(&self.pr_title_template) {
             return Err(
-                "Changie pr_title_template may contain only the {version} placeholder".to_owned(),
+                "Changie pr_title_template may contain only the version placeholder".to_owned(),
             );
         }
         if let Some(hint) = &self.missing_entry_hint {

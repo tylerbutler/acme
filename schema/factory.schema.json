@@ -356,8 +356,42 @@
         "pull_request"
       ]
     },
+    "ChangiePinManagement": {
+      "type": "string",
+      "enum": [
+        "managed",
+        "validated",
+        "unmanaged"
+      ]
+    },
     "ChangieReleaseIntentConfig": {
       "type": "object",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "pin_management"
+            ],
+            "properties": {
+              "pin_management": {
+                "const": "managed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "pin_version"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "pin_version"
+              ]
+            }
+          }
+        }
+      ],
       "required": [
         "version_files"
       ],
@@ -372,6 +406,16 @@
             "pattern": "\\$\\{\\{"
           },
           "pattern": "^[^\\x00-\\x1f\\x7f]*$"
+        },
+        "pin_management": {
+          "$ref": "#/definitions/ChangiePinManagement"
+        },
+        "pin_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^v?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?(?:\\+[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?$"
         },
         "pr_title_template": {
           "default": "Release {version}",

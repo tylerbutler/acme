@@ -23,7 +23,7 @@ pub use output::{RenderError, render_to_directory, render_to_directory_with_comp
 pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
 };
-pub(crate) use sync::{check_directories, checked_root, read_regular};
+pub(crate) use sync::{check_directories, checked_root, read_regular, release_intent_pin_claim};
 
 #[cfg(target_os = "macos")]
 pub(crate) fn resolve_os_root_alias(path: &Path) -> PathBuf {
@@ -125,6 +125,7 @@ pub(crate) fn render_planned_output(
 pub(crate) fn m2_byte_plan(
     config: &FactoryConfig,
     root: &Path,
+    check_release_intent: bool,
 ) -> Result<BytePlan, RenderPlanError> {
     let preset = validate_config(config)?;
     let plan = build_render_plan(config)?;
@@ -132,7 +133,9 @@ pub(crate) fn m2_byte_plan(
         crate::release::preflight(config, root)
             .map_err(|error| RenderPlanError(error.to_string()))?;
     }
-    crate::release_intent::preflight(config, root).map_err(RenderPlanError)?;
+    if check_release_intent {
+        crate::release_intent::preflight(config, root).map_err(RenderPlanError)?;
+    }
     let library_inputs = if config.modules.ci.enabled {
         match preset {
             Preset::RustLibrary => Some(
@@ -185,8 +188,9 @@ fn final_byte_plan(
     config: &FactoryConfig,
     repository: &Path,
     compiled_inputs: Option<&Path>,
+    check_release_intent: bool,
 ) -> Result<BytePlan, RenderPlanError> {
-    let mut plan = m2_byte_plan(config, repository)?;
+    let mut plan = m2_byte_plan(config, repository, check_release_intent)?;
     if (config.modules.intake.enabled || config.modules.build_cloud.enabled)
         && compiled_inputs.is_none()
     {
