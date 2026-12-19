@@ -166,7 +166,8 @@ pub fn factory_schema() -> schemars::schema::RootSchema {
         secret["not"] = serde_json::json!({ "pattern": "^GITHUB_" });
     }
 
-    let changie = &mut schema["definitions"]["ChangieReleaseIntentConfig"]["properties"];
+    let changie_definition = &mut schema["definitions"]["ChangieReleaseIntentConfig"];
+    let changie = &mut changie_definition["properties"];
     changie["version_files"]["minItems"] = serde_json::json!(1);
     changie["version_files"]["items"]["pattern"] = serde_json::json!(
         "^[A-Za-z0-9._-][A-Za-z0-9._/-]*\\.toml:[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*$"
@@ -183,6 +184,17 @@ pub fn factory_schema() -> schemars::schema::RootSchema {
     changie["pr_title_template"]["not"] = serde_json::json!({ "pattern": "\\$\\{\\{" });
     changie["missing_entry_hint"]["pattern"] = serde_json::json!("^[^\\x00-\\x1f\\x7f]*$");
     changie["missing_entry_hint"]["not"] = serde_json::json!({ "pattern": "\\$\\{\\{" });
+    changie["pin_version"]["pattern"] = serde_json::json!(
+        "^v?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?(?:\\+[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?$"
+    );
+    changie_definition["allOf"] = serde_json::json!([{
+        "if": {
+            "properties": { "pin_management": { "const": "managed" } },
+            "required": ["pin_management"]
+        },
+        "then": { "required": ["pin_version"] },
+        "else": { "not": { "required": ["pin_version"] } }
+    }]);
 
     let trellis = &mut schema["definitions"]["TrellisReleaseIntentConfig"]["properties"];
     for field in ["base_branch", "release_branch"] {
@@ -920,6 +932,19 @@ pub struct ChangieReleaseIntentConfig {
     pub missing_entry_hint: Option<String>,
     #[serde(default)]
     pub version_source: ReleaseVersionSource,
+    #[serde(default, skip_serializing_if = "changie_pin_management_is_validated")]
+    pub pin_management: ChangiePinManagement,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_version: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChangiePinManagement {
+    Managed,
+    #[default]
+    Validated,
+    Unmanaged,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -958,6 +983,10 @@ fn default_release_branch() -> String {
     "release/pending".to_owned()
 }
 
+const fn changie_pin_management_is_validated(value: &ChangiePinManagement) -> bool {
+    matches!(value, ChangiePinManagement::Validated)
+}
+
 impl ReleaseIntentModuleConfig {
     fn validate(&self) -> Result<(), String> {
         validate_secret_name("app_id_secret", &self.app_id_secret)?;
@@ -990,6 +1019,22 @@ impl ReleaseIntentModuleConfig {
 
 impl ChangieReleaseIntentConfig {
     fn validate(&self) -> Result<(), String> {
+        match (self.pin_management, self.pin_version.as_deref()) {
+            (ChangiePinManagement::Managed, None) => {
+                return Err("managed Changie pin management requires pin_version".to_owned());
+            }
+            (ChangiePinManagement::Managed, Some(version))
+                if !crate::release_intent::is_exact_tool_version(version) =>
+            {
+                return Err(
+                    "managed Changie pin_version must be an exact pinned version".to_owned(),
+                );
+            }
+            (ChangiePinManagement::Validated | ChangiePinManagement::Unmanaged, Some(_)) => {
+                return Err("Changie pin_version requires pin_management = \"managed\"".to_owned());
+            }
+            _ => {}
+        }
         if self.version_files.is_empty() {
             return Err("Changie version_files must not be empty".to_owned());
         }

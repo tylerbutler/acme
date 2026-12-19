@@ -173,7 +173,7 @@ fn is_pinned_rust_channel(channel: &str) -> bool {
         })
 }
 
-fn is_exact_tool_version(version: &str) -> bool {
+pub(crate) fn is_exact_tool_version(version: &str) -> bool {
     let version = version.strip_prefix('v').unwrap_or(version);
     if version.is_empty() || version.trim() != version {
         return false;

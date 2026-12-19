@@ -188,6 +188,63 @@ fn release_intent_accepts_changie_with_each_supported_runner() {
 }
 
 #[test]
+fn changie_pin_modes_are_schema_aligned_and_keep_legacy_defaults() {
+    let validated = changie_config(true, "ubuntu-24.04");
+    assert_schema_matches_parser(&validated);
+    let legacy = serde_json::to_value(FactoryConfig::from_toml(&validated).unwrap()).unwrap();
+    assert!(
+        legacy["modules"]["release_intent"]["changie"]
+            .get("pin_management")
+            .is_none()
+    );
+    assert!(
+        legacy["modules"]["release_intent"]["changie"]
+            .get("pin_version")
+            .is_none()
+    );
+
+    let managed = validated.replace(
+        "version_files = [\"Cargo.toml:package.version\"]",
+        "version_files = [\"Cargo.toml:package.version\"]\npin_management = \"managed\"\npin_version = \"v1.27.0-rc.1+build.2\"",
+    );
+    assert_schema_matches_parser(&managed);
+    let configured = FactoryConfig::from_toml(&managed).unwrap();
+    let changie = configured.modules.release_intent.unwrap().changie.unwrap();
+    assert_eq!(
+        changie.pin_management,
+        acme::config::ChangiePinManagement::Managed
+    );
+    assert_eq!(changie.pin_version.as_deref(), Some("v1.27.0-rc.1+build.2"));
+
+    let unmanaged = validated.replace(
+        "version_files = [\"Cargo.toml:package.version\"]",
+        "version_files = [\"Cargo.toml:package.version\"]\npin_management = \"unmanaged\"",
+    );
+    assert_schema_matches_parser(&unmanaged);
+    assert_schema_matches_parser(&validated.replace(
+        "version_files = [\"Cargo.toml:package.version\"]",
+        "version_files = [\"Cargo.toml:package.version\"]\npin_management = \"managed\"",
+    ));
+    for invalid in [
+        managed.replace("v1.27.0-rc.1+build.2", "latest"),
+        unmanaged.replace(
+            "pin_management = \"unmanaged\"",
+            "pin_management = \"validated\"\npin_version = \"1.27.0\"",
+        ),
+        unmanaged.replace(
+            "pin_management = \"unmanaged\"",
+            "pin_management = \"unmanaged\"\npin_version = \"1.27.0\"",
+        ),
+        unmanaged.replace(
+            "pin_management = \"unmanaged\"",
+            "pin_management = \"future\"",
+        ),
+    ] {
+        assert_schema_matches_parser(&invalid);
+    }
+}
+
+#[test]
 fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
     for (mise_name, tool) in [
         ("mise.toml", "changie = \"1.27.0\""),
