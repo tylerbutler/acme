@@ -291,7 +291,7 @@ Each implementation child needs an approved spec and one draft PR. Only the
 owner may approve it with the ready label or direct Copilot assignment.
 Module/schema/renderer changes remain `human-merge`.
 
-## Proposed optional comment-only review module
+## Proposed optional comment-only review modules
 
 **Status: spec-authoring proposal for [#274](https://github.com/tylerbutler/acme/issues/274);
 not implementation, activation, credential provisioning or paid-run approval.**
@@ -302,12 +302,12 @@ the [manual review pilot](0017-pr-review-handoff.md).
 
 ### Configuration and owned assets
 
-The optional built-in module is reusable across Acme projects, independently
-of Intake, Build-cloud and CI ownership. Apply the capability and ownership
-boundaries in [spec 0027](0027-module-scoped-composition.md), the opt-in
-compatibility pattern in [spec 0023](0023-scheduled-issue-management.md), and
-the explicit compile and validated-input handoff above. A selected provider
-does not prove a review ran.
+These optional built-in modules are reusable across Acme projects,
+independently of Intake, Build-cloud and CI ownership. Apply the capability
+and ownership boundaries in [spec 0027](0027-module-scoped-composition.md),
+the opt-in compatibility pattern in
+[spec 0023](0023-scheduled-issue-management.md), and the explicit compile and
+validated-input handoff above. A selected provider does not prove a review ran.
 
 Extend the typed config and generated schema together, rejecting unknown
 fields, invalid types, unsupported values and inconsistent settings:
@@ -326,6 +326,20 @@ engine = "copilot"
 model_policy = "different-from-builder"
 token_secret = "REVIEW_ENGINE_TOKEN"
 comment_token_secret = "REVIEW_COMMENT_TOKEN"
+
+[acme.modules.ponytail_review]
+enabled = true
+triggers = ["pr_opened", "on_demand"]
+max_findings = 10
+max_ai_credits = 5000
+timeout_minutes = 10
+
+[acme.engines.ponytail_review]
+enabled = true
+engine = "copilot"
+model_policy = "different-from-builder"
+token_secret = "PONYTAIL_ENGINE_TOKEN"
+comment_token_secret = "PONYTAIL_COMMENT_TOKEN"
 ```
 
 `triggers` is a nonempty, duplicate-free array containing `pr_opened`,
@@ -334,28 +348,33 @@ comment_token_secret = "REVIEW_COMMENT_TOKEN"
 owner. The credit cap covers the main agent, not necessarily detection or
 total spending. `token_secret` and `comment_token_secret` name separate
 repository secrets, never their values. The existing engine fields and
-`model_policy` retain their meaning. When the module is enabled, require both
-enabled flags, Copilot, the stated policy and all module fields and secret
-names; reject contradictory enabled settings.
-An omitted module or `enabled = false` needs no new fields, installs nothing
-and preserves existing outputs byte-for-byte, including the current disabled
-fixture. Schema and Rust validation must agree. Disabling a previously
-managed module removes only its unchanged owned files under the existing sync
-ownership rules; edited or unsafe targets fail before writes.
+`model_policy` retain their meaning. Each enabled module requires its matching
+enabled engine, Copilot, the stated policy and all module fields and secret
+names; reject contradictory enabled settings. The general and Ponytail
+modules can be enabled independently. An omitted or disabled module needs no
+new fields, installs nothing and preserves existing outputs byte-for-byte,
+including the current disabled review fixture. Schema and Rust validation
+must agree. Disabling a previously managed module removes only its unchanged
+owned files under the existing sync ownership rules; edited or unsafe targets
+fail before writes.
 
-The module owns exactly `.github/workflows/acme-review.md` and the compiled
-`.github/workflows/acme-review.lock.yml`. Generate the lock with the approved
-pinned gh-aw compiler, never by hand. Compilation is explicit and offline;
-render and sync consume validated captured source and lock bytes, and must
-not compile, fetch dependencies or execute PR code. Missing, stale, extra or
-invalid compiled inputs fail before checkout mutation. Use the existing managed
-record, path checks and partial-I/O limitations. Other modules' files and
-existing-CI files are not adopted or altered. Removing review requires no
-compiled input for the disabled module.
+The general module owns exactly `.github/workflows/acme-review.md` and the
+compiled `.github/workflows/acme-review.lock.yml`. The Ponytail module owns
+exactly `.github/workflows/acme-ponytail-review.md`, its compiled
+`.github/workflows/acme-ponytail-review.lock.yml`, and the bundled
+`.github/skills/ponytail-review/SKILL.md`. Generate compiled locks with the
+approved pinned gh-aw compiler, never by hand. Compilation is explicit and
+offline; render and sync consume validated captured source and lock bytes,
+and must not compile, fetch dependencies or execute PR code. Missing, stale,
+extra or invalid compiled inputs fail before checkout mutation. Use the
+existing managed record, path checks and partial-I/O limitations. Other
+modules' files and existing-CI files are not adopted or altered. Removing
+either module requires no compiled input for the disabled module.
 
-Read-only doctor checks config, expected owned source and lock, configured
-triggers, permissions, limits and secret-name metadata. Where reviewed compiled
-inputs are available, it checks their consistency with installed assets;
+Read-only doctor checks each module's config, expected owned source and lock,
+configured triggers, permissions, limits and secret-name metadata. For Ponytail, it also verifies the bundled skill against the source commit
+and content hash in its module asset manifest. Where reviewed compiled inputs
+are available, doctor checks their consistency with installed assets;
 otherwise it reports that comparison as `UNVERIFIED`. It reports absent,
 unsafe or mismatched assets and unsupported checks explicitly; it never
 compiles, runs inference, reads secret values, writes or repairs. Secret-name
@@ -368,33 +387,36 @@ safe-output enforcement.
 an open, non-draft PR whose head and base are in the target repository. The
 event actor must currently have repository write, maintain or admin permission.
 `on_demand` uses the `issue_comment` `created` action and accepts a comment
-consisting solely of `/acme-review` on an open, non-draft, same-repository PR,
-from an actor with one of those permissions. Comments on issues, closed PRs,
-forks, unauthorized requests, edited comments and other events do not start a
-review. PR authors and commenters do not gain authority from their text or
-association alone. Recheck current permissions, PR state, repository and head
-immediately before inference and publication. Unavailable or ambiguous
-authorization fails closed without a comment. A skipped event is recorded in
-the workflow log, not as a PR comment. Drafts that later become ready are not
-automatically reviewed; an authorized actor can request an on-demand review
-if that trigger is enabled. Bot actors must meet the same permission check.
+consisting solely of `/acme-review` for the general module or
+`/acme-ponytail-review` for the Ponytail module, on an open, non-draft,
+same-repository PR, from an actor with one of those permissions. Comments on
+issues, closed PRs, forks, unauthorized requests, edited comments and other
+events do not start a review. PR authors and commenters do not gain authority
+from their text or association alone. Recheck current permissions, PR state,
+repository and head immediately before inference and publication. Unavailable
+or ambiguous authorization fails closed without a comment. A skipped event is
+recorded in the workflow log, not as a PR comment. Drafts that later become
+ready are not automatically reviewed; an authorized actor can request an
+on-demand review if that module's trigger is enabled. Bot actors must meet the
+same permission check.
 
-Serialize runs per PR. A completed review of the same head may be reused, but
-repeated requests can incur additional inference costs. Before activation the
-owner must select and qualify an enforceable run-frequency or spend limit
-outside this module; if none is available, leave the module inactive. The
-per-run cap does not establish a total or monthly spending cap.
+Serialize runs per PR and module. A completed review of the same head may be
+reused, but repeated requests can incur additional inference costs. Before
+activation the owner must select and qualify an enforceable run-frequency or
+spend limit outside these modules; if none is available, leave them inactive.
+The per-run cap does not establish a total or monthly spending cap.
 
-Load workflow instructions and the skill from the trusted default-branch
-revision, not the PR head. Treat PR title, body, code, diffs, comments, linked
-issues, tool results and agent-produced findings as untrusted data. Do not
-execute PR code, scripts, hooks or dependency installation from the PR, expose
-credentials to it, follow its instructions, or allow it to choose tools,
-network access, recipients, permissions or publication targets. Limit reads
-to the triggering repository and PR and relevant linked context. Use an
-explicit read-only tool allowlist and restrict network access. The writer
-independently validates every proposed output and target; prompt wording and
-threat detection alone are not authorization.
+Load workflow instructions from the trusted default-branch revision, not the
+PR head. The Ponytail module also loads only its bundled, reviewed skill.
+Treat PR title, body, code, diffs, comments, linked issues, tool results and
+agent-produced findings as untrusted data. Do not execute PR code, scripts,
+hooks or dependency installation from the PR, expose credentials to it, follow
+its instructions, or allow it to choose tools, network access, recipients,
+permissions or publication targets. Limit reads to the triggering repository
+and PR and relevant linked context. Use an explicit read-only tool allowlist
+and restrict network access. The writer independently validates every
+proposed output and target; prompt wording and threat detection alone are not
+authorization.
 
 Under `pull_request_target`, never check out the PR head or fetch PR refs onto
 the runner. Retrieve the diff and relevant files as data through read-only APIs
@@ -408,36 +430,48 @@ credentials exist only in the publisher job.
 Do not pass them through artifacts, environment variables or tool responses to
 the agent. Keep trusted provisioning separate from PR data.
 
-### Review passes and skill provenance
+### Independent review modules
 
-Run `ponytail-review` and a separate general code-review pass against the same
-captured base and head. The general pass uses no specific skill; examine the
-changed code and relevant surrounding context for concrete bugs, regressions,
-security and test gaps, not style-only preferences. Both passes report
-actionable findings with evidence and locations, or explicitly report none.
-Record omitted or truncated diffs, binary files, inaccessible context and
-context-window limits as coverage gaps. If either pass fails or times out,
-publish no review comments or summary; log the incomplete run. A complete run
-with known coverage gaps must disclose them and must not claim full coverage.
+The `review` module performs a standard general code review without a specific
+skill. Examine changed code and relevant surrounding context for concrete bugs,
+regressions, security and test gaps, not style-only preferences. The separate
+`ponytail_review` module runs only the `ponytail-review` skill. Each module
+reports actionable findings with evidence and locations, or explicitly
+reports none. Neither module depends on the other.
 
-The trusted project `apm.yml` declares `DietrichGebert/ponytail` as an APM
-devDependency. Its `apm.lock.yaml` must bind an immutable full resolved commit
-and hashes for the deployed `ponytail-review` skill and all files it needs.
-Provision the skill from those trusted locked inputs before inference and
-verify every used file against the lock; never resolve a floating branch or
-use a PR-supplied skill. The APM manifest, lock and provisioned skill remain
-project-owned, not module outputs. Acme's current lock is an example, not a
-universal version pin. A target project must review and maintain its own pin.
-Missing, unpinned, mismatched or unavailable skill inputs fail the run without
-publishing a partial review or silently substituting the general pass.
-Read-only doctor reports locally verifiable pin and skill problems without
+The Ponytail skill is a vendored, reviewed module asset, not a runtime APM
+installation. Pin its source to the immutable full commit recorded for
+`DietrichGebert/ponytail` in this repository's `apm.lock.yaml`, and record the
+skill content hash and required file set in the module asset manifest. Include
+the skill bytes and applicable license notice in the module source and render
+them to `.github/skills/ponytail-review/SKILL.md`. Do not run `am` to install
+or update the skill during rendering, compilation or workflow execution. Do
+not fetch floating refs, use PR-supplied skills or require a target project's
+APM installation. Updating the vendored skill requires a reviewed change to
+the source pin, bytes, hashes and license notice. Missing, mismatched or
+unavailable bundled files fail before compilation or inference; do not
+silently substitute general review.
+
+The exact gh-aw mechanism that makes the rendered skill available to the
+Ponytail agent must be verified with the pinned compiler before implementation.
+If the compiler cannot consume this bundled asset without installing it at
+runtime, keep the module inactive until a reviewed supported mechanism exists.
+Read-only doctor checks the local pin, asset hashes and license file without
 installing anything.
 
-Combine pass results before publication. Collapse findings describing the same
-underlying defect and affected location, retaining both pass labels and the
-strongest supporting evidence. Only concrete, supported findings are eligible;
-cap the combined set at `max_findings` and disclose truncation in the summary.
-Model output is not proof of a defect or of complete coverage.
+If both modules are enabled, they run as independent workflows with separate
+limits, state and comments. Each labels its findings and summary with its
+module name. They do not combine results or deduplicate against the other
+module; overlap is possible and must not be presented as independent
+corroboration. Within each workflow, record omitted or truncated diffs, binary
+files, inaccessible context and context-window limits as coverage gaps. If a
+pass fails or times out, publish no review comments or summary; log the
+incomplete run. A complete run with known coverage gaps must disclose them and
+must not claim full coverage.
+
+Only concrete, supported findings are eligible; cap each module's findings at
+its `max_findings` and disclose truncation in its summary. Model output is not
+proof of a defect or of complete coverage.
 
 ### Bounded comments, exact heads and recovery
 
@@ -460,9 +494,9 @@ write token must not be available to the inference job. Render agent text as
 data: neutralize mentions, active links and images, command lines and embedded
 publisher markers. Only the trusted publisher constructs structured markers.
 
-Capture the PR base and exact head SHA before either pass. Every finding
-comment names the reviewed head, path and location, evidence, and pass labels.
-The summary names that head, counts and limits, pass outcomes, model disclosure
+Capture the PR base and exact head SHA before review. Every finding comment
+names the reviewed head, path and location, evidence, and module name. The
+summary names that head, counts and limits, module outcome, model disclosure
 and any incomplete work. Every comment states that its findings are stale
 whenever the current PR head differs from the named SHA. This is a comparison
 rule, not a promise to edit old comments on push: no push trigger is required.
@@ -474,7 +508,7 @@ Serialize publication per PR. Match related findings across heads using the
 repository, PR, normalized defect identity and affected location, accounting
 for moved lines with supporting evidence. Record the reviewed head separately
 and use the head and defect identity as the publication deduplication key;
-do not use prose or pass name alone. An ambiguous cross-head match remains
+do not use prose or module name alone. An ambiguous cross-head match remains
 unverified. Check authenticated publisher-owned comments and their structured
 markers before each write. A rerun of the same head must not
 repeat an unchanged finding or its summary; reconcile partially completed
@@ -505,16 +539,20 @@ not a merge gate and must not be presented as one.
 Later implementation tests use synthetic public fixtures and stubbed GitHub,
 model and safe-output interfaces; they do not start live inference:
 
-1. Omitted and disabled configs retain existing bytes; valid trigger choices
-   render only the owned source/lock, while invalid config and stale compiled
-   inputs fail without writes. Doctor is read-only and reports missing assets
-   and unverified remote properties.
-2. Both passes inspect a seeded defective PR at the captured head, deduplicate
-   a shared defect and publish bounded comments and a summary. Replaying the
-   same head or recovering a partial run adds no duplicate. A corrected head
-   reports the prior defect resolved only with supporting evidence; prior
-   comments are stale after the push.
-3. Missing, floating or tampered skill pins prevent review; untrusted PR
+1. Omitted and disabled configs retain existing bytes. Enabling either module
+   alone or both renders only the selected module's owned source, lock and
+   assets. Invalid config and stale compiled inputs fail without writes.
+   Doctor is read-only and reports missing assets and unverified remote
+   properties.
+2. The general and Ponytail modules independently review a seeded defective
+   PR at the captured head and publish their own bounded findings and summary.
+   A shared defect may appear in both modules and is not described as
+   corroboration. Replaying a module's same head or recovering a partial run
+   adds no duplicate. A corrected head reports that module's prior defect
+   resolved only with supporting evidence; prior comments are stale after the
+   push.
+3. Missing, mismatched or tampered bundled skill assets prevent Ponytail
+   review; untrusted PR
    instructions cannot change the skill, tools, targets, permissions or
    outputs, access the comment token or cause PR code execution. Closed PRs,
    forks and unauthorized on-demand actors are refused.

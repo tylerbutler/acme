@@ -196,7 +196,7 @@ build or target-operation approval.
 
 M6 private holdout remains a
 [deferred proposal](https://github.com/tylerbutler/acme/pull/36). The proposed
-[comment-only review module](../specs/0006-m5-agent-modules-contract.md#proposed-optional-comment-only-review-module)
+[comment-only review modules](../specs/0006-m5-agent-modules-contract.md#proposed-optional-comment-only-review-modules)
 is separate from M6 and does not authorize implementation or activation; M7
 remains
 [independent optional tracks](https://github.com/tylerbutler/acme/pull/40).
