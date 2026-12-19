@@ -2,9 +2,11 @@
 
 Status: accepted for bootstrap.
 
-The bootstrap decisions and status below are historical. The current
-[build authorization policy](../../AGENTS.md#build-authorization) permits
-agent assignment after a qualifying human spec merge and prerequisite checks.
+The bootstrap decisions and status below are historical. See the current
+[build authorization policy](../../AGENTS.md#build-authorization).
+[Spec 0031](../specs/0031-intake-validated-bug-assignment.md) proposes
+standing authorization for a separate job in opted-in projects. It does
+not change the installed routes or give the Intake agent write access.
 Full PR merge-metadata and prerequisite verification runs at
 [dispatch time](../../AGENTS.md#dispatch-time-verification); for an assigned
 issue dispatched through Build-cloud or owner direct assignment, the builder

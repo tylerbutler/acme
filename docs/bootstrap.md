@@ -98,10 +98,7 @@ or ownership hashes by hand.
 
 ### Build authorization and installed routes
 
-Follow [AGENTS.md](../AGENTS.md#build-authorization): human merge of an
-implementation-ready spec authorizes agents to assign and build its linked
-bounded tasks after prerequisites are satisfied. No second build or assignment
-approval is needed. Verify the authorizing human merge and task coverage;
+Follow [AGENTS.md](../AGENTS.md#build-authorization). Verify task coverage,
 resolve design decisions and confirm prerequisite implementation merges and
 required manual acceptance before dispatch. Do not start historical pending
 work or infer authorization from a roadmap or research/design-only document.
@@ -122,17 +119,17 @@ tasks still require their own dispatch-time verification and authorization.
 
 Keep human code merge and separate owner consent for release publication,
 credential provisioning, live target operations and automation activation.
-Automatic dispatch remains paused. The following describes the installed
-owner-label workflow, not the full standing authorization policy.
+Automatic dispatch remains paused. [Spec 0031](specs/0031-intake-validated-bug-assignment.md)
+proposes a separate opt-in job for new bugs from verified repository admins.
+Projects would enable that job with a separate switch.
 
 Build-cloud checks both the original actor and the rerun actor against the
-repository owner. Only the `ready-for-agent` label can trigger assignment.
-The owner can also approve a build outside this workflow and let an agent
-assign it, or assign Copilot directly. Follow [Build routes](../AGENTS.md#build-routes)
+repository owner. Only the `ready-for-agent` label can trigger this workflow's
+assignment. The owner can also direct an agent to assign a specific task
+or assign Copilot directly. Follow [Build routes](../AGENTS.md#build-routes)
 for owner approval and agent assignment checks. Direct assignment skips the
-workflow approval job, variable gates and credit cap. An agent may also use an
-available direct-assignment route for a spec-authorized task after the standing
-checks. Do not impersonate the owner or bypass workflow checks.
+workflow approval job, variable gates and credit cap. Do not impersonate
+the owner or bypass workflow checks.
 
 Before inference, a read-only approval job checks that linked specs exist on
 the default branch. When an issue identifies a `Spec PR`, the check uses the
@@ -148,7 +145,8 @@ links are not approval declarations.
 
 ### Check an issue before assignment
 
-Put a full spec file URL in the issue body. A code-formatted path, a shorthand
+Routine bounded bugs do not require a separate spec. When linking a spec,
+put a full spec file URL in the issue body. A code-formatted path, a shorthand
 PR number, a link in a comment or a link only in the spec PR body does not
 satisfy the checker. For example:
 
@@ -253,11 +251,11 @@ The dispatch/builder split and exceptions above do not expand installed enforcem
 | --- | --- |
 | `.github/workflows/build-cloud.md`, its compiled lock and `modules/build-cloud/assets/build-cloud.md` | Owner actor/rerun checks and a required ready label still gate assignment. Spec-merge dispatch or amendment validation would need a separate scoped workflow change and publication/activation approval; the amendment exception uses the direct route only. Do not remove or bypass the installed checks. |
 | `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked documentation-only authoring eligibility. It does not check owner approval, the human merger, implementation readiness, linked task coverage, prerequisites or duplicate work. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
-| `src/render/agent_sources.rs` | Agent-source validation still requires the `owner-ready-for-agent` spec gate. The new standing rule adds no rendered gate or config support; any such change needs its own bounded implementation. |
+| `src/render/agent_sources.rs` | Agent-source validation requires the `owner-ready-for-agent` spec gate. The renderer has no switch for automatic bug assignment. |
 | `.github/workflows/intake.md` and `modules/intake/assets/intake.md` | The prompt still describes owner-only build approval. Intake remains triage-only; aligning authored and rendered prompts requires a separate workflow change and recompilation, not new assignment authority for Intake. |
 
 The declaration/receipt machinery in paused specs 0010/0011 is not a
-prerequisite for manual agent-directed assignment under the standing rule.
+prerequisite for assignment at the owner's explicit direction.
 It remains an unactivated automatic-dispatch design; do not enroll tasks or
 resume its implementation as a side effect of this policy.
 
@@ -442,12 +440,9 @@ gh api graphql -f issue=ISSUE_ID -f bot=BOT_ID -f query='mutation($issue: ID!, $
 
 When scope needs a split, keep the parent as a tracker and create
 bounded child issues with their own goal, acceptance scenarios, non-goals and
-spec links. A human-merged implementation-ready spec or an explicitly approved
-existing-spec amendment must cover each child before an agent assigns it,
-and its prerequisites must be satisfied. Scope expansion needs a qualifying
-human-merged spec update or explicit approval under the
-[direct-owner amendment exception](../AGENTS.md#approved-amendments-to-existing-specs)
-before implementation; parent approval does not transfer. The owner-only
+any applicable spec links. Verify owner authorization, spec requirements and
+prerequisites for each child. Scope expansion requires explicit owner
+approval before implementation; parent approval does not transfer. The owner-only
 ready-label workflow remains available under its unchanged rules.
 
 ### Factory-value evidence
