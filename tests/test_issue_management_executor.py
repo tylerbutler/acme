@@ -237,12 +237,12 @@ class ExecutorTests(unittest.TestCase):
             key = finding["key"]
             if key == "issue:1":
                 self.finding_evidence[key] = FindingEvidence(
-                    digest(finding), self.github.issues[1].revision,
+                    digest(finding), (self.github.issues[1].revision,),
                     digest([asdict(item) for item in self.github.comments[1]]),
                 )
             elif key.startswith("spec:") and key[5:] in self.github.specs:
                 self.finding_evidence[key] = FindingEvidence(
-                    digest(finding), self.github.specs[key[5:]].revision, None,
+                    digest(finding), (self.github.specs[key[5:]].revision,), None,
                 )
         return {
             "repository": "tylerbutler/acme", "policy_revision": "policy-1",

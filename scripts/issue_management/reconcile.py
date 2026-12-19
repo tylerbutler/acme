@@ -30,12 +30,15 @@ def _bindings(inventory, assessment):
     sources = evidence_sources(inventory)
     evidence = defaultdict(set)
     revisions = defaultdict(set)
+    specs = inventory["specs"] + [spec for pull in inventory["proposals"] for spec in pull["specs"]]
+    for spec in specs:
+        revisions[spec["path"]].add(spec["revision"])
+        evidence[f"spec:{spec['path']}"].add((spec["url"], spec["revision"], digest(spec["text"])))
     for row in assessment["issues"] + assessment["coverage"]:
         if "number" in row:
             key = f"issue:{row['number']}"
         else:
             key = f"spec:{row['path']}"
-            revisions[row["path"]].add(row["revision"])
         for citation in row["evidence"]:
             url = citation["url"]
             revision, text = sources[url]
@@ -65,7 +68,7 @@ def _bindings(inventory, assessment):
         kind, subject = key.split(":", 1)
         number = int(subject) if kind == "issue" else None
         findings[key] = FindingEvidence(
-            digest(finding), issues[number].revision if number else spec_revision(subject),
+            digest(finding), (issues[number].revision,) if number else tuple(sorted(revisions[subject])),
             discussions.get(number), tuple(sorted(evidence[key])),
         )
     return decisions, findings

@@ -113,7 +113,7 @@ class Decision:
 @dataclass(frozen=True)
 class FindingEvidence:
     payload_digest: str
-    subject_revision: str
+    subject_revisions: tuple[str, ...]
     comments_digest: str | None
     sources: tuple[tuple[str, str, str], ...] = ()
 
@@ -453,6 +453,7 @@ class Executor:
             raise Incomplete("Insufficient read budget for terminal verification")
 
     def _pages(self, name: str, *args: Any) -> tuple[Any, ...]:
+        start = self.result.pages
         cursor = None
         seen: set[str] = set()
         items: list[Any] = []
@@ -482,6 +483,8 @@ class Executor:
                     raise Incomplete("Invalid comment page")
             items.extend(page.items)
             if page.next_cursor is None:
+                if name == "list_comments":
+                    self.comment_scans[args[0]] = (self.result.pages - start, len(items))
                 return tuple(items)
             if type(page.next_cursor) is not str or not page.next_cursor or page.next_cursor in seen:
                 raise Incomplete("Pagination did not advance")
@@ -735,6 +738,24 @@ class Executor:
         self._confirm_mutation(record)
         return comment
 
+    def _report_scans(self, findings: list[dict[str, Any]], scans: int) -> tuple[int, int]:
+        pages = comments = 0
+        for prior, finding in enumerate(findings):
+            subjects = [self.config.report_issue]
+            if finding["key"].startswith("issue:"):
+                subjects.append(int(finding["key"].split(":")[1]))
+            for number in subjects:
+                if number not in self.comment_scans:
+                    self._pages("list_comments", number)
+                count, records = self.comment_scans[number]
+                growth = prior if number == self.config.report_issue else 0
+                pages += scans * (count + growth)
+                comments += scans * (records + growth)
+            # A new comment can add one page to the publication readback.
+            pages += 1
+            comments += 1
+        return pages, comments
+
     def _labels(self, op: dict[str, Any], review: Review, target: Issue, before: RunResult) -> None:
         original = target
         actions = []
@@ -746,19 +767,23 @@ class Executor:
             return
         # Each request repeats the initial scan before preparation, journaling and the label write.
         scans = 3 * len(actions)
-        used = self.result
+        scan_reads = scans * (self.result.reads - before.reads)
+        scan_pages = scans * (self.result.pages - before.pages)
+        scan_records = scans * (self.result.records - before.records)
+        scan_comments = scans * (self.result.comments - before.comments)
+        reports = self.proposal["findings"]
+        pages, comments = self._report_scans(reports, 3)
         if (
-            used.pages + scans * (used.pages - before.pages) > self.config.max_pages
-            or used.records + scans * (used.records - before.records) > self.config.max_issue_records
-            or used.comments + scans * (used.comments - before.comments) > self.config.max_comments
+            self.result.pages + scan_pages + pages > self.config.max_pages
+            or self.result.records + scan_records > self.config.max_issue_records
+            or self.result.comments + scan_comments + comments > self.config.max_comments
         ):
             raise Incomplete("Insufficient inventory budget for the complete label correction")
         # Each label request and report needs a pending record and a confirmed record.
-        reports = self.proposal["findings"]
-        report_reads = sum(22 + 3 * len(binding.sources) for binding in self.finding_evidence.values())
+        report_reads = sum(16 + 3 * len(binding.sources) for binding in self.finding_evidence.values())
         self._reserve(
             3 * len(actions) + max(1, 3 * len(reports)),
-            scans * (used.reads - before.reads) + 5 * len(actions) + report_reads,
+            scan_reads + 5 * len(actions) + report_reads + pages,
         )
         for method, labels in actions:
             _, current, _, _ = self._fresh(op, review, target)
@@ -1002,7 +1027,7 @@ class Executor:
         key = finding["key"]
         binding = self.finding_evidence.get(key)
         stale = f"Finding {key} is stale or lacks evidence; reassess before publication"
-        if not binding or binding.payload_digest != digest(finding) or not binding.subject_revision:
+        if not binding or binding.payload_digest != digest(finding) or not binding.subject_revisions:
             raise Incomplete(stale)
         kind, subject = key.split(":", 1)
         if kind == "issue":
@@ -1010,13 +1035,13 @@ class Executor:
             comments = self._pages("list_comments", issue.number)
             if (
                 issue.number != int(subject) or issue.is_pull_request
-                or issue.revision != binding.subject_revision
+                or (issue.revision,) != binding.subject_revisions
                 or digest([asdict(item) for item in comments]) != binding.comments_digest
             ):
                 raise Incomplete(stale)
         else:
             spec = self._read("read_spec", subject)
-            if spec.path != subject or spec.revision != binding.subject_revision:
+            if spec.path != subject or spec.revision not in binding.subject_revisions:
                 raise Incomplete(stale)
         self._check_sources(binding.sources)
 
@@ -1031,7 +1056,13 @@ class Executor:
             previous = next((item for item in reversed(comments) if item.body.startswith(marker)), None)
             self._fresh_finding(finding)
             if not self.no_write and (previous is None or previous.body != body):
-                self._reserve(3, 15 + 2 * len(self.finding_evidence[finding["key"]].sources))
+                pages, records = self._report_scans([finding], 2)
+                if (
+                    self.result.pages + pages > self.config.max_pages
+                    or self.result.comments + records > self.config.max_comments
+                ):
+                    raise Incomplete("Insufficient pagination budget for reporting")
+                self._reserve(3, 12 + pages + 2 * len(self.finding_evidence[finding["key"]].sources))
                 self._comment(
                     self.config.report_issue, body, deduplicate=False, finding=finding,
                     journal_key=f"finding:{digest(finding['key'])}:{previous.id if previous else 'initial'}",
@@ -1051,6 +1082,7 @@ class Executor:
         self.finding_evidence = finding_evidence or {}
         self.finishing = False
         self.active = None
+        self.comment_scans: dict[int, tuple[int, int]] = {}
         self.confirmed: dict[int, tuple[Issue | None, Issue]] = {}
         if hasattr(self, "context"):
             del self.context

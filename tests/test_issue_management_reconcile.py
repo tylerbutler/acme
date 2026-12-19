@@ -118,3 +118,65 @@ class ReconciliationTests(unittest.TestCase):
         result = self.reconcile()
         self.assertEqual(result["status"], "incomplete", result)
         self.assertEqual(self.github.mutations, [])
+
+    def test_role_swap_reserves_reporting_pages_and_comment_records(self):
+        from scripts.issue_management.executor import Comment
+        for limits in ({"max_pages": 14}, {"max_comments": 6}):
+            with self.subTest(limits=limits):
+                self.setUp()
+                self.operations = self.operations[:1]
+                self.github.comments[99].append(Comment(7, "Existing discussion"))
+                self.config = replace(self.config, **limits)
+                result = self.reconcile()
+                self.assertEqual(result["status"], "incomplete", result)
+                self.assertIn("task", self.github.issues[1].labels)
+                self.assertNotIn("add_labels", self.github.mutations)
+
+    def test_amended_spec_finding_binds_both_revisions_without_blocking_repairs(self):
+        path, spec = next(iter(self.github.specs.items()))
+        self.github.specs[path] = replace(spec, revision=REVISION)
+        head = "b" * 40
+        pull = {
+            "number": 42, "changed_files": 1, "head": {"sha": head},
+            "base": {"repo": {"full_name": REPOSITORY}, "ref": "main", "sha": REVISION},
+        }
+        texts = {REVISION: spec.body, head: "Proposed amendment"}
+        responses = {
+            f"{ROOT}/contents/docs/specs?ref={REVISION}": [{"type": "file", "path": path}],
+            f"{ROOT}/pulls?state=open&per_page=100&page=1": page([pull]),
+            f"{ROOT}/pulls/42": pull,
+            f"{ROOT}/pulls/42/files?per_page=100&page=1": page([{"filename": path}]),
+        }
+        urls = {}
+        for revision, text in texts.items():
+            responses[f"{ROOT}/contents/{path}?ref={revision}"] = file(path, text)
+            urls[f"https://github.com/{REPOSITORY}/blob/{revision}/{path}"] = (revision, digest(text))
+        read, assess, source = self.read, self.assess, self.github.read_source
+        self.read = lambda endpoint: responses[endpoint] if endpoint in responses else read(endpoint)
+        self.github.read_source = lambda url: urls[url] if url in urls else source(url)
+
+        def with_amendment(inventory):
+            result = assess(inventory)
+            for item in inventory["specs"] + inventory["proposals"][0]["specs"]:
+                result["coverage"].append({
+                    "path": path, "revision": item["revision"], "coverage": "unverified",
+                    "acceptance": "accepted" if item["revision"] == REVISION else "proposed",
+                    "completion": "unknown", "candidates": [], "remaining": ["Settle scope"],
+                    "rationale": "Amendment changes scope", "counterevidence": [], "next_action": "report",
+                    "evidence": [{"url": item["url"], "revision": item["revision"], "quote": item["text"],
+                                  "kind": "fact", "explanation": "Captured scope"}],
+                })
+            result["proposal"]["findings"].append({
+                "key": f"spec:{path}", "content": "Settle amendment scope", "resolved": False,
+            })
+            return result
+
+        self.assess = with_amendment
+        result = self.reconcile()
+        self.assertEqual(result["status"], "complete/changes", result)
+        self.assertIn("bug", self.github.issues[2].labels)
+        self.assertIn("Settle amendment scope", self.github.comments[99][-1].body)
+        urls[f"https://github.com/{REPOSITORY}/blob/{head}/{path}"] = ("new", digest("Changed"))
+        replay = self.reconcile()
+        self.assertEqual(replay["status"], "incomplete", replay)
+        self.assertEqual(replay["writes"], 0)
