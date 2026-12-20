@@ -34,7 +34,9 @@ with live safe outputs and both variable gates on. Qualifying events can use
 paid inference. Build-cloud still requires an owner-applied ready label.
 [Spec 0031](../docs/specs/0031-intake-validated-bug-assignment.md) proposes
 opt-in assignment of Intake-validated bugs.
-Follow [build authorization](../AGENTS.md#build-authorization). Research/design-only
+Follow [build authorization](../AGENTS.md#build-authorization). Human merge of
+spec 0033 or a later spec authorizes the bounded implementation tasks that the
+spec defines ([merged specs](../AGENTS.md#merged-specs)). Research/design-only
 documents and roadmaps must state that they do not authorize implementation.
 Historical documentation merges do not gain retroactive build authorization.
 

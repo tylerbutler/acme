@@ -9,7 +9,8 @@ standing authorization for a separate job in opted-in projects. It does
 not change the installed routes or give the Intake agent write access.
 Full PR merge-metadata and prerequisite verification runs at
 [dispatch time](../../AGENTS.md#dispatch-time-verification); for an assigned
-issue dispatched through Build-cloud or owner direct assignment, the builder
+issue dispatched through Build-cloud, owner direct assignment or the
+[merged-spec route](../../AGENTS.md#build-routes), the builder
 relies on locally verifiable checkout and visible issue/PR context under
 [builder-time checks](../../AGENTS.md#builder-time-checks).
 Its [direct-owner amendment exception](../../AGENTS.md#approved-amendments-to-existing-specs)
