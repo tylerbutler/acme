@@ -178,6 +178,22 @@ Detailed validation rules:
 
 ## CI ownership, transitions, doctor and M5 boundaries
 
+The proposed [spec 0025 ownership amendment](0025-configurable-repo-and-ruleset-settings.md#partial-adoption-ownership-amendment)
+qualifies the inventory and doctor comparisons below only when ownership is
+explicit. Verify-only and unmanaged rulesets own no local JSON file, while CI
+and human merge still require remote protection. Verify-only compares explicit
+expectations for a project-owned ruleset; unmanaged mode discovers required
+default-branch evidence without assuming a `main` name. Missing protections or
+unreadable required evidence fail. Repository and Actions settings follow their
+independent ownership selectors; they are not implicit existing-CI obligations.
+This distinction applies only to explicit selectors; omitted selectors preserve
+the existing repository and Actions comparisons.
+Recorded ruleset ownership blocks sync before any writes until an owner-reviewed,
+non-destructive handoff preserves the file and releases only its record entry.
+Omitted selectors retain the inventories, comparisons and transitions below.
+This documentation reconciliation changes neither authored-CI `UNVERIFIED`
+reporting nor the early rejection of `doctor --fix`, and authorizes no code.
+
 Existing-CLI mode shares Spec 0014's exact existing-CI runtime boundaries:
 
 - **Exact managed inventory**: `ci` owns neither `.github/workflows/ci.yml`

@@ -113,6 +113,19 @@ the CI module with an empty output inventory. It declares an external check
 obligation, not successful CI execution. Do not add a second provider or change
 the static M1 manifest format. Human merge still selects the managed ruleset.
 
+The proposed [spec 0025 ownership amendment](0025-configurable-repo-and-ruleset-settings.md#partial-adoption-ownership-amendment)
+separates that default ownership from required protection. With explicit
+verify-only or unmanaged ruleset ownership, human merge and existing CI retain
+their remote protection requirements but own no `.github/rulesets/main.json`.
+Verify-only compares explicit project-ruleset expectations; unmanaged mode
+discovers protection only for selected-module prerequisites. Missing or
+unreadable required evidence fails. Repository and Actions policy checks follow
+their independent selectors, not implicit adoption of every legacy default.
+Recorded ruleset ownership requires a non-destructive owner-reviewed handoff
+before sync. Omitted selectors retain this spec's inventory and checks.
+Authored CI remains unverified and `doctor --fix` remains unsupported.
+This reconciliation is documentation only; implementation needs a separate task.
+
 Older binaries reject the new field. Onboarding needs a supporting released
 binary and matching concrete pin, not an implicit mode or config rewrite.
 
