@@ -308,7 +308,11 @@ Agents must not apply the owner-only `ready-for-agent` label, impersonate the
 owner or bypass workflow checks to dispatch. Report an unavailable assignment
 route instead.
 Automatic dispatch under specs 0010/0011 remains paused. Intake keeps its
-existing triage-only authority and cannot assign work. Never infer
+existing triage-only authority and cannot assign work.
+[Spec 0031](docs/specs/0031-intake-validated-bug-assignment.md) proposes a
+separate job for projects that opt in to assignment of validated bugs. It
+is not an installed build route. Neither an admin report nor an Intake
+assessment authorizes assignment under current policy. Never infer
 authorization from an assignment for additional or out-of-scope tasks beyond
 the assigned issue; each additional task requires its own owner authorization
 and dispatch-time verification.
@@ -343,6 +347,15 @@ An author or maintainer can explicitly change a role. Preserve relevant links
 and history, remove the old role and apply the new one. Do not change readiness
 or assignment as a side effect. API, `gh` and blank-editor authors must select
 the role explicitly.
+
+The opt-in issue-management module under [spec 0023](docs/specs/0023-scheduled-issue-management.md)
+has a separate, bounded correction contract. Once separately qualified and
+activated, it may infer clear roles/categories, remove stale `needs-spec` and
+create blocked, unassigned coverage trackers without per-gap confirmation.
+It must preserve current explicit human choices and report ambiguity.
+Rendering installs a manual workflow and an optional schedule. Keep inference,
+scheduling and writes off without separate owner approval. This exception does not expand Intake,
+Build-cloud, dispatch or ordinary agents' issue-editing authority.
 
 For ordinary tasks, this is an authoring convention, not a machine-enforced
 assignment gate. Build-cloud and direct owner assignment remain unchanged. The `tracking`

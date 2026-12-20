@@ -71,7 +71,8 @@ execution hook. Before implementation, resolve the differences with the
 configuration and manual-dispatch proposal in
 [#217](https://github.com/tylerbutler/acme/issues/217) and
 [draft #218](https://github.com/tylerbutler/acme/pull/218).
-This amendment does not adopt that proposal or change spec 0027.
+This amendment does not adopt that proposal or change
+[spec 0032](0032-trellis-release-execution.md).
 
 The three kinds of evidence make different claims:
 

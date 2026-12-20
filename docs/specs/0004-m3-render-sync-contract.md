@@ -146,12 +146,16 @@ required before writes in later slices.
   not call doctor `--fix`, compile gh-aw, change GitHub settings, assign work
   or merge a PR. Run read-only doctor separately to check installed settings.
 
-### Proposed amendment: retired outputs of an enabled module
+### Retired outputs of an enabled module
 
 In v0.8.0, both sync modes reject a recorded path once it leaves the
 module's built-in inventory. Disabling a module leaves its inventory known.
-This [proposal for #259](https://github.com/tylerbutler/acme/issues/259)
-does not authorize implementation.
+The owner approved this amendment and its bounded implementation for
+[#259](https://github.com/tylerbutler/acme/issues/259) in
+[PR #264](https://github.com/tylerbutler/acme/pull/264#issuecomment-7856673101).
+The accepted proposal is based on revision
+`6147fb933ee1fb3a0b451b1a7cd50dfbddb86433` and is recorded in the
+[issue comment](https://github.com/tylerbutler/acme/issues/259#issuecomment-7855768791).
 
 Use a controlled upgrade fixture. Sync version N with module `M` enabled
 and keep its ownership record for `fileA`. In N+1, keep `M` enabled,

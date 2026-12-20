@@ -1,7 +1,8 @@
 # Separate specification and implementation issues
 
 **Status: owner-selected design decisions for
-[#177](https://github.com/tylerbutler/acme/issues/177); pending spec merge.
+[#177](https://github.com/tylerbutler/acme/issues/177); merged through
+[#178](https://github.com/tylerbutler/acme/pull/178).
 Documentation only; this document does not authorize implementation or activate
 the handoff.**
 

@@ -149,6 +149,12 @@ fn factory_config_schema(
 pub fn factory_schema() -> schemars::schema::RootSchema {
     let mut schema = serde_json::to_value(schemars::schema_for!(FactoryDocument))
         .expect("generated JSON Schema should serialize");
+    let management = &mut schema["definitions"]["IssueManagementConfig"];
+    management["if"] = serde_json::json!({"properties": {"enabled": {"const": true}}});
+    management["then"] = serde_json::json!({"required": ["report_issue"]});
+    management["properties"]["coverage"]["propertyNames"] = serde_json::json!({
+        "pattern": "^docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\\.md$", "maxLength": 300
+    });
     let release_intent = &mut schema["definitions"]["ReleaseIntentModuleConfig"];
     release_intent["oneOf"] = serde_json::json!([
         {
@@ -247,7 +253,7 @@ impl FactoryConfig {
         if parsed.schema_version != 0 {
             return Err(ConfigError::UnsupportedSchemaVersion(parsed.schema_version));
         }
-        let config = Self {
+        let mut config = Self {
             schema_version: parsed.schema_version,
             repository: parsed.repository,
             coordinator: parsed.coordinator,
@@ -264,6 +270,12 @@ impl FactoryConfig {
             github: parsed.github,
         };
 
+        config.modules.issue_management = config.modules.issue_management.filter(|m| m.enabled);
+        if let Some(module) = &config.modules.issue_management {
+            module
+                .validate()
+                .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        }
         config
             .validate_github_settings()
             .map_err(ConfigError::InvalidGitHubSettings)?;
@@ -816,6 +828,9 @@ pub struct ModulesConfig {
     pub labels: Option<ToggleModuleConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_forms: Option<ToggleModuleConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "IssueManagementConfig")]
+    pub issue_management: Option<IssueManagementConfig>,
     pub intake: IntakeModuleConfig,
     pub spec: SpecModuleConfig,
     pub build_cloud: BuildCloudModuleConfig,
@@ -832,6 +847,13 @@ pub struct ModulesConfig {
 }
 
 impl ModulesConfig {
+    #[must_use]
+    pub fn issue_management_enabled(&self) -> bool {
+        self.issue_management
+            .as_ref()
+            .is_some_and(|module| module.enabled)
+    }
+
     #[must_use]
     pub fn labels_enabled(&self) -> bool {
         self.labels
@@ -851,6 +873,64 @@ impl ModulesConfig {
 #[serde(deny_unknown_fields)]
 pub struct ToggleModuleConfig {
     pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct IssueManagementConfig {
+    pub enabled: bool,
+    #[serde(default)]
+    #[schemars(with = "std::num::NonZeroU32")]
+    pub report_issue: Option<std::num::NonZeroU32>,
+    #[serde(default)]
+    pub coverage: std::collections::BTreeMap<String, std::num::NonZeroU32>,
+    #[serde(default)]
+    #[schemars(with = "WeeklySchedule")]
+    pub schedule: Option<WeeklySchedule>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeeklySchedule {
+    #[schemars(range(max = 6))]
+    pub day: u8,
+    #[schemars(range(max = 23))]
+    pub hour: u8,
+    #[schemars(range(max = 59))]
+    pub minute: u8,
+}
+
+impl IssueManagementConfig {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.report_issue.is_none() {
+            return Err("enabled issue_management requires a positive report_issue".into());
+        }
+        if self
+            .schedule
+            .as_ref()
+            .is_some_and(|s| s.day > 6 || s.hour > 23 || s.minute > 59)
+        {
+            return Err("issue_management.schedule requires a UTC weekday (0-6), hour (0-23) and minute (0-59)".into());
+        }
+        for path in self.coverage.keys() {
+            let name = path
+                .strip_prefix("docs/specs/")
+                .and_then(|p| p.strip_suffix(".md"));
+            if path.len() > 300
+                || !name.is_some_and(|name| {
+                    name.starts_with(|c: char| c.is_ascii_alphanumeric())
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                })
+            {
+                return Err(format!(
+                    "invalid issue_management.coverage spec path: {path}"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[allow(clippy::ref_option)]

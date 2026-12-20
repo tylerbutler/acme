@@ -73,7 +73,8 @@ Automatic dispatch stays paused.
 | M5 | Rendered intake and build-cloud | No manual workflow drift; staged then live |
 | Ongoing PR review pilot | Builder links each acceptance claim to evidence or identifies the gap | Owner compares review effort and missed criteria, then keeps, revises or stops the practice |
 | Bounded Rust-library delivery | Merged contract #161; bounded #116 then #117 with recorded authorization and dependencies | Library support is available only after integrated command checks and a supporting release |
-| M6 (deferred proposal) | Review and isolated holdout | Future exact-head, independent and isolated evidence; no core-onboarding dependency |
+| Optional automated review (proposed) | Comment-only review for human consideration | [Review contracts](0006-m5-agent-modules-contract.md#proposed-optional-comment-only-review-modules); separate implementation and activation approval |
+| M6 (deferred proposal) | Isolated private holdout | Future exact-head and isolated evidence; no core-onboarding dependency |
 | M7 (optional independent tracks) | Local workers, automated provenance and ops | Select and verify each bounded track; no whole-milestone onboarding gate |
 | M8 (draft acceptance direction) | Core existing-project onboarding, with a separate fresh-template route | No rendered-file hand fixes; distinguish core portability from optional advanced qualification |
 
@@ -81,10 +82,10 @@ Automatic dispatch stays paused.
 
 This roadmap does not authorize implementation or rollout. Preserve the
 existing M1–M5 results and exceptions above. For future bounded tasks, follow
-[build authorization](../../AGENTS.md#build-authorization): human merge of an
-implementation-ready spec authorizes its linked scope once prerequisites are
-satisfied, without a second build approval. This rule does not retroactively
-authorize the pending work listed here.
+[build authorization](../../AGENTS.md#build-authorization).
+[Spec 0031](0031-intake-validated-bug-assignment.md) proposes a separate
+opt-in route for new bugs. It does not change the M0 acceptance record or
+resume general dispatch.
 The [direct-owner amendment exception](../../AGENTS.md#approved-amendments-to-existing-specs)
 also permits an explicitly accepted amendment to an existing spec and its
 bounded implementation in one PR, without first merging a separate spec PR.
@@ -145,5 +146,5 @@ other presets, dispatch or deferred automation.
 For future implementation issues, name the observed manual step or failure
 the work removes in the goal, then verify that improvement in an acceptance
 scenario. Infrastructure work may instead name the downstream behavior it
-enables. Keep the existing short issue format and verify each task's spec
+enables. Keep the existing short issue format and verify each task's owner
 authorization and prerequisites before assignment or implementation.

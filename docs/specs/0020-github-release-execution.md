@@ -213,6 +213,16 @@ between runtime execution and admin-authenticated `acme doctor`:
   `github.release.ruleset-bypass` that every active default-branch ruleset
   reports an explicit empty `bypass_actors: []`.
 
+Under the proposed [spec 0025 ownership amendment](0025-configurable-repo-and-ruleset-settings.md#module-prerequisites-override-ownership),
+these release prerequisites do not depend on Acme owning repository settings
+or a ruleset file. Verify-only or unmanaged policy must not suppress squash-only
+merge checks or active default-branch protection and administrative bypass
+evidence. A nonempty declared bypass list remains invalid; an unmanaged policy
+without an expectation still requires explicit empty remote evidence in doctor.
+Missing or unreadable administrative evidence fails. The runtime token-visibility
+exception above is unchanged. This documentation reconciliation authorizes no
+implementation, repairs, activation or live changes.
+
 Record reviewed-head check SHAs separately from `M`; do not claim those checks
 tested the squash revision or every release requirement.
 

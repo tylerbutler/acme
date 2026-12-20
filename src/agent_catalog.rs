@@ -38,6 +38,8 @@ pub struct AgentModuleDefinition {
     pub manifest_toml: &'static str,
     pub assets: &'static [ModuleAsset],
     pub ownership: &'static [AgentOwnedPath],
+    /// Former output paths permit cleanup of matching ownership entries only.
+    pub retired_paths: &'static [&'static str],
     pub authored_prerequisites: &'static [&'static str],
     pub runtime_tools: &'static [&'static str],
 }
@@ -51,6 +53,7 @@ impl AgentModuleDefinition {
 const MODULES: [AgentModuleDefinition; 2] = [
     AgentModuleDefinition {
         module: AgentModule::Intake,
+        retired_paths: &[],
         manifest_toml: include_str!("../modules/intake/module.toml"),
         assets: &[ModuleAsset {
             output_path: ".github/workflows/intake.md",
@@ -73,6 +76,7 @@ const MODULES: [AgentModuleDefinition; 2] = [
     },
     AgentModuleDefinition {
         module: AgentModule::BuildCloud,
+        retired_paths: &[],
         manifest_toml: include_str!("../modules/build-cloud/module.toml"),
         assets: &[
             ModuleAsset {

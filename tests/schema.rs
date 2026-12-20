@@ -70,6 +70,24 @@ fn bootstrap_metadata_is_optional_but_present_tables_remain_strict() {
 }
 
 #[test]
+fn issue_management_settings_match_the_schema() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    for fields in [
+        "enabled = false",
+        "enabled = true",
+        "enabled = true\nreport_issue = 0",
+        "enabled = true\nreport_issue = 2\nschedule = {day=4,hour=24,minute=30}",
+        "enabled = true\nreport_issue = 2\n[acme.modules.issue_management.coverage]\n\"../foreign.md\" = 5",
+        "enabled = true\nreport_issue = 2\n[acme.modules.issue_management.coverage]\n\"docs/specs/a.md\" = 5",
+    ] {
+        assert_schema_and_rust_agree(
+            &schema,
+            &format!("{FACTORY}\n[acme.modules.issue_management]\n{fields}"),
+        );
+    }
+}
+
+#[test]
 fn release_fields_are_optional_typed_and_deny_unknown_in_rust_and_schema() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     for settings in [

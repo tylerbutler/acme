@@ -14,10 +14,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const RECORD: &str = "factory/managed-files.json";
-const GENERATED_CI_PATHS: [&str; 2] = [
-    ".github/workflows/ci.yml",
-    ".github/actions/setup-rust/action.yml",
-];
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug)]
 pub struct SyncError(pub(crate) String);
@@ -115,11 +113,12 @@ pub fn sync_repository_with_compiled_inputs(
     compiled_inputs: Option<&Path>,
 ) -> Result<SyncReport, SyncError> {
     let root = checked_root(root, "sync")?;
-    reject_existing_ci_handoff(config, &root)?;
-    reject_existing_release_dist_handoff(config, &root)?;
+    let inventory = OwnershipInventory::builtin()?;
+    reject_existing_ci_handoff(config, &root, &inventory)?;
+    reject_existing_release_dist_handoff(config, &root, &inventory)?;
     let plan = final_byte_plan(config, &root, compiled_inputs)
         .map_err(|error| SyncError(error.to_string()))?;
-    synchronize_with_changes(&root, check, BTreeMap::new(), plan)
+    synchronize_with_inventory(&root, check, BTreeMap::new(), plan, &inventory)
 }
 
 /// Initialize from explicitly approved bytes without replacing existing config.
@@ -184,15 +183,32 @@ pub fn checked_root(root: &Path, label: &str) -> Result<PathBuf, SyncError> {
 fn synchronize_with_changes(
     root: &Path,
     check: bool,
+    changes: BTreeMap<String, Change>,
+    plan: BytePlan,
+) -> Result<SyncReport, SyncError> {
+    synchronize_with_inventory(root, check, changes, plan, &OwnershipInventory::builtin()?)
+}
+
+fn synchronize_with_inventory(
+    root: &Path,
+    check: bool,
     mut changes: BTreeMap<String, Change>,
     plan: BytePlan,
+    inventory: &OwnershipInventory,
 ) -> Result<SyncReport, SyncError> {
     let record_path = root.join(RECORD);
     let old_bytes = read_regular(&record_path)?;
-    let old = read_record(old_bytes.as_deref())?;
+    let old = inventory.read_record(old_bytes.as_deref())?;
     let mut desired = BTreeMap::new();
     let mut entries = Vec::new();
+    super::validate_byte_outputs(&plan.outputs).map_err(|error| SyncError(error.to_string()))?;
     for output in plan.outputs {
+        if inventory.current.get(output.path) != Some(&output.module) {
+            return Err(SyncError(format!(
+                "output {} is outside module {}'s current inventory",
+                output.path, output.module
+            )));
+        }
         let path = output.path.to_owned();
         entries.push(OwnedFile {
             module: output.module,
@@ -268,15 +284,19 @@ fn synchronize_with_changes(
     Ok(report)
 }
 
-fn reject_existing_ci_handoff(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+fn reject_existing_ci_handoff(
+    config: &FactoryConfig,
+    root: &Path,
+    inventory: &OwnershipInventory,
+) -> Result<(), SyncError> {
     if config.modules.ci.management != CiManagement::Existing {
         return Ok(());
     }
     let record_path = root.join(RECORD);
-    let old = read_record(read_regular(&record_path)?.as_deref())?;
+    let old = inventory.read_record(read_regular(&record_path)?.as_deref())?;
     let owned_ci: Vec<&str> = old
         .iter()
-        .filter(|entry| GENERATED_CI_PATHS.contains(&entry.path.as_str()))
+        .filter(|entry| entry.module == "ci")
         .map(|entry| entry.path.as_str())
         .collect();
     if !owned_ci.is_empty() {
@@ -291,6 +311,7 @@ fn reject_existing_ci_handoff(config: &FactoryConfig, root: &Path) -> Result<(),
 fn reject_existing_release_dist_handoff(
     config: &FactoryConfig,
     root: &Path,
+    inventory: &OwnershipInventory,
 ) -> Result<(), SyncError> {
     if !config.modules.release.enabled
         || config.modules.release.dist_config != Some(crate::config::ReleaseDistConfig::Existing)
@@ -298,7 +319,7 @@ fn reject_existing_release_dist_handoff(
         return Ok(());
     }
     let record_path = root.join(RECORD);
-    let old = read_record(read_regular(&record_path)?.as_deref())?;
+    let old = inventory.read_record(read_regular(&record_path)?.as_deref())?;
     if old.iter().any(|entry| entry.path == "dist-workspace.toml") {
         return Err(SyncError(format!(
             "cannot switch acme.modules.release.dist_config from generated to existing while ownership record owns dist-workspace.toml; hand off or remove dist-workspace.toml and update {RECORD} manually before running acme sync"
@@ -412,69 +433,117 @@ fn apply_changes(
     })
 }
 
-fn read_record(bytes: Option<&[u8]>) -> Result<Vec<OwnedFile>, SyncError> {
-    let Some(bytes) = bytes else {
-        return Ok(Vec::new());
-    };
-    let record: OwnershipRecord = serde_json::from_slice(bytes)
-        .map_err(|error| SyncError(format!("malformed ownership record: {error}")))?;
-    if record.format_version != 1 {
-        return Err(SyncError(format!(
-            "unsupported ownership record format version: {}",
-            record.format_version
-        )));
+struct OwnershipInventory {
+    current: BTreeMap<String, String>,
+    retired: BTreeMap<String, String>,
+}
+
+impl OwnershipInventory {
+    fn new(
+        current: Vec<(String, String)>,
+        retired: Vec<(String, String)>,
+    ) -> Result<Self, SyncError> {
+        super::validate_output_paths(
+            current
+                .iter()
+                .chain(&retired)
+                .map(|(path, _)| path.as_str())
+                .chain([RECORD]),
+        )
+        .map_err(|error| SyncError(error.to_string()))?;
+        Ok(Self {
+            current: current.into_iter().collect(),
+            retired: retired.into_iter().collect(),
+        })
     }
-    if record.acme_version.is_empty()
-        || record
-            .acme_version
-            .chars()
-            .any(|character| character.is_whitespace() || character.is_control())
-    {
-        return Err(SyncError(
-            "invalid ownership record acme version".to_owned(),
-        ));
+
+    fn builtin() -> Result<Self, SyncError> {
+        Self::from_modules(builtin_modules(), agent_modules())
     }
-    let mut inventory = BTreeMap::new();
-    for module in builtin_modules() {
-        let manifest = module
-            .manifest()
-            .map_err(|error| SyncError(error.to_string()))?;
-        for asset in module.assets {
-            inventory.insert(asset.output_path, manifest.name.clone());
+
+    fn from_modules(
+        modules: &[crate::BuiltinModule],
+        agents: &[crate::agent_catalog::AgentModuleDefinition],
+    ) -> Result<Self, SyncError> {
+        let mut current = Vec::new();
+        let mut retired = Vec::new();
+        for module in modules {
+            let manifest = module
+                .manifest()
+                .map_err(|error| SyncError(error.to_string()))?;
+            for asset in module.assets {
+                current.push((asset.output_path.to_owned(), manifest.name.clone()));
+            }
+            for path in module.retired_paths {
+                retired.push(((*path).to_owned(), manifest.name.clone()));
+            }
         }
-    }
-    for module in agent_modules() {
-        for entry in module.ownership {
-            inventory.insert(entry.path, entry.module.name().to_owned());
+        for module in agents {
+            for entry in module.ownership {
+                current.push((entry.path.to_owned(), entry.module.name().to_owned()));
+            }
+            for path in module.retired_paths {
+                retired.push(((*path).to_owned(), module.module.name().to_owned()));
+            }
         }
+        Self::new(current, retired)
     }
-    let mut paths = BTreeSet::new();
-    for entry in &record.entries {
-        if inventory.get(entry.path.as_str()) != Some(&entry.module) {
+
+    fn read_record(&self, bytes: Option<&[u8]>) -> Result<Vec<OwnedFile>, SyncError> {
+        let Some(bytes) = bytes else {
+            return Ok(Vec::new());
+        };
+        let record: OwnershipRecord = serde_json::from_slice(bytes)
+            .map_err(|error| SyncError(format!("malformed ownership record: {error}")))?;
+        if record.format_version != 1 {
             return Err(SyncError(format!(
-                "ownership record path {:?} is outside module {:?}'s built-in inventory",
-                entry.path, entry.module
+                "unsupported ownership record format version: {}",
+                record.format_version
             )));
         }
-        if !paths.insert(&entry.path) {
-            return Err(SyncError(format!(
-                "duplicate ownership record entry: {}",
-                entry.path
-            )));
-        }
-        if entry.sha256.len() != 64
-            || !entry
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        if record.acme_version.is_empty()
+            || record
+                .acme_version
+                .chars()
+                .any(|character| character.is_whitespace() || character.is_control())
         {
-            return Err(SyncError(format!(
-                "invalid SHA256 in ownership record: {}",
-                entry.path
-            )));
+            return Err(SyncError(
+                "invalid ownership record acme version".to_owned(),
+            ));
         }
+        let mut paths = BTreeSet::new();
+        for entry in &record.entries {
+            if self
+                .current
+                .get(&entry.path)
+                .or_else(|| self.retired.get(&entry.path))
+                != Some(&entry.module)
+            {
+                return Err(SyncError(format!(
+                    "ownership record path {:?} is outside module {:?}'s built-in inventory",
+                    entry.path, entry.module
+                )));
+            }
+            if !paths.insert(&entry.path) {
+                return Err(SyncError(format!(
+                    "duplicate ownership record entry: {}",
+                    entry.path
+                )));
+            }
+            if entry.sha256.len() != 64
+                || !entry
+                    .sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return Err(SyncError(format!(
+                    "invalid SHA256 in ownership record: {}",
+                    entry.path
+                )));
+            }
+        }
+        Ok(record.entries)
     }
-    Ok(record.entries)
 }
 
 fn hash(bytes: &[u8]) -> String {
