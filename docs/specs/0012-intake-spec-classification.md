@@ -9,6 +9,11 @@ specification from unfinished dependencies without granting build approval.
 This is a scoped behavior change to the
 [M5 contract](0006-m5-agent-modules-contract.md), not a change to Build-cloud.
 
+[Spec 0031](0031-intake-validated-bug-assignment.md) proposes an explicit
+positive bug verdict for opted-in projects. A separate job would check
+eligibility under the project's standing authorization. Intake remains
+advisory. An unverified finding without `needs-spec` is not a positive verdict.
+
 ## Approaches
 
 - **Selected:** update the Intake prompt to inspect linked specification

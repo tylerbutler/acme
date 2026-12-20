@@ -81,10 +81,10 @@ Automatic dispatch stays paused.
 
 This roadmap does not authorize implementation or rollout. Preserve the
 existing M1–M5 results and exceptions above. For future bounded tasks, follow
-[build authorization](../../AGENTS.md#build-authorization): human merge of an
-implementation-ready spec authorizes its linked scope once prerequisites are
-satisfied, without a second build approval. This rule does not retroactively
-authorize the pending work listed here.
+[build authorization](../../AGENTS.md#build-authorization).
+[Spec 0031](0031-intake-validated-bug-assignment.md) proposes a separate
+opt-in route for new bugs. It does not change the M0 acceptance record or
+resume general dispatch.
 The [direct-owner amendment exception](../../AGENTS.md#approved-amendments-to-existing-specs)
 also permits an explicitly accepted amendment to an existing spec and its
 bounded implementation in one PR, without first merging a separate spec PR.
@@ -145,5 +145,5 @@ other presets, dispatch or deferred automation.
 For future implementation issues, name the observed manual step or failure
 the work removes in the goal, then verify that improvement in an acceptance
 scenario. Infrastructure work may instead name the downstream behavior it
-enables. Keep the existing short issue format and verify each task's spec
+enables. Keep the existing short issue format and verify each task's owner
 authorization and prerequisites before assignment or implementation.
