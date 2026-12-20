@@ -63,6 +63,8 @@ Maintain the installed CLI and approved workflows. The
 #116/#117 retain their bounded scope and recorded prerequisites and approvals.
 This policy change starts no pending task. Keep other presets and automatic
 dispatch paused.
-M6 review/holdout stays deferred; M7 workers, automated provenance and ops are
-independent optional tracks. Their whole milestones do not block core
+M6 private holdout stays deferred. The proposed
+[comment-only review modules](../docs/specs/0006-m5-agent-modules-contract.md#proposed-optional-comment-only-review-modules)
+is separate from M6 and is not activated. M7 workers, automated provenance and
+ops are independent optional tracks. Their whole milestones do not block core
 onboarding. The pilot is human review, not activation of the automated stage.
