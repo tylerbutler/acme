@@ -47,10 +47,12 @@ Keep reviewed factory fixtures and their bundled module assets consistent.
 Review rendered output before adoption.
 Do not enable an agent workflow or create a secret as part of an unrelated PR.
 
-Only the repository owner may approve a build. The owner can add
-`ready-for-agent`, which runs the gated Build-cloud workflow, or assign Copilot
-to the issue directly. Direct assignment skips the workflow's spec check and
-variable gates. Either route approves a build, not a merge. See
+The repository owner approves a build by adding `ready-for-agent`, which runs
+the gated Build-cloud workflow, or by assigning Copilot to the issue directly.
+Direct assignment skips the workflow's spec check and variable gates. Human
+merge of spec 0033 or a later spec also authorizes the bounded tasks that the
+spec defines; any agent may then start a covered `task` issue through the
+merged-spec route. Each route approves a build, not a merge. See
 [Build routes](AGENTS.md#build-routes).
 
 Keep issues short: a brief goal, three to five acceptance scenarios and

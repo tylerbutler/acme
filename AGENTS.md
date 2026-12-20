@@ -186,10 +186,14 @@ Human merge of a spec authorizes implementation of the bounded tasks that the
 spec defines. A `task` issue that links the merged spec and stays inside that
 scope needs no further owner approval. Issues track that work. Any agent may
 open those issues and start them through the merged-spec route under
-"Build routes". A spec that states it does not authorize implementation
+"Build routes". Before opening an issue, check that no open issue already
+covers that task. Each issue names the spec section or phase that it
+implements. A spec that states it does not authorize implementation
 authorizes nothing. A spec that does not define bounded tasks authorizes none;
-report it instead. Prerequisites and any phase order that the spec states
-still apply. Trackers do not gain approval from a merged spec.
+report it instead. Prerequisites that the spec states still apply. When the
+spec orders its phases, start a later phase only after each earlier phase's
+implementation PR is human-merged. Trackers do not gain approval from a merged
+spec.
 
 This rule covers spec 0033 and later specs. Specs 0001 through 0032 keep the
 status that their text gives them. A later human-merged amendment can bring an
@@ -323,12 +327,19 @@ issue.
 3. **Merged spec.** Any agent may assign Copilot to, or implement, a `task`
    issue covered by a human-merged spec under "Merged specs". The merge is the
    approval; no owner trigger is needed. Before it starts, the agent runs
-   `just check-build-approval` and verifies that the spec is on the default
-   branch with no statement that it does not authorize implementation, that
-   the issue is inside the spec's bounded tasks, that prerequisites and any
-   phase order are met, that no pause, `blocked` or `needs-spec` applies, and
-   that no other builder or PR covers the issue. Direct assignment skips
-   Build-cloud and its 5000-credit cap.
+   `just check-build-approval` and verifies that:
+   - the spec is 0033 or later, or a human-merged amendment brings it under
+     "Merged specs";
+   - the spec is on the default branch with no statement that it does not
+     authorize implementation;
+   - the issue is inside the spec's bounded tasks;
+   - prerequisites are met, and each earlier phase's implementation PR is
+     human-merged when the spec orders its phases;
+   - no pause, `blocked`, `needs-spec`, unresolved design decision or
+     human-only task affects the issue;
+   - no other builder or PR covers the issue.
+
+   Direct assignment skips Build-cloud and its 5000-credit cap.
 
 Human merge of a spec authorizes dispatch only through the merged-spec route,
 and only for the bounded tasks that the spec defines.

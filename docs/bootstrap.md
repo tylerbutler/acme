@@ -444,8 +444,8 @@ gh api graphql -f issue=ISSUE_ID -f bot=BOT_ID -f query='mutation($issue: ID!, $
 
 When scope needs a split, keep the parent as a tracker and create
 bounded child issues with their own goal, acceptance scenarios, non-goals and
-any applicable spec links. Verify owner authorization, spec requirements and
-prerequisites for each child. Scope expansion requires explicit owner
+any applicable spec links. Verify build authorization (an owner trigger or a
+covering merged spec), spec requirements and prerequisites for each child. Scope expansion requires explicit owner
 approval before implementation; parent approval does not transfer. The owner-only
 ready-label workflow remains available under its unchanged rules.
 
