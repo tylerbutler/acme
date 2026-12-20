@@ -39,22 +39,33 @@ access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-**Before publishing**, the owner must provide the `release` label separately
-from the managed labels. Verify squash-only merges, required `CI`, no ruleset
-bypasses and no competing publisher. After separate publication approval, the
-owner sets the repository variable `ACME_GITHUB_RELEASE_ENABLED` to `true`.
-An absent variable means off, even if doctor reports a passing gate check.
+The source implementation supports factory-controlled `publication_enabled`
+and `targets`. Acme keeps publication explicitly false and selects the existing
+five targets. The installed v0.8.0 workflow/helper and ownership record remain
+unchanged: those older assets still use `ACME_GITHUB_RELEASE_ENABLED` and manual
+release labels. Adopt a supporting binary and its matching generated assets in
+a separately reviewed change before using the procedure below.
+
+**Before publishing**, the owner must provide the `release` label in GitHub.
+The selected labels module now includes it in the rendered fixture, but sync
+does not provision remote labels. Verify squash-only merges, required `CI`, no
+ruleset bypasses and no competing publisher. After publication approval, set
+`acme.modules.release.publication_enabled = true` in reviewed factory config.
+The new workflow ignores `ACME_GITHUB_RELEASE_ENABLED`; leaving the factory
+setting false or omitted keeps publication off.
 
 1. Review the App's `release/next` PR into `main`. Check that the new
    `CHANGELOG.md` section matches the increased root `package.version`
    without the `v` prefix and review the `cargo update --workspace` changes
    in `Cargo.lock`. Keep `publish = false`.
-2. Apply `release` by hand before merging. The generated Changie workflow
-   passes `labels: ''`. Confirm the label and successful `CI` on the final
-   PR head, then have a human squash-merge it.
+2. Confirm `release` and successful `CI` on the final PR head. The new generated
+   Changie workflow applies the selected publisher's label; PRs prepared by
+   older assets may still need it applied by hand. Have a human squash-merge it.
 3. On PR close, `Acme GitHub release` checks the handoff. For an eligible
-   merge it builds `acme` with cargo-dist 0.32.0 for Linux and macOS (x64
-   and Arm64) and Windows x64. It publishes the version tag, archives with
+   merge it builds `acme` with cargo-dist 0.32.0 for the configured targets,
+   defaulting to Linux and macOS (x64 and Arm64) and Windows x64.
+   Both current and merged factory config must enable publication.
+   It publishes the version tag, archives with
    both licenses and SHA-256 checksums to GitHub. It never runs `cargo publish`.
    Do not pre-create the tag or backfill `v0.8.0`.
 

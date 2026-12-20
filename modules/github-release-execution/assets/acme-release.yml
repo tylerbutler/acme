@@ -9,7 +9,6 @@ permissions: {}
 env:
   ACME_RELEASE_REPOSITORY: __ACME_REPOSITORY__
   ACME_RELEASE_LABEL: __ACME_RELEASE_LABEL__
-  ACME_GITHUB_RELEASE_ENABLED: ${{ vars.ACME_GITHUB_RELEASE_ENABLED }}
 
 defaults:
   run:
@@ -62,8 +61,7 @@ jobs:
     needs: validate
     if: >-
       needs.validate.outputs.release == 'true' &&
-      needs.validate.outputs.published != 'true' &&
-      vars.ACME_GITHUB_RELEASE_ENABLED == 'true'
+      needs.validate.outputs.published != 'true'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.validate.outputs.matrix) }}
@@ -139,7 +137,7 @@ jobs:
 
   global:
     needs: [validate, native-inputs]
-    if: needs.validate.outputs.release == 'true' && vars.ACME_GITHUB_RELEASE_ENABLED == 'true'
+    if: needs.validate.outputs.release == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     permissions:
@@ -281,8 +279,7 @@ jobs:
     needs: validate
     if: >-
       needs.validate.outputs.release == 'true' &&
-      needs.validate.outputs.published == 'true' &&
-      vars.ACME_GITHUB_RELEASE_ENABLED == 'true'
+      needs.validate.outputs.published == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     permissions:
@@ -316,8 +313,7 @@ jobs:
       !cancelled() && needs.validate.outputs.release == 'true' &&
       needs.collect.result == 'success' &&
       (needs.attest.result == 'success' ||
-      (needs.validate.outputs.attest == 'false' && needs.attest.result == 'skipped')) &&
-      vars.ACME_GITHUB_RELEASE_ENABLED == 'true'
+      (needs.validate.outputs.attest == 'false' && needs.attest.result == 'skipped'))
     concurrency:
       group: acme-github-release-publication
       cancel-in-progress: false

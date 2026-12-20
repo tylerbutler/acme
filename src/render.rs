@@ -233,6 +233,9 @@ pub struct PlannedOutput {
 #[derive(Debug, Eq, PartialEq)]
 pub enum TemplateInputs {
     Static,
+    ReleaseLabels {
+        label: crate::config::ReleaseLabel,
+    },
     IssueManagement {
         repository: String,
         config: crate::config::IssueManagementConfig,
@@ -252,6 +255,7 @@ pub enum TemplateInputs {
     ReleaseDist {
         binary: crate::config::ReleaseBinaryName,
         include: Vec<crate::config::ReleaseIncludePath>,
+        targets: Vec<crate::config::ReleaseTarget>,
     },
     Ci {
         required_check: String,
@@ -275,6 +279,7 @@ pub enum TemplateInputs {
     },
     ReleaseIntent {
         config: ReleaseIntentModuleConfig,
+        release_label: Option<crate::config::ReleaseLabel>,
     },
 }
 
@@ -612,47 +617,23 @@ fn dependency_order(
 
 fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     let modules = &config.modules;
+    let release_label = modules
+        .release
+        .enabled
+        .then_some(&modules.release)
+        .filter(|release| release.implementation == Some(ReleaseImplementation::CargoDist))
+        .and_then(|release| release.release_label.clone());
     match path {
+        ".github/labels.yml" => release_label.map_or(TemplateInputs::Static, |label| {
+            TemplateInputs::ReleaseLabels { label }
+        }),
         ".github/workflows/issue-management.yml"
         | ".github/acme/issue_management/settings.json" => TemplateInputs::IssueManagement {
             repository: config.repository.clone(),
             config: modules.issue_management.clone().expect("selected module"),
         },
         ".github/workflows/acme-release.yml" | ".github/acme/release.py" => {
-            match modules.release.implementation {
-                Some(ReleaseImplementation::RustCoordinated) => {
-                    TemplateInputs::ReleaseCoordinated {
-                        repository: config.repository.clone(),
-                        config: modules
-                            .release
-                            .rust_coordinated
-                            .clone()
-                            .expect("validated rust_coordinated config"),
-                    }
-                }
-                Some(ReleaseImplementation::TrellisHex) => TemplateInputs::ReleaseTrellisHex {
-                    repository: config.repository.clone(),
-                    config: modules
-                        .release
-                        .trellis_hex
-                        .clone()
-                        .expect("validated trellis_hex config"),
-                },
-                Some(ReleaseImplementation::CargoDist) | None => {
-                    if path == ".github/workflows/acme-release.yml" {
-                        TemplateInputs::Release {
-                            repository: config.repository.clone(),
-                            label: modules
-                                .release
-                                .release_label
-                                .clone()
-                                .expect("validated enabled release label"),
-                        }
-                    } else {
-                        TemplateInputs::Static
-                    }
-                }
-            }
+            release_template_inputs(config, path)
         }
         "dist-workspace.toml" => TemplateInputs::ReleaseDist {
             binary: modules
@@ -661,6 +642,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 .clone()
                 .expect("validated generated release binary"),
             include: modules.release.include.clone(),
+            targets: modules.release.effective_targets(),
         },
         ".github/workflows/ci.yml" => TemplateInputs::Ci {
             required_check: modules.ci.required_checks[0].clone(),
@@ -702,9 +684,45 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
             .filter(|module| module.enabled)
             .cloned()
             .map_or(TemplateInputs::Static, |config| {
-                TemplateInputs::ReleaseIntent { config }
+                TemplateInputs::ReleaseIntent {
+                    config,
+                    release_label,
+                }
             }),
         _ => TemplateInputs::Static,
+    }
+}
+
+fn release_template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
+    let release = &config.modules.release;
+    match release.implementation {
+        Some(ReleaseImplementation::RustCoordinated) => TemplateInputs::ReleaseCoordinated {
+            repository: config.repository.clone(),
+            config: release
+                .rust_coordinated
+                .clone()
+                .expect("validated rust_coordinated config"),
+        },
+        Some(ReleaseImplementation::TrellisHex) => TemplateInputs::ReleaseTrellisHex {
+            repository: config.repository.clone(),
+            config: release
+                .trellis_hex
+                .clone()
+                .expect("validated trellis_hex config"),
+        },
+        Some(ReleaseImplementation::CargoDist) | None => {
+            if path == ".github/workflows/acme-release.yml" {
+                TemplateInputs::Release {
+                    repository: config.repository.clone(),
+                    label: release
+                        .release_label
+                        .clone()
+                        .expect("validated enabled release label"),
+                }
+            } else {
+                TemplateInputs::Static
+            }
+        }
     }
 }
 

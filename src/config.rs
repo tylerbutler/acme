@@ -168,9 +168,25 @@ pub fn factory_schema() -> schemars::schema::RootSchema {
             "not": { "required": ["changie"] }
         }
     ]);
+    schema["definitions"]["ModulesConfig"]["allOf"] = serde_json::json!([{
+        "if": {
+            "required": ["release_intent"],
+            "properties": {
+                "release": {
+                    "required": ["enabled", "implementation"],
+                    "properties": {"enabled": {"const": true}, "implementation": {"const": "cargo-dist"}}
+                },
+                "release_intent": {
+                    "required": ["enabled", "implementation"],
+                    "properties": {"enabled": {"const": true}, "implementation": {"const": "changie"}}
+                }
+            }
+        },
+        "then": {"properties": {"release": {"properties": {"release_label": {"not": {"pattern": ","}}}}}}
+    }]);
 
     for field in ["app_id_secret", "app_private_key_secret"] {
-        let secret = &mut release_intent["properties"][field];
+        let secret = &mut schema["definitions"]["ReleaseIntentModuleConfig"]["properties"][field];
         secret["pattern"] = serde_json::json!("^[A-Z][A-Z0-9_]*$");
         secret["not"] = serde_json::json!({ "pattern": "^GITHUB_" });
     }
@@ -290,20 +306,7 @@ impl FactoryConfig {
                 return Err(ConfigError::EnabledStubModule(name));
             }
         }
-        config
-            .modules
-            .release
-            .validate(
-                &config.profile,
-                &config.languages,
-                config.effective_ruleset_settings().bypass_actors.as_slice(),
-            )
-            .map_err(ConfigError::InvalidRelease)?;
-        if let Some(module) = &config.modules.release_intent {
-            module
-                .validate()
-                .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
-        }
+        config.validate_release_modules()?;
         config
             .modules
             .ci
@@ -323,6 +326,40 @@ impl FactoryConfig {
         }
 
         Ok(config)
+    }
+
+    fn validate_release_modules(&self) -> Result<(), ConfigError> {
+        let modules = &self.modules;
+        modules
+            .release
+            .validate(
+                &self.profile,
+                &self.languages,
+                &self.effective_ruleset_settings().bypass_actors,
+            )
+            .map_err(ConfigError::InvalidRelease)?;
+        if let Some(module) = &modules.release_intent {
+            module
+                .validate()
+                .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        }
+        let changie = modules.release_intent.as_ref().is_some_and(|module| {
+            module.enabled && module.implementation == ReleaseIntentImplementation::Changie
+        });
+        if changie
+            && modules.release.enabled
+            && modules.release.implementation == Some(ReleaseImplementation::CargoDist)
+            && modules
+                .release
+                .release_label
+                .as_ref()
+                .is_some_and(|label| label.as_str().contains(','))
+        {
+            return Err(ConfigError::InvalidRelease(
+                "Changie release handoff requires a release_label without commas",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -1463,6 +1500,10 @@ pub struct DisabledModuleConfig {
 pub struct ReleaseModuleConfig {
     #[serde(default)]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub publication_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targets: Option<Vec<ReleaseTarget>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub implementation: Option<ReleaseImplementation>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1477,6 +1518,49 @@ pub struct ReleaseModuleConfig {
     pub rust_coordinated: Option<RustCoordinatedReleaseConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trellis_hex: Option<TrellisHexReleaseConfig>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "Serde requires a reference."
+)]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub enum ReleaseTarget {
+    #[serde(rename = "x86_64-unknown-linux-gnu")]
+    LinuxX64,
+    #[serde(rename = "aarch64-unknown-linux-gnu")]
+    LinuxArm64,
+    #[serde(rename = "x86_64-apple-darwin")]
+    MacosX64,
+    #[serde(rename = "aarch64-apple-darwin")]
+    MacosArm64,
+    #[serde(rename = "x86_64-pc-windows-msvc")]
+    WindowsX64,
+}
+
+impl ReleaseTarget {
+    const ALL: [Self; 5] = [
+        Self::LinuxX64,
+        Self::LinuxArm64,
+        Self::MacosX64,
+        Self::MacosArm64,
+        Self::WindowsX64,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LinuxX64 => "x86_64-unknown-linux-gnu",
+            Self::LinuxArm64 => "aarch64-unknown-linux-gnu",
+            Self::MacosX64 => "x86_64-apple-darwin",
+            Self::MacosArm64 => "aarch64-apple-darwin",
+            Self::WindowsX64 => "x86_64-pc-windows-msvc",
+        }
+    }
 }
 
 fn release_module_schema(
@@ -1494,6 +1578,23 @@ fn release_module_schema_rules(
     generator: &mut schemars::r#gen::SchemaGenerator,
 ) -> Vec<serde_json::Value> {
     let impl_rules = vec![
+        serde_json::json!({
+            "properties": {
+                "targets": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": generator.subschema_for::<ReleaseTarget>()
+                }
+            }
+        }),
+        serde_json::json!({
+            "if": {"anyOf": [
+                {"required": ["targets"]},
+                {"required": ["publication_enabled"], "properties": {"publication_enabled": {"const": true}}}
+            ]},
+            "then": {"required": ["implementation"], "properties": {"implementation": {"const": "cargo-dist"}}}
+        }),
         serde_json::json!({
             "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
             "then": {
@@ -1566,12 +1667,39 @@ fn release_module_schema_rules(
 }
 
 impl ReleaseModuleConfig {
+    #[must_use]
+    pub fn effective_targets(&self) -> Vec<ReleaseTarget> {
+        ReleaseTarget::ALL
+            .into_iter()
+            .filter(|target| {
+                self.targets
+                    .as_ref()
+                    .is_none_or(|targets| targets.contains(target))
+            })
+            .collect()
+    }
+
     pub(crate) fn validate(
         &self,
         profile: &str,
         languages: &[String],
         bypass_actors: &[BypassActorConfig],
     ) -> Result<(), &'static str> {
+        if (self.publication_enabled || self.targets.is_some())
+            && self.implementation != Some(ReleaseImplementation::CargoDist)
+        {
+            return Err("publication_enabled and targets require implementation cargo-dist");
+        }
+        if let Some(targets) = &self.targets {
+            if targets.is_empty()
+                || targets
+                    .iter()
+                    .enumerate()
+                    .any(|(index, target)| targets[..index].contains(target))
+            {
+                return Err("release targets must be nonempty and unique");
+            }
+        }
         if !self.enabled {
             return Ok(());
         }
