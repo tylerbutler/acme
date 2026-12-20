@@ -41,8 +41,8 @@ plans, applies, records and checks all claims.
   0030's exact-pin requirement, its drift behavior (now general, below) and
   its pin-first rollout guidance, without the option to leave the pin
   unmanaged. This spec lifts 0030's exclusions of a generic engine and
-  user-selected paths for this mechanism only. Rework #276 onto the engine
-  before merge.
+  user-selected paths for this mechanism only. Phase 1 reuses parts of #276
+  (see [Reuse from #276](#reuse-from-276)).
 - [Spec 0026](0026-release-intent-module.md): each implementation declares a
   required pin setting, `changie` for Changie and `trellis` for Trellis. Keep
   the exact-pin checks, the trusted-base workflow checks and the Trellis
@@ -324,8 +324,8 @@ back applies the configured value again.
 ## Delivery phases
 
 1. **TOML:** the engine, record format 2, module settings and claims on
-   `.toml` files, including the required release intent pins (rework #276
-   onto the engine).
+   `.toml` files, including the required release intent pins. Reuse the
+   parts of #276 listed below.
 2. **JSON:** the same key and value model for `.json` and `.jsonc`. Use an
    editor that preserves bytes outside the target, and refuse any edit it
    cannot preserve. `.jsonc` allows comments and gets markers. `.json` is
@@ -339,6 +339,44 @@ back applies the configured value again.
    ID and its last text.
 
 YAML is out of scope until a concrete need exists.
+
+### Reuse from #276
+
+[#276](https://github.com/tylerbutler/acme/pull/276) implements spec 0030
+directly, at commit `409a79d`. Start phase 1 from `main` and port these parts:
+
+- **Tests** in [`tests/release_intent.rs`](https://github.com/tylerbutler/acme/blob/409a79d1b353c0ee0e0ce8c9ec3f712f4caa7dde/tests/release_intent.rs),
+  [`tests/init.rs`](https://github.com/tylerbutler/acme/blob/409a79d1b353c0ee0e0ce8c9ec3f712f4caa7dde/tests/init.rs) and
+  [`src/render/sync/tests.rs`](https://github.com/tylerbutler/acme/blob/409a79d1b353c0ee0e0ce8c9ec3f712f4caa7dde/src/render/sync/tests.rs). They cover the
+  drift table, conflicts before any write, marker restoration, record
+  transitions, a clean second sync, a single `init` claim, and a head-only pin
+  against a `latest` base. Change their config to
+  `[acme.modules.release_intent.settings]`.
+- **Record format 2** in [`src/render/sync.rs`](https://github.com/tylerbutler/acme/blob/409a79d1b353c0ee0e0ce8c9ec3f712f4caa7dde/src/render/sync.rs): the
+  optional `settings` array, the format 1 and 2 read rules, the sort check,
+  writing format 1 when no claims remain, and the `OwnershipState` split for
+  callers. Replace `module` with `owner` and `setting`, drop `form`, and store
+  `last_value` as JSON.
+- **Overlap checks:** `validate_setting_collisions` and `setting_keys_overlap`
+  in the same file.
+- **TOML editing** in [`src/mise_pin.rs`](https://github.com/tylerbutler/acme/blob/409a79d1b353c0ee0e0ce8c9ec3f712f4caa7dde/src/mise_pin.rs): find spans with
+  `toml_edit`, splice the value into the original text, keep the quote style,
+  insert under an explicit header, and add, detect and remove markers.
+  Generalize it from `tools.changie` and the fixed marker to any key path and
+  marker text.
+- **Planned-result checks:** `preflight_with_mise` in
+  [`src/release_intent.rs`](https://github.com/tylerbutler/acme/blob/409a79d1b353c0ee0e0ce8c9ec3f712f4caa7dde/src/release_intent.rs).
+- **Doctor checks** in
+  [`src/doctor/release_intent.rs`](https://github.com/tylerbutler/acme/blob/409a79d1b353c0ee0e0ce8c9ec3f712f4caa7dde/src/doctor/release_intent.rs), and the
+  setting lines in `SyncReport`.
+- The `toml_edit` dependency.
+
+Do not port the `ChangiePinManagement` enum, `pin_version`, their schema
+entries, the `form` record field, or the Changie-only checks in
+`plan_settings` and `validate_record_settings`.
+
+Keep #276's branch until phase 1 merges. After this spec merges, close #276
+and [#272](https://github.com/tylerbutler/acme/issues/272) as superseded.
 
 ## Acceptance scenarios (phase 1)
 
@@ -397,7 +435,8 @@ direct owner approval under the build-authorization rules in `AGENTS.md`. It
 is an explicit exception to the default that a spec merge does not authorize
 implementation.
 
-- It covers all three delivery phases, including the rework of #276.
+- It covers all three delivery phases, including porting the parts of #276
+  listed in [Reuse from #276](#reuse-from-276).
 - Implement the phases in order. Each phase is one bounded task, with one
   issue and one PR.
 - No further approval label, assignment or owner sign-off is needed to start
