@@ -1,8 +1,0 @@
-[package]
-name = "demo"
-version = "1.2.3"
-edition = "2024"
-rust-version = "1.85"
-publish = false
-[profile.dist]
-inherits = "release"
