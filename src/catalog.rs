@@ -160,6 +160,7 @@ const MODULES: [BuiltinModule; 7] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/issue-management/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.issue_management"),
+        retired_paths: &[],
         assets: &[
             ModuleAsset {
                 output_path: ".github/workflows/issue-management.yml",
