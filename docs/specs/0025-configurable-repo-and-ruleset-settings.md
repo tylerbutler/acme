@@ -4,6 +4,12 @@
 Documentation only. Human review and merge are required before implementation;
 this spec does not authorize live adoption or remote changes.**
 
+**Partial-adoption amendment for [#266](https://github.com/tylerbutler/acme/issues/266):
+proposed, documentation only. The owner authorized authoring in
+[PR #267](https://github.com/tylerbutler/acme/pull/267#issuecomment-7880584057).
+This amendment does not authorize implementation. A separate bounded task is
+required after it merges; keep `needs-spec` on #266 until then.**
+
 ## Goal and boundary
 
 Allow approved configuration to describe supported differences in repository
@@ -20,7 +26,8 @@ The choices below are a proposal for human review, not observations of the
 named target repositories. Confirm actual settings before approving each
 repository's config. A config can deliberately describe weaker protection;
 approval of that config is a human decision, not a finding that the protection
-is adequate.
+is adequate. The partial-adoption amendment below does not allow weaker
+requirements for selected modules.
 
 ## Configuration and validation
 
@@ -110,7 +117,8 @@ null IDs, modes and extra keys rather than guessing GitHub semantics. An empty
 array explicitly requires no bypass. Preserve array order for rendering; doctor
 compares the tuples as an unordered set.
 
-Do not silently rewrite names, IDs, or lists. No new cross-field validation
+Do not silently rewrite names, IDs, or lists. Outside the partial-adoption
+amendment's module-prerequisite validation, no new cross-field validation
 infers GitHub capabilities or equates repository merge-method flags with
 ruleset merge methods. The existing `modules.merge.auto_merge = false` and
 human-merge constraints remain: `repository.allow_auto_merge` describes
@@ -126,11 +134,245 @@ nulls or defaults. Foreign-root changes remain excluded from the hash. An
 explicit new table or field participates in the normalized binding even if
 its effective values match defaults. Do not rewrite the shared source document.
 
+## Partial-adoption ownership amendment
+
+This section supersedes unconditional policy checks and ruleset ownership
+below only when an ownership selector is explicit. It extends the same
+contract to supported presets, including existing CI. It introduces no
+generic policy engine, module enablement flag or change to human merge.
+All syntax here is proposed for a future supporting binary, not available
+configuration or a downstream migration instruction.
+
+### Ownership selectors and expectations
+
+Use exactly three ownership values:
+
+| Value | Expectation and ownership | Read-only doctor | Repair |
+| --- | --- | --- | --- |
+| `managed` | Acme owns the declared policy expectation and any selected output. | Compare the effective expectation, including legacy defaults. | Only under existing supported repair rules. |
+| `verify-only` | The project owns the policy and files; Acme compares explicit expectations. | Compare only explicit values and independent module prerequisites. | Never repair. |
+| `unmanaged` | Acme owns neither the expectation nor an output. | Skip policy comparisons, except independent module prerequisites. | Never repair. |
+
+Repository settings remain independently typed booleans in
+`acme.github.repository`. Add optional `acme.github.repository.ownership`
+with `default` and optional selectors named after each of the seven
+repository fields in the table above. `default` sets ownership for fields
+without a selector; omitted `default` means `managed`. A field selector
+overrides it. Thus omitting the whole ownership table preserves today's
+behavior, including the unchecked omitted `has_projects`.
+
+Add optional `acme.github.actions` with `default_workflow_permissions`
+(`"read"` or `"write"`) and `can_approve_pull_request_reviews` (boolean).
+Its optional `ownership` table has `default` and selectors for those two
+fields, with the same precedence. Managed omitted expectations remain
+`"read"` and `false`, respectively. An absent Actions table retains today's
+checks; an empty table does not opt out.
+
+Add optional `acme.github.ruleset.ownership`, defaulting to `managed`.
+A ruleset is one policy object with one ownership level because Acme renders
+one complete JSON file. Do not offer per-rule file ownership. Repository and
+Actions fields can be mixed independently of ruleset ownership.
+
+For a verify-only repository or Actions field, require its explicit typed
+expectation. For a verify-only ruleset, require explicit `name` and
+`target_ref`; compare its explicitly configured modeled fields only, plus
+selected-module obligations. Do not fill omitted verify-only fields with
+legacy policy defaults, infer an app ID, or require the managed exact rule
+type set. Preserve validation of explicit status lists, IDs and actors.
+Extra project rules or contexts are not drift unless they contradict an
+explicit expectation or module prerequisite. An explicit status list retains
+the existing exact context comparison and CI context-sequence validation.
+
+Reject an expectation for an unmanaged repository or Actions field.
+An unmanaged ruleset cannot declare policy expectations or a selector name
+or target; discover evidence for module prerequisites independently.
+Reject unknown selector keys, wrong types, nulls and other ownership values.
+Diagnostics identify the field and say to remove the expectation or select
+`managed`/`verify-only`. Explicit ownership participates in normalized config
+and compiled-input binding; absent selectors add no serialized defaults.
+
+For example, a labels-only or Changie-only config can explicitly opt out of
+unrelated policy, while verifying just the wiki setting:
+
+```toml
+[acme.github.repository]
+has_wiki = true
+
+[acme.github.repository.ownership]
+default = "unmanaged"
+has_wiki = "verify-only"
+
+[acme.github.actions.ownership]
+default = "unmanaged"
+
+[acme.github.ruleset]
+ownership = "unmanaged"
+```
+
+Removing both `has_wiki` entries makes all three policy groups unmanaged.
+These excerpts do not disable or supply prerequisites for selected modules.
+
+### Project-owned rulesets and local handoff
+
+Human merge and existing CI still require their supported protections; they
+do not require Acme to own the protecting file. Managed mode retains today's
+module selection, `.github/rulesets/main.json` bytes, comparisons and adoption
+rules. In verify-only or unmanaged mode, render, init and sync must neither
+generate nor adopt that path. Doctor must not read a project-owned local
+ruleset file to compare it to Acme's template. Required remote evidence remains
+mandatory even if there is no local JSON file.
+
+For example, existing CI can declare `required_checks = ["test"]` and use:
+
+```toml
+[acme.github.ruleset]
+ownership = "verify-only"
+name = "project-main"
+target_ref = "~DEFAULT_BRANCH"
+required_status_checks = [{ context = "test", integration_id = 15368 }]
+```
+
+Doctor finds that project-owned remote ruleset by exact name with the existing
+pagination, unique-match and detail-validation rules. It verifies active branch
+enforcement, coverage of the actual default branch and the selected merge/CI
+requirements. It does not claim that authored CI ran. Unmanaged rulesets with
+selected protection requirements instead use default-branch discovery; they
+do not fall back to assuming a ruleset named `main`.
+
+Switching a recorded managed ruleset to verify-only or unmanaged must fail
+before any sync mutation, including unrelated output or record writes.
+`sync --check` also fails with owner-reviewed handoff guidance. It must not
+treat the change as ordinary module removal, delete the file, release it
+silently, or offer a force option. This also applies when the recorded output
+is missing or modified.
+
+The manual handoff requires separate owner approval. Preserve and review the
+current file and record, confirm project ownership of the policy, and remove
+only that path's ownership entry from `factory/managed-files.json` in a
+reviewed local change. Preserve all other entries; do not replace hashes to
+hide drift. Keep the file, even if its bytes differ from the last owned hash.
+After handoff, normal validation and sync must leave it untouched and a second
+sync/check must be clean. Returning to managed mode requires explicit config
+approval and normal exact-byte adoption; a conflicting project file blocks it.
+This amendment defines the handoff, not permission to perform one.
+
+### Module prerequisites override ownership
+
+Compute required evidence from selected modules separately from policy
+ownership. An unmanaged policy is not an exemption from a module's safety
+contract. Do not turn unrelated legacy defaults into module prerequisites.
+
+- Labels-only selection still checks selected labels; Changie release intent
+  still checks its selected assets, workflow inputs, gates and required
+  permissions. Neither selection alone requires wiki, repository merge
+  methods, Actions permission defaults or a branch ruleset.
+- CI and human merge retain their required status-check and PR protections.
+  Compare configured check contexts and explicitly pinned integrations;
+  require PR-only changes, deletion and non-fast-forward protection and no
+  bypass in the satisfying ruleset. Compare PR approval count against
+  `modules.merge.required_approvals` and extra-unattributed approval against
+  `modules.merge.require_extra_approval_for_unattributed_changes`, even without
+  explicit ruleset values in verify-only or unmanaged mode. Preserve the
+  effective thread-resolution expectation and its informational notice when
+  explicitly false, as defined above; ownership alone cannot relax it.
+  Other omitted verify-only policy fields do not gain legacy defaults.
+  Existing CI remains an external obligation, not authored workflow verification.
+- Selected agent workflows retain their specific inputs, permissions and
+  safety requirements. A repository's Actions default is not evidence that
+  a workflow has the permissions it needs; check the existing module-specific
+  contract, not an unrelated default.
+- Cargo-dist release execution retains repository squash-only merges and
+  active default-branch protection, with no bypass actors on any applicable
+  active ruleset. Preserve all other release prerequisites in
+  [spec 0020](0020-github-release-execution.md), including required checks,
+  PR-only squash protection, `non_fast_forward` and deletion.
+
+Resolve the authenticated repository's actual default branch and inspect all
+pages and required rule details, including inherited rulesets, when a module
+needs default-branch protection. Require at least one applicable active branch
+ruleset and evidence of every required protection; do not accept a name or
+context match alone. At least one applicable ruleset must satisfy all selected
+CI/human-merge protections; do not infer success by combining partial rules
+across several rulesets. In verify-only mode the named ruleset must satisfy
+them. Cargo-dist retains spec 0020's checks on every applicable active ruleset,
+including explicit empty bypass actors, irrespective of the policy selector.
+Do not combine unreadable evidence into a successful
+result. Missing auth, required fields, usable IDs, applicable protection or
+explicit empty bypass evidence, malformed responses and API/permission errors
+fail the required doctor checks. Report which prerequisite needs which
+evidence and how the owner can obtain it. Do not claim unsupported protection
+across other rulesets was verified.
+
+Reject locally knowable contradictions before local effects or API requests.
+For example, release execution with `allow_merge_commit = true`,
+`allow_rebase_merge = true`, `allow_squash_merge = false`, or nonempty declared
+`bypass_actors` is invalid even in verify-only mode. Identify the module,
+field, required value and alternatives: correct the expectation or disable
+the dependent module. Selecting unmanaged with no conflicting expectation
+is valid but does not remove remote safety checks.
+
+These rules do not alter spec 0020's split of runtime and administrative
+evidence. Runtime release execution may record unavailable bypass metadata
+under `GITHUB_TOKEN` as specified there; admin-authenticated doctor must still
+fail when explicit empty bypass evidence is unavailable. No repair,
+activation, publication or stronger credentials are authorized here.
+
+### Requests, reports, compatibility and repair
+
+Plan API reads from the union of managed/verify-only comparisons and module
+prerequisites. Do not request repository, Actions-permissions or ruleset
+endpoints solely for unmanaged settings. A shared response needed for one
+selected comparison does not authorize comparisons of other unmanaged fields.
+Keep selected labels, workflow inputs and required permission failures.
+
+For each explicit unmanaged selector, report a non-failing informational entry
+`unverified.policy.<group>.<field>` (`group` is `repository` or `actions`),
+or `unverified.policy.ruleset`, stating that policy was not checked or owned.
+Never emit a passing policy check for it. Report any independent prerequisite
+under its module check ID, with the evidence actually obtained; explain that
+this does not verify the unmanaged policy as a whole. Verify-only successes
+must say "expectation verified; project-owned; no repair", not "managed".
+Keep stable existing comparison IDs and existing-CI `UNVERIFIED` notices.
+
+Without explicit selectors, preserve existing configs, normalized bindings,
+default checks, conditional ruleset selection, output bytes and supported
+repairs. Existing `acme.github` expectation tables without ownership selectors
+keep their current semantics. No downstream config, schema or fixture is
+changed by this documentation amendment.
+
+Managed means eligible for existing repair rules, not new repair authority.
+Keep rejecting `doctor --fix` before any GitHub request whenever `acme.github`
+is present, including any ownership selector or Actions table, even if empty
+or equivalent to defaults. Preserve the library and existing-CI rejections.
+With `acme.github` absent, retain only today's supported repair behavior.
+Never plan or apply repairs to verify-only or unmanaged policy or to
+project-owned files; module safety failures do not grant repair permission.
+
+### Mapping to #266 acceptance scenarios
+
+This table maps the issue to the proposed contract and future checks. It is
+not implementation evidence; all runtime scenarios remain unverified here.
+
+| Scenario | Amendment text | Required evidence in a separate implementation task |
+| --- | --- | --- |
+| 1. Partial adoption | Ownership selectors; module prerequisites; requests and reports | Labels-only and Changie-only fake-API fixtures pass with unrelated policy unmanaged; no policy-only endpoints or passing skipped checks; missing selected labels, workflow inputs and required permissions fail. |
+| 2. Mixed ownership | Field selector precedence; explicit verify-only values; Actions expectations | Mixed managed/verify-only/unmanaged repository and Actions cases compare only selected fields; missing explicit expectations and malformed checked responses fail; verify-only reports no ownership or repair. |
+| 3. Project-owned rulesets | Project-owned rulesets and local handoff | Existing CI verifies required protections in a project-owned ruleset without a generated/adopted file; missing protections fail; managed goldens stay unchanged; recorded ownership blocks sync before writes and approved manual handoff preserves the file. |
+| 4. Safety prerequisites win | Independent module evidence and contradiction validation | Cargo-dist negative cases cover merge-method drift, inactive/missing default-branch protection, bypass actors and unreadable evidence in every ownership mode; contradictory config fails before requests. |
+| 5. Compatibility and repair | Opt-in compatibility and unchanged `--fix` restrictions | Legacy configs retain checks/bindings/bytes; fake-API mixed and negative cases show no verify-only/unmanaged repair and early rejection of unsupported `--fix`; no live writes. |
+
+Authoring approval is limited to this amendment and directly affected contract
+documentation. Do not implement code, tests, schema, config or workflows in
+this PR. After human merge, a separate bounded task must establish build
+authorization and run focused fake-GitHub tests and existing project checks.
+No live changes, expanded repair permissions, weaker gates, migrations,
+agent redesign or generic policy engine are in scope.
+
 ## Deterministic ruleset output
 
-The owned path remains `.github/rulesets/main.json`, regardless of ruleset
-name. Render the existing fixture's formatting, key order, whitespace and final
-newline. Its fixed fields, exclude list, remaining PR parameters, status policy,
+In managed mode, the owned path remains `.github/rulesets/main.json`, regardless
+of ruleset name. Render the existing fixture's formatting, key order, whitespace
+and final newline. Its fixed fields, exclude list, remaining PR parameters, status policy,
 and merge methods stay unchanged. `modules.merge.required_approvals` and
 `modules.merge.require_extra_approval_for_unattributed_changes` continue to
 control their existing PR parameters.
@@ -206,14 +448,16 @@ No new path is owned and no remote setting is applied by render or sync.
 ## Read-only doctor
 
 Validate config before local checks or API requests. If `acme.github` is
-present, use the rendered ruleset values as expected data. If the ruleset
-module is not selected, construct the same expected JSON in memory without
-adding an owned output or changing module selection. If `acme.github` is
+present without ownership selectors, use the rendered ruleset values as expected
+data. If the ruleset module is not selected, construct the same expected JSON
+in memory without adding an owned output or changing module selection. If `acme.github` is
 absent, retain the existing preset-specific expected-data selection, including
 the bundled CLI fixture. Use `GET /repos/{owner}/{repo}` for repository fields.
 Compare each of the six legacy booleans to its effective value. Compare
 `has_projects` only when explicitly configured. A missing, null or non-boolean
 checked field fails; API and permission failures remain failures.
+Explicit ownership selectors instead use the partial-adoption request,
+comparison and module-prerequisite rules above.
 
 List all pages of `/repos/{owner}/{repo}/rulesets?per_page=100`, including
 inherited rulesets as today. Match the configured name exactly and
@@ -284,6 +528,10 @@ preserve the existing CLI repair behavior and its restrictions. Keep rejecting
 updates or deletes a ruleset. This spec authorizes no live repair or test.
 
 ## Implementation handoff
+
+The historical #198 handoff below does not cover the #266 amendment.
+The amendment requires human merge and a separate bounded implementation task;
+neither this handoff nor PR #267 authorizes its implementation.
 
 Source issue: https://github.com/tylerbutler/acme/issues/198
 

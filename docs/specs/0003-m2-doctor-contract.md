@@ -13,6 +13,13 @@ their setting drift. Follow the [M0 roadmap](0001-bootstrap.md#next-milestones),
 [factory boundaries](../adr/0001-factory-boundaries.md).
 This spec does not authorize changes to the live factory.
 
+The proposed [spec 0025 partial-adoption amendment](0025-configurable-repo-and-ruleset-settings.md#partial-adoption-ownership-amendment)
+qualifies policy checks and ruleset ownership below only for explicit ownership
+selectors. Managed policy retains current checks; verify-only compares explicit
+expectations without ownership or repair; unmanaged policy has no policy-only
+reads or passing checks. Selected-module prerequisites still require evidence.
+This reconciliation is documentation only, not implementation authorization.
+
 ## Module boundary
 
 Start with the current Rust/CLI factory, not new language or profile presets.
@@ -32,6 +39,10 @@ do not require the acme source checkout at runtime. Keep the M1 manifest
 contract. CI maps to `modules.ci`; the enabled Intake stage needs labels and
 forms; the enabled human merge stage needs the ruleset. These support modules
 do not require new enablement flags in the factory fixture.
+Under the proposed ownership amendment, human merge needs remote protection,
+not ownership of `.github/rulesets/main.json`: only managed mode owns that path.
+Previously recorded ownership requires the amendment's non-destructive manual
+handoff before sync; opting out must not delete the file.
 
 Preserve action SHAs, required checks, forms and label definitions. Modules
 may need files supplied by the project, such as CI scripts; those files are
@@ -88,6 +99,10 @@ run results as unverified. A matching check name is no execution evidence.
 Do not inspect authored workflow content or require a successful run in that
 mode. Required API failures and settings drift still fail. Keep CLI fixtures,
 read-only defaults and the existing repair boundary; this extends no repairs.
+With explicit ownership selectors under spec 0025, common policy checks apply
+only as selected there. Existing CI can verify its required protections against
+a project-owned ruleset without a local managed JSON file. Missing or unreadable
+required protection still fails; authored CI evidence remains unverified.
 
 ### Original M2 acceptance
 
