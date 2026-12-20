@@ -1,7 +1,14 @@
 # GitHub release execution and binary assets
 
-**Status: proposed for owner review. Specification only; no implementation,
-activation or publication approval.**
+**Status: contract with an owner-approved bounded amendment for #281.
+Installed adoption, activation and publication require separate approval.**
+
+The owner approved the configuration-controlled activation, supported target
+subsets and release-label handoff amendment and its implementation on
+2026-12-20, against base `85b9e25c63a440f01cd7774efc72a2167bc2bb14`.
+[#281](https://github.com/tylerbutler/acme/issues/281) records the accepted scope
+and the owner's builder-verification comment. This approval covers only that
+delta, not live operations or other release implementations.
 
 ## Goal and basis
 
@@ -249,22 +256,23 @@ Do not use a privileged follower to consume artifacts from untrusted PR runs.
 An authorized maintainer may rerun the original release-merge workflow; it
 must validate that same PR, revision and authorization again.
 
-Use one operational activation control: repository variable
-`ACME_GITHUB_RELEASE_ENABLED` must equal `true`; missing or any other value
-means off. Do not add a separate config execution flag. Selection renders
-assets without setting the remote variable or provisioning credentials.
-Check the operational gate before builds and the publication job. Reruns must
+Use `acme.modules.release.publication_enabled`, defaulting to false, as the
+publication activation control. Require true in both authenticated current
+default-branch configuration and approved merged-release configuration.
+The old `ACME_GITHUB_RELEASE_ENABLED` variable is not required and cannot
+override false. Selection renders assets without provisioning credentials.
+Check activation before builds and the publication job. Reruns must
 validate the current provider selection and authorization again, without
 treating old workflow context as a new activation grant.
 
-The owner must approve and perform activation, create the release label and
-review repository Actions/token policy. Rendering, sync, config approval and
-doctor do none of this. If the variable already equals `true`, installing a
-workflow can make it operational; require an explicit owner-reviewed activation
-handoff rather than claiming that configuration is inactive. Local commands do
-not query or reset the remote gate. Doctor reports its observed state.
-The repository variable uses GitHub's job/run context, not a continuously
-polled revocation service; the owner must cancel an already running writer.
+The owner must approve activation, provision the release label and review
+repository Actions/token policy. Rendering, sync and doctor do none of this.
+Installing assets with publication enabled requires an explicit owner-reviewed
+activation handoff. Doctor reports factory-controlled activation, without
+depending on the old variable. Revalidate current policy before writes;
+changed activation, targets or other captured policy blocks stale writes.
+These checks are not a continuously polled revocation service; the owner must
+cancel an already running writer.
 
 Use job-level permissions; unspecified permissions are `none`:
 
@@ -310,7 +318,10 @@ activate a broader M7 provenance system.
 
 ## Selected targets and artifact contract
 
-Support the five targets below in the first implementation. Require every
+Support nonempty, unique subsets of the five targets below through
+`acme.modules.release.targets`. Omission defaults to all five. Rust and schema
+validation reject empty, duplicate and unsupported target selections.
+Require every
 selected target to pass before publication; do not publish a partial matrix.
 Use cargo-dist's standard archive names and layout. Runner labels remain
 proposals:
@@ -353,13 +364,15 @@ Exclude source trees from binary archives; exclude tokens and intermediate
 files from all downloads. Validate archive entries
 for path traversal, symlinks and duplicate names before recording the archive.
 
-Publish the five binary archives and the selected cargo-dist-generated
+Publish the selected targets' binary archives and the selected cargo-dist-generated
 shell/PowerShell installers, Homebrew formula and source archive. Include
 cargo-dist's SHA-256 checksum artifacts, `dist-manifest.json` and the
 `release-evidence.json` publication record. Do not add application signing, a
 custom `SHA256SUMS` format or renamed copies. The captured cargo-dist plan must
 enumerate the exact filenames, formats and
-target associations before upload; qualify that inventory for the pinned
+target associations before upload; missing, additional or conflicting artifacts
+fail before publication. Selected targets drive the native build matrix,
+captured artifacts and publication inventory. Qualify that inventory for the pinned
 version. Preserve the final captured build manifest bytes and checksum files.
 Publication evidence records their hashes and the archive hashes; it cannot
 contain its own digest. GitHub's automatic source archives are not module-owned
@@ -495,7 +508,7 @@ Support two explicit cargo-dist configuration modes via
   `dist-workspace.toml` pins `cargo-dist-version = "0.32.0"`, `ci = "github"`,
   `dist = true` (which enables packaging for `publish = false` crates without
   requiring `[package.metadata.dist]`), `[workspace] members = ["cargo:."]`,
-  the five supported targets, `unix-archive = ".tar.xz"`,
+  the selected targets, `unix-archive = ".tar.xz"`,
   `windows-archive = ".zip"`, `checksum = "sha256"`, `auto-includes = false`,
   `installers = []`, `source-tarball = false`, explicit reviewed `include`
   paths, and `[dist.binaries]` mapping every target to `[binary]`. This mode
@@ -542,6 +555,8 @@ Choose `dist_config = "existing"` for project-owned cargo-dist configuration or
 enabled = true
 implementation = "cargo-dist"
 release_label = "release"
+publication_enabled = false
+targets = ["x86_64-unknown-linux-gnu"]
 dist_config = "existing"
 ```
 
@@ -551,12 +566,13 @@ dist_config = "existing"
 enabled = true
 implementation = "cargo-dist"
 release_label = "release"
+publication_enabled = false
 dist_config = "generated"
 binary = "acme"
 include = ["LICENSE"]
 ```
 
-`enabled` selects rendered assets, not operational activation. Keep the existing
+`enabled` selects rendered assets, not publication activation. Keep the existing
 disabled stub valid with `enabled = false`; require the supported implementation,
 a nonempty literal release label, `dist_config`, and empty
 `acme.github.ruleset.bypass_actors` for selection. Treat labels as API data,
@@ -566,14 +582,19 @@ outputs. Do not reinterpret the currently rejected enabled stub as support.
 
 Reuse the existing configured repository identity and resolve its default
 branch during authenticated execution. Do not add an alternate upload
-repository. In `existing` mode, keep targets, installers, features and
-cargo-dist/Rust toolchain settings in project-owned Cargo/cargo-dist inputs; do
-not mirror them under acme. In `generated` mode, keep only `binary` and
+repository. In `existing` mode, project-owned cargo-dist targets must match the
+selected acme targets exactly; preserve those files without adopting or rewriting
+them. Keep installers, features and cargo-dist/Rust toolchain settings
+project-owned. In `generated` mode, keep `binary`, `targets` and
 explicit `include` paths in `[acme.modules.release]`; `Cargo.toml`, lockfile,
 `[profile.dist]` and Rust toolchain stay project-owned. Validate the resolved
 plan against this supported scope, including the one selected release binary. A
 developer-only binary such as acme's `generate-schema` must not become an
 accidental release binary.
+
+When Changie release intent and cargo-dist execution are selected, preparation
+applies the publisher's existing `release_label`. Rendered labels include that
+label without duplicate definitions. Rendering does not provision remote labels.
 
 Follow [Spec 0019](https://github.com/tylerbutler/acme/blob/main/docs/specs/0019-namespaced-factory-config.md)
 for namespacing and migration policy; this spec adds no second compatibility
@@ -623,7 +644,7 @@ workflow policy in tests.
    gate, missing/stale changelog entry, mismatched versions, missing checks,
    moved tag and unknown API state permit no publication. Distinguish invalid
    candidates from non-release skips.
-2. **Complete GitHub-only assets.** Native jobs produce the five named archives,
+2. **Complete GitHub-only assets.** Native jobs produce the selected targets' archives,
    selected installer/formula/source files, exact included contents, successful
    version smoke checks, checksums and evidence. Use acme/trellis-shaped inputs,
    including different package/binary names and developer-only binaries that
@@ -635,8 +656,9 @@ workflow policy in tests.
    twice is idempotent and check mode writes nothing. Conflicting files or
    publishers block adoption; removal preserves authored files and remote
    releases. Preserve project-owned cargo-dist bytes without duplicate acme
-   build settings. Selection provisions no credentials. An absent remote
-   variable leaves execution off; selection does not change it. Existing
+   build settings. Selection provisions no credentials. Omitted or false
+   `publication_enabled` leaves execution off regardless of the old variable.
+   True must appear in both current and merged-release configuration. Existing
    disabled configs retain their prior behavior.
 4. **Failure and retry.** Cover pending-job cancellation and inject failure
    after tag creation, draft creation, evidence upload, an archive upload and
@@ -668,7 +690,7 @@ production activation. Local mocks alone cannot establish those live claims.
 | Decision | Owner choice and consequence |
 | --- | --- |
 | Execution tooling | Use cargo-dist for builds and packaging with minimal acme release glue. Avoid custom cross-platform packaging; retain the human release-PR merge trigger and no-crates.io boundary. Exact cargo-dist version/configuration still needs implementation qualification. |
-| Initial platforms | Support Linux x64 GNU, Linux ARM64 GNU, macOS Intel, macOS Apple Silicon and Windows x64 MSVC. The owner added Linux ARM64 to match trellis. Require all five targets to pass before publication. Other architectures remain later work. |
+| Initial platforms | Support Linux x64 GNU, Linux ARM64 GNU, macOS Intel, macOS Apple Silicon and Windows x64 MSVC. Default to all five; permit nonempty unique subsets and require every selected target to pass before publication. Other architectures remain later work. |
 | Download format | Use cargo-dist's standard archive names/layout, Unix `.tar.xz`, Windows `.zip`, checksums and build manifest. Include explicit reviewed project license files without an MIT/Apache restriction. After selecting trellis, the owner expanded the initial archive-only choice to preserve its shell/PowerShell installers, Homebrew formula, source archive and included man pages. Application signing remains excluded. |
 | Cargo-dist configuration ownership | Amended (owner-approved): support explicit `dist_config = "existing" \| "generated"`. `existing` keeps cargo-dist config project-owned (e.g., trellis); `generated` renders and owns `dist-workspace.toml` for fresh CLI repos (e.g., acme), adopting only exact bytes and requiring manual handoff when switching from `generated` to `existing`. Existing publishing workflows remain unowned and require an explicit publication-responsibility handoff before acme activation. |
 | Ruleset `bypass_actors` verification (Option A) | Amended (owner-approved): runtime `.github/acme/release.py` under `GITHUB_TOKEN` verifies active branch ruleset PR-only squash protection, required status checks (Actions app `15368`), `non_fast_forward`, and `deletion`, rejects any explicitly non-empty `bypass_actors`, and records `bypass_actors_visibility = "unverified_by_github_token"` when GitHub omits `bypass_actors` for `GITHUB_TOKEN`. Admin-authenticated `acme doctor` (`github.release.ruleset-bypass`) is the authoritative enforcement point for explicit empty `bypass_actors: []`, backed by empty `acme.github.ruleset.bypass_actors` config validation. |
@@ -680,22 +702,22 @@ production activation. Local mocks alone cannot establish those live claims.
 | Human merge authority | Use the repository's supported protected-branch merge authority. Reject bot merges; record the human merger ID as evidence without a second release-merger allowlist. |
 | Intent defaults | Use Changie for current Rust projects, including acme and the trellis repository; use the trellis tool for Gleam projects. Keep these selectable defaults separate from execution and ownership. This Rust execution spec does not implement intent automation or Gleam execution. |
 | Merge method | Support squash merges first and build GitHub's exact resulting merge commit. Match current acme/trellis merge settings without changing them. |
-| Activation | Use the repository-side `ACME_GITHUB_RELEASE_ENABLED=true` switch only; missing means off. Do not add a config execution flag. Rendering does not change the gate. Require an explicit activation handoff if a pre-existing true value would enable installed assets. |
+| Activation | Use `publication_enabled`, default false, in both current default-branch and approved merged-release configuration. The old repository variable has no authority. Installed adoption and activation require separate approval. |
 | Version tags | Create annotated `vVERSION` tags at the exact release-PR merge commit, without requiring signing credentials. Preserve matching existing annotated or lightweight tags; do not move tags. |
 | Latest release | Mark each newly published stable release as GitHub Latest after complete asset verification. A no-write retry of an older publication must not change Latest. |
 | Prereleases | Support stable SemVer releases only initially. Defer prerelease execution without limiting the independent intent tools' capabilities. |
-| Acme configuration | Reuse the release-module section, namespaced as `acme.modules.release`, for selection, release label, and explicit `dist_config` (`"existing"` or `"generated"`, plus `binary` and `include` in `"generated"` mode). Keep custom installers/features in project-owned configuration (`existing` mode) and keep activation solely in the repository variable and migration policy in Spec 0019. |
+| Acme configuration | Reuse `acme.modules.release` for selection, release label, publication activation, targets and explicit `dist_config` (`"existing"` or `"generated"`, plus `binary` and `include` in `"generated"` mode). Acme explicitly retains publication off and all five targets. Keep custom installers/features project-owned and migration policy in Spec 0019. |
 
 ## Implementation and rollout gates
 
-The owner resolved the design choices above; this does not approve a build.
-Before implementation approval, review and merge this contract and scope its
-implementation issue. Qualify the exact cargo-dist version, manifest fields,
+The recorded #281 approval authorizes its bounded amendment and implementation
+in one PR. It does not authorize installed adoption or live operations.
+Qualify the exact cargo-dist version, manifest fields,
 toolchain and runner mapping using the selected acme and trellis inputs.
 Document unsupported settings rather than silently broadening scope.
 
 Before each target activation, obtain separate approval for its authored config,
-publisher ownership handoff, repository variable and required job permissions.
+publisher ownership handoff, publication configuration and required job permissions.
 Run the approved live qualification on acme first. Trellis adoption must preserve
 its selected downloads and optional integration boundaries. Do not enable both
 its existing release-plz/tag-triggered publisher and acme publication for the

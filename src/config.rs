@@ -856,9 +856,10 @@ impl ModulesConfig {
 
     #[must_use]
     pub fn labels_enabled(&self) -> bool {
-        self.labels
-            .as_ref()
-            .map_or(self.intake.enabled, |module| module.enabled)
+        self.labels.as_ref().map_or(
+            self.intake.enabled || (self.release.enabled && self.release.release_label.is_some()),
+            |module| module.enabled,
+        )
     }
 
     #[must_use]
@@ -1468,6 +1469,10 @@ pub struct ReleaseModuleConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release_label: Option<ReleaseLabel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targets: Option<Vec<ReleaseTarget>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dist_config: Option<ReleaseDistConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binary: Option<ReleaseBinaryName>,
@@ -1494,6 +1499,33 @@ fn release_module_schema_rules(
     generator: &mut schemars::r#gen::SchemaGenerator,
 ) -> Vec<serde_json::Value> {
     let impl_rules = vec![
+        serde_json::json!({
+            "properties": {
+                "targets": {
+                    "type": "array",
+                    "default": ReleaseTarget::ALL,
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": generator.subschema_for::<ReleaseTarget>()
+                },
+                "publication_enabled": {"type": "boolean", "default": false}
+            }
+        }),
+        serde_json::json!({
+            "if": {
+                "required": ["enabled", "implementation"],
+                "properties": {
+                    "enabled": {"const": true},
+                    "implementation": {"enum": ["rust_coordinated", "trellis_hex"]}
+                }
+            },
+            "then": {
+                "not": {"anyOf": [
+                    {"required": ["publication_enabled"]},
+                    {"required": ["targets"]}
+                ]}
+            }
+        }),
         serde_json::json!({
             "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
             "then": {
@@ -1566,12 +1598,39 @@ fn release_module_schema_rules(
 }
 
 impl ReleaseModuleConfig {
+    #[must_use]
+    pub fn publication_enabled(&self) -> bool {
+        self.publication_enabled.unwrap_or(false)
+    }
+
+    pub fn targets(&self) -> Vec<&'static str> {
+        ReleaseTarget::ALL
+            .into_iter()
+            .filter(|target| {
+                self.targets
+                    .as_ref()
+                    .is_none_or(|targets| targets.contains(target))
+            })
+            .map(ReleaseTarget::as_str)
+            .collect()
+    }
+
     pub(crate) fn validate(
         &self,
         profile: &str,
         languages: &[String],
         bypass_actors: &[BypassActorConfig],
     ) -> Result<(), &'static str> {
+        if self.targets.as_ref().is_some_and(|targets| {
+            targets.is_empty()
+                || targets
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    != targets.len()
+        }) {
+            return Err("release targets must be a nonempty unique subset of supported targets");
+        }
         if !self.enabled {
             return Ok(());
         }
@@ -1580,15 +1639,24 @@ impl ReleaseModuleConfig {
                 self.validate_cargo_dist(profile, languages, bypass_actors)
             }
             Some(ReleaseImplementation::RustCoordinated) => {
+                self.validate_cargo_dist_controls()?;
                 self.validate_rust_coordinated(profile, languages)
             }
             Some(ReleaseImplementation::TrellisHex) => {
+                self.validate_cargo_dist_controls()?;
                 self.validate_trellis_hex(profile, languages)
             }
             None => Err(
                 "enabled release requires an implementation (cargo-dist, rust_coordinated, or trellis_hex)",
             ),
         }
+    }
+
+    const fn validate_cargo_dist_controls(&self) -> Result<(), &'static str> {
+        if self.publication_enabled.is_some() || self.targets.is_some() {
+            return Err("publication_enabled and targets are supported only by cargo-dist release");
+        }
+        Ok(())
     }
 
     fn validate_cargo_dist(
@@ -1732,6 +1800,42 @@ impl ReleaseModuleConfig {
             }
         }
         Ok(())
+    }
+}
+
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, JsonSchema, Ord, PartialEq, PartialOrd, Serialize,
+)]
+pub enum ReleaseTarget {
+    #[serde(rename = "x86_64-unknown-linux-gnu")]
+    LinuxX86,
+    #[serde(rename = "aarch64-unknown-linux-gnu")]
+    LinuxArm,
+    #[serde(rename = "x86_64-apple-darwin")]
+    MacX86,
+    #[serde(rename = "aarch64-apple-darwin")]
+    MacArm,
+    #[serde(rename = "x86_64-pc-windows-msvc")]
+    WindowsX86,
+}
+
+impl ReleaseTarget {
+    const ALL: [Self; 5] = [
+        Self::LinuxX86,
+        Self::LinuxArm,
+        Self::MacX86,
+        Self::MacArm,
+        Self::WindowsX86,
+    ];
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::LinuxX86 => "x86_64-unknown-linux-gnu",
+            Self::LinuxArm => "aarch64-unknown-linux-gnu",
+            Self::MacX86 => "x86_64-apple-darwin",
+            Self::MacArm => "aarch64-apple-darwin",
+            Self::WindowsX86 => "x86_64-pc-windows-msvc",
+        }
     }
 }
 

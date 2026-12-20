@@ -1,0 +1,3 @@
+kind: Changed
+body: Configure cargo-dist GitHub publication with publication_enabled (off by default) and supported target subsets. Changie release PRs use the configured release label; adopt the rendered workflow, helper, and labels separately before enabling publication.
+time: 2026-12-20T22:10:47.930946994Z

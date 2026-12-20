@@ -118,7 +118,17 @@ pub(super) fn render_output(
     let template_bytes = resolve_template_bytes(output);
     let template = std::str::from_utf8(template_bytes)
         .map_err(|error| RenderError(format!("invalid template for {}: {error}", output.path)))?;
-    let template = template.replace("\r\n", "\n").replace('\r', "\n");
+    let mut template = template.replace("\r\n", "\n").replace('\r', "\n");
+    if matches!(&output.inputs, TemplateInputs::ReleaseIntent { config, release_label: Some(_) }
+        if config.implementation == crate::config::ReleaseIntentImplementation::Changie)
+        && output.path == ".github/workflows/release-intent.yml"
+    {
+        template = template.replace(
+            "      - name: Prepare release pull request\n",
+            "      - name: Prepare release pull request\n        id: prepare-release\n",
+        );
+        template.push_str(RELEASE_LABEL_HANDOFF);
+    }
     let mut remaining = template.as_str();
     let mut rendered = String::new();
     while let Some((before, after)) = remaining.split_once("@@ACME_") {
@@ -147,17 +157,57 @@ pub(super) fn render_output(
     Ok(rendered.into_bytes())
 }
 
+const RELEASE_LABEL_HANDOFF: &str = r#"      - name: Apply exact publisher release label
+        if: steps.prepare-release.outputs.pr-number != '' && steps.prepare-release.outputs.pr-operation != 'closed'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_PR: ${{ steps.prepare-release.outputs.pr-number }}
+          RELEASE_LABEL: @@ACME_RELEASE_LABEL@@
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_PR" =~ ^[1-9][0-9]*$ ]]
+          jq -n --arg label "$RELEASE_LABEL" '{labels: [$label]}' |
+            gh api --method POST "repos/$GH_REPO/issues/$RELEASE_PR/labels" --input -
+"#;
+
 fn render_specialized_output(
     output: &PlannedOutput,
     preset: Preset,
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Option<Vec<u8>>, RenderError> {
     match &output.inputs {
-        TemplateInputs::Release { repository, label } => Ok(Some(render_release(
+        TemplateInputs::Release {
+            repository,
+            label,
+            publication_enabled,
+            targets,
+        } => Ok(Some(render_release(
             output.template,
             repository,
             label.as_str(),
+            *publication_enabled,
+            targets,
         )?)),
+        TemplateInputs::ReleaseLabels { label } => {
+            let mut labels: Vec<serde_json::Value> = serde_json::from_slice(output.template)
+                .map_err(|error| RenderError(format!("invalid labels template: {error}")))?;
+            if !labels
+                .iter()
+                .any(|entry| entry["name"].as_str() == Some(label.as_str()))
+            {
+                labels.push(serde_json::json!({
+                    "name": label.as_str(),
+                    "color": "0E8A16",
+                    "description": "Reviewed release pull request"
+                }));
+            }
+            let mut bytes = serde_json::to_vec_pretty(&labels)
+                .map_err(|error| RenderError(format!("cannot render labels: {error}")))?;
+            bytes.push(b'\n');
+            Ok(Some(bytes))
+        }
         TemplateInputs::ReleaseCoordinated { repository, config } => match output.path {
             ".github/workflows/acme-release.yml" => {
                 Ok(Some(render_rust_coordinated_workflow(repository, config)?))
@@ -180,10 +230,15 @@ fn render_specialized_output(
                 output.path
             ))),
         },
-        TemplateInputs::ReleaseDist { binary, include } => Ok(Some(render_release_dist(
+        TemplateInputs::ReleaseDist {
+            binary,
+            include,
+            targets,
+        } => Ok(Some(render_release_dist(
             output.template,
             binary.as_str(),
             include,
+            targets,
         )?)),
         TemplateInputs::Ci {
             required_check,
@@ -223,6 +278,7 @@ fn resolve_template_bytes(output: &PlannedOutput) -> &[u8] {
                         implementation: crate::config::ReleaseIntentImplementation::Trellis,
                         ..
                     },
+                ..
             },
             ".github/workflows/changelog-check.yml",
         ) => {
@@ -236,6 +292,7 @@ fn resolve_template_bytes(output: &PlannedOutput) -> &[u8] {
                         implementation: crate::config::ReleaseIntentImplementation::Trellis,
                         ..
                     },
+                ..
             },
             ".github/workflows/release-intent.yml",
         ) => {
@@ -245,7 +302,13 @@ fn resolve_template_bytes(output: &PlannedOutput) -> &[u8] {
     }
 }
 
-fn render_release(template: &[u8], repository: &str, label: &str) -> Result<Vec<u8>, RenderError> {
+fn render_release(
+    template: &[u8],
+    repository: &str,
+    label: &str,
+    publication_enabled: bool,
+    targets: &[&str],
+) -> Result<Vec<u8>, RenderError> {
     let template = std::str::from_utf8(template)
         .map_err(|error| RenderError(format!("invalid release template: {error}")))?;
     // Use one pass to prevent the renderer from treating inserted data as a token.
@@ -259,6 +322,10 @@ fn render_release(template: &[u8], repository: &str, label: &str) -> Result<Vec<
         rendered.push_str(&match key {
             "REPOSITORY" => json_string(repository),
             "RELEASE_LABEL" => json_string(label),
+            "PUBLICATION_ENABLED" => {
+                json_string(if publication_enabled { "true" } else { "false" })
+            }
+            "TARGETS" => serde_json::to_string(targets).expect("string targets"),
             _ => return Err(RenderError(format!("unknown release placeholder {key}"))),
         });
         remaining = rest;
@@ -821,6 +888,7 @@ fn render_release_dist(
     template: &[u8],
     binary: &str,
     include: &[crate::config::ReleaseIncludePath],
+    targets: &[&str],
 ) -> Result<Vec<u8>, RenderError> {
     let template = std::str::from_utf8(template)
         .map_err(|error| RenderError(format!("invalid release dist template: {error}")))?;
@@ -833,6 +901,12 @@ fn render_release_dist(
             .join(", ")
     );
     let rendered_binary = json_string(binary);
+    let rendered_targets = serde_json::to_string(targets).expect("string targets");
+    let rendered_binaries = targets
+        .iter()
+        .map(|target| format!("{target} = [{rendered_binary}]"))
+        .collect::<Vec<_>>()
+        .join("\n");
     // Use one pass so inserted values cannot expand into additional placeholders.
     let mut rendered = String::new();
     let mut remaining = template;
@@ -844,6 +918,8 @@ fn render_release_dist(
         rendered.push_str(match key {
             "DIST_INCLUDE" => &rendered_include,
             "DIST_BINARY" => &rendered_binary,
+            "TARGETS" => &rendered_targets,
+            "DIST_BINARIES" => &rendered_binaries,
             _ => {
                 return Err(RenderError(format!(
                     "unknown release dist placeholder {key}"
@@ -866,6 +942,7 @@ fn output_substitutions(
         | TemplateInputs::Release { .. }
         | TemplateInputs::ReleaseCoordinated { .. }
         | TemplateInputs::ReleaseTrellisHex { .. }
+        | TemplateInputs::ReleaseLabels { .. }
         | TemplateInputs::ReleaseDist { .. } => Ok(Vec::new()),
         TemplateInputs::IssueManagement { repository, config } => {
             let schedule = config.schedule.as_ref().map_or_else(String::new, |s| {
@@ -913,7 +990,21 @@ fn output_substitutions(
             *required_approvals,
             *require_extra_approval_for_unattributed_changes,
         )),
-        TemplateInputs::ReleaseIntent { config } => release_intent_substitutions(config),
+        TemplateInputs::ReleaseIntent {
+            config,
+            release_label,
+        } => {
+            let mut values = release_intent_substitutions(config)?;
+            values.push((
+                "RELEASE_LABEL",
+                yaml_scalar(
+                    release_label
+                        .as_ref()
+                        .map_or("", crate::config::ReleaseLabel::as_str),
+                ),
+            ));
+            Ok(values)
+        }
     }
 }
 

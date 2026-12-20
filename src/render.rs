@@ -240,6 +240,8 @@ pub enum TemplateInputs {
     Release {
         repository: String,
         label: crate::config::ReleaseLabel,
+        publication_enabled: bool,
+        targets: Vec<&'static str>,
     },
     ReleaseCoordinated {
         repository: String,
@@ -252,6 +254,7 @@ pub enum TemplateInputs {
     ReleaseDist {
         binary: crate::config::ReleaseBinaryName,
         include: Vec<crate::config::ReleaseIncludePath>,
+        targets: Vec<&'static str>,
     },
     Ci {
         required_check: String,
@@ -275,6 +278,10 @@ pub enum TemplateInputs {
     },
     ReleaseIntent {
         config: ReleaseIntentModuleConfig,
+        release_label: Option<crate::config::ReleaseLabel>,
+    },
+    ReleaseLabels {
+        label: crate::config::ReleaseLabel,
     },
 }
 
@@ -642,6 +649,8 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                     if path == ".github/workflows/acme-release.yml" {
                         TemplateInputs::Release {
                             repository: config.repository.clone(),
+                            publication_enabled: modules.release.publication_enabled(),
+                            targets: modules.release.targets(),
                             label: modules
                                 .release
                                 .release_label
@@ -661,25 +670,9 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 .clone()
                 .expect("validated generated release binary"),
             include: modules.release.include.clone(),
+            targets: modules.release.targets(),
         },
-        ".github/workflows/ci.yml" => TemplateInputs::Ci {
-            required_check: modules.ci.required_checks[0].clone(),
-            steps: modules
-                .ci
-                .step_names
-                .iter()
-                .zip(&modules.ci.commands)
-                .map(|(name, command)| CiStep {
-                    name: name.clone(),
-                    command: command.clone(),
-                })
-                .collect(),
-            implementation: modules.ci.effective_implementation(),
-            msrv: modules.ci.msrv.clone(),
-            gleam: modules.ci.gleam.clone(),
-            project_checks: modules.ci.project_checks.clone(),
-            workflows: modules.ci.workflows.clone(),
-        },
+        ".github/workflows/ci.yml" => ci_template_inputs(&modules.ci),
         ".github/rulesets/main.json" => {
             let settings = config.effective_ruleset_settings();
             TemplateInputs::Ruleset {
@@ -702,10 +695,48 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
             .filter(|module| module.enabled)
             .cloned()
             .map_or(TemplateInputs::Static, |config| {
-                TemplateInputs::ReleaseIntent { config }
+                TemplateInputs::ReleaseIntent {
+                    config,
+                    release_label: selected_release_label(modules).cloned(),
+                }
+            }),
+        ".github/labels.yml" => selected_release_label(modules)
+            .cloned()
+            .map_or(TemplateInputs::Static, |label| {
+                TemplateInputs::ReleaseLabels { label }
             }),
         _ => TemplateInputs::Static,
     }
+}
+
+fn ci_template_inputs(ci: &crate::config::CiModuleConfig) -> TemplateInputs {
+    TemplateInputs::Ci {
+        required_check: ci.required_checks[0].clone(),
+        steps: ci
+            .step_names
+            .iter()
+            .zip(&ci.commands)
+            .map(|(name, command)| CiStep {
+                name: name.clone(),
+                command: command.clone(),
+            })
+            .collect(),
+        implementation: ci.effective_implementation(),
+        msrv: ci.msrv.clone(),
+        gleam: ci.gleam.clone(),
+        project_checks: ci.project_checks.clone(),
+        workflows: ci.workflows.clone(),
+    }
+}
+
+fn selected_release_label(
+    modules: &crate::config::ModulesConfig,
+) -> Option<&crate::config::ReleaseLabel> {
+    modules
+        .release
+        .enabled
+        .then_some(modules.release.release_label.as_ref())
+        .flatten()
 }
 
 fn validate_output_paths<'a>(

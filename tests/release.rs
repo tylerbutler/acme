@@ -60,6 +60,58 @@ fn selected_release_config_is_typed_and_bounded() {
     );
 }
 
+#[test]
+fn publication_and_targets_defaults_and_schema_match_the_bounded_contract() {
+    let schema = serde_json::to_value(acme::config::factory_schema()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for (fields, valid) in [
+        ("", true),
+        ("publication_enabled = false", true),
+        ("publication_enabled = true", true),
+        ("publication_enabled = \"true\"", false),
+        (
+            "targets = [\"aarch64-apple-darwin\", \"x86_64-unknown-linux-gnu\"]",
+            true,
+        ),
+        ("targets = []", false),
+        (
+            "targets = [\"x86_64-unknown-linux-gnu\", \"x86_64-unknown-linux-gnu\"]",
+            false,
+        ),
+        ("targets = [\"wasm32-unknown-unknown\"]", false),
+        ("targets = [1]", false),
+    ] {
+        let document = release_document(&format!(
+            "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"\ndist_config = \"existing\"\n{fields}"
+        ));
+        let raw: toml::Value = toml::from_str(&document).unwrap();
+        assert_eq!(
+            FactoryConfig::from_toml(&document).is_ok(),
+            valid,
+            "{fields}"
+        );
+        assert_eq!(
+            validator.is_valid(&serde_json::to_value(raw).unwrap()),
+            valid,
+            "{fields}"
+        );
+    }
+    let config = config();
+    assert!(!config.modules.release.publication_enabled());
+    assert_eq!(config.modules.release.targets().len(), 5);
+    for fields in [
+        "publication_enabled = false",
+        "targets = [\"x86_64-unknown-linux-gnu\"]",
+    ] {
+        let document = release_document(&format!(
+            "enabled = true\nimplementation = \"rust_coordinated\"\n{fields}\n[acme.modules.release.rust_coordinated]\ncrates_io = true"
+        ));
+        let raw: toml::Value = toml::from_str(&document).unwrap();
+        assert!(FactoryConfig::from_toml(&document).is_err());
+        assert!(!validator.is_valid(&serde_json::to_value(raw).unwrap()));
+    }
+}
+
 struct Project(PathBuf);
 
 impl Project {
@@ -133,6 +185,157 @@ fn generated_config() -> FactoryConfig {
     config_with(
         "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\"]",
     )
+}
+
+#[test]
+fn selected_targets_render_and_sync_without_adopting_mismatched_existing_dist() {
+    let mut config = generated_config();
+    config.modules.release.targets = Some(vec![
+        acme::config::ReleaseTarget::MacArm,
+        acme::config::ReleaseTarget::LinuxX86,
+    ]);
+    config.modules.release.publication_enabled = Some(true);
+    let project = Project::new_fresh();
+    sync_repository(&config, &project.0, false).unwrap();
+    sync_repository(&config, &project.0, true).unwrap();
+    let dist: toml::Value =
+        toml::from_str(&fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap())
+            .unwrap();
+    assert_eq!(
+        dist["dist"]["targets"].as_array().unwrap(),
+        &[
+            toml::Value::String("x86_64-unknown-linux-gnu".into()),
+            toml::Value::String("aarch64-apple-darwin".into()),
+        ]
+    );
+    assert_eq!(dist["dist"]["binaries"].as_table().unwrap().len(), 2);
+    let workflow =
+        fs::read_to_string(project.0.join(".github/workflows/acme-release.yml")).unwrap();
+    assert!(
+        workflow.contains("ACME_RELEASE_PUBLICATION_ENABLED: \"true\""),
+        "{workflow}"
+    );
+    assert!(!workflow.contains("ACME_GITHUB_RELEASE_ENABLED"));
+    assert!(
+        workflow.contains(
+            "ACME_RELEASE_TARGETS: '[\"x86_64-unknown-linux-gnu\",\"aarch64-apple-darwin\"]'"
+        ),
+        "{workflow}"
+    );
+    let labels: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(project.0.join(".github/labels.yml")).unwrap()).unwrap();
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label["name"] == "release: reviewed")
+            .count(),
+        1
+    );
+
+    let authored = Project::new();
+    config.modules.release.dist_config = Some(acme::config::ReleaseDistConfig::Existing);
+    config.modules.release.binary = None;
+    config.modules.release.include.clear();
+    let error = sync_repository(&config, &authored.0, false)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("targets must match"), "{error}");
+    assert!(!authored.0.join(".github").exists());
+    let mut selected: toml::Value = toml::from_str(DIST).unwrap();
+    selected["dist"]["targets"] = dist["dist"]["targets"].clone();
+    selected["dist"]["binaries"] = dist["dist"]["binaries"].clone();
+    authored.write("dist-workspace.toml", &toml::to_string(&selected).unwrap());
+    sync_repository(&config, &authored.0, false).unwrap();
+    sync_repository(&config, &authored.0, true).unwrap();
+}
+
+#[test]
+fn selected_release_label_does_not_duplicate_an_existing_label() {
+    let mut config = generated_config();
+    config.modules.release.release_label =
+        Some(serde_json::from_value(serde_json::json!("task")).unwrap());
+    let project = Project::new_fresh();
+    sync_repository(&config, &project.0, false).unwrap();
+    let labels: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(project.0.join(".github/labels.yml")).unwrap()).unwrap();
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label["name"] == "task")
+            .count(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn changie_handoff_applies_comma_label_as_one_api_array_entry() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut config = generated_config();
+    let label = "release, reviewed";
+    config.modules.release.release_label =
+        Some(serde_json::from_value(serde_json::json!(label)).unwrap());
+    config.modules.release_intent = Some(toml::from_str(
+        "enabled = true\nimplementation = \"changie\"\n[changie]\nversion_files = [\"Cargo.toml:package.version\"]\nupdate_cargo_lock = false",
+    ).unwrap());
+    let project = Project::new_fresh();
+    project.write(".changie.yaml", "changesDir: .changes\n");
+    project.write("mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    sync_repository(&config, &project.0, false).unwrap();
+    let workflow =
+        fs::read_to_string(project.0.join(".github/workflows/release-intent.yml")).unwrap();
+    assert!(workflow.contains("id: prepare-release"));
+    assert!(workflow.contains("labels: ''"));
+    assert!(
+        workflow.contains("RELEASE_LABEL: release, reviewed"),
+        "{workflow}"
+    );
+    let step = workflow
+        .split("      - name: Apply exact publisher release label\n")
+        .nth(1)
+        .unwrap();
+    let script = step
+        .split("        run: |\n")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .map(|line| line.strip_prefix("          ").unwrap_or(line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    project.write(
+        "bin/gh",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$CAPTURE_ARGS\"\ncat > \"$CAPTURE_BODY\"\n",
+    );
+    fs::set_permissions(project.0.join("bin/gh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let output = std::process::Command::new("bash")
+        .args(["-c", &script])
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                project.0.join("bin").display(),
+                std::env::var("PATH").unwrap()
+            ),
+        )
+        .env("RELEASE_LABEL", label)
+        .env("RELEASE_PR", "281")
+        .env("GH_REPO", "owner/project")
+        .env("CAPTURE_ARGS", project.0.join("args"))
+        .env("CAPTURE_BODY", project.0.join("body"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let body: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.0.join("body")).unwrap()).unwrap();
+    assert_eq!(body, serde_json::json!({"labels": [label]}));
+    assert_eq!(
+        fs::read_to_string(project.0.join("args")).unwrap(),
+        "api --method POST repos/owner/project/issues/281/labels --input -\n"
+    );
 }
 
 #[test]
@@ -555,7 +758,7 @@ fn unsupported_dist_shapes_and_package_overrides_fail_locally() {
         (
             "x86_64-pc-windows-msvc = [\"demo\"]",
             "",
-            "all five targets",
+            "all selected targets",
         ),
         (
             "aarch64-apple-darwin = [\"demo\"]",
@@ -833,9 +1036,8 @@ fn release_doctor_enforces_explicit_empty_bypass_actors_with_admin_visibility() 
 }
 
 #[test]
-fn release_doctor_never_treats_unknown_gate_as_inactive() {
+fn release_doctor_uses_factory_activation_not_repository_variables() {
     let project = Project::new();
-    let config = config();
     for gate in [
         Err(acme::GitHubError::AuthenticationRequired),
         Ok(vec![serde_json::json!({"total_count":2,"variables":[]})]),
@@ -844,12 +1046,29 @@ fn release_doctor_never_treats_unknown_gate_as_inactive() {
             {"name":"ACME_GITHUB_RELEASE_ENABLED","value":"false"}
         ]})]),
     ] {
-        let report = acme::run_doctor(&config, &project.0, &Remote::clean(gate));
+        let mut config = config_with(
+            "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"existing\"\npublication_enabled = true",
+        );
+        let remote = Remote::clean(gate);
+        let report = acme::run_doctor(&config, &project.0, &remote);
         assert!(
             report
                 .checks
                 .iter()
-                .any(|check| check.id == "github.release.gate" && !check.passed),
+                .any(|check| check.id == "github.release.gate"
+                    && check.passed
+                    && check.observed.contains("ACTIVE")),
+            "{report}"
+        );
+        config.modules.release.publication_enabled = Some(false);
+        let report = acme::run_doctor(&config, &project.0, &remote);
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.id == "github.release.gate"
+                    && check.passed
+                    && check.observed.contains("inactive")),
             "{report}"
         );
     }

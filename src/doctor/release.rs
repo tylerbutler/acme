@@ -100,7 +100,7 @@ pub(super) fn check(
         return;
     };
     let prefix = format!("repos/{owner}/{repository}");
-    check_gate(github, &prefix, report);
+    check_gate(config, report);
     let default_branch = check_repository(config, github, &prefix, report);
     check_ruleset_bypass(github, &prefix, default_branch.as_deref(), report);
     // Admin doctor checks ruleset bypass_actors; runtime release.py checks effective branch rules.
@@ -110,56 +110,19 @@ pub(super) fn check(
     });
 }
 
-fn check_gate(github: &impl GitHubTransport, prefix: &str, report: &mut DoctorReport) {
-    match github.get(&format!("{prefix}/actions/variables?per_page=100")) {
-        Ok(pages) => {
-            let mut gates = Vec::new();
-            let mut count = 0_u64;
-            let mut total = None;
-            let valid = pages.iter().all(|page| {
-                let Some(variables) = page["variables"].as_array() else {
-                    return false;
-                };
-                let Some(page_total) = page["total_count"].as_u64() else {
-                    return false;
-                };
-                if total.is_some_and(|total| total != page_total) {
-                    return false;
-                }
-                total = Some(page_total);
-                count += u64::try_from(variables.len()).unwrap_or(u64::MAX);
-                for variable in variables {
-                    if variable["name"].as_str().is_none_or(str::is_empty)
-                        || variable["value"].as_str().is_none()
-                    {
-                        return false;
-                    }
-                    if variable["name"] == "ACME_GITHUB_RELEASE_ENABLED" {
-                        gates.push(variable["value"].as_str());
-                    }
-                }
-                true
-            }) && total == Some(count)
-                && gates.len() <= 1
-                && gates.iter().all(Option::is_some);
-            let active = valid && gates == [Some("true")];
-            push(
-                report,
-                "github.release.gate",
-                valid,
-                "complete variable inventory; only literal true enables execution",
-                if !valid {
-                    "unknown or ambiguous gate"
-                } else if active {
-                    "ACTIVE: owner-reviewed activation handoff required; not publication success"
-                } else {
-                    "inactive: gate absent or not true"
-                },
-                "Only the owner may change ACME_GITHUB_RELEASE_ENABLED; doctor is read-only.",
-            );
-        }
-        Err(error) => api_failure(report, "github.release.gate", error),
-    }
+fn check_gate(config: &FactoryConfig, report: &mut DoctorReport) {
+    push(
+        report,
+        "github.release.gate",
+        true,
+        "factory-controlled acme.modules.release.publication_enabled",
+        if config.modules.release.publication_enabled() {
+            "ACTIVE: factory publication enabled; owner-reviewed activation handoff required; not publication success"
+        } else {
+            "inactive: factory publication disabled"
+        },
+        "Only the owner may approve factory publication activation; doctor is read-only.",
+    );
 }
 
 fn check_repository(

@@ -978,6 +978,57 @@
           "type": "object",
           "allOf": [
             {
+              "properties": {
+                "publication_enabled": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "targets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/ReleaseTarget"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "enabled",
+                  "implementation"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "enum": [
+                      "rust_coordinated",
+                      "trellis_hex"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "publication_enabled"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "targets"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
               "if": {
                 "required": [
                   "enabled"
@@ -1184,6 +1235,12 @@
                 "$ref": "#/definitions/ReleaseIncludePath"
               }
             },
+            "publication_enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "release_label": {
               "anyOf": [
                 {
@@ -1203,6 +1260,15 @@
                   "type": "null"
                 }
               ]
+            },
+            "targets": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/definitions/ReleaseTarget"
+              }
             },
             "trellis_hex": {
               "anyOf": [
@@ -1453,6 +1519,16 @@
         "ubuntu-26.04",
         "ubuntu-24.04",
         "ubuntu-22.04"
+      ]
+    },
+    "ReleaseTarget": {
+      "type": "string",
+      "enum": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-apple-darwin",
+        "aarch64-apple-darwin",
+        "x86_64-pc-windows-msvc"
       ]
     },
     "ReleaseVersionSource": {

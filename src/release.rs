@@ -6,14 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 use toml::Value;
 
-const TARGETS: [&str; 5] = [
-    "x86_64-unknown-linux-gnu",
-    "aarch64-unknown-linux-gnu",
-    "x86_64-apple-darwin",
-    "aarch64-apple-darwin",
-    "x86_64-pc-windows-msvc",
-];
-
 fn error(message: &str) -> SyncError {
     SyncError(format!("release preflight: {message}"))
 }
@@ -138,7 +130,7 @@ pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
             ));
         }
     };
-    validate_dist(&effective)?;
+    validate_dist(&effective, &config.modules.release.targets())?;
     if package.get("publish") == Some(&Value::Boolean(false))
         && effective.get("dist").and_then(Value::as_bool) != Some(true)
     {
@@ -377,7 +369,7 @@ fn validate_cargo_layout(root: &Path, cargo: &Value) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn validate_dist(dist: &toml::Table) -> Result<(), SyncError> {
+fn validate_dist(dist: &toml::Table, selected_targets: &[&str]) -> Result<(), SyncError> {
     if dist.get("cargo-dist-version").and_then(Value::as_str) != Some("0.32.0") {
         return Err(error("cargo-dist must be pinned to 0.32.0"));
     }
@@ -437,10 +429,13 @@ fn validate_dist(dist: &toml::Table) -> Result<(), SyncError> {
         }
     }
     let targets = strings(dist, "targets")?;
-    if targets.len() != TARGETS.len()
-        || targets.iter().copied().collect::<BTreeSet<_>>() != TARGETS.into_iter().collect()
+    if targets.len() != selected_targets.len()
+        || targets.iter().copied().collect::<BTreeSet<_>>()
+            != selected_targets.iter().copied().collect()
     {
-        return Err(error("requires the five exact supported targets"));
+        return Err(error(
+            "cargo-dist targets must match the selected release targets",
+        ));
     }
     for (field, expected) in [("unix-archive", ".tar.xz"), ("windows-archive", ".zip")] {
         if dist
@@ -592,10 +587,11 @@ fn selected_binary(dist: &toml::Table) -> Result<&str, SyncError> {
             let map = value
                 .as_table()
                 .ok_or_else(|| error("binaries must be a per-target map"))?;
-            if map.len() != TARGETS.len() || TARGETS.iter().any(|target| !map.contains_key(*target))
+            let targets = strings(dist, "targets")?;
+            if map.len() != targets.len() || targets.iter().any(|target| !map.contains_key(*target))
             {
                 return Err(error(
-                    "binaries must select the same binary for all five targets",
+                    "binaries must select the same binary for all selected targets",
                 ));
             }
             let mut selected = None;
@@ -613,7 +609,7 @@ fn selected_binary(dist: &toml::Table) -> Result<&str, SyncError> {
                     }
                 }
             }
-            selected.expect("five targets")
+            selected.ok_or_else(|| error("requires selected release targets"))?
         }
         None => {
             return Err(error(

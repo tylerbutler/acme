@@ -5,13 +5,7 @@ members = ["cargo:."]
 cargo-dist-version = "0.32.0"
 ci = "github"
 dist = true
-targets = [
-  "x86_64-unknown-linux-gnu",
-  "aarch64-unknown-linux-gnu",
-  "x86_64-apple-darwin",
-  "aarch64-apple-darwin",
-  "x86_64-pc-windows-msvc",
-]
+targets = __ACME_TARGETS__
 unix-archive = ".tar.xz"
 windows-archive = ".zip"
 checksum = "sha256"
@@ -21,8 +15,4 @@ installers = []
 source-tarball = false
 
 [dist.binaries]
-x86_64-unknown-linux-gnu = [__ACME_DIST_BINARY__]
-aarch64-unknown-linux-gnu = [__ACME_DIST_BINARY__]
-x86_64-apple-darwin = [__ACME_DIST_BINARY__]
-aarch64-apple-darwin = [__ACME_DIST_BINARY__]
-x86_64-pc-windows-msvc = [__ACME_DIST_BINARY__]
+__ACME_DIST_BINARIES__
