@@ -4,6 +4,10 @@
 amendment tracked in [#281](https://github.com/tylerbutler/acme/issues/281).
 The amendment does not activate or publish releases.**
 
+The [proposed native cargo-dist amendment](#proposed-native-cargo-dist-amendment-review-only)
+below is a separate, documentation-only proposal. It is not implemented and
+does not authorize implementation or change the current contract.
+
 ## Goal and basis
 
 Specify the bounded release-execution capability requested in
@@ -742,3 +746,324 @@ credential to the GitHub-only path.
 Crate publishing remains a later selectable responsibility with separate
 ownership, permission and evidence requirements. It must not become a hidden
 step, credential requirement or prerequisite of this GitHub-only path.
+
+## Proposed native cargo-dist amendment (review only)
+
+**Status: proposed for review, 2026-12-20. Authoring only; no implementation,
+activation, credential provisioning or publication approval.**
+
+### Basis, goal and approaches
+
+The default-branch spec base is
+`85b9e25c63a440f01cd7774efc72a2167bc2bb14`. This proposal revises the approach
+in [#281](https://github.com/tylerbutler/acme/issues/281) and draft
+[#283](https://github.com/tylerbutler/acme/pull/283), reviewed here at
+`8aa5a0c0e80ac578f5711ef10c6dcb6e66ba4b6e`. Those implementation changes do
+not implement this proposal. The existing contract above remains the baseline;
+this section describes a proposed replacement, not an additional active mode.
+
+Keep cargo-dist settings in their native configuration and use cargo-dist's
+generated release pipeline. Acme supplies release authorization and handoff,
+not another build matrix, packager or release uploader.
+
+The owner selected these design directions for this authoring task:
+
+| Choice | Selected approach | Alternative and tradeoff |
+| --- | --- | --- |
+| Configuration | `init` can create a starter; the project maintains it afterward | Read-only integration without scaffolding requires all setup before init |
+| Ownership | Retire generated/existing dist modes with an explicit handoff | Legacy generated-mode support retains mirrored settings and two ownership models |
+| Trigger | Dispatch cargo-dist, build first, then create the version tag/release | Tag-push is simpler but creates the version tag before builds |
+
+This proposal retains the supported single-package Rust CLI scope and five
+supported target triples. It does not authorize new presets, architectures,
+crates.io/Hex publication, remote provisioning or a competing publisher.
+Native Homebrew publication is optional and must compose with this integration
+without an Acme-specific Homebrew configuration or publisher.
+
+### Native settings and file ownership
+
+The release section retains only Acme's module selection and release policy:
+
+```toml
+[acme.modules.release]
+enabled = true
+implementation = "cargo-dist"
+publication_enabled = false
+release_label = "release"
+```
+
+Remove `dist_config`, `targets`, `binary` and `include` from this factory
+contract. Reject legacy fields with an actionable migration error before
+writes; do not silently ignore or reinterpret them.
+
+Targets, binary selections, includes, archives, checksums, installers, cargo-dist
+version, runner mappings, native dispatch settings and native hook references
+belong in cargo-dist configuration. Do not copy them into factory settings.
+Read and validate the supported native configuration before planning changes or
+authorizing a release. Retain the current supported-target restriction without
+requiring a second, matching target list.
+
+| File class | Owner after setup | Acme behavior |
+| --- | --- | --- |
+| Native cargo-dist configuration, normally `dist-workspace.toml` | Project | Read and validate; never reconcile it through sync |
+| Cargo-dist-generated files, including its native release workflow | cargo-dist | Never render, adopt, rewrite or delete them |
+| Acme release handoff, reusable policy workflow and helper | Acme | Render and synchronize only these integration assets |
+
+Acme's managed-file record must not claim either native configuration or
+cargo-dist-generated paths. Disabling the Acme module must not delete them.
+Project-owned references to Acme hooks require an explicit handoff before
+removing the referenced integration assets.
+
+`init` may seed a starter `dist-workspace.toml` only when no supported native
+configuration exists. Seed the current five targets and compatible native
+defaults; subsequent edits belong to the project. Preserve existing
+configuration byte-for-byte, rejecting incompatible inputs without rewriting
+them. Keep the starter outside the recurring managed inventory.
+For a supported package with Cargo `publish = false`, set native `dist = true`
+so binary distribution remains enabled without enabling crate publication.
+
+Init remains local and deterministic. It does not invoke Cargo, `dist init`,
+`dist generate` or GitHub. The owner separately runs the pinned cargo-dist
+generator and reviews its files. Editing native settings may require native
+workflow regeneration; Acme must not perform that regeneration during sync.
+
+### Dispatch and authorization
+
+The intended flow is:
+
+1. A human squash-merges the eligible, labeled release PR. Acme validates the
+   authenticated PR, merge SHA `M`, stable version, required checks and policy.
+2. Acme requires publication enabled in both the approved merge's config and
+   authenticated current default-branch config. It creates a uniquely named
+   candidate branch pointing exactly at `M`, then dispatches the native
+   cargo-dist workflow against that branch with the intended version tag.
+3. Cargo-dist builds the configured native and global artifacts. Acme's native
+   policy hook revalidates authorization before the first publication write.
+4. Cargo-dist creates the version tag and GitHub Release, uploads assets, and,
+   when selected, publishes the Homebrew formula afterward.
+
+The candidate branch is transport for a pinned workflow run, not the version
+tag or an independent approval. Record its ref, `M`, release PR and originating
+handoff run in evidence. Never dispatch against moving `main`, retarget an
+existing candidate ref, or accept a native run whose revision differs from
+`M`. Later main-branch merges must not change the release revision.
+Candidate naming, duplicate/rerun handling and lifecycle need qualification;
+this proposal does not add automatic abandoned-ref cleanup.
+
+Use cargo-dist's native `dispatch-releases = true` support. GitHub permits
+`GITHUB_TOKEN` to initiate `workflow_dispatch`, unlike ordinary tag-push
+chaining. Qualify narrowly scoped handoff permissions for candidate-ref
+creation and workflow dispatch; do not reuse release-App or tap credentials
+implicitly. This release-workflow invocation does not enable the paused
+coordinator or task-dispatch modules.
+
+The reusable Acme policy check must reject disabled publication, invalid
+handoffs, unsupported native configuration and revision drift. It must guard
+manual starts and reruns as well as Acme-initiated starts. Register it through
+supported native custom-job settings, never edits to generated YAML.
+An early plan hook alone is not proof of authorization at publication time.
+Required gate behavior must be qualified before choosing the exact hook and
+recording its required native settings in the final contract.
+After writes start, the owner must cancel a running writer when needed;
+configuration revocation is not rollback or continuous cancellation.
+
+Keep `publication_enabled` default-off, preserve the release-label handoff,
+and do not restore the old repository activation variable. Doctor reads native
+configuration and checks integration compatibility without claiming native
+workflow ownership or repairing either tool's files.
+
+### Homebrew must compose natively
+
+The standard native settings enable formula generation and tap publication:
+
+```toml
+[dist]
+installers = ["homebrew"]
+tap = "OWNER/homebrew-tap"
+publish-jobs = ["homebrew"]
+```
+
+These are relevant entries, not a complete config. Add Homebrew to existing
+arrays without replacing other selected installers, publishers or required
+Acme hook references. Regenerate the cargo-dist-owned workflow after changing
+settings that affect generated CI.
+
+Prerequisites remain an existing tap repository and `HOMEBREW_TAP_TOKEN` in
+the releasing repository, with permission to push to the tap's target branch.
+Tap rules must permit the native publisher's commit/push behavior. Acme neither
+creates the tap nor provisions, reads or substitutes the token value.
+With Homebrew unselected, GitHub publication needs no tap credential.
+
+Create the GitHub Release during native `host`, after successful builds and
+the qualified policy check, before Homebrew publication. Use compatible
+`github-release = "host"` or native automatic behavior; do not force
+`github-release = "announce"` for this GitHub-hosted Homebrew flow. Native
+announce-stage creation can expose a formula whose release downloads do not
+exist yet. Build-before-version-tag does not require waiting until announce:
+the host stage already follows artifact builds.
+
+Cargo-dist owns formula generation, URLs, hashes and tap updates. Acme adds no
+Homebrew renderer, uploader, workflow patch or second settings block. A tap
+failure after GitHub publication is a separate integration failure; do not
+roll back the GitHub release or claim both operations succeeded.
+Rerun behavior for that partial success must be qualified rather than assumed.
+An existing project-owned Homebrew publisher is not silently replaced or
+activated by this proposal; its migration retains separate owner approval.
+
+### Migration and superseded boundaries
+
+This proposal replaces the earlier generated/existing ownership modes and
+mirrored factory fields. It replaces Acme's custom packaging, capture and upload
+pipeline with native cargo-dist behavior. The earlier prohibition on arbitrary
+dispatch remains an authorization requirement: only the qualified, guarded
+native dispatch route is proposed, not unrestricted publication.
+
+Do not assume the custom publisher's exact-retry, per-target smoke-check or
+`release-evidence.json` guarantees carry over. Document native runner,
+artifact/evidence/retry behavior and differences for owner review before
+replacement implementation is approved.
+Preserve the binding between the approved PR, `M`, candidate ref, native run
+and published version; a green native workflow alone is not proof of that
+binding or successful installation.
+
+Migration requires an explicit owner-reviewed ownership handoff. Preserve
+native config bytes while removing their Acme ownership, reconcile retired
+factory fields, generate/review the native workflow, and review the Acme
+handoff/hooks. Do not let a normal sync delete an old owned dist config,
+overwrite a competing workflow or silently transfer ownership. Fail before
+writes while an unsafe or ambiguous ownership record remains.
+
+Acme's installed release assets and managed record stay unchanged during this
+authoring task. Keep publication false. Adoption, credential use, any hosted
+release/tap proof and live activation require separate approval.
+
+### Qualification evidence and remaining blockers
+
+Source inspection used cargo-dist `v0.32.0`:
+[native customization](https://github.com/axodotdev/cargo-dist/blob/v0.32.0/book/src/ci/customizing.md#custom-jobs),
+[dispatch and release phases](https://github.com/axodotdev/cargo-dist/blob/v0.32.0/book/src/reference/config.md#github-release),
+and [Homebrew setup](https://github.com/axodotdev/cargo-dist/blob/v0.32.0/book/src/installers/homebrew.md).
+[GitHub documents the token-trigger exception](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+
+Local qualification on 2026-12-20 used a disposable project outside the
+checkout, five targets, native dispatch, host-phase GitHub publication and
+standard Homebrew settings. These commands passed under cargo-dist `0.32.0`:
+
+- `mise exec cargo-dist@0.32.0 -- dist generate --mode ci`
+- `mise exec cargo-dist@0.32.0 -- dist generate --mode ci --check`
+- `mise exec cargo-dist@0.32.0 -- dist plan --tag v1.0.0 --output-format=json`
+- `actionlint -oneline .github/workflows/release.yml`
+
+The generated plan included the formula. Inspection of the actual generated
+workflow confirmed GitHub release creation in `host`, a Homebrew job depending
+on `host`, the configured tap, and `HOMEBREW_TAP_TOKEN` usage. This verifies
+native wiring, not a remote release, tap push or working `brew install`.
+
+The existing real native formula/checksum integration also passed:
+`mise exec cargo-dist@0.32.0 -- python3 -m unittest discover -s tests -p test_release_execution.py -k real_global_installers_source_and_checksums_with_synthetic_native_captures`
+(one test). Its native captures are synthetic; it does not prove the proposed
+Acme hooks or live Homebrew publication.
+
+Replacement implementation remains blocked on qualification and review of:
+
+- Exact-ref dispatch, authenticated handoff linkage, current/merged config
+  checks, later main merges, duplicate runs and reruns.
+- A mandatory pre-host policy gate that cannot be bypassed by failed, skipped
+  or cancelled hooks, dry-run/prerelease branches or manual starts. Confirm
+  ordering against both GitHub release writes and tap publication. Do not move
+  GitHub creation to announce merely to accommodate a late guard.
+- Native runner, smoke-check, retry, partial-success, artifact and evidence
+  semantics, including a failed tap push after a successful GitHub Release.
+- Job permissions. Ordinary native plan/build jobs inherit root
+  `contents: write`, unlike this spec's read-only build jobs. Resolve that
+  difference through supported upstream settings or an explicitly reviewed
+  contract change, not patched generated files or an implicit waiver.
+  Native Action pins can use `github-action-commits`, as verified below.
+
+Hosted cross-platform builds, exact-ref dispatch, gate execution, tap writes
+and installation have not been tested. Source inspection and local generation
+do not establish those outcomes. Stop and report an unsupported boundary
+instead of silently falling back to Acme-owned native files.
+
+#### Follow-up native-workflow qualification
+
+A second disposable project used the same five targets, dispatch and Homebrew
+settings, with custom jobs at every extension phase. It also supplied native
+Action commit overrides and attempted read-only permissions for both custom
+and built-in job names. The same generate, consistency-check and plan commands
+above passed; `actionlint -oneline .github/workflows/*.yml` also passed.
+This exercised generation and local planning, not hosted execution.
+
+The generated workflow and pinned upstream sources establish these boundaries:
+
+| Requirement | Finding | Result |
+| --- | --- | --- |
+| SHA-pinned Actions without generated-file edits | `[dist.github-action-commits]` overrides checkout/upload/download references. The probe also preserved ratchet comments supplied in those values, and the native consistency check passed. | Supported through native config for the Actions in this probe; other selected native features need complete pin coverage. |
+| Mandatory successful policy check before GitHub publication | Native `host` accepts `skipped` custom local/global jobs as well as `success`. Global hooks run alongside native global builds. Host hooks run alongside native host rather than before it; publish hooks run afterward. | No qualified success-only pre-host gate. Registering a hook alone does not meet the proposed authorization contract. |
+| Read-only native plan/build jobs | The generator hard-codes root `contents: write`. `github-custom-job-permissions` changes custom jobs, not ordinary built-in plan/local/global jobs; the attempted built-in overrides did not change their inherited permissions. | No supported permission configuration found that meets the proposed ordinary build-job contract. |
+
+The gate finding follows from the generated job dependencies and conditions;
+it is not a claim that a hosted failure or skipped-job scenario was executed.
+The relevant pinned sources are the
+[workflow template](https://github.com/axodotdev/cargo-dist/blob/v0.32.0/cargo-dist/templates/ci/github/release.yml.j2)
+and [workflow generator](https://github.com/axodotdev/cargo-dist/blob/v0.32.0/cargo-dist/src/backend/ci/github.rs).
+
+Read-only inspection also checked the latest stable release reported by GitHub
+on 2026-12-20, `v0.34.0`. Its
+[template](https://github.com/axodotdev/cargo-dist/blob/v0.34.0/cargo-dist/templates/ci/github/release.yml.j2)
+still admits skipped local/global hooks before host, and its
+[generator](https://github.com/axodotdev/cargo-dist/blob/v0.34.0/cargo-dist/src/backend/ci/github.rs)
+still sets root `contents: write`. This is source evidence only; that version
+was not installed or generated in the probe.
+
+The proposed native-workflow replacement therefore remains blocked. Preserving
+this design needs upstream support for the required gate and permissions, or
+a separately reviewed design change. Do not waive these requirements, transfer
+generated-file ownership or begin replacement implementation to work around
+the findings.
+
+#### Workaround options for review
+
+Two alternatives can preserve native settings without patching generated YAML:
+
+1. **Fix the cargo-dist generator.** Add a success-required policy stage after
+   artifact builds and before host, and emit read-only plan/build permissions
+   with write permissions limited to publishing jobs. An upstream fix, or a
+   temporarily pinned fork while that fix is reviewed, preserves cargo-dist
+   ownership of generated files and its native Homebrew publisher. A fork adds
+   maintenance and requires separate qualification of its version, installation
+   source and update path; a native version setting alone does not establish
+   that a forked binary will be installed.
+2. **Keep Acme-owned orchestration.** Read project-owned native config, use
+   cargo-dist for planning and packaging, and retain an Acme-owned workflow
+   with explicit build permissions and a guarded publisher. Do not edit or
+   adopt cargo-dist-generated files, or leave a competing native publisher
+   active. This requires a revised orchestration contract and qualification of
+   Homebrew publishing; native formula generation alone does not supply the
+   native tap-publishing job in an Acme workflow.
+
+The generator-first route best preserves the selected native-pipeline design.
+These are options for owner review, not approved implementation or permission
+to start work in another repository.
+
+### Proposed acceptance scenarios
+
+1. **One configuration source.** Init seeds only an absent native config and
+   preserves an existing compatible one. Subsequent target/installer edits use
+   native settings and the native generator without mirrored factory fields.
+2. **Ownership and migration.** Render/sync/disable never claim, modify or
+   delete native config/generated files. Legacy settings or unsafe existing
+   ownership block writes and identify the required manual handoff.
+3. **Authorized native publication.** An eligible merged PR dispatches exactly
+   `M`; all selected builds and the mandatory fresh policy check precede
+   publication. Disabled, stale, skipped-gate and unauthorized manual/rerun
+   cases produce no release or tap writes.
+4. **Composable optional Homebrew.** Standard native settings, regenerated
+   files and separately provisioned tap access publish a formula only after
+   its GitHub downloads exist. No Acme-specific Homebrew setting or publisher
+   is needed; an unselected tap adds no credential requirement, and a tap
+   failure reports partial success accurately.
+
+These scenarios define the proposed outcome, not observed implementation
+results or build approval. Review this amendment and resolve the qualification
+blockers before separately approving replacement implementation.
