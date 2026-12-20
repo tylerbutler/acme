@@ -1,0 +1,7 @@
+{
+  "repository": "tylerbutler/acme",
+  "instructions": ["AGENTS.md", "factory/brief.md", "docs/specs/0001-bootstrap.md"],
+  "coverage": {"docs/specs/0023-scheduled-issue-management.md": 186},
+  "report_issue": null,
+  "schedule": null
+}

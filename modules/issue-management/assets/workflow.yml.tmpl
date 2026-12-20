@@ -1,0 +1,100 @@
+name: Issue management
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply bounded repairs instead of previewing
+        type: boolean
+        default: false
+@@ACME_ISSUE_SCHEDULE@@
+
+permissions: {}
+concurrency:
+  group: acme-issue-management-${{ github.repository_id }}
+  cancel-in-progress: false
+
+env:
+  INFERENCE_ENABLED: ${{ vars.ACME_ISSUE_INFERENCE }}
+  SCHEDULE_ENABLED: ${{ vars.ACME_ISSUE_SCHEDULE }}
+  WRITES_ENABLED: ${{ vars.ACME_ISSUE_WRITES }}
+  APPLY: ${{ inputs.apply || (github.event_name == 'schedule' && vars.ACME_ISSUE_WRITES == 'true') }}
+
+jobs:
+  assess:
+    if: >-
+      github.repository == '@@ACME_ISSUE_REPOSITORY@@' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      vars.ACME_ISSUE_INFERENCE == 'true' &&
+      (github.event_name == 'workflow_dispatch' || vars.ACME_ISSUE_SCHEDULE == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/acme
+      - name: Capture trusted default-branch evidence
+        run: python3 -B .github/acme/issue-management.py capture
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Install Copilot CLI 1.0.115
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --max-time 45 https://github.com/github/copilot-cli/releases/download/v1.0.115/copilot-linux-x64.tar.gz -o cli.tgz
+          echo 'e01975bf3a73791b0c0adfdf0d7093b8616186db61b78b33604b124806808816  cli.tgz' | sha256sum -c -
+          tar xzf cli.tgz copilot
+      - name: Assess without repository tools
+        run: python3 -B .github/acme/issue-management.py assess
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.ACME_ISSUE_COPILOT_TOKEN }}
+      - name: Preview
+        if: env.APPLY != 'true'
+        run: python3 -B .github/acme/issue-management.py preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: @@ACME_PIN_ACTIONS_UPLOAD_ARTIFACT@@
+        if: always()
+        with:
+          name: assessment-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue-management/
+          if-no-files-found: error
+          retention-days: 14
+  apply:
+    needs: assess
+    if: >-
+      vars.ACME_ISSUE_WRITES == 'true' &&
+      (inputs.apply || github.event_name == 'schedule')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/acme
+      - uses: @@ACME_PIN_ACTIONS_DOWNLOAD_ARTIFACT@@
+        with:
+          name: assessment-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue-management/
+      - name: Validate and apply
+        run: python3 -B .github/acme/issue-management.py apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACME_ISSUE_JOURNAL_KEY: ${{ secrets.ACME_ISSUE_JOURNAL_KEY }}
+      - uses: @@ACME_PIN_ACTIONS_UPLOAD_ARTIFACT@@
+        if: always()
+        with:
+          name: report-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue-management/report.json
+          if-no-files-found: error
+          retention-days: 14
