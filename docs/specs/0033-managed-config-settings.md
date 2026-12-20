@@ -437,8 +437,9 @@ may start each phase through the merged-spec route.
 
 - It covers all three delivery phases, including porting the parts of #276
   listed in [Reuse from #276](#reuse-from-276).
-- Implement the phases in order. Each phase is one bounded task, with one
-  issue and one PR.
+- Implement the phases in order. Start a phase only after the previous
+  phase's implementation PR is human-merged. Each phase is one bounded task,
+  with one issue and one PR.
 - No further approval label, assignment or owner sign-off is needed to start
   any of these phases.
 
