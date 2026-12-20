@@ -2,8 +2,9 @@
 
 **Status: proposed for owner review. Generalizes
 [spec 0030](0030-changie-pin-ownership.md). Merging this spec authorizes
-implementation of all three delivery phases below, with no further owner
-approval. See [Authorization](#authorization).**
+implementation of all three delivery phases below under the merged-spec rule
+in `AGENTS.md`, with no further owner approval. See
+[Authorization](#authorization).**
 
 ## Goal
 
@@ -430,10 +431,9 @@ Later implementation tests use local fixtures and compare whole checkout bytes:
 
 ## Authorization
 
-**Merging this spec is the owner's authorization to implement it.** This is
-direct owner approval under the build-authorization rules in `AGENTS.md`. It
-is an explicit exception to the default that a spec merge does not authorize
-implementation.
+**Merging this spec is the owner's authorization to implement it.** This
+follows "Merged specs" under "Build authorization" in `AGENTS.md`. Any agent
+may start each phase through the merged-spec route.
 
 - It covers all three delivery phases, including porting the parts of #276
   listed in [Reuse from #276](#reuse-from-276).
