@@ -103,6 +103,9 @@ resolve design decisions and confirm prerequisite implementation merges and
 required manual acceptance before dispatch. Do not start historical pending
 work or infer authorization from a roadmap or research/design-only document.
 Those documents must state that they do not authorize implementation.
+Human merge of spec 0033 or a later spec authorizes the bounded tasks that the
+spec defines. Any agent may then start a covered `task` issue through the
+[merged-spec route](../AGENTS.md#build-routes).
 The owner may also explicitly approve a concrete existing-spec amendment and
 its bounded implementation through the direct route described below. That
 accepted amendment need not merge separately before implementation.
@@ -110,8 +113,9 @@ accepted amendment need not merge separately before implementation.
 Full GitHub PR merge-metadata and prerequisite verification runs at
 [dispatch time](../AGENTS.md#dispatch-time-verification), performed by
 Build-cloud and `scripts/check-build-approval.py`, the assigning agent, or the
-owner. For the assigned issue itself, a Build-cloud `ready-for-agent` dispatch
-or an owner direct assignment establishes build authorization; the builder
+owner. For the assigned issue itself, a Build-cloud `ready-for-agent` dispatch,
+an owner direct assignment or a merged-spec route assignment establishes build
+authorization; the builder
 runs only the local [builder-time checks](../AGENTS.md#builder-time-checks) on
 the checkout and visible issue/PR context rather than blocking because PR merge
 metadata cannot be queried from the builder sandbox. Additional or out-of-scope
@@ -440,8 +444,8 @@ gh api graphql -f issue=ISSUE_ID -f bot=BOT_ID -f query='mutation($issue: ID!, $
 
 When scope needs a split, keep the parent as a tracker and create
 bounded child issues with their own goal, acceptance scenarios, non-goals and
-any applicable spec links. Verify owner authorization, spec requirements and
-prerequisites for each child. Scope expansion requires explicit owner
+any applicable spec links. Verify build authorization (an owner trigger or a
+covering merged spec), spec requirements and prerequisites for each child. Scope expansion requires explicit owner
 approval before implementation; parent approval does not transfer. The owner-only
 ready-label workflow remains available under its unchanged rules.
 

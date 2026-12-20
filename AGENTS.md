@@ -102,9 +102,10 @@ spec when their goal, acceptance scenarios and non-goals are clear.
 Use `needs-spec` as an opt-in gate when an issue needs design or contract
 settlement (for example `idea` proposals, schema/config/module contract
 changes, or multi-issue work).
-Only owner-triggered routes authorize builds: the owner applies
+Owner-triggered routes and merged specs authorize builds. The owner applies
 `ready-for-agent`, assigns Copilot directly in GitHub, or explicitly directs
-an agent to assign Copilot to a bounded issue. Direct owner approval is always
+an agent to assign Copilot to a bounded issue. Human merge of a spec authorizes
+the bounded tasks that the spec defines. Direct owner approval is always
 a valid assignment path and can also cover a concrete amendment to an existing
 spec and its bounded implementation in one PR; see the amendment exception
 below.
@@ -160,12 +161,12 @@ that evidence. Authoring can change only spec documentation and directly
 related documentation, not code, tests, configuration or workflows. This
 restriction is builder guidance, not a mechanical changed-path policy. All
 other gates and prerequisites still apply. Writing a spec does not authorize
-implementing it.
+implementing it before its human merge.
 
-Only owner-triggered routes authorize implementation builds: the owner applies
+Owner-triggered routes authorize implementation builds: the owner applies
 `ready-for-agent`, assigns Copilot directly, or explicitly instructs an agent
-to assign Copilot to a bounded issue. Human merge of a spec settles the design
-contract; it does not by itself authorize autonomous agent dispatch.
+to assign Copilot to a bounded issue. Human merge of a spec also authorizes
+the bounded tasks that the spec defines; see "Merged specs" below.
 
 Research proposals, roadmaps and design-only documents must say that they do
 not authorize implementation. Unresolved design decisions, unmet dependencies,
@@ -179,15 +180,35 @@ credential provisioning, repository provisioning, live adoption or repairs,
 or automation activation. These operations retain their separate owner consent.
 L3 human review and code merge remain required.
 
+### Merged specs
+
+Human merge of a spec authorizes implementation of the bounded tasks that the
+spec defines. A `task` issue that links the merged spec and stays inside that
+scope needs no further owner approval. Issues track that work. Any agent may
+open those issues and start them through the merged-spec route under
+"Build routes". Before opening an issue, check that no open issue already
+covers that task. Each issue names the spec section or phase that it
+implements. A spec that states it does not authorize implementation
+authorizes nothing. A spec that does not define bounded tasks authorizes none;
+report it instead. Prerequisites that the spec states still apply. When the
+spec orders its phases, start a later phase only after each earlier phase's
+implementation PR is human-merged. Trackers do not gain approval from a merged
+spec.
+
+This rule covers spec 0033 and later specs. Specs 0001 through 0032 keep the
+status that their text gives them. A later human-merged amendment can bring an
+older spec under this rule by saying so.
+
 ### Dispatch-time verification
 
 Full eligibility, optional spec/PR merge-metadata, and prerequisite
 verification happens at dispatch time, performed by Build-cloud and
 `scripts/check-build-approval.py`, the owner applying `ready-for-agent` or
-assigning directly, or an agent assigning at the owner's explicit direction.
+assigning directly, an agent assigning at the owner's explicit direction, or
+an agent assigning under the merged-spec route.
 
-Before assigning a task, verify owner authorization for the issue's current
-scope, confirm `needs-spec` is not active (unless it is an eligible
+Before assigning a task, verify build authorization (an owner trigger or a
+covering merged spec) for the issue's current scope, confirm `needs-spec` is not active (unless it is an eligible
 `spec-authoring` task or explicitly waived by the owner), and verify current
 prerequisites. When the issue links a `docs/specs/` file or explicit `Spec PR`,
 verify the default-branch spec and PR merge metadata (not issue closure or
@@ -202,8 +223,9 @@ dispatch.
 ### Builder-time checks
 
 For the assigned issue itself, an owner direct assignment (including
-owner-directed agent assignment) or a Build-cloud `ready-for-agent` dispatch
-establishes build authorization for that bounded issue. When executing an
+owner-directed agent assignment), a Build-cloud `ready-for-agent` dispatch or
+a merged-spec route assignment establishes build authorization for that
+bounded issue. When executing an
 authorized assignment, verify only what is locally verifiable in the repository
 checkout and visible issue/PR context:
 
@@ -228,8 +250,9 @@ unbounded or ambiguous, an active `blocked`/`needs-spec` label (outside
 prerequisite code or contracts are missing from the checkout.
 
 Never infer authorization from an assignment for additional or out-of-scope
-tasks beyond the assigned issue. Every additional task or scope expansion needs
-its own owner authorization and dispatch-time verification.
+tasks beyond the assigned issue. Every additional task needs its own build
+authorization and dispatch-time verification. Scope expansion needs owner
+approval.
 
 ### Approved amendments to existing specs
 
@@ -275,8 +298,7 @@ Build-cloud and Intake gain no amendment-validation support from this exception.
 
 ## Build routes
 
-Only owner-triggered routes dispatch authorized work; none approves a code
-merge. Full eligibility, optional spec/PR merge-metadata, and prerequisite
+These routes dispatch authorized work; none approves a code merge. Full eligibility, optional spec/PR merge-metadata, and prerequisite
 checks happen at dispatch time under "Dispatch-time verification"; once
 dispatched, the assigned builder applies "Builder-time checks" for that bounded
 issue.
@@ -302,19 +324,37 @@ issue.
    explicitly waived by the owner or marked `spec-authoring`), any linked spec
    or approved amendment evidence, and current prerequisites. Marked authoring
    approval covers documentation only.
+3. **Merged spec.** Any agent may assign Copilot to, or implement, a `task`
+   issue covered by a human-merged spec under "Merged specs". The merge is the
+   approval; no owner trigger is needed. Before it starts, the agent runs
+   `just check-build-approval` and verifies that:
+   - the spec is 0033 or later, or a human-merged amendment brings it under
+     "Merged specs";
+   - the spec is on the default branch with no statement that it does not
+     authorize implementation;
+   - the issue is inside the spec's bounded tasks;
+   - prerequisites are met, and each earlier phase's implementation PR is
+     human-merged when the spec orders its phases;
+   - no pause, `blocked`, `needs-spec`, unresolved design decision or
+     human-only task affects the issue;
+   - no other builder or PR covers the issue.
 
-Human merge of a spec does not by itself authorize autonomous agent dispatch.
+   Direct assignment skips Build-cloud and its 5000-credit cap.
+
+Human merge of a spec authorizes dispatch only through the merged-spec route,
+and only for the bounded tasks that the spec defines.
 Agents must not apply the owner-only `ready-for-agent` label, impersonate the
 owner or bypass workflow checks to dispatch. Report an unavailable assignment
 route instead.
-Automatic dispatch under specs 0010/0011 remains paused. Intake keeps its
+Automatic dispatch under specs 0010/0011 remains paused. The merged-spec route
+does not use or activate that machinery. Intake keeps its
 existing triage-only authority and cannot assign work.
 [Spec 0031](docs/specs/0031-intake-validated-bug-assignment.md) proposes a
 separate job for projects that opt in to assignment of validated bugs. It
 is not an installed build route. Neither an admin report nor an Intake
 assessment authorizes assignment under current policy. Never infer
 authorization from an assignment for additional or out-of-scope tasks beyond
-the assigned issue; each additional task requires its own owner authorization
+the assigned issue; each additional task requires its own build authorization
 and dispatch-time verification.
 
 ## Writing issues
@@ -432,9 +472,9 @@ The owner approved continuous operation of Intake and Build-cloud.
 Both workflows and their variable gates are enabled. Safe outputs are live;
 the agent jobs stay read-only.
 Intake cannot apply `ready-for-agent` or assign a builder.
-Only owner-triggered routes (the owner's ready-label route or direct owner
-approval, including owner-directed agent assignment) authorize builds under the
-policy above. No build route authorizes code merge.
+Owner-triggered routes (the owner's ready-label route or direct owner
+approval, including owner-directed agent assignment) and the merged-spec route
+authorize builds under the policy above. No build route authorizes code merge.
 Do not change workflow enablement, variable gates or staging without explicit
 owner approval. Normal issue events can use paid inference under the owner's
 continuous-operation approval.
