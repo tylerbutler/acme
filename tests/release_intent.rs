@@ -1008,30 +1008,47 @@ fn sticky_comment_builders_handle_failures_and_escape_untrusted_text() {
         "../modules/release-intent/assets/changelog-check-changie.yml.tmpl"
     ));
     let runner_temp = TempProject::new();
-    let run_changie = |outcome: &str, needs: &str, hint: &str, preview: &str| -> String {
-        let status = Command::new("python3")
-            .args(["-c", &changie_script])
-            .env("RUNNER_TEMP", &runner_temp.0)
-            .env("CHECK_OUTCOME", outcome)
-            .env("NEEDS_ENTRY", needs)
-            .env("MISSING_HINT", hint)
-            .env("PREVIEW", preview)
-            .status()
-            .expect("python3 must run sticky comment script");
-        assert!(status.success());
-        fs::read_to_string(runner_temp.0.join("acme-changelog-comment.md")).unwrap()
-    };
+    let run_changie =
+        |outcome: &str, has_entries: &str, needs: &str, hint: &str, preview: &str| -> String {
+            let status = Command::new("python3")
+                .args(["-c", &changie_script])
+                .env("RUNNER_TEMP", &runner_temp.0)
+                .env("CHECK_OUTCOME", outcome)
+                .env("HAS_ENTRIES", has_entries)
+                .env("NEEDS_ENTRY", needs)
+                .env("MISSING_HINT", hint)
+                .env("PREVIEW", preview)
+                .status()
+                .expect("python3 must run sticky comment script");
+            assert!(status.success());
+            fs::read_to_string(runner_temp.0.join("acme-changelog-comment.md")).unwrap()
+        };
 
-    let failed = run_changie("failure", "", "Add entry", "");
+    let failed = run_changie("failure", "true", "", "Add entry", "");
     assert!(failed.contains("failed before completing"));
     assert!(!failed.contains("passed"));
 
-    let skipped = run_changie("skipped", "", "Add entry", "");
+    let skipped = run_changie("skipped", "", "", "Add entry", "");
     assert!(skipped.contains("failed before completing"));
     assert!(!skipped.contains("passed"));
 
+    // When the PR adds an entry, the action skips its requirement step.
+    // Then `needs-entry` is empty, and only `has-entries` shows the result.
+    let with_entry = run_changie("success", "true", "", "Add entry", "### Added");
+    assert!(
+        with_entry.contains("The changelog check passed"),
+        "{with_entry}"
+    );
+    assert!(!with_entry.contains("failed before completing"));
+    assert!(with_entry.contains("Added"));
+
+    let missing_outputs = run_changie("success", "", "", "Add entry", "");
+    assert!(missing_outputs.contains("failed before completing"));
+    assert!(!missing_outputs.contains("passed"));
+
     let needs_entry = run_changie(
         "success",
+        "false",
         "true",
         "Ping @team to run `changie new`",
         "<script>@evil</script> [link](https://example.com)",
@@ -1042,7 +1059,7 @@ fn sticky_comment_builders_handle_failures_and_escape_untrusted_text() {
     assert!(needs_entry.contains("&lt;script&gt;"));
     assert!(!needs_entry.contains("<script>"));
 
-    let passed = run_changie("success", "false", "Add entry", "### Added");
+    let passed = run_changie("success", "false", "false", "Add entry", "### Added");
     assert!(passed.contains("The changelog check passed"));
     assert!(!passed.contains("Add entry"));
 
