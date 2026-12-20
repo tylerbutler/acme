@@ -1021,6 +1021,38 @@ fn validator_rejects_all_stale_edited_and_extra_inputs() {
 
 #[cfg(unix)]
 #[test]
+fn omitting_bootstrap_metadata_requires_new_review_but_has_no_managed_drift() {
+    let workspace = Workspace::new();
+    let review = reviewed_inputs(&workspace);
+    let mut config = workspace.config();
+    let original = validate_compiled_inputs(&config, &workspace.0, &review).unwrap();
+    acme::render::sync_repository_with_compiled_inputs(&config, &workspace.0, false, Some(&review))
+        .unwrap();
+
+    config.bootstrap = None;
+    let error = validate_compiled_inputs(&config, &workspace.0, &review)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("stale"), "{error}");
+    workspace.write_config(&config);
+    succeeds(&compile_fixture(&workspace, "updated-review", ""));
+    let updated_review = workspace.0.join("updated-review");
+    let updated = validate_compiled_inputs(&config, &workspace.0, &updated_review).unwrap();
+    assert_eq!(original.outputs, updated.outputs);
+    let before = snapshot(&workspace.0);
+    let report = acme::render::sync_repository_with_compiled_inputs(
+        &config,
+        &workspace.0,
+        true,
+        Some(&updated_review),
+    )
+    .unwrap();
+    assert!(report.is_clean());
+    assert_eq!(snapshot(&workspace.0), before);
+}
+
+#[cfg(unix)]
+#[test]
 fn compiled_binding_ignores_foreign_and_format_edits_but_rejects_changed_acme_settings() {
     let workspace = Workspace::new();
     let path = workspace.0.join("factory.toml");

@@ -20,7 +20,8 @@ pub struct FactoryConfig {
     pub engines: EnginesConfig,
     pub modules: ModulesConfig,
     pub risk: RiskConfig,
-    pub bootstrap: BootstrapConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bootstrap: Option<BootstrapConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<GitHubConfig>,
 }
@@ -42,7 +43,9 @@ struct RawFactoryConfig {
     engines: EnginesConfig,
     modules: ModulesConfig,
     risk: RiskConfig,
-    bootstrap: BootstrapConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "BootstrapConfig")]
+    bootstrap: Option<BootstrapConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "GitHubConfig")]
     github: Option<GitHubConfig>,
