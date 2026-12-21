@@ -39,20 +39,25 @@ access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-The source implementation supports factory-controlled `publication_enabled`
-and `targets`. Acme keeps publication explicitly false and selects the existing
-five targets. The installed v0.8.0 workflow/helper and ownership record remain
-unchanged: those older assets still use `ACME_GITHUB_RELEASE_ENABLED` and manual
-release labels. Adopt a supporting binary and its matching generated assets in
-a separately reviewed change before using the procedure below.
+The source implementation now delegates packaging and publication to
+project-owned cargo-dist configuration and cargo-dist-generated workflows.
+Acme's default-off `automatic_handoff_enabled` controls only Acme dispatch.
+The installed factory config, v0.8.0 workflow/helper and ownership record remain
+unchanged; they do not implement this replacement. Their old
+`publication_enabled`, `dist_config`, `targets`, `binary` and `include`
+factory fields need an explicit migration. Preserve cargo-dist config bytes,
+review removal of old Acme ownership, generate cargo-dist's publisher and adopt
+matching Acme integration assets in a separately approved change. See
+[setup and migration](adoption.md#publish-github-releases).
 
 **Before publishing**, the owner must provide the `release` label in GitHub.
 The selected labels module now includes it in the rendered fixture, but sync
 does not provision remote labels. Verify squash-only merges, required `CI`, no
-ruleset bypasses and no competing publisher. After publication approval, set
-`acme.modules.release.publication_enabled = true` in reviewed factory config.
-The new workflow ignores `ACME_GITHUB_RELEASE_ENABLED`; leaving the factory
-setting false or omitted keeps publication off.
+ruleset bypasses and no competing publisher. After handoff approval, set
+`acme.modules.release.automatic_handoff_enabled = true` in reviewed factory
+config. Both current config and the approved release merge must enable it.
+False or omitted blocks new Acme dispatch, not direct cargo-dist releases or
+runs already dispatched. The old repository variable does not control this path.
 
 1. Review the App's `release/next` PR into `main`. Check that the new
    `CHANGELOG.md` section matches the increased root `package.version`
@@ -61,13 +66,14 @@ setting false or omitted keeps publication off.
 2. Confirm `release` and successful `CI` on the final PR head. The new generated
    Changie workflow applies the selected publisher's label; PRs prepared by
    older assets may still need it applied by hand. Have a human squash-merge it.
-3. On PR close, `Acme GitHub release` checks the handoff. For an eligible
-   merge it builds `acme` with cargo-dist 0.32.0 for the configured targets,
-   defaulting to Linux and macOS (x64 and Arm64) and Windows x64.
-   Both current and merged factory config must enable publication.
-   It publishes the version tag, archives with
-   both licenses and SHA-256 checksums to GitHub. It never runs `cargo publish`.
-   Do not pre-create the tag or backfill `v0.8.0`.
+3. On PR close, Acme checks eligibility and dispatches cargo-dist at the exact
+   approved merge via a unique candidate branch. Cargo-dist owns builds, tag,
+   downloads and optional tap publication. Do not pre-create the version tag,
+   retarget candidate branches or backfill `v0.8.0`.
+4. Inspect the linked cargo-dist run and Acme status/download results.
+   Post-release checks are not publication gates. GitHub success and tap
+   failure can coexist. Re-observe with Acme status without republishing;
+   inspect partial or ambiguous publication before any publishing rerun.
 
 ### Upgrading Acme's factory
 

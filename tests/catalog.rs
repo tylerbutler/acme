@@ -1,6 +1,6 @@
 use acme::{ConfigBinding, FactoryConfig, builtin_modules};
 
-const FACTORY: &str = include_str!("../factory/factory.toml");
+const FACTORY: &str = include_str!("fixtures/factory-cargo-dist.toml");
 
 #[test]
 fn loads_all_builtin_manifests_and_expected_mappings() {
@@ -127,9 +127,21 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
             include_bytes!("../modules/github-release-execution/assets/release.py").as_slice(),
         ),
         (
-            "dist-workspace.toml",
-            include_bytes!("../modules/github-release-execution/assets/dist-workspace.toml")
+            ".github/workflows/acme-release-check.yml",
+            include_bytes!("../modules/github-release-execution/assets/acme-release-check.yml")
                 .as_slice(),
+        ),
+        (
+            ".github/workflows/acme-release-status.yml",
+            include_bytes!("../modules/github-release-execution/assets/acme-release-status.yml")
+                .as_slice(),
+        ),
+        (
+            "dist-workspace.toml",
+            include_bytes!(
+                "../modules/github-release-execution/assets/dist-workspace-coordinated.toml"
+            )
+            .as_slice(),
         ),
         (
             ".github/workflows/changelog-check.yml",

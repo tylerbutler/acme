@@ -1,11 +1,14 @@
 use acme::{ConfigError, FactoryConfig};
 use std::fmt::Write;
 
-const FACTORY: &str = include_str!("../factory/factory.toml");
+const FACTORY: &str = include_str!("fixtures/factory-cargo-dist.toml");
 
 #[test]
 fn loads_factory_fixture_and_disabled_module_stubs() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/factory/factory.toml");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/factory-cargo-dist.toml"
+    );
     let config = FactoryConfig::load(path).expect("fixture should load");
 
     assert_eq!(config.schema_version, 0);

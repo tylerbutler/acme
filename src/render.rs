@@ -128,6 +128,8 @@ pub(crate) fn m2_byte_plan(
 ) -> Result<BytePlan, RenderPlanError> {
     let preset = validate_config(config)?;
     let plan = build_render_plan(config)?;
+    crate::release::ownership_handoff(config, root)
+        .map_err(|error| RenderPlanError(error.to_string()))?;
     if config.modules.release.enabled {
         crate::release::preflight(config, root)
             .map_err(|error| RenderPlanError(error.to_string()))?;
@@ -363,16 +365,6 @@ pub fn build_render_plan_with_catalog(
                 name == "ci" && config.modules.ci.management == CiManagement::Existing;
             let skip_rust_setup = name == "ci"
                 && config.modules.ci.effective_implementation() != CiImplementation::Rust;
-            let generated_dist = config.modules.release.dist_config
-                == Some(crate::config::ReleaseDistConfig::Generated)
-                || config
-                    .modules
-                    .release
-                    .rust_coordinated
-                    .as_ref()
-                    .and_then(|cfg| cfg.cargo_dist)
-                    == Some(crate::config::ReleaseDistConfig::Generated);
-            let skip_dist_output = name == "github-release-execution" && !generated_dist;
             if !skip_ci_outputs {
                 for asset in module.assets {
                     if skip_rust_setup
@@ -380,7 +372,9 @@ pub fn build_render_plan_with_catalog(
                     {
                         continue;
                     }
-                    if skip_dist_output && asset.output_path == "dist-workspace.toml" {
+                    if name == "github-release-execution"
+                        && !release_asset_selected(config, asset.output_path)
+                    {
                         continue;
                     }
                     plan.outputs.push(PlannedOutput {
@@ -401,12 +395,37 @@ pub fn build_render_plan_with_catalog(
         &plan.modules,
         config.modules.ci.management,
         config.modules.ci.effective_implementation(),
-        config.modules.release.dist_config,
+        config
+            .modules
+            .release
+            .rust_coordinated
+            .as_ref()
+            .and_then(|cfg| cfg.cargo_dist),
+        config.modules.release.implementation,
     )?;
     for output in &mut plan.outputs {
         output.inputs = template_inputs(config, output.path);
     }
     Ok(plan)
+}
+
+fn release_asset_selected(config: &FactoryConfig, path: &str) -> bool {
+    match path {
+        "dist-workspace.toml" => {
+            config
+                .modules
+                .release
+                .rust_coordinated
+                .as_ref()
+                .and_then(|cfg| cfg.cargo_dist)
+                == Some(crate::config::ReleaseDistConfig::Generated)
+        }
+        ".github/workflows/acme-release-check.yml"
+        | ".github/workflows/acme-release-status.yml" => {
+            config.modules.release.implementation == Some(ReleaseImplementation::CargoDist)
+        }
+        _ => true,
+    }
 }
 
 fn module_enabled(
@@ -632,9 +651,9 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
             repository: config.repository.clone(),
             config: modules.issue_management.clone().expect("selected module"),
         },
-        ".github/workflows/acme-release.yml" | ".github/acme/release.py" => {
-            release_template_inputs(config, path)
-        }
+        ".github/workflows/acme-release.yml"
+        | ".github/workflows/acme-release-status.yml"
+        | ".github/acme/release.py" => release_template_inputs(config, path),
         "dist-workspace.toml" => TemplateInputs::ReleaseDist {
             binary: modules
                 .release
@@ -711,7 +730,10 @@ fn release_template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs
                 .expect("validated trellis_hex config"),
         },
         Some(ReleaseImplementation::CargoDist) | None => {
-            if path == ".github/workflows/acme-release.yml" {
+            if matches!(
+                path,
+                ".github/workflows/acme-release.yml" | ".github/workflows/acme-release-status.yml"
+            ) {
                 TemplateInputs::Release {
                     repository: config.repository.clone(),
                     label: release
@@ -762,6 +784,7 @@ fn validate_paths(
     ci_management: CiManagement,
     ci_implementation: CiImplementation,
     release_dist_config: Option<crate::config::ReleaseDistConfig>,
+    release_implementation: Option<ReleaseImplementation>,
 ) -> Result<(), RenderPlanError> {
     validate_output_paths(outputs.iter().map(|output| output.path))?;
     let mut inventory = BTreeMap::new();
@@ -799,6 +822,16 @@ fn validate_paths(
                     "non-Rust CI mode must not emit {path}"
                 )));
             }
+            continue;
+        }
+        if owner == "github-release-execution"
+            && release_implementation != Some(ReleaseImplementation::CargoDist)
+            && matches!(
+                path,
+                ".github/workflows/acme-release-check.yml"
+                    | ".github/workflows/acme-release-status.yml"
+            )
+        {
             continue;
         }
         if owner == "github-release-execution"

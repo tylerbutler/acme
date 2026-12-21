@@ -1,27 +1,19 @@
-//! Local, static release prerequisites. Never execute Cargo, Git or cargo-dist.
+//! Check local release inputs without running Cargo, Git or cargo-dist.
 use crate::FactoryConfig;
 use crate::config::{ReleaseDistConfig, ReleaseImplementation};
 use crate::render::{SyncError, check_directories, read_regular};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Component, Path};
 use toml::Value;
+
+pub const DIST_VERSION: &str = "0.32.0";
+pub const GENERATE: &str = "mise exec cargo-dist@0.32.0 -- dist generate --mode ci";
 
 fn error(message: &str) -> SyncError {
     SyncError(format!("release preflight: {message}"))
 }
 
 fn required(root: &Path, path: &str) -> Result<Vec<u8>, SyncError> {
-    safe_path(path)?;
-    read_regular(&root.join(path))?.ok_or_else(|| error(&format!("missing {path}")))
-}
-
-fn document(root: &Path, path: &str) -> Result<Value, SyncError> {
-    let bytes = required(root, path)?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| error(&format!("{path} must be UTF-8")))?;
-    toml::from_str(text).map_err(|source| error(&format!("invalid {path}: {source}")))
-}
-
-fn safe_path(path: &str) -> Result<(), SyncError> {
     if path.is_empty()
         || path.contains(['\\', ':'])
         || path.chars().any(char::is_control)
@@ -34,7 +26,13 @@ fn safe_path(path: &str) -> Result<(), SyncError> {
     {
         return Err(error("inputs require safe relative regular-file paths"));
     }
-    Ok(())
+    read_regular(&root.join(path))?.ok_or_else(|| error(&format!("missing {path}")))
+}
+
+fn document(root: &Path, path: &str) -> Result<Value, SyncError> {
+    let bytes = required(root, path)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| error(&format!("{path} must be UTF-8")))?;
+    toml::from_str(text).map_err(|source| error(&format!("invalid {path}: {source}")))
 }
 
 fn stable_version(version: &str, components: usize) -> bool {
@@ -72,7 +70,48 @@ fn strings<'a>(table: &'a toml::Table, key: &str) -> Result<Vec<&'a str>, SyncEr
     )
 }
 
+#[derive(Debug)]
+pub struct DistIntegration {
+    pub source: String,
+    pub version: String,
+    pub targets: Vec<String>,
+    pub tap: Option<String>,
+}
+
+pub fn effective_dist(root: &Path) -> Result<DistIntegration, SyncError> {
+    let cargo = document(root, "Cargo.toml")?;
+    let metadata = cargo
+        .get("package")
+        .and_then(|value| value.get("metadata"))
+        .and_then(|value| value.get("dist"));
+    let (source, table) = existing_dist_table(root, metadata)?;
+    validate_dist(&table).map_err(|failure| error(&format!(
+        "{source}: {failure}; change this project-owned configuration, then run `{GENERATE}` and review generated files"
+    )))?;
+    Ok(DistIntegration {
+        source,
+        version: DIST_VERSION.to_owned(),
+        targets: strings(&table, "targets")?
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        tap: selected_tap(&table)?,
+    })
+}
+
 pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+    preflight_with_starter(config, root, false).map(|_| ())
+}
+
+pub fn init_starter(config: &FactoryConfig, root: &Path) -> Result<Option<Vec<u8>>, SyncError> {
+    preflight_with_starter(config, root, true)
+}
+
+fn preflight_with_starter(
+    config: &FactoryConfig,
+    root: &Path,
+    seed_missing: bool,
+) -> Result<Option<Vec<u8>>, SyncError> {
     if root.components().any(|part| part == Component::ParentDir) {
         return Err(error("root must not contain parent components"));
     }
@@ -80,10 +119,10 @@ pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
     check_directories(&root)?;
     match config.modules.release.implementation {
         Some(ReleaseImplementation::RustCoordinated) => {
-            return preflight_rust_coordinated(config, &root);
+            return preflight_rust_coordinated(config, &root).map(|()| None);
         }
         Some(ReleaseImplementation::TrellisHex) => {
-            return preflight_trellis_hex(config, &root);
+            return preflight_trellis_hex(config, &root).map(|()| None);
         }
         Some(ReleaseImplementation::CargoDist) | None => {}
     }
@@ -111,44 +150,48 @@ pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
         .filter(|value| stable_version(value, 3))
         .ok_or_else(|| error("requires a literal stable package version"))?;
     validate_lock_and_toolchain(&root, package_name, version)?;
-    validate_cargo_layout(&root, &cargo)?;
+    crate::presets::validate_cargo_config(&root).map_err(|source| error(&source.to_string()))?;
     validate_dist_profile(&cargo)?;
     let metadata = package.get("metadata").and_then(|value| value.get("dist"));
-    let effective = match config.modules.release.dist_config {
-        Some(ReleaseDistConfig::Generated) => {
-            if metadata.is_some() {
-                return Err(error(
-                    "dist_config = \"generated\" forbids [package.metadata.dist] in Cargo.toml",
-                ));
-            }
-            generated_dist_table(config)?
-        }
-        Some(ReleaseDistConfig::Existing) => existing_dist_table(&root, metadata)?,
-        None => {
-            return Err(error(
-                "enabled release requires dist_config = \"generated\" or \"existing\"",
-            ));
-        }
+    let starter = if seed_missing
+        && metadata.is_none()
+        && read_regular(&root.join("dist-workspace.toml"))?.is_none()
+    {
+        Some(
+            include_bytes!("../modules/github-release-execution/assets/dist-workspace.toml")
+                .to_vec(),
+        )
+    } else {
+        None
     };
-    let targets: Vec<_> = config
-        .modules
-        .release
-        .effective_targets()
-        .into_iter()
-        .map(crate::config::ReleaseTarget::as_str)
-        .collect();
-    validate_dist(&effective, &targets)?;
+    let (source, effective) = if let Some(bytes) = &starter {
+        let value: Value = toml::from_str(std::str::from_utf8(bytes).expect("UTF-8 starter"))
+            .map_err(|source| error(&source.to_string()))?;
+        (
+            "dist-workspace.toml starter".to_owned(),
+            value["dist"]
+                .as_table()
+                .expect("starter dist table")
+                .clone(),
+        )
+    } else {
+        existing_dist_table(&root, metadata)?
+    };
+    validate_dist(&effective).map_err(|failure| error(&format!(
+        "{source}: {failure}; change this project-owned configuration, then run `{GENERATE}` and review generated files"
+    )))?;
     if package.get("publish") == Some(&Value::Boolean(false))
         && effective.get("dist").and_then(Value::as_bool) != Some(true)
     {
-        return Err(error("publish=false requires cargo-dist dist = true"));
+        return Err(error(&format!(
+            "{source}: Cargo.toml publish=false requires cargo-dist dist = true; keep crate publication disabled"
+        )));
     }
-    validate_binary(&root, &cargo, package, package_name, &effective)?;
-    validate_includes(&root, package, &effective)?;
     if required(&root, "CHANGELOG.md")?.is_empty() {
         return Err(error("changelog must be nonempty"));
     }
-    overlapping_publishers(&root)
+    overlapping_publishers(&root)?;
+    Ok(starter)
 }
 
 fn preflight_rust_coordinated(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
@@ -189,8 +232,7 @@ fn preflight_rust_coordinated(config: &FactoryConfig, root: &Path) -> Result<(),
         }
     }
     if let Some(workflow) = coordinated.post_publish_workflow.as_deref() {
-        let relative = workflow.trim_start_matches("./");
-        required(root, relative)?;
+        required(root, workflow.trim_start_matches("./"))?;
     }
     if required(root, "CHANGELOG.md")?.is_empty() {
         return Err(error("changelog must be nonempty"));
@@ -237,73 +279,59 @@ fn preflight_trellis_hex(config: &FactoryConfig, root: &Path) -> Result<(), Sync
         ));
     }
     if let Some(workflow) = hex.qualification_workflow.as_deref() {
-        let relative = workflow.trim_start_matches("./");
-        required(root, relative)?;
+        required(root, workflow.trim_start_matches("./"))?;
     }
     Ok(())
 }
 
 fn validate_dist_profile(cargo: &Value) -> Result<(), SyncError> {
-    let profile = cargo
+    if cargo
         .get("profile")
         .and_then(|value| value.get("dist"))
-        .and_then(Value::as_table)
-        .ok_or_else(|| error("Cargo.toml requires [profile.dist] with inherits = \"release\""))?;
-    if profile.get("inherits").and_then(Value::as_str) != Some("release") {
+        .and_then(|value| value.get("inherits"))
+        .and_then(Value::as_str)
+        != Some("release")
+    {
         return Err(error(
-            "Cargo.toml [profile.dist] requires inherits = \"release\"",
+            "Cargo.toml requires [profile.dist] with inherits = \"release\"; add this profile before setup",
         ));
     }
     Ok(())
 }
 
-fn generated_dist_table(config: &FactoryConfig) -> Result<toml::Table, SyncError> {
-    let plan = crate::render::build_render_plan(config)
-        .map_err(|source| error(&format!("invalid release plan: {source}")))?;
-    let output = plan
-        .outputs
-        .iter()
-        .find(|output| output.path == "dist-workspace.toml")
-        .ok_or_else(|| error("generated dist_config did not plan dist-workspace.toml"))?;
-    let bytes = crate::render::render_planned_output(output, crate::presets::Preset::RustCli, None)
-        .map_err(|source| error(&format!("cannot render dist-workspace.toml: {source}")))?;
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|_| error("rendered dist-workspace.toml must be UTF-8"))?;
-    let document: Value = toml::from_str(text)
-        .map_err(|source| error(&format!("invalid rendered dist-workspace.toml: {source}")))?;
-    document
-        .get("dist")
-        .and_then(Value::as_table)
-        .cloned()
-        .ok_or_else(|| error("rendered dist-workspace.toml requires a [dist] table"))
-}
-
-fn existing_dist_table(root: &Path, metadata: Option<&Value>) -> Result<toml::Table, SyncError> {
-    let dist_document = read_regular(&root.join("dist-workspace.toml"))?;
-    let dist_file = if dist_document.is_some() {
+fn existing_dist_table(
+    root: &Path,
+    metadata: Option<&Value>,
+) -> Result<(String, toml::Table), SyncError> {
+    let dist_file = if read_regular(&root.join("dist-workspace.toml"))?.is_some() {
         Some(document(root, "dist-workspace.toml")?)
     } else {
         None
     };
     if let Some(workspace) = dist_file.as_ref().and_then(|value| value.get("workspace")) {
         if workspace.get("members") != Some(&Value::Array(vec![Value::String("cargo:.".into())])) {
-            return Err(error("unsupported cargo-dist workspace members"));
+            return Err(error(
+                "dist-workspace.toml requires workspace members = [\"cargo:.\"]",
+            ));
         }
     }
-    let dist = dist_file
-        .as_ref()
-        .and_then(|value| value.get("dist"))
-        .or(metadata)
-        .and_then(Value::as_table)
-        .ok_or_else(|| error("requires project-owned cargo-dist configuration"))?;
+    let source = if dist_file.is_some() {
+        "dist-workspace.toml"
+    } else {
+        "Cargo.toml [package.metadata.dist]"
+    };
+    let dist = dist_file.as_ref().map_or(metadata, |file| file.get("dist"))
+        .and_then(Value::as_table).ok_or_else(|| error(&format!(
+        "{source}: missing project-owned cargo-dist configuration; use acme init for an absent-config starter or configure cargo-dist {DIST_VERSION}"
+    )))?;
     let mut effective = dist.clone();
     if dist_file.is_some() {
         if let Some(metadata) = metadata {
             for (key, value) in metadata
                 .as_table()
-                .ok_or_else(|| error("package.metadata.dist must be a table"))?
+                .ok_or_else(|| error("Cargo.toml package.metadata.dist must be a table"))?
             {
-                if !matches!(
+                if matches!(
                     key.as_str(),
                     "dist"
                         | "binaries"
@@ -315,13 +343,16 @@ fn existing_dist_table(root: &Path, metadata: Option<&Value>) -> Result<toml::Ta
                         | "unix-archive"
                         | "windows-archive"
                 ) {
-                    return Err(error("unsupported package cargo-dist override"));
+                    effective.insert(key.clone(), value.clone());
+                } else {
+                    return Err(error(&format!(
+                        "Cargo.toml [package.metadata.dist]: {key} is not a supported package override; move workspace settings to dist-workspace.toml"
+                    )));
                 }
-                effective.insert(key.clone(), value.clone());
             }
         }
     }
-    Ok(effective)
+    Ok((source.to_owned(), effective))
 }
 
 fn validate_lock_and_toolchain(
@@ -346,7 +377,6 @@ fn validate_lock_and_toolchain(
     if !matches!(lock.get("version").and_then(Value::as_integer), Some(3 | 4)) {
         return Err(error("unsupported lockfile format"));
     }
-    // Static presence is all a local deterministic check can establish about commitment.
     let toolchain = document(root, "rust-toolchain.toml")?;
     let channel = toolchain
         .get("toolchain")
@@ -361,342 +391,228 @@ fn validate_lock_and_toolchain(
     Ok(())
 }
 
-fn validate_cargo_layout(root: &Path, cargo: &Value) -> Result<(), SyncError> {
-    crate::presets::validate_cargo_config(root).map_err(|source| error(&source.to_string()))?;
-    if cargo.get("lib").is_some_and(|lib| {
-        lib.get("proc-macro")
-            .is_some_and(|value| value != &Value::Boolean(false))
-            || lib.get("crate-type").is_some_and(|value| {
-                !matches!(value.as_array().map(Vec::as_slice),
-                    Some([Value::String(kind)]) if matches!(kind.as_str(), "lib" | "rlib"))
-            })
-    }) {
-        return Err(error("only an ordinary companion library is supported"));
+fn selected_tap(dist: &toml::Table) -> Result<Option<String>, SyncError> {
+    let installers = strings(dist, "installers")?;
+    let jobs = strings(dist, "publish-jobs")?;
+    if !jobs.contains(&"homebrew") {
+        return Ok(None);
     }
-    Ok(())
+    let tap = dist
+        .get("tap")
+        .and_then(Value::as_str)
+        .filter(|tap| {
+            let parts: Vec<_> = tap.split('/').collect();
+            parts.len() == 2
+                && parts.iter().all(|part| {
+                    !part.is_empty()
+                        && *part != "."
+                        && *part != ".."
+                        && part
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+                })
+        })
+        .ok_or_else(|| error("Homebrew publication requires tap = \"OWNER/REPOSITORY\""))?;
+    if !installers.contains(&"homebrew") {
+        return Err(error(
+            "Homebrew publish-jobs requires installers to include homebrew",
+        ));
+    }
+    Ok(Some(tap.to_owned()))
 }
 
-fn validate_dist(dist: &toml::Table, expected_targets: &[&str]) -> Result<(), SyncError> {
-    if dist.get("cargo-dist-version").and_then(Value::as_str) != Some("0.32.0") {
+fn validate_dist(dist: &toml::Table) -> Result<(), SyncError> {
+    if dist.get("cargo-dist-version").and_then(Value::as_str) != Some(DIST_VERSION) {
         return Err(error("cargo-dist must be pinned to 0.32.0"));
     }
-    if dist.get("auto-includes").and_then(Value::as_bool) != Some(false) {
+    if dist.get("dispatch-releases").and_then(Value::as_bool) != Some(true) {
         return Err(error(
-            "auto-includes must be false; explicitly review regular included files",
+            "dispatch-releases = true is required for the exact-merge handoff",
+        ));
+    }
+    let ci = dist.get("ci");
+    if !(ci.and_then(Value::as_str) == Some("github")
+        || ci
+            .and_then(Value::as_array)
+            .is_some_and(|values| values.iter().any(|value| value.as_str() == Some("github"))))
+    {
+        return Err(error("cargo-dist ci must select github"));
+    }
+    if dist
+        .get("github-release")
+        .is_some_and(|value| !matches!(value.as_str(), Some("host" | "auto")))
+    {
+        return Err(error(
+            "github-release must be host or auto, not announce; GitHub downloads must precede tap publication",
         ));
     }
     if dist
-        .get("checksum")
-        .is_some_and(|value| value.as_str() != Some("sha256"))
+        .get("create-release")
+        .is_some_and(|value| value.as_bool() != Some(true))
+        || dist.get("release-branch").is_some()
+        || dist
+            .get("tag-namespace")
+            .is_some_and(|value| value.as_str() != Some(""))
     {
-        return Err(error("requires SHA-256 checksum artifacts"));
-    }
-    if dist.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "cargo-dist-version"
-                | "dist"
-                | "targets"
-                | "binaries"
-                | "include"
-                | "auto-includes"
-                | "unix-archive"
-                | "windows-archive"
-                | "checksum"
-                | "installers"
-                | "source-tarball"
-                | "github-attestations"
-                | "tap"
-                | "publish-jobs"
-                | "ci"
-                | "pr-run-mode"
-                | "install-path"
-                | "install-updater"
-                | "features"
-                | "all-features"
-                | "default-features"
-                | "msvc-crt-static"
-                | "macos-sign"
-                | "ssldotcom-windows-sign"
-                | "build-command"
-                | "build-setup"
-                | "extra-artifacts"
-        )
-    }) {
         return Err(error(
-            "unsupported cargo-dist setting; review compatibility before rendering",
+            "handoff requires cargo-dist release creation without release-branch or tag namespace",
         ));
-    }
-    for field in ["source-tarball", "github-attestations", "install-updater"] {
-        if dist
-            .get(field)
-            .is_some_and(|value| value.as_bool().is_none())
-        {
-            return Err(error("cargo-dist toggles must be booleans"));
-        }
     }
     let targets = strings(dist, "targets")?;
-    if targets.len() != expected_targets.len()
-        || targets.iter().copied().collect::<BTreeSet<_>>()
-            != expected_targets.iter().copied().collect()
+    let selected: BTreeSet<_> = targets.iter().copied().collect();
+    if targets.is_empty()
+        || selected.len() != targets.len()
+        || targets.iter().any(|target| {
+            serde_json::from_value::<crate::config::ReleaseTarget>(serde_json::Value::String(
+                (*target).to_owned(),
+            ))
+            .is_err()
+        })
     {
         return Err(error(
-            "cargo-dist targets must match the selected release targets",
+            "targets must be a nonempty unique selection of the five supported release triples",
         ));
     }
-    for (field, expected) in [("unix-archive", ".tar.xz"), ("windows-archive", ".zip")] {
-        if dist
-            .get(field)
-            .is_some_and(|value| value.as_str() != Some(expected))
-        {
-            return Err(error("unsupported archive formats"));
-        }
+    selected_tap(dist)?;
+    let pins = dist
+        .get("github-action-commits")
+        .and_then(Value::as_table)
+        .ok_or_else(|| error("github-action-commits must pin all selected generated Actions"))?;
+    let mut actions = vec![
+        "actions/checkout",
+        "actions/upload-artifact",
+        "actions/download-artifact",
+    ];
+    if dist.get("cache-builds").and_then(Value::as_bool) != Some(false) {
+        actions.push("swatinem/rust-cache");
     }
-    validate_build_options(dist)
-}
-
-fn validate_build_options(dist: &toml::Table) -> Result<(), SyncError> {
-    for (field, expected) in [
-        ("default-features", true),
-        ("all-features", false),
-        ("msvc-crt-static", true),
-        ("macos-sign", false),
-        ("ssldotcom-windows-sign", false),
-    ] {
-        if dist
-            .get(field)
-            .is_some_and(|value| value.as_bool() != Some(expected))
-        {
-            return Err(error("custom features, runtime or signing are unsupported"));
-        }
+    if dist.get("github-attestations").and_then(Value::as_bool) == Some(true) {
+        actions.push("actions/attest");
     }
-    for field in [
-        "features",
-        "build-command",
-        "build-setup",
-        "extra-artifacts",
-    ] {
-        if dist
-            .get(field)
-            .is_some_and(|value| value.as_array().is_none_or(|array| !array.is_empty()))
-        {
-            return Err(error("custom build commands/features are unsupported"));
-        }
-    }
-    if strings(dist, "installers")?
-        .iter()
-        .any(|value| !matches!(*value, "shell" | "powershell" | "homebrew"))
+    if strings(dist, "installers")?.contains(&"npm")
+        || strings(dist, "publish-jobs")?.contains(&"npm")
     {
-        return Err(error("unsupported installers"));
+        actions.push("actions/setup-node");
     }
-    if dist
-        .get("dist")
-        .is_some_and(|value| value.as_bool() != Some(true))
-    {
-        return Err(error(
-            "package distribution must be explicitly enabled for publish=false",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_binary(
-    root: &Path,
-    cargo: &Value,
-    package: &toml::Table,
-    package_name: &str,
-    dist: &toml::Table,
-) -> Result<(), SyncError> {
-    let mut binaries = BTreeMap::new();
-    if package.get("autobins").and_then(Value::as_bool) != Some(false) {
-        if read_regular(&root.join("src/main.rs"))?.is_some() {
-            binaries.insert(package_name.to_owned(), "src/main.rs".to_owned());
-        }
-        let directory = root.join("src/bin");
-        check_directories(&directory)?;
-        if directory.is_dir() {
-            for path in directory_entries(&directory)? {
-                let metadata = std::fs::symlink_metadata(&path)
-                    .map_err(|source| error(&source.to_string()))?;
-                if metadata.is_symlink() {
-                    return Err(error("symlink in binary target directory"));
-                }
-                if path.extension().is_some_and(|extension| extension == "rs") {
-                    read_regular(&path)?;
-                    let name = path
-                        .file_stem()
-                        .and_then(|value| value.to_str())
-                        .ok_or_else(|| error("invalid binary name"))?;
-                    binaries.insert(name.to_owned(), format!("src/bin/{name}.rs"));
-                } else if metadata.is_dir() {
-                    let name = path
-                        .file_name()
-                        .and_then(|value| value.to_str())
-                        .ok_or_else(|| error("invalid binary name"))?;
-                    if read_regular(&path.join("main.rs"))?.is_some() {
-                        binaries.insert(name.to_owned(), format!("src/bin/{name}/main.rs"));
-                    }
-                }
-            }
-        }
-    }
-    if let Some(explicit) = cargo.get("bin") {
-        for binary in explicit
-            .as_array()
-            .ok_or_else(|| error("bin must be an array"))?
-        {
-            let binary_name = binary
-                .get("name")
-                .and_then(Value::as_str)
-                .filter(|value| name(value))
-                .ok_or_else(|| error("invalid binary name"))?;
-            if binary
-                .get("required-features")
-                .is_some_and(|value| value.as_array().is_none_or(|array| !array.is_empty()))
-            {
-                binaries.remove(binary_name);
-                continue;
-            }
-            let path = binary.get("path").and_then(Value::as_str).map_or_else(
-                || {
-                    binaries
-                        .get(binary_name)
-                        .cloned()
-                        .unwrap_or_else(|| format!("src/bin/{binary_name}.rs"))
-                },
-                str::to_owned,
-            );
-            binaries.insert(binary_name.to_owned(), path);
-        }
-    }
-    let selected = selected_binary(dist)?;
-    let path = binaries
-        .get(selected)
-        .ok_or_else(|| error("selected binary is missing or requires features"))?;
-    let source = required(root, path)?;
-    if Path::new(path)
-        .extension()
-        .is_none_or(|extension| extension != "rs")
-        || std::str::from_utf8(&source).is_err()
-        || source.iter().all(u8::is_ascii_whitespace)
-    {
-        return Err(error(
-            "selected binary entry point must be nonempty UTF-8 Rust",
-        ));
-    }
-    Ok(())
-}
-
-fn selected_binary(dist: &toml::Table) -> Result<&str, SyncError> {
-    let selection = dist.get("binaries");
-    let selected = match selection {
-        Some(value) => {
-            let map = value
-                .as_table()
-                .ok_or_else(|| error("binaries must be a per-target map"))?;
-            let targets = strings(dist, "targets")?;
-            if map.len() != targets.len() || targets.iter().any(|target| !map.contains_key(*target))
-            {
-                return Err(error(
-                    "binaries must select the same binary for all selected targets",
-                ));
-            }
-            let mut selected = None;
-            for value in map.values() {
-                match value.as_array().map(Vec::as_slice) {
-                    Some([Value::String(binary)])
-                        if name(binary) && selected.is_none_or(|previous| previous == binary) =>
-                    {
-                        selected = Some(binary.as_str());
-                    }
-                    _ => {
-                        return Err(error(
-                            "requires one identical selected release binary on all targets",
-                        ));
-                    }
-                }
-            }
-            selected.ok_or_else(|| error("release targets must be nonempty"))?
-        }
-        None => {
-            return Err(error(
-                "requires one selected release binary in the cargo-dist per-target binaries map",
-            ));
-        }
-    };
-    Ok(selected)
-}
-
-fn validate_includes(
-    root: &Path,
-    package: &toml::Table,
-    dist: &toml::Table,
-) -> Result<(), SyncError> {
-    let includes = strings(dist, "include")?;
-    let binary = selected_binary(dist)?.to_ascii_lowercase();
-    let mut basenames = BTreeSet::new();
-    for path in &includes {
-        let bytes = required(root, path)?;
-        let basename = Path::new(path)
-            .file_name()
-            .ok_or_else(|| error("invalid include"))?;
-        let lower = path.to_ascii_lowercase();
-        let filename = basename.to_string_lossy().to_ascii_lowercase();
-        if filename == binary
-            || filename == format!("{binary}.exe")
-            || ["secret", "credential", "token", "id_rsa", "id_ed25519"]
-                .iter()
-                .any(|marker| lower.contains(marker))
-            || Path::new(path).extension().is_some_and(|extension| {
-                matches!(
-                    extension.to_str().map(str::to_ascii_lowercase).as_deref(),
-                    Some("pem" | "key" | "p12" | "pfx")
-                )
+    for action in actions {
+        if !pins
+            .get(action)
+            .and_then(Value::as_str)
+            .is_some_and(|value| {
+                let Some((sha, comment)) = value.split_once("# ratchet:") else {
+                    return false;
+                };
+                let Some((comment_action, reference)) = comment.trim().split_once('@') else {
+                    return false;
+                };
+                sha.trim().len() == 40
+                    && sha.trim().bytes().all(|byte| byte.is_ascii_hexdigit())
+                    && comment_action.eq_ignore_ascii_case(action)
+                    && !reference.trim().is_empty()
             })
         {
-            return Err(error("unsafe or executable-colliding included file"));
-        }
-        if bytes.is_empty() || !basenames.insert(basename.to_ascii_lowercase()) {
-            return Err(error("empty or colliding included files"));
-        }
-        if Path::new(path)
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("rs"))
-            || path.starts_with("src/")
-            || path.starts_with(".github/")
-            || path.starts_with("target/")
-            || path.split('/').any(|part| part.starts_with('.'))
-        {
-            return Err(error("unsafe source, token or intermediate include"));
+            return Err(error(&format!(
+                "github-action-commits requires a full SHA pin and ratchet comment for {action}"
+            )));
         }
     }
-    let mut licenses = Vec::new();
-    if let Some(path) = package.get("license-file") {
-        licenses.push(
-            path.as_str()
-                .ok_or_else(|| error("invalid license-file"))?
-                .to_owned(),
-        );
-    }
-    for path in directory_entries(root)? {
-        let filename = path
-            .file_name()
-            .expect("directory entry has a name")
-            .to_string_lossy()
-            .into_owned();
-        let lower = filename.to_ascii_lowercase();
-        if lower.starts_with("license") || lower.starts_with("copying") {
-            licenses.push(filename);
+    Ok(())
+}
+
+pub fn ownership_handoff(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+    let coordinated =
+        config.modules.release.implementation == Some(ReleaseImplementation::RustCoordinated);
+    let mut owned_integration = BTreeSet::new();
+    if let Some(bytes) = read_regular(&root.join("factory/managed-files.json"))? {
+        let record: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|source| error(&format!("malformed ownership record: {source}")))?;
+        if let Some(entries) = record["entries"].as_array() {
+            for entry in entries {
+                let path = entry["path"].as_str().unwrap_or_default();
+                if entry["module"] == "github-release-execution" {
+                    owned_integration.insert(path.to_owned());
+                }
+                if (!coordinated && path == "dist-workspace.toml")
+                    || matches!(
+                        path,
+                        ".github/workflows/release.yml" | ".github/workflows/release.yaml"
+                    )
+                {
+                    return Err(error(&format!(
+                        "ownership handoff required: factory/managed-files.json owns project/cargo-dist-owned {path}; preserve its bytes and remove this ownership manually after owner review"
+                    )));
+                }
+            }
         }
     }
-    if licenses.is_empty()
-        || licenses
-            .iter()
-            .any(|license| !includes.contains(&license.as_str()))
-    {
-        return Err(error(
-            "explicit include must list every project license file",
-        ));
+    let removed_references: Vec<_> = owned_integration
+        .iter()
+        .filter_map(|path| {
+            let cargo_dist_only = matches!(
+                path.as_str(),
+                ".github/workflows/acme-release-check.yml"
+                    | ".github/workflows/acme-release-status.yml"
+            );
+            let shared = matches!(
+                path.as_str(),
+                ".github/acme/release.py" | ".github/workflows/acme-release.yml"
+            );
+            let retained = config.modules.release.enabled
+                && (shared
+                    || (cargo_dist_only
+                        && config.modules.release.implementation
+                            == Some(ReleaseImplementation::CargoDist)));
+            if retained || !(shared || cargo_dist_only) {
+                None
+            } else if path != ".github/acme/release.py" {
+                Some(
+                    Path::new(path)
+                        .file_stem()
+                        .expect("workflow stem")
+                        .to_string_lossy()
+                        .into_owned(),
+                )
+            } else {
+                Some(path.clone())
+            }
+        })
+        .collect();
+    if removed_references.is_empty() {
+        return Ok(());
+    }
+    let mut paths = vec![root.join("Cargo.toml"), root.join("dist-workspace.toml")];
+    let workflows = root.join(".github/workflows");
+    check_directories(&workflows)?;
+    if workflows.is_dir() {
+        for entry in std::fs::read_dir(&workflows).map_err(|source| error(&source.to_string()))? {
+            let path = entry.map_err(|source| error(&source.to_string()))?.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "yml" || extension == "yaml")
+                && !path
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .is_some_and(|relative| owned_integration.contains(relative))
+            {
+                paths.push(path);
+            }
+        }
+    }
+    for path in paths {
+        if let Some(bytes) = read_regular(&path)? {
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|_| error("project-owned release references must be UTF-8"))?;
+            if removed_references
+                .iter()
+                .any(|reference| text.contains(reference))
+            {
+                return Err(error(&format!(
+                    "project-owned {} references an Acme release asset; owner-reviewed reference handoff required before removing that asset",
+                    path.display()
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -707,13 +623,21 @@ fn overlapping_publishers(root: &Path) -> Result<(), SyncError> {
     if !directory.is_dir() {
         return Ok(());
     }
-    for path in directory_entries(&directory)? {
-        if path
-            .file_name()
-            .is_some_and(|name| name == "acme-release.yml")
-            || !path
-                .extension()
-                .is_some_and(|extension| extension == "yml" || extension == "yaml")
+    let mut paths = std::fs::read_dir(&directory)
+        .map_err(|source| error(&source.to_string()))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|source| error(&source.to_string()))?;
+    paths.sort();
+    for path in paths {
+        if path.file_name().is_some_and(|name| {
+            matches!(
+                name.to_str(),
+                Some("acme-release.yml" | "acme-release-check.yml" | "acme-release-status.yml")
+            )
+        }) || !path
+            .extension()
+            .is_some_and(|extension| extension == "yml" || extension == "yaml")
         {
             continue;
         }
@@ -721,6 +645,11 @@ fn overlapping_publishers(root: &Path) -> Result<(), SyncError> {
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| error("workflow must be UTF-8"))?
             .to_ascii_lowercase();
+        if path.file_name().is_some_and(|name| name == "release.yml")
+            && text.starts_with("# this file was autogenerated by dist:")
+        {
+            continue;
+        }
         if [
             "gh release create",
             "gh release upload",
@@ -734,6 +663,8 @@ fn overlapping_publishers(root: &Path) -> Result<(), SyncError> {
             "dist publish",
             "axodotdev/cargo-dist",
             "releases: write",
+            "homebrew-tap",
+            "brew publish",
         ]
         .iter()
         .any(|marker| text.contains(marker))
@@ -745,14 +676,4 @@ fn overlapping_publishers(root: &Path) -> Result<(), SyncError> {
         }
     }
     Ok(())
-}
-
-fn directory_entries(directory: &Path) -> Result<Vec<std::path::PathBuf>, SyncError> {
-    let mut paths = std::fs::read_dir(directory)
-        .map_err(|source| error(&source.to_string()))?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| error(&source.to_string()))?;
-    paths.sort();
-    Ok(paths)
 }

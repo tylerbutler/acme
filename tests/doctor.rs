@@ -2990,7 +2990,8 @@ fn missing_or_duplicate_managed_labels_fail() {
 #[test]
 fn authentication_and_permission_errors_are_unsuccessful_without_leaking_values() {
     let config =
-        FactoryConfig::load(Path::new(ROOT).join("factory/factory.toml")).expect("fixture config");
+        FactoryConfig::load(Path::new(ROOT).join("tests/fixtures/factory-cargo-dist.toml"))
+            .expect("fixture config");
     for (error, observed) in [
         (
             GitHubError::AuthenticationRequired,

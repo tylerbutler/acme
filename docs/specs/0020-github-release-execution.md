@@ -4,9 +4,13 @@
 amendment tracked in [#281](https://github.com/tylerbutler/acme/issues/281).
 The amendment does not activate or publish releases.**
 
-The [proposed cargo-dist ownership and Acme integration amendment](#proposed-cargo-dist-ownership-and-acme-integration-amendment-review-only)
-below is a separate, documentation-only proposal. It is not implemented and
-does not authorize implementation or change the current contract.
+The [cargo-dist ownership and Acme integration amendment](#proposed-cargo-dist-ownership-and-acme-integration-amendment-review-only)
+below supersedes the earlier cargo-dist publisher and factory-settings
+contracts. The owner approved its bounded replacement implementation in
+[#284](https://github.com/tylerbutler/acme/issues/284), accepting this document
+at `4b508adb3a73eccb91c5bf5e808063d30cd96555`. Earlier sections remain historical
+basis where the amendment changes them. Other release implementations retain
+their contracts. Adoption, activation and live publication remain separate.
 
 ## Goal and basis
 
@@ -749,8 +753,14 @@ step, credential requirement or prerequisite of this GitHub-only path.
 
 ## Proposed cargo-dist ownership and Acme integration amendment (review only)
 
-**Status: proposed for review, 2026-12-20. Authoring only; no implementation,
-activation, credential provisioning or publication approval.**
+**Status: owner-approved for bounded implementation in
+[#284](https://github.com/tylerbutler/acme/issues/284), 2026-12-21.
+The accepted proposal is revision `4b508adb3a73eccb91c5bf5e808063d30cd96555`.
+No activation, credential provisioning or publication approval.**
+
+The proposal text below records the accepted delta. References to proposed
+status and the earlier #281/#283 task identify its authoring history, not a
+second implementation task. #284 replaces that earlier implementation.
 
 ### Basis, goal and approaches
 

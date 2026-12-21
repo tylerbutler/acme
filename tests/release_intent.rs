@@ -198,7 +198,7 @@ fn changie_handoff_rejects_comma_labels_only_for_the_enabled_composition() {
         let input = changie_config(intent_enabled, "ubuntu-24.04").replace(
             "[acme.modules.release]\nenabled = false",
             &format!(
-                "[acme.modules.release]\nenabled = {publisher_enabled}\nimplementation = \"cargo-dist\"\nrelease_label = \"{label}\"\ndist_config = \"generated\"\nbinary = \"fixture\"\ninclude = [\"LICENSE\"]"
+                "[acme.modules.release]\nenabled = {publisher_enabled}\nimplementation = \"cargo-dist\"\nrelease_label = \"{label}\""
             ),
         );
         assert_eq!(
@@ -228,7 +228,11 @@ fn changie_handoff_uses_the_selected_publishers_literal_release_label() {
     project.write("CHANGELOG.md", "# Changelog\n\n## 1.0.0\n\nChanges.\n");
     let document = changie_config(true, "ubuntu-24.04").replace(
         "[acme.modules.release]\nenabled = false",
-        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"fixture\"\ninclude = [\"LICENSE\"]",
+        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"",
+    );
+    project.write(
+        "dist-workspace.toml",
+        include_str!("../modules/github-release-execution/assets/dist-workspace.toml"),
     );
     let destination = project.0.join("rendered");
     render(&document, &project.0, &destination).unwrap();
