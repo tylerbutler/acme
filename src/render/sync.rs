@@ -36,6 +36,7 @@ pub struct SyncReport {
     pub updates: Vec<String>,
     pub removals: Vec<String>,
     pub metadata_changed: bool,
+    pub notes: Vec<String>,
 }
 
 impl SyncReport {
@@ -62,6 +63,9 @@ impl fmt::Display for SyncReport {
         }
         if self.metadata_changed {
             writeln!(formatter, "update {RECORD}")?;
+        }
+        for note in &self.notes {
+            writeln!(formatter, "{note}")?;
         }
         Ok(())
     }
@@ -112,13 +116,45 @@ pub fn sync_repository_with_compiled_inputs(
     check: bool,
     compiled_inputs: Option<&Path>,
 ) -> Result<SyncReport, SyncError> {
+    sync_repository_with_tools(
+        config,
+        root,
+        check,
+        compiled_inputs,
+        &crate::external::SystemTools,
+    )
+}
+
+/// Use the supplied runner for fixed external-tool checks.
+///
+/// Check mode never invokes the runner.
+pub fn sync_repository_with_tools(
+    config: &FactoryConfig,
+    root: &Path,
+    check: bool,
+    compiled_inputs: Option<&Path>,
+    tools: &impl crate::external::ExternalToolRunner,
+) -> Result<SyncReport, SyncError> {
     let root = checked_root(root, "sync")?;
+    crate::release::ownership_handoff(config, &root)?;
     let inventory = OwnershipInventory::builtin()?;
     reject_existing_ci_handoff(config, &root, &inventory)?;
     reject_existing_release_dist_handoff(config, &root, &inventory)?;
     let plan = final_byte_plan(config, &root, compiled_inputs)
         .map_err(|error| SyncError(error.to_string()))?;
-    synchronize_with_inventory(&root, check, BTreeMap::new(), plan, &inventory)
+    let mut changes = BTreeMap::new();
+    if let Some(record) = crate::external::prepare(config, &root, check, tools)? {
+        if record.before.as_ref() != Some(&record.after) {
+            changes.insert(
+                crate::external::RECORD.to_owned(),
+                Change {
+                    before: record.before,
+                    after: Some(record.after),
+                },
+            );
+        }
+    }
+    synchronize_with_inventory(&root, check, changes, plan, &inventory)
 }
 
 /// Initialize from explicitly approved bytes without replacing existing config.
@@ -143,14 +179,43 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     let render_plan = build_render_plan(&config).map_err(|error| SyncError(error.to_string()))?;
     let preset = presets::select(&config).map_err(|error| SyncError(error.to_string()))?;
     let root = checked_root(root, "sync")?;
-    if config.modules.release.enabled {
-        crate::release::preflight(&config, &root)?;
-    }
+    reject_initialized(&root)?;
     let mut changes = BTreeMap::new();
+    crate::release::ownership_handoff(&config, &root)?;
+    if config.modules.release.enabled {
+        if let Some(bytes) = crate::release::init_starter(&config, &root)? {
+            changes.insert(
+                "dist-workspace.toml".to_owned(),
+                Change {
+                    before: None,
+                    after: Some(bytes),
+                },
+            );
+        }
+    }
     let library_inputs = prepare_init(&config, preset, &root, &bytes, &mut changes)?;
     let plan = m2_byte_plan_with_inputs(&render_plan, preset, library_inputs.as_ref())
         .map_err(|error| SyncError(error.to_string()))?;
-    synchronize_with_changes(&root, false, changes, plan)
+    let mut report = synchronize_with_changes(&root, false, changes, plan)?;
+    if config.modules.release.enabled
+        && config.modules.release.implementation
+            == Some(crate::config::ReleaseImplementation::CargoDist)
+    {
+        if report
+            .creates
+            .iter()
+            .any(|path| path == "dist-workspace.toml")
+        {
+            report.outputs.push("dist-workspace.toml".into());
+            report.outputs.sort();
+        }
+        report.notes.push(format!(
+            "Cargo-dist config is project-owned, including any one-time starter. Run `{}`, then `acme sync` with cargo-dist {} installed to validate and record external-file hashes; review the config, generated .github/workflows/release.yml and factory/external-files.json before use. Acme never generates or owns cargo-dist files. Generated plan/build jobs inherit contents: write. Disabling automatic_handoff_enabled does not disable direct manual cargo-dist releases or cancel existing runs.",
+            crate::release::GENERATE,
+            crate::release::DIST_VERSION
+        ));
+    }
+    Ok(report)
 }
 
 pub fn checked_root(root: &Path, label: &str) -> Result<PathBuf, SyncError> {
@@ -263,6 +328,7 @@ fn synchronize_with_inventory(
         updates: Vec::new(),
         removals: Vec::new(),
         metadata_changed: old_bytes.as_ref() != Some(&new_bytes),
+        notes: Vec::new(),
     };
     for (path, change) in &changes {
         match (&change.before, &change.after) {
@@ -313,8 +379,8 @@ fn reject_existing_release_dist_handoff(
     root: &Path,
     inventory: &OwnershipInventory,
 ) -> Result<(), SyncError> {
-    if !config.modules.release.enabled
-        || config.modules.release.dist_config != Some(crate::config::ReleaseDistConfig::Existing)
+    if config.modules.release.implementation
+        == Some(crate::config::ReleaseImplementation::RustCoordinated)
     {
         return Ok(());
     }
@@ -322,19 +388,13 @@ fn reject_existing_release_dist_handoff(
     let old = inventory.read_record(read_regular(&record_path)?.as_deref())?;
     if old.iter().any(|entry| entry.path == "dist-workspace.toml") {
         return Err(SyncError(format!(
-            "cannot switch acme.modules.release.dist_config from generated to existing while ownership record owns dist-workspace.toml; hand off or remove dist-workspace.toml and update {RECORD} manually before running acme sync"
+            "ownership handoff required: {RECORD} owns project-owned dist-workspace.toml; preserve its bytes and remove its ownership manually after owner review before running acme sync"
         )));
     }
     Ok(())
 }
 
-fn prepare_init(
-    config: &FactoryConfig,
-    preset: Preset,
-    root: &Path,
-    bytes: &[u8],
-    changes: &mut BTreeMap<String, Change>,
-) -> Result<Option<LibraryInputs>, SyncError> {
+fn reject_initialized(root: &Path) -> Result<(), SyncError> {
     let record_path = root.join(RECORD);
     check_directories(record_path.parent().expect("record has a parent"))?;
     match fs::symlink_metadata(&record_path) {
@@ -346,6 +406,16 @@ fn prepare_init(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_error(&record_path, &error)),
     }
+    Ok(())
+}
+
+fn prepare_init(
+    config: &FactoryConfig,
+    preset: Preset,
+    root: &Path,
+    bytes: &[u8],
+    changes: &mut BTreeMap<String, Change>,
+) -> Result<Option<LibraryInputs>, SyncError> {
     crate::release_intent::preflight(config, root).map_err(SyncError)?;
     let library_inputs = if config.modules.ci.enabled {
         match preset {

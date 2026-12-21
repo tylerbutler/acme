@@ -22,7 +22,13 @@ fn full_public_apis_require_compiled_inputs_for_enabled_agents() {
     let workspace = Workspace::new();
     let before = snapshot(&workspace.0);
     let destination = workspace.0.join("rendered");
-    let error = acme::render::render_to_directory(&workspace.config(), &destination).unwrap_err();
+    let error = acme::render::render_to_directory_with_compiled_inputs(
+        &workspace.config(),
+        &workspace.0,
+        &destination,
+        None,
+    )
+    .unwrap_err();
     assert!(error.to_string().contains("--compiled-inputs"));
     for check in [false, true] {
         let error =

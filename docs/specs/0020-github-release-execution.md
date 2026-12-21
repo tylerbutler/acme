@@ -4,9 +4,13 @@
 amendment tracked in [#281](https://github.com/tylerbutler/acme/issues/281).
 The amendment does not activate or publish releases.**
 
-The [proposed cargo-dist ownership and Acme integration amendment](#proposed-cargo-dist-ownership-and-acme-integration-amendment-review-only)
-below is a separate, documentation-only proposal. It is not implemented and
-does not authorize implementation or change the current contract.
+The [cargo-dist ownership and Acme integration amendment](#proposed-cargo-dist-ownership-and-acme-integration-amendment-review-only)
+below supersedes the earlier cargo-dist publisher and factory-settings
+contracts. The owner approved its bounded replacement implementation in
+[#284](https://github.com/tylerbutler/acme/issues/284), accepting this document
+at `4b508adb3a73eccb91c5bf5e808063d30cd96555`. Earlier sections remain historical
+basis where the amendment changes them. Other release implementations retain
+their contracts. Adoption, activation and live publication remain separate.
 
 ## Goal and basis
 
@@ -749,8 +753,14 @@ step, credential requirement or prerequisite of this GitHub-only path.
 
 ## Proposed cargo-dist ownership and Acme integration amendment (review only)
 
-**Status: proposed for review, 2026-12-20. Authoring only; no implementation,
-activation, credential provisioning or publication approval.**
+**Status: owner-approved for bounded implementation in
+[#284](https://github.com/tylerbutler/acme/issues/284), 2026-12-21.
+The accepted proposal is revision `4b508adb3a73eccb91c5bf5e808063d30cd96555`.
+No activation, credential provisioning or publication approval.**
+
+The proposal text below records the accepted delta. References to proposed
+status and the earlier #281/#283 task identify its authoring history, not a
+second implementation task. #284 replaces that earlier implementation.
 
 ### Basis, goal and approaches
 
@@ -862,6 +872,98 @@ check.
 Unavailable remote visibility must be `UNVERIFIED`, not a passing prerequisite.
 A tap secret name's presence is not proof of its permissions or branch-rule
 compatibility. Never read or expose its value.
+
+### Approved external-output snapshot amendment
+
+The owner approved this bounded amendment and its implementation in #284/#285
+through an authenticated direct conversation on 2026-12-21 (UTC). Its
+default-branch spec base is `4b508adb3a73eccb91c5bf5e808063d30cd96555`.
+The approval covers the contract and acceptance scenarios below together in
+that PR. It grants no activation, adoption, provisioning or publication consent.
+
+Track external-tool outputs without extending Acme file ownership. Each
+supported module declares its tool identity, qualified version, fixed
+generation options and fixed input/output inventory. The initial provider is
+`github-release-execution` with cargo-dist `0.32.0`; this does not add generic
+command hooks or support for other external tools.
+
+Integrate recording and verification into existing commands. Do not add a
+command or refresh flag:
+
+- Ordinary `sync` requires the declared tool on `PATH`, checks its actual
+  version with `dist --version`, then runs
+  `dist generate --mode ci --check`. After successful validation, record the
+  captured input/output hashes automatically. Do not install tools or run
+  generation without `--check`. Capture paths before the check and reject
+  changes observed when reading them again afterward.
+- `sync --check` and `doctor` verify the snapshot without invoking tools or
+  updating metadata. Missing records, incompatible tool identity/options and
+  changed, missing, unsafe or extra recorded paths fail verification. Doctor
+  does not claim that a matching snapshot proves current generator execution
+  or authenticity.
+- `init` remains deterministic and tool-free. Do not create an unvalidated
+  snapshot. Explain the external generation and ordinary sync steps.
+- The release integration check verifies the snapshot and retains its existing
+  pinned generation-consistency check and non-publishing plan.
+- Release validation verifies the snapshot using tracked regular-file bytes at
+  the authenticated approved release `merge_commit_sha`, before any handoff
+  write. Do not substitute current branch or checkout bytes.
+
+Use `factory/external-files.json`, separate from `factory/managed-files.json`.
+Record format version 1 has a `tools` array. The cargo-dist entry contains
+`module`, `tool`, `version`, `generation_options`, `inputs` and `outputs`.
+Set `module = "github-release-execution"`, `tool = "cargo-dist"`,
+`version = "0.32.0"` and
+`generation_options = ["generate", "--mode", "ci"]`.
+
+The fixed input map contains `.cargo/config`, `.cargo/config.toml`,
+`Cargo.lock`, `Cargo.toml`, `dist-workspace.toml` and `rust-toolchain.toml`.
+Each value is the lowercase SHA-256 of the file, or `null` for an absent
+optional input. Binding absence detects a newly added input. Existing project
+preflight still requires Cargo.toml, Cargo.lock and rust-toolchain.toml.
+The output map contains `.github/workflows/release.yml` with its nonempty
+regular-file SHA-256. These paths cover the initial supported CI-generation
+integration, not every packaging or build input.
+
+Require LF line endings in recorded text inputs and outputs. Reject CRLF before
+recording, with the path and instructions to use `text eol=lf` attributes and
+convert existing files. This prevents Git's CRLF-to-LF conversion from creating
+a locally valid snapshot that fails exact-commit verification. Project-owned
+Git attributes must preserve the recorded bytes; content-changing clean filters
+are outside this initial contract. Acme does not rewrite files or attributes.
+
+Keep JSON output deterministic, path-sorted and newline-terminated. Reject
+unknown fields, unsupported formats and invalid inventories or hashes.
+Validate supported paths before writes. Do not derive read/write paths or
+commands from the record. A valid stale baseline may advance only after
+the qualified checker succeeds; malformed records require explicit repair.
+Use normal staged replacement for the external record and keep the ownership
+record last. Existing partial-I/O and concurrent-writer limits still apply.
+
+Neither the external files nor this snapshot becomes managed-file ownership.
+Render does not emit a snapshot. Sync never regenerates, adopts, replaces or
+deletes cargo-dist files. Disabling or switching away from this provider
+preserves its external files and snapshot. Do not silently refresh hashes in
+verification, CI or release handoff. Hashes establish consistency with a
+validated baseline, not compiler provenance or a universal publication gate.
+Changes to recorded inputs, including release version bumps, require a normal
+validated sync before their release PR can pass these checks.
+
+Acceptance scenarios:
+
+1. Repeated successful sync produces identical snapshot bytes and a clean
+   check, without adding external paths or the snapshot to managed ownership.
+2. Missing records and changed input/output hashes, tool versions/options,
+   optional-input presence or unsafe paths fail read-only checks without
+   invoking tools or changing either record.
+3. Missing/wrong-version tools, failed consistency checks and files changed
+   during validation stop sync before Acme writes or accepts a new baseline.
+   Reject CRLF inputs/outputs before accepting a Git-incompatible snapshot.
+4. Init creates no unvalidated baseline. Render, disable and ownership handoff
+   preserve externally owned files and snapshot metadata.
+5. A stale or missing snapshot at the approved merge blocks all handoff writes.
+   Unrelated changes in the current checkout do not replace exact-commit
+   evidence. Retain the real pinned generator check and non-publishing plan.
 
 ### Automatic handoff
 

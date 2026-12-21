@@ -1,0 +1,72 @@
+name: Acme release status
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Correlated cargo-dist run ID to observe again (never publishes)
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  ACME_RELEASE_REPOSITORY: __ACME_REPOSITORY__
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  observe:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'workflow_dispatch' &&
+       startsWith(github.event.workflow_run.head_branch, 'acme-release/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Authenticate association and verify published downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIST_RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+        run: >-
+          python3 .github/acme/release.py status
+          --repository "$ACME_RELEASE_REPOSITORY" --run-id "$DIST_RUN_ID"
+
+  report:
+    needs: observe
+    if: always() && needs.observe.result != 'skipped' && needs.observe.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Re-authenticate and report without executing release code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIST_RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+        run: >-
+          python3 .github/acme/release.py report
+          --repository "$ACME_RELEASE_REPOSITORY" --run-id "$DIST_RUN_ID"

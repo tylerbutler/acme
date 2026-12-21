@@ -1051,10 +1051,10 @@
                   },
                   {
                     "required": [
-                      "publication_enabled"
+                      "automatic_handoff_enabled"
                     ],
                     "properties": {
-                      "publication_enabled": {
+                      "automatic_handoff_enabled": {
                         "const": true
                       }
                     }
@@ -1111,16 +1111,56 @@
               },
               "then": {
                 "required": [
-                  "dist_config",
                   "release_label"
                 ],
                 "properties": {
-                  "dist_config": {
-                    "$ref": "#/definitions/ReleaseDistConfig"
-                  },
                   "release_label": {
                     "$ref": "#/definitions/ReleaseLabel"
                   }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "implementation"
+                ],
+                "properties": {
+                  "implementation": {
+                    "const": "cargo-dist"
+                  }
+                }
+              },
+              "then": {
+                "description": "Remove retired cargo-dist factory fields. Set automatic_handoff_enabled explicitly; move packaging settings to project-owned cargo-dist configuration.",
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "publication_enabled"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "dist_config"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "targets"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "binary"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "include"
+                      ]
+                    }
+                  ]
                 }
               }
             },
@@ -1239,6 +1279,10 @@
             }
           ],
           "properties": {
+            "automatic_handoff_enabled": {
+              "description": "Allow Acme-initiated cargo-dist dispatch. Defaults to false; does not control manual cargo-dist releases or cancel dispatched runs.",
+              "type": "boolean"
+            },
             "binary": {
               "anyOf": [
                 {
@@ -1278,9 +1322,6 @@
               "items": {
                 "$ref": "#/definitions/ReleaseIncludePath"
               }
-            },
-            "publication_enabled": {
-              "type": "boolean"
             },
             "release_label": {
               "anyOf": [

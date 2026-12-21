@@ -347,64 +347,127 @@ for configuration and workflow permission details.
 ## Publish GitHub Releases
 
 For a single-package Rust CLI (`profile = "cli"`, `languages = ["rust"]`), the
-optional `[acme.modules.release]` module publishes a GitHub Release with binary
-assets from a human squash-merged, labeled release PR using cargo-dist `0.32.0`.
+optional `[acme.modules.release]` module hands a human squash-merged, labeled
+release PR to cargo-dist `0.32.0`. Cargo-dist builds and publishes the release.
 It requires empty `acme.github.ruleset.bypass_actors` and does not run
 `cargo publish` or require crates.io credentials.
 
-Add **one** of these `dist_config` modes to your complete config:
+Add this section to your complete config:
 
 ```toml
-# Project-owned cargo-dist configuration
 [acme.modules.release]
 enabled = true
 implementation = "cargo-dist"
 release_label = "release"
-dist_config = "existing"
-publication_enabled = false
+automatic_handoff_enabled = false
 ```
 
-```toml
-# Acme-managed dist-workspace.toml
-[acme.modules.release]
-enabled = true
-implementation = "cargo-dist"
-release_label = "release"
-dist_config = "generated"
-publication_enabled = false
-binary = "YOUR_BINARY"
-include = ["LICENSE"]
-targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
+The project owns `dist-workspace.toml` or root `[package.metadata.dist]`.
+Targets, binaries, includes, installers, archives, checksums and publishing
+settings belong there, not in factory config. `init` can seed missing config
+once; it preserves compatible existing bytes and does not run Cargo or the
+generator. The starter stays outside Acme's managed inventory. Keep
+`publish = false`; cargo-dist needs `dist = true` for that package. Supply an
+authored `[profile.dist]` with `inherits = "release"` when requested.
+
+Run the pinned generator locally after setup or packaging changes:
+
+```sh
+mise exec cargo-dist@0.32.0 -- dist generate --mode ci
+mise exec cargo-dist@0.32.0 -- acme sync
+acme sync --check
+mise exec cargo-dist@0.32.0 -- dist plan --tag vYOUR_VERSION --output-format=json
 ```
 
-In `existing` mode, Acme owns `.github/workflows/acme-release.yml` and
-`.github/acme/release.py`, leaving cargo-dist configuration project-owned.
-In `generated` mode, Acme also renders and owns `dist-workspace.toml`; switching
-from `generated` to `existing` requires a manual ownership handoff. Use the same
-render/check/review/sync flow as above.
+Review cargo-dist's generated `.github/workflows/release.yml` and any other
+generated files. Do not patch generated YAML. Configure `github-action-commits`
+in project config for SHA-pinned Actions, including all selected features.
+Cargo-dist's ordinary generated jobs inherit its `contents: write` permission;
+Acme does not make those build jobs read-only.
 
-Both cargo-dist modes accept an absent `.cargo/config.toml` or the
+Ordinary sync runs the pinned generator's `--check` mode and records its
+identity, generation options and input/output hashes in
+`factory/external-files.json`. Review and commit that record with the
+external files. Sync does not regenerate them or add them to managed
+ownership. Repeat the validated sync after recorded inputs change, including
+Cargo version or lockfile updates in a release PR. Missing tools or failed
+checks stop sync before Acme writes.
+
+`sync --check` and `doctor` verify the snapshot without invoking cargo-dist.
+Missing or stale snapshots fail; they never refresh hashes. Release handoff
+verifies the record at the approved release merge commit. The integration CI
+check still runs cargo-dist's own generation check and non-publishing plan.
+Disabling the module preserves the external files and snapshot.
+
+Keep recorded text files LF-only. On CRLF checkouts, set `text eol=lf` for
+snapshot paths in `.gitattributes` and convert existing files before sync.
+Avoid content-changing Git filters on these paths. Acme never rewrites line
+endings to make hashes match.
+
+Acme owns only `.github/workflows/acme-release.yml`,
+`.github/workflows/acme-release-check.yml`,
+`.github/workflows/acme-release-status.yml` and `.github/acme/release.py`.
+Render and sync do not generate or reconcile cargo-dist files. Disabling Acme
+does not disable cargo-dist's publisher. Use the same render/check/review/sync
+flow as above for Acme integration assets.
+
+**Migration requires an explicit, reviewed ownership handoff.** Retired
+`publication_enabled`, `dist_config`, `targets`, `binary` and `include` fields
+are rejected for this implementation, including disabled configurations.
+Preserve project cargo-dist config bytes, remove only its old Acme ownership
+entry after owner review, and generate/review cargo-dist's publisher. Normal
+sync must not delete an old owned config or silently transfer ownership.
+Remove project-owned references to Acme assets before disabling those assets.
+Existing custom tap publishers need a separate explicit migration.
+
+Cargo-dist integration accepts an absent `.cargo/config.toml` or the
 [supported Cargo settings](specs/0014-rust-library-preset.md#bounded-cargo-config):
 standard `b`, `c`, `t`, `r` and `d` aliases, nonzero `build.jobs` (including
 `-1`), nonnegative `net.retry` and an empty Linux x86-64 target table. The file
 stays project-owned and unchanged, including during release-enabled init.
 Legacy `.cargo/config` and execution overrides such as linkers, runners,
 rustflags, wrappers, environment entries and source replacement remain
-unsupported. Release execution validates the committed config and records its
-hash before building; this does not validate ambient Cargo configuration.
+unsupported. Static preflight does not validate ambient Cargo configuration.
 
-`enabled` selects assets, while `publication_enabled` controls execution.
-Omitted or false means off. After reviewing adoption, enable future eligible
-releases with `publication_enabled = true`; no GitHub activation variable is
-required. The previous `ACME_GITHUB_RELEASE_ENABLED` variable is ignored.
-Both current default-branch config and the approved release merge must enable
-publication, so enabling it later cannot authorize an older merge.
+`enabled` selects Acme assets. `automatic_handoff_enabled` controls only
+Acme-initiated dispatch and handoff retries; omitted or false means off.
+Both authenticated current default-branch config and the approved merge must
+enable it. Acme uses a unique candidate branch at that exact merge, not moving
+`main`. Do not retarget candidate branches or delete them automatically.
+An ambiguous retry requires inspection of the existing run/ref/release; do not
+blindly dispatch again. Acme refuses a later attempt without retained candidate
+evidence; inspect the original attempt before owner-directed recovery.
+Direct manual cargo-dist runs remain independent of
+this switch, and disabling it does not cancel an already dispatched run.
 
-`targets` accepts nonempty, unique subsets of Linux x64/ARM64 GNU, macOS
-Intel/ARM64 and Windows x64 MSVC. Omission retains all five. Rendering uses a
-fixed canonical order. Generated dist configuration uses this selection;
-existing dist configuration must match without being rewritten. All selected
-native builds and smoke checks must succeed before any release is published.
+The initial compatibility boundary is Linux x64/ARM64 GNU, macOS Intel/ARM64
+and Windows x64 MSVC. Select targets in cargo-dist config. Cargo-dist validates
+packaging; Acme's check workflow verifies generation consistency and a
+non-publishing plan. Doctor only reads static local inputs and remote metadata;
+it does not run the generator or prove generation consistency.
+
+Status distinguishes handoff, build, GitHub release, optional tap and download
+verification. Unknown evidence is not success. Post-release verification cannot
+prevent publication, and a failed run can leave a published GitHub release.
+Rerun Acme status to re-observe without republishing:
+
+```sh
+gh workflow run acme-release-status.yml --repo OWNER/REPO --field run_id=RUN_ID
+```
+
+Use the correlated cargo-dist run ID, not the Acme handoff run ID. For cargo-dist failures,
+inspect individual jobs and existing release assets before choosing a rerun;
+do not assume publishing reruns are safe after partial success. Unavailable
+platform execution and installation checks remain unverified.
+
+To select Homebrew, use standard cargo-dist `installers = ["homebrew"]`,
+`tap = "OWNER/homebrew-tap"` and `publish-jobs = ["homebrew"]`, preserving other
+selected entries. Use `github-release = "host"` or its automatic host phase,
+not `"announce"`, so GitHub downloads exist before tap publication. The owner
+provides the existing tap and `HOMEBREW_TAP_TOKEN` with suitable push access and
+branch rules. Acme never reads its value; secret-name visibility does not prove
+access. An unselected tap adds no credential requirement. Report GitHub success
+separately if the tap fails; do not roll back GitHub publication.
 
 When Changie intent and cargo-dist execution are both selected, preparation
 applies `release_label`. If the labels module is selected, its rendered fixture
@@ -417,8 +480,8 @@ comma-separated list. Existing label casing is preserved and accepted at release
 validation.
 
 These settings require a supporting Acme binary and reviewed adoption of its
-generated workflow and helper. Do not mix the new config contract with older
-installed assets that still use the repository variable. Selecting or syncing
+integration assets and cargo-dist-generated publisher. Do not mix the new
+contract with older installed assets. Selecting or syncing
 assets neither provisions credentials nor publishes releases. Live publication
 still requires squash-only repository merge settings and
 verified empty `bypass_actors` on active default-branch rulesets (checked via

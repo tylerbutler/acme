@@ -10,20 +10,25 @@ Extend the built-in `release` module (`github-release-execution`) to support:
 - Trellis/Hex releases for single-package, workspace and native-component Gleam
   projects through `trellis_hex`.
 
-Keep the existing `cargo-dist` behavior from
-[spec 0020](0020-github-release-execution.md) unchanged.
+The `cargo-dist` implementation follows
+[spec 0020's ownership amendment](0020-github-release-execution.md#proposed-cargo-dist-ownership-and-acme-integration-amendment-review-only).
+This document's `rust_coordinated` and `trellis_hex` contracts are unchanged
+by that replacement.
 
 ## Ownership and configuration
 
 `[acme.modules.release]` is the only release-execution owner, named
 `github-release-execution`. It owns `.github/workflows/acme-release.yml` and
-`.github/acme/release.py`. It also owns `dist-workspace.toml` when `cargo-dist`
-or `rust_coordinated` sets `dist_config = "generated"`.
+`.github/acme/release.py`. It also owns `dist-workspace.toml` when
+`rust_coordinated.cargo_dist = "generated"`. The `cargo-dist` implementation
+does not own cargo-dist config or generated files; it additionally owns
+separate Acme check and status workflows.
 
 Set `implementation` to one of these values:
 
-1. `"cargo-dist"`: the existing Rust CLI binary releases from
-   [spec 0020](0020-github-release-execution.md), unchanged.
+1. `"cargo-dist"`: Rust CLI releases under
+   [spec 0020](0020-github-release-execution.md), including its ownership and
+   handoff amendment.
 2. `"rust_coordinated"`: Rust releases for `trellis` and `tiny-update-check`.
    Configure `[acme.modules.release.rust_coordinated]`:
    - `crates_io`: `bool`, default `true`. Publish to crates.io with the secret

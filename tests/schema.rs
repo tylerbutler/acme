@@ -125,7 +125,7 @@ fn release_fields_are_optional_typed_and_deny_unknown_in_rust_and_schema() {
     }
     let selected = FACTORY.replace(
         "[acme.modules.release]\nenabled = false",
-        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"\ndist_config = \"existing\"",
+        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"",
     );
     for (profile, languages) in [
         ("cli", vec!["rust"]),
@@ -175,7 +175,7 @@ fn generated_schema_declares_a_dialect_and_validates_raw_factory_toml() {
     let schema = serde_json::to_value(factory_schema()).expect("schema should serialize");
     assert!(schema["$schema"].is_string());
 
-    let toml_value: toml::Value = toml::from_str(include_str!("../factory/factory.toml"))
+    let toml_value: toml::Value = toml::from_str(include_str!("fixtures/factory-cargo-dist.toml"))
         .expect("fixture should be valid TOML");
     let json_value = serde_json::to_value(toml_value).expect("fixture should convert to JSON");
     let validator = jsonschema::validator_for(&schema).expect("generated schema should be valid");

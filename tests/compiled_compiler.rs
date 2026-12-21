@@ -170,7 +170,8 @@ fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
         (Some("gpt-4.1"), Some("auto"), "gpt-4.1", "auto", None),
     ] {
         let repository = Workspace::new();
-        let mut config = FactoryConfig::from_toml(include_str!("../factory/factory.toml")).unwrap();
+        let mut config =
+            FactoryConfig::from_toml(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
         env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
         config.engines.intake.controller_model =
             controller.map(|id| ModelId::try_from(id.to_owned()).unwrap());
@@ -230,7 +231,8 @@ fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
 #[ignore = "requires installed gh-aw v1.4.8 and actionlint; run just prove-compilation"]
 fn pinned_validator_compatibility_preserves_unrelated_errors() {
     let repository = Workspace::new();
-    let mut config = FactoryConfig::from_toml(include_str!("../factory/factory.toml")).unwrap();
+    let mut config =
+        FactoryConfig::from_toml(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
     env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
     let review = repository.0.join("review");
     compile_agent_workflows(&config, &repository.0, &review).unwrap();

@@ -131,9 +131,21 @@ const MODULES: [BuiltinModule; 7] = [
                 contents: include_bytes!("../modules/github-release-execution/assets/release.py"),
             },
             ModuleAsset {
+                output_path: ".github/workflows/acme-release-check.yml",
+                contents: include_bytes!(
+                    "../modules/github-release-execution/assets/acme-release-check.yml"
+                ),
+            },
+            ModuleAsset {
+                output_path: ".github/workflows/acme-release-status.yml",
+                contents: include_bytes!(
+                    "../modules/github-release-execution/assets/acme-release-status.yml"
+                ),
+            },
+            ModuleAsset {
                 output_path: "dist-workspace.toml",
                 contents: include_bytes!(
-                    "../modules/github-release-execution/assets/dist-workspace.toml"
+                    "../modules/github-release-execution/assets/dist-workspace-coordinated.toml"
                 ),
             },
         ],

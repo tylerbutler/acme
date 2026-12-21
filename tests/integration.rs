@@ -113,7 +113,7 @@ fn root_only_config_is_rejected_by_every_command_before_effects() {
 
 #[test]
 fn acme_datetime_strings_and_malformed_foreign_toml_are_rejected_before_command_effects() {
-    let canonical = include_str!("../factory/factory.toml");
+    let canonical = include_str!("fixtures/factory-cargo-dist.toml");
     let datetime = canonical.replace(
         "repository = \"tylerbutler/acme\"",
         "repository = 2026-12-14",
@@ -193,7 +193,7 @@ fn doctor_compiled_inputs_rejects_missing_and_duplicate_values() {
 #[test]
 fn init_requires_an_init_compatible_approved_config() {
     let output = Command::new(env!("CARGO_BIN_EXE_acme"))
-        .arg("init")
+        .args(["init", "--config", "tests/fixtures/factory-cargo-dist.toml"])
         .output()
         .expect("acme should start");
 

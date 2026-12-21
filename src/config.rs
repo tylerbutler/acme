@@ -263,6 +263,7 @@ impl FactoryConfig {
         };
         document.get_mut().clear();
         document.get_mut().insert(namespace.0, namespace.1);
+        reject_retired_cargo_dist_fields(document.get_ref())?;
         let parsed = FactoryDocument::deserialize(toml::de::Deserializer::from(document))
             .map_err(ConfigError::Parse)?;
         let parsed = parsed.acme;
@@ -384,6 +385,38 @@ pub enum ConfigError {
     EnabledStubModule(&'static str),
     InvalidRelease(&'static str),
     InvalidGitHubSettings(String),
+}
+
+fn reject_retired_cargo_dist_fields(document: &toml::de::DeTable<'_>) -> Result<(), ConfigError> {
+    let mut value = document.get("acme");
+    for key in ["modules", "release"] {
+        value = value.and_then(|value| match value.get_ref() {
+            toml::de::DeValue::Table(table) => table.get(key),
+            _ => None,
+        });
+    }
+    let Some(toml::de::DeValue::Table(release)) = value.map(toml::Spanned::get_ref) else {
+        return Ok(());
+    };
+    let cargo_dist = release.get("implementation").is_some_and(|value| {
+        matches!(value.get_ref(), toml::de::DeValue::String(value) if value.as_ref() == "cargo-dist")
+    });
+    if cargo_dist {
+        if release.contains_key("publication_enabled") {
+            return Err(ConfigError::InvalidRelease(
+                "publication_enabled is retired for cargo-dist; remove it and set automatic_handoff_enabled explicitly (default false); this switch controls only Acme dispatch, not manual cargo-dist publication",
+            ));
+        }
+        if ["dist_config", "targets", "binary", "include"]
+            .iter()
+            .any(|field| release.contains_key(*field))
+        {
+            return Err(ConfigError::InvalidRelease(
+                "cargo-dist factory packaging fields are retired; remove dist_config, targets, binary and include and configure project-owned dist-workspace.toml or package.metadata.dist",
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl fmt::Display for ConfigError {
@@ -1501,7 +1534,10 @@ pub struct ReleaseModuleConfig {
     #[serde(default)]
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub publication_enabled: bool,
+    #[schemars(
+        description = "Allow Acme-initiated cargo-dist dispatch. Defaults to false; does not control manual cargo-dist releases or cancel dispatched runs."
+    )]
+    pub automatic_handoff_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub targets: Option<Vec<ReleaseTarget>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1577,7 +1613,7 @@ fn release_module_schema(
 fn release_module_schema_rules(
     generator: &mut schemars::r#gen::SchemaGenerator,
 ) -> Vec<serde_json::Value> {
-    let impl_rules = vec![
+    vec![
         serde_json::json!({
             "properties": {
                 "targets": {
@@ -1591,7 +1627,7 @@ fn release_module_schema_rules(
         serde_json::json!({
             "if": {"anyOf": [
                 {"required": ["targets"]},
-                {"required": ["publication_enabled"], "properties": {"publication_enabled": {"const": true}}}
+                {"required": ["automatic_handoff_enabled"], "properties": {"automatic_handoff_enabled": {"const": true}}}
             ]},
             "then": {"required": ["implementation"], "properties": {"implementation": {"const": "cargo-dist"}}}
         }),
@@ -1608,13 +1644,13 @@ fn release_module_schema_rules(
                 "properties": {"enabled": {"const": true}, "implementation": {"const": "cargo-dist"}}
             },
             "then": {
-                "required": ["release_label", "dist_config"],
+                "required": ["release_label"],
                 "properties": {
-                    "release_label": generator.subschema_for::<ReleaseLabel>(),
-                    "dist_config": generator.subschema_for::<ReleaseDistConfig>()
+                    "release_label": generator.subschema_for::<ReleaseLabel>()
                 }
             }
         }),
+        retired_cargo_dist_fields_schema(),
         serde_json::json!({
             "if": {
                 "required": ["enabled", "implementation"],
@@ -1662,8 +1698,26 @@ fn release_module_schema_rules(
                 "properties": {"binary": {"type": "null"}, "include": {"maxItems": 0}}
             }
         }),
-    ];
-    impl_rules
+    ]
+}
+
+fn retired_cargo_dist_fields_schema() -> serde_json::Value {
+    serde_json::json!({
+        "if": {
+            "required": ["implementation"],
+            "properties": {"implementation": {"const": "cargo-dist"}}
+        },
+        "then": {
+            "description": "Remove retired cargo-dist factory fields. Set automatic_handoff_enabled explicitly; move packaging settings to project-owned cargo-dist configuration.",
+            "not": {"anyOf": [
+                {"required": ["publication_enabled"]},
+                {"required": ["dist_config"]},
+                {"required": ["targets"]},
+                {"required": ["binary"]},
+                {"required": ["include"]}
+            ]}
+        }
+    })
 }
 
 impl ReleaseModuleConfig {
@@ -1685,10 +1739,20 @@ impl ReleaseModuleConfig {
         languages: &[String],
         bypass_actors: &[BypassActorConfig],
     ) -> Result<(), &'static str> {
-        if (self.publication_enabled || self.targets.is_some())
+        if (self.automatic_handoff_enabled || self.targets.is_some())
             && self.implementation != Some(ReleaseImplementation::CargoDist)
         {
-            return Err("publication_enabled and targets require implementation cargo-dist");
+            return Err("automatic_handoff_enabled and targets require implementation cargo-dist");
+        }
+        if self.implementation == Some(ReleaseImplementation::CargoDist)
+            && (self.dist_config.is_some()
+                || self.targets.is_some()
+                || self.binary.is_some()
+                || !self.include.is_empty())
+        {
+            return Err(
+                "cargo-dist factory packaging fields are retired; remove dist_config, targets, binary and include and configure project-owned cargo-dist files",
+            );
         }
         if let Some(targets) = &self.targets {
             if targets.is_empty()
@@ -1738,33 +1802,6 @@ impl ReleaseModuleConfig {
         }
         if !bypass_actors.is_empty() {
             return Err("enabled release requires empty acme.github.ruleset.bypass_actors");
-        }
-        match self.dist_config {
-            Some(ReleaseDistConfig::Generated) => {
-                if self.binary.is_none() || self.include.is_empty() {
-                    return Err(
-                        "dist_config = \"generated\" requires a literal binary name and nonempty include list",
-                    );
-                }
-                let unique: std::collections::BTreeSet<&str> = self
-                    .include
-                    .iter()
-                    .map(ReleaseIncludePath::as_str)
-                    .collect();
-                if unique.len() != self.include.len() {
-                    return Err("dist_config = \"generated\" include entries must be unique");
-                }
-            }
-            Some(ReleaseDistConfig::Existing) => {
-                if self.binary.is_some() || !self.include.is_empty() {
-                    return Err(
-                        "dist_config = \"existing\" must not set binary or include; configure them in project-owned cargo-dist files",
-                    );
-                }
-            }
-            None => {
-                return Err("enabled release requires dist_config = \"generated\" or \"existing\"");
-            }
         }
         Ok(())
     }

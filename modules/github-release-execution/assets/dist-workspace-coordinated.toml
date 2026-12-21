@@ -1,0 +1,20 @@
+[workspace]
+members = ["cargo:."]
+
+[dist]
+cargo-dist-version = "0.32.0"
+ci = "github"
+dist = true
+targets = [
+__ACME_DIST_TARGETS__
+]
+unix-archive = ".tar.xz"
+windows-archive = ".zip"
+checksum = "sha256"
+auto-includes = false
+include = __ACME_DIST_INCLUDE__
+installers = []
+source-tarball = false
+
+[dist.binaries]
+__ACME_DIST_BINARIES__

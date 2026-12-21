@@ -29,7 +29,7 @@ This catalog describes current `main` (see [version prerequisites](docs/adoption
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Review and merge | `merge`: `implementation = "human"` | `.github/rulesets/main.json`. Human review and merge at L3 autonomy. |
 | Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). |
-| Release execution | Optional `release` (Rust CLI): `implementation = "cargo-dist"`, `dist_config = "existing"` or `"generated"` | `.github/workflows/acme-release.yml`, `.github/acme/release.py` (plus `dist-workspace.toml` in `generated` mode). Factory `publication_enabled` defaults off; `targets` selects supported platforms ([spec 0020](docs/specs/0020-github-release-execution.md)). |
+| Release execution | Optional `release` (Rust CLI): `implementation = "cargo-dist"` | Acme handoff, check and status workflows plus `.github/acme/release.py`. Project-owned cargo-dist config selects packaging; cargo-dist generates its publisher. `automatic_handoff_enabled` defaults off and does not disable manual cargo-dist releases ([setup and migration](docs/adoption.md#publish-github-releases)). |
 | Deferred modules | `review`, `holdout`, `build_local`, `ops` | Unimplemented stubs; keep them disabled. Automatic dispatch remains paused. |
 
 Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) and the [SDLC module proposal](docs/sdlc-factory-module-proposal.md) for module contracts.
@@ -104,6 +104,16 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 - Sync rejects symlinks, non-regular targets, and malformed records before writing. It stages replacements in sibling files, renames them into place, and writes `factory/managed-files.json` last. It provides no rollback on I/O failure and no concurrent-writer protection; resolve partial changes by hand before retrying.
 
 See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rules and [spec 0005](docs/specs/0005-m4-init-template-contract.md) for `acme init`.
+
+### External-tool outputs
+
+Modules can declare external tools and their input/output paths without taking ownership of those files. The cargo-dist release integration is the first supported case. Ordinary `acme sync` requires cargo-dist `0.32.0` on `PATH`, runs `dist --version` and `dist generate --mode ci --check`, and records the validated input/output SHA-256 hashes in `factory/external-files.json`. It does not install tools or regenerate their files. After changing external inputs, run the pinned generator, then sync and review both the external changes and the updated record.
+
+`sync --check` and `doctor` verify the recorded tool version, generation options and file hashes without invoking external tools or refreshing the record. Missing or stale snapshots fail verification. Release handoff checks the snapshot from the exact approved release commit, not the current checkout. CI still runs cargo-dist's generation check and non-publishing plan. Hashes detect drift from a validated snapshot; they do not prove generator authenticity.
+
+`init` remains local and does not create an unvalidated snapshot. Render, sync and module removal never overwrite or delete externally owned files. Disabling the module also preserves its external-file record.
+
+Recorded text files require LF line endings so their hashes agree with Git's committed bytes. On CRLF checkouts, set `text eol=lf` for the recorded paths in project-owned `.gitattributes` and convert existing files before syncing. Do not apply content-changing Git filters to these paths. Acme reports incompatible line endings without rewriting the files.
 
 ### Agent workflow compilation
 
