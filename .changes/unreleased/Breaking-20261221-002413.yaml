@@ -1,3 +1,0 @@
-kind: Breaking
-body: Replace Acme cargo-dist publishing and mirrored packaging settings with project-owned cargo-dist configuration, default-off automatic handoff, and integrated release checks and status. Existing installations require an explicit ownership handoff.
-time: 2026-12-21T00:24:13.988739078Z

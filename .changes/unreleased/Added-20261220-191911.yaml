@@ -1,3 +1,0 @@
-kind: Added
-body: Verify module external-tool inputs and generated outputs with snapshots recorded automatically by sync, starting with cargo-dist.
-time: 2026-12-20T19:19:11.172012134-08:00

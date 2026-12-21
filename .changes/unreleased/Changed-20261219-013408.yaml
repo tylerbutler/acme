@@ -1,3 +1,0 @@
-kind: Changed
-body: Allow projects to omit [acme.bootstrap] metadata when they have no bootstrap history to record.
-time: 2026-12-19T01:34:08.663197396Z

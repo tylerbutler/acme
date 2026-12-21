@@ -1,3 +1,0 @@
-kind: Fixed
-body: Allow sync to clean up unchanged managed outputs explicitly retired by their former module during upgrades, without adopting unowned retired files.
-time: 2026-12-18T23:57:58.488326595Z
