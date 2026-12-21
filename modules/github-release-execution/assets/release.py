@@ -280,6 +280,9 @@ def active_settings(document):
     require(release.get("enabled") is True
             and release.get("implementation") == "cargo-dist",
             "current configuration does not select cargo-dist release execution")
+    require(type(release.get("publication_enabled", False)) is bool,
+            "publication_enabled must be a boolean")
+    selected_targets(release)
     label = release.get("release_label")
     require(isinstance(label, str) and label.strip() == label and label,
             "a literal release label is required")
@@ -301,6 +304,15 @@ def active_settings(document):
     require(project.get("profile") == "cli" and project.get("languages") == ["rust"],
             "release execution requires one Rust CLI project")
     return config, label, release
+
+
+def selected_targets(settings):
+    targets = settings.get("targets", list(TARGETS))
+    require(isinstance(targets, list) and targets
+            and all(isinstance(target, str) and target in TARGETS for target in targets)
+            and len(targets) == len(set(targets)),
+            "release targets must be a nonempty unique supported subset")
+    return [target for target in TARGETS if target in targets]
 
 
 def repository_name(config):
@@ -433,12 +445,12 @@ def find_release(api, repository, tag):
     return matches[0]
 
 
-def validate(api, root, repository, pr_number, config_path, run_id, gate):
-    if gate != "true":
-        return {"release": False, "published": False,
-                "reason": "ACME_GITHUB_RELEASE_ENABLED is not true; execution is inactive"}
-    require(re.fullmatch(r"[1-9][0-9]*", str(run_id)), "originating workflow run ID is required")
+def validate(api, root, repository, pr_number, config_path, run_id):
     config, label, release_cfg = active_settings(tomllib.loads(regular(root, config_path).read_text()))
+    if not release_cfg.get("publication_enabled", False):
+        return {"release": False, "published": False,
+                "reason": "factory publication_enabled is false or omitted; execution is inactive"}
+    require(re.fullmatch(r"[1-9][0-9]*", str(run_id)), "originating workflow run ID is required")
     require(repository_name(config) == repository, "configured repository does not match transport")
     prefix = "repos/" + repository
     repo = api.request("GET", prefix)
@@ -460,15 +472,19 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
             tomllib.loads(current_bytes.decode()))
     except (ValueError, KeyError) as error:
         raise ReleaseError("invalid current default-branch provider configuration") from error
+    require(current_release.get("publication_enabled") is True,
+            "publication is disabled in current default-branch configuration")
     require(repository_name(current_config) == repository and current_label == label
-            and current_release.get("dist_config") == release_cfg.get("dist_config"),
+            and current_release.get("dist_config") == release_cfg.get("dist_config")
+            and selected_targets(current_release) == selected_targets(release_cfg),
             "current default-branch release provider/label differs")
     require(os.environ.get("ACME_RELEASE_REPOSITORY", repository) == repository
             and os.environ.get("ACME_RELEASE_LABEL", label) == label,
             "rendered workflow repository/label differs from current provider")
     pr = api.request("GET", prefix + "/pulls/" + str(pr_number))
     require(pr.get("number") == pr_number, "PR identity mismatch")
-    if label not in [item.get("name") for item in pr.get("labels", [])]:
+    if not any(isinstance(item.get("name"), str) and item["name"].casefold() == label.casefold()
+               for item in pr.get("labels", [])):
         return {"release": False, "reason": "PR does not carry the configured release label"}
     require(pr.get("merged") is True and pr.get("state") == "closed",
             "release candidate is not a merged PR")
@@ -494,9 +510,13 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
             "release revision is no longer reachable from the default branch")
     policy = verify_policy(api, repository, branch, head)
     authored, merged_label, authored_release = active_settings(tree_file(root, revision, config_path))
+    require(authored_release.get("publication_enabled") is True,
+            "publication is disabled in the approved merged-release configuration")
     require(repository_name(authored) == repository and merged_label == label
-            and authored_release.get("dist_config") == release_cfg.get("dist_config"),
+            and authored_release.get("dist_config") == release_cfg.get("dist_config")
+            and selected_targets(authored_release) == selected_targets(current_release),
             "merged release provider differs from current selection")
+    targets = selected_targets(authored_release)
     dist_config_mode = authored_release["dist_config"]
     cargo_bytes = git_file(root, revision, "Cargo.toml")
     cargo = tomllib.loads(cargo_bytes.decode())
@@ -554,8 +574,8 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
             require(set(package_dist) <= allowed, "unsupported package cargo-dist override")
             dist = {**dist, **package_dist}
     require(dist.get("cargo-dist-version") == DIST_VERSION, "cargo-dist must be pinned to 0.32.0")
-    require(set(dist.get("targets", [])) == set(TARGETS)
-            and len(dist["targets"]) == len(TARGETS), "all five supported targets are required")
+    require(selected_targets({"targets": dist.get("targets")}) == targets,
+            "cargo-dist targets differ from the selected release targets")
     require(dist.get("unix-archive", ".tar.xz") == ".tar.xz"
             and dist.get("windows-archive", ".zip") == ".zip",
             "cargo-dist archive formats must be tar.xz and zip")
@@ -572,10 +592,10 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
             "publish=false packages require cargo-dist dist = true")
     require(isinstance(selected, dict), "explicit per-target cargo-dist binary selections are required")
     if isinstance(selected, dict):
-        require(set(selected) == set(TARGETS)
+        require(set(selected) == set(targets)
                 and all(isinstance(v, list) and len(v) == 1 for v in selected.values())
                 and len({v[0] for v in selected.values()}) == 1,
-                "select one identical binary explicitly for all five targets")
+                "select one identical binary explicitly for all selected targets")
         selected = next(iter(selected.values()))
     require(isinstance(selected, list) and len(selected) == 1 and NAME.fullmatch(selected[0]),
             "exactly one explicitly selected release binary is required")
@@ -671,9 +691,9 @@ def validate(api, root, repository, pr_number, config_path, run_id, gate):
         "toolchain": toolchain,
         "include": includes, "installers": installers, "source_tarball": dist.get("source-tarball", True),
         "attest": dist.get("github-attestations", False), "profile": "dist",
-        "run_id": str(run_id), "policy": policy, "gate": gate,
+        "run_id": str(run_id), "policy": policy, "publication_enabled": True, "targets": targets,
         "current_policy_revision": current_sha,
-        "matrix": {"include": [{"target": t, "runner": r} for t, r in TARGETS.items()]},
+        "matrix": {"include": [{"target": target, "runner": TARGETS[target]} for target in targets]},
     }
 
 
@@ -730,7 +750,8 @@ def validate_plan(candidate, manifest):
         triples = artifact.get("target_triples", [])
         require(isinstance(triples, list), "invalid cargo-dist artifact targets")
         if kind == "executable-zip":
-            require(len(triples) == 1 and triples[0] in TARGETS and triples[0] not in archives,
+            require(len(triples) == 1 and triples[0] in selected_targets(candidate)
+                    and triples[0] not in archives,
                     "duplicate or missing archive target")
             target = triples[0]
             suffix = ".zip" if "windows" in target else ".tar.xz"
@@ -765,7 +786,7 @@ def validate_plan(candidate, manifest):
             require(kind in ("checksum", "unified-checksum")
                     and (name.endswith(".sha256") or name == "sha256.sum"),
                     f"unsupported planned download: {name} ({kind})")
-    require(set(archives) == set(TARGETS), "cargo-dist plan is missing required targets")
+    require(set(archives) == set(selected_targets(candidate)), "cargo-dist plan is missing required targets")
     require(found_installers == set(candidate["installers"]), "cargo-dist plan omits selected installers")
     require(len(sources) == int(candidate["source_tarball"]), "cargo-dist source archive selection differs")
     require(artifacts.get("sha256.sum", {}).get("kind") == "unified-checksum",
@@ -862,7 +883,8 @@ def verify_checkout(candidate, root):
 
 
 def build(candidate, root, target, output, command=run, inputs=None):
-    require(candidate.get("release") is True and target in (*TARGETS, "global"),
+    require(candidate.get("release") is True and candidate.get("publication_enabled") is True
+            and target in (*selected_targets(candidate), "global"),
             "invalid build target")
     verify_checkout(candidate, root)
     tool_version = command(["dist", "--version"], root)
@@ -994,7 +1016,8 @@ def select_artifacts(api, candidate, native_only=False):
             "workflow was cancelled or failed; no publication is verified")
     require(observed.get("head_sha") in (candidate["revision"], candidate["reviewed_head"]),
             "artifact workflow revision differs from release PR")
-    expected = {"release-" + t: t for t in (tuple(TARGETS) if native_only else (*TARGETS, "global"))}
+    targets = selected_targets(candidate)
+    expected = {"release-" + t: t for t in (targets if native_only else [*targets, "global"])}
     all_artifacts = pages(api, prefix + "/actions/runs/" + candidate["run_id"] + "/artifacts", "artifacts")
     chosen = []
     retries = []
@@ -1030,10 +1053,11 @@ def select_artifacts(api, candidate, native_only=False):
 
 
 def stage_native_inputs(candidate, root, inputs):
+    selected = selected_targets(candidate)
     inputs = Path(inputs)
     folders = sorted(inputs.iterdir(), key=lambda p: int(p.name.rsplit("-", 1)[-1])
                      if p.name.rsplit("-", 1)[-1].isdigit() else 0)
-    require(len(folders) >= len(TARGETS), "global build requires all five native captures")
+    require(len(folders) >= len(selected), "global build requires all selected native captures")
     targets = set()
     first_records = {}
     destination = Path(root) / "target/distrib"
@@ -1045,7 +1069,7 @@ def stage_native_inputs(candidate, root, inputs):
         require(folder.is_dir() and not folder.is_symlink(), "invalid native artifact directory")
         metadata = json.loads(regular(folder, "build.json").read_bytes())
         target = metadata.get("target")
-        require(target in TARGETS
+        require(target in selected
                 and metadata.get("revision") == candidate["revision"]
                 and metadata.get("repository") == candidate["repository"]
                 and metadata.get("run_id") == candidate["run_id"]
@@ -1088,7 +1112,7 @@ def stage_native_inputs(candidate, root, inputs):
         verify_checksums(files, {"assets": {name: inventory["assets"][name] for name in expected}})
         if not repeated:
             (destination / f"{target}-dist-manifest.json").write_bytes(manifest_bytes)
-    require(targets == set(TARGETS), "global input matrix is incomplete")
+    require(targets == set(selected), "global input matrix is incomplete")
 
 
 def file_record(path):
@@ -1135,9 +1159,11 @@ def collect(candidate, root, inputs, artifact_metadata, output):
     require(artifact_metadata.get("run_id") == candidate["run_id"],
             "captured artifact metadata belongs to a different run")
     artifacts = artifact_metadata.get("artifacts", [])
-    require(len(artifacts) == 6 and {a["target"] for a in artifacts} == {*TARGETS, "global"}
-            and len({a["id"] for a in artifacts}) == 6,
-            "capture all five native artifacts and the global artifact by exact ID")
+    targets = selected_targets(candidate)
+    require(len(artifacts) == len(targets) + 1
+            and {a["target"] for a in artifacts} == {*targets, "global"}
+            and len({a["id"] for a in artifacts}) == len(targets) + 1,
+            "capture all selected native artifacts and the global artifact by exact ID")
     files = {}
     builds = []
     inventory = None
@@ -1250,7 +1276,7 @@ def collect(candidate, root, inputs, artifact_metadata, output):
         "cargo_dist_version": DIST_VERSION, "cargo_profile": candidate["profile"],
         "tools": {"python": sys.version, "git": run(["git", "--version"]),
                   "gh": run(["gh", "--version"])},
-        "run_id": candidate["run_id"], "policy": candidate["policy"],
+        "run_id": candidate["run_id"], "policy": candidate["policy"], "targets": targets,
         "builds": sorted(builds, key=lambda x: x["target"]),
         "assets": assets, "attestations": {"required": candidate["attest"], "verified": False, "subjects": []},
         "homebrew": {"selected": "homebrew" in candidate["installers"],
@@ -1293,7 +1319,7 @@ def verify_bundle(candidate, bundle):
 def verify_evidence_identity(candidate, evidence):
     require(evidence.get("format") == 1, "unsupported publication evidence format")
     for name in ("repository", "repository_id", "pr", "pr_url", "merger_id", "reviewed_head",
-                 "revision", "version", "tag", "sources", "run_id"):
+                 "revision", "version", "tag", "sources", "run_id", "targets"):
         require(evidence.get(name) == candidate.get(name), f"publication evidence identity mismatch: {name}")
     require(evidence.get("notes_sha256") == digest(candidate["notes"].encode())
             and evidence.get("notes") == candidate["notes"], "publication evidence notes mismatch")
@@ -1386,7 +1412,7 @@ def verified_remote(api, candidate, release, expected, expected_identity, comple
     return observations
 
 
-def publish(api, candidate, root, bundle, gate, attestations=None, command=run, revalidator=validate,
+def publish(api, candidate, root, bundle, attestations=None, command=run, revalidator=validate,
             read_only=False):
     writes = []
     summary = {"publication": "unverified", "completed_writes": writes,
@@ -1396,12 +1422,12 @@ def publish(api, candidate, root, bundle, gate, attestations=None, command=run, 
         summary["tools"] = {"python": sys.version, "git": command(["git", "--version"]),
                             "gh": command(["gh", "--version"])}
         fresh = revalidator(api, root, candidate["repository"], candidate["pr"],
-                            candidate["config"], candidate["run_id"], gate)
+                            candidate["config"], candidate["run_id"])
         for key in ("release", "repository_id", "revision", "reviewed_head", "version", "tag",
-                    "sources", "notes", "attest", "binary", "toolchain"):
+                    "sources", "notes", "attest", "binary", "toolchain", "targets", "publication_enabled"):
             require(fresh.get(key) == candidate.get(key), f"current candidate differs: {key}")
         summary["current_policy_revision"] = fresh.get("current_policy_revision")
-        summary["gate"] = gate
+        summary["publication_enabled"] = fresh.get("publication_enabled")
         prefix = "repos/" + candidate["repository"]
         existing = find_release(api, candidate["repository"], candidate["tag"])
         if existing:
@@ -1480,11 +1506,11 @@ def publish(api, candidate, root, bundle, gate, attestations=None, command=run, 
             require(persisted is not None, "draft has distribution files without fixed evidence")
         if existing:
             verified_remote(api, candidate, existing, expected, expected_identity, complete=False)
-        require(gate == "true", "release gate is inactive")
+        require(candidate.get("publication_enabled") is True, "factory publication is inactive")
         final_candidate = revalidator(api, root, candidate["repository"], candidate["pr"],
-                                      candidate["config"], candidate["run_id"], gate)
+                                      candidate["config"], candidate["run_id"])
         for key in ("release", "repository_id", "revision", "reviewed_head", "version", "tag",
-                    "sources", "notes", "attest", "binary", "toolchain"):
+                    "sources", "notes", "attest", "binary", "toolchain", "targets", "publication_enabled"):
             require(final_candidate.get(key) == candidate.get(key),
                     f"candidate changed before the first publication write: {key}")
         summary["current_policy_revision"] = final_candidate.get("current_policy_revision")
@@ -1634,11 +1660,10 @@ def main(argv=None):
             command.add_argument("--attestations")
     args = parser.parse_args(argv)
     try:
-        gate = os.environ.get("ACME_GITHUB_RELEASE_ENABLED", "")
         if args.command == "validate":
             api = GitHub(args.repository)
             result = validate(api, args.root, args.repository, args.pr, args.config,
-                              os.environ.get("GITHUB_RUN_ID", ""), gate)
+                              os.environ.get("GITHUB_RUN_ID", ""))
             write_json(args.output, result)
             github_outputs(result)
         else:
@@ -1648,7 +1673,6 @@ def main(argv=None):
             require(candidate.get("run_id") == os.environ.get("GITHUB_RUN_ID"),
                     "candidate does not belong to this workflow run")
             if args.command == "build":
-                require(gate == "true", "release gate is inactive")
                 result = build(candidate, args.root, args.target, args.output, inputs=args.input)
             elif args.command == "artifact-ids":
                 result = select_artifacts(GitHub(candidate["repository"]), candidate, args.native_only)
@@ -1662,7 +1686,7 @@ def main(argv=None):
                 write_json(args.output, result)
             elif args.command == "verify-published":
                 result = publish(GitHub(candidate["repository"]), candidate, args.root,
-                                 candidate_path.parent / ".no-build-artifacts", gate, read_only=True)
+                                 candidate_path.parent / ".no-build-artifacts", read_only=True)
             else:
                 attestations = None
                 if candidate["attest"] and args.attestations and Path(args.attestations).is_file():
@@ -1670,7 +1694,7 @@ def main(argv=None):
                 require(digest(Path(__file__).read_bytes()) == candidate["sources"][".github/acme/release.py"],
                         "publication helper bytes do not match the reviewed merged revision")
                 result = publish(GitHub(candidate["repository"]), candidate, args.root, args.input,
-                                 gate, attestations)
+                                 attestations)
         print(json.dumps(result, sort_keys=True))
         if args.command in ("publish", "verify-published", "validate"):
             github_summary(result)

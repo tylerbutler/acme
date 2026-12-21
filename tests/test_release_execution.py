@@ -74,7 +74,7 @@ class HandoffFixture(unittest.TestCase):
         self.files = {
             "factory/factory.toml": (
                 '[acme]\nrepository="owner/project"\nprofile="cli"\nlanguages=["rust"]\n'
-                '[acme.modules.release]\nenabled=true\nimplementation="cargo-dist"\n'
+                '[acme.modules.release]\nenabled=true\npublication_enabled=true\nimplementation="cargo-dist"\n'
                 'release_label="release"\ndist_config="existing"\n'),
             "Cargo.toml": self.cargo("1.0.0"),
             "dist-workspace.toml": self.dist_config(),
@@ -171,13 +171,94 @@ class HandoffFixture(unittest.TestCase):
         self.api.collection("/tags", [{"name": "historical-tag"}, {"name": "v1.0.0"}])
         self.api.collection("/releases", [])
 
-    def validate(self, gate="true"):
+    def validate(self):
         self.refresh()
         return release.validate(self.api, self.root, REPOSITORY, 42,
-                                "factory/factory.toml", "99", gate)
+                                "factory/factory.toml", "99")
+
+    def select_targets(self, targets):
+        config = self.root / "factory/factory.toml"
+        config.write_text(config.read_text() + "targets=" + json.dumps(targets) + "\n")
+        dist = self.root / "dist-workspace.toml"
+        contents = re.sub(r"(?m)^targets=.*$", "targets=" + json.dumps(targets), dist.read_text())
+        contents = "\n".join(
+            line for line in contents.splitlines()
+            if not any(line.startswith(json.dumps(target) + "=")
+                       for target in release.TARGETS if target not in targets)
+        ) + "\n"
+        dist.write_text(contents)
+        self.git("add", ".")
+        self.git("commit", "--amend", "--quiet", "--no-edit")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
 
 
 class HandoffTests(HandoffFixture):
+    def test_release_handoff_accepts_the_existing_labels_canonical_case(self):
+        path = self.root / "factory/factory.toml"
+        path.write_text(path.read_text().replace('release_label="release"', 'release_label="BUG"'))
+        self.git("add", ".")
+        self.git("commit", "--amend", "--quiet", "--no-edit")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        self.pr["labels"] = [{"name": "bug"}]
+        self.assertTrue(self.validate()["release"])
+        self.pr["labels"] = [{"name": "bug: other"}]
+        self.assertFalse(self.validate()["release"])
+
+    def test_publication_defaults_off_and_repository_variable_cannot_override_config(self):
+        path = self.root / "factory/factory.toml"
+        original = path.read_text()
+        for setting in ("publication_enabled=false\n", ""):
+            path.write_text(original.replace("publication_enabled=true\n", setting))
+            with self.subTest(setting=setting), patch.dict(
+                    os.environ, {"ACME_GITHUB_RELEASE_ENABLED": "true"}):
+                result = self.validate()
+                self.assertFalse(result["release"])
+                self.assertIn("inactive", result["reason"])
+                self.assertEqual(self.api.writes, [])
+
+    def test_current_or_merged_publication_disable_blocks_stale_activation(self):
+        path = self.root / "factory/factory.toml"
+        original = path.read_text()
+        disabled = original.replace("publication_enabled=true", "publication_enabled=false")
+        self.refresh()
+        self.api.get("/contents/factory/factory.toml?ref=" + self.revision, {
+            "type": "file", "encoding": "base64",
+            "content": base64.b64encode(disabled.encode()).decode()})
+        with self.assertRaisesRegex(release.ReleaseError, "publication.*disabled"):
+            release.validate(self.api, self.root, REPOSITORY, 42,
+                             "factory/factory.toml", "99")
+        self.assertEqual(self.api.writes, [])
+
+        path.write_text(disabled)
+        self.git("add", ".")
+        self.git("commit", "--amend", "--quiet", "--no-edit")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        path.write_text(original)
+        with self.assertRaisesRegex(release.ReleaseError, "publication.*disabled"):
+            self.validate()
+        self.assertEqual(self.api.writes, [])
+
+    def test_selected_targets_define_a_canonical_matrix_and_must_match_dist(self):
+        self.select_targets(["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"])
+        candidate = self.validate()
+        self.assertEqual(candidate["targets"], [
+            "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
+        self.assertEqual(candidate["matrix"]["include"], [
+            {"target": "x86_64-unknown-linux-gnu", "runner": "ubuntu-22.04"},
+            {"target": "x86_64-pc-windows-msvc", "runner": "windows-2022"},
+        ])
+        path = self.root / "dist-workspace.toml"
+        path.write_text(self.dist_config())
+        self.git("add", ".")
+        self.git("commit", "--amend", "--quiet", "--no-edit")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        with self.assertRaisesRegex(release.ReleaseError, "targets"):
+            self.validate()
+
     def test_sufficient_visible_rulesets_do_not_read_classic_protection(self):
         self.api.get("/branches/main/protection", release.APIError("administration permission required", 403))
         candidate = self.validate()
@@ -222,11 +303,14 @@ class HandoffTests(HandoffFixture):
         template = (ROOT / "modules/github-release-execution/assets/dist-workspace.toml").read_text()
         rendered_dist = (
             template.replace("__ACME_DIST_INCLUDE__", json.dumps(["LICENSE"]))
-            .replace("__ACME_DIST_BINARY__", json.dumps("tool"))
+            .replace("__ACME_DIST_TARGETS__", "\n".join(
+                f"  {json.dumps(target)}," for target in release.TARGETS))
+            .replace("__ACME_DIST_BINARIES__", "\n".join(
+                f'{target} = ["tool"]' for target in release.TARGETS))
         )
         (self.root / "factory/factory.toml").write_text(
             '[acme]\nrepository="owner/project"\nprofile="cli"\nlanguages=["rust"]\n'
-            '[acme.modules.release]\nenabled=true\nimplementation="cargo-dist"\n'
+            '[acme.modules.release]\nenabled=true\npublication_enabled=true\nimplementation="cargo-dist"\n'
             'release_label="release"\ndist_config="generated"\nbinary="tool"\ninclude=["LICENSE"]\n'
         )
         cargo = (self.root / "Cargo.toml").read_text().replace("[package.metadata.dist]\ndist=true\n", "")
@@ -344,13 +428,13 @@ class HandoffTests(HandoffFixture):
                      {"object": {"type": "commit", "sha": self.revision}})
         self.api.collection("/tags", [{"name": "v1.0.0"}, {"name": "v1.1.0"}])
         candidate = release.validate(self.api, self.root, REPOSITORY, 42,
-                                     "factory/factory.toml", "99", "true")
+                                     "factory/factory.toml", "99")
         self.assertEqual(candidate["revision"], self.revision)
         self.assertFalse(candidate["published"])
         self.api.collection("/tags", [{"name": "v1.1.0"}, {"name": "v1.2.0"}])
         with self.assertRaisesRegex(release.ReleaseError, "not newer"):
             release.validate(self.api, self.root, REPOSITORY, 42,
-                             "factory/factory.toml", "99", "true")
+                             "factory/factory.toml", "99")
         self.assertEqual(self.api.writes, [])
 
     def test_package_overrides_and_arbitrary_explicit_license_paths(self):
@@ -412,7 +496,6 @@ class HandoffTests(HandoffFixture):
             with self.subTest(field=field), self.assertRaises(release.ReleaseError):
                 self.validate()
             self.pr[field] = original
-        self.assertIn("inactive", self.validate(gate="false")["reason"])
         self.assertEqual(self.api.writes, [])
 
     def test_policy_check_application_and_head_are_required(self):
@@ -459,7 +542,7 @@ class HandoffTests(HandoffFixture):
             "content": base64.b64encode(b"[acme.modules.release]\nenabled=false\n").decode()})
         with self.assertRaisesRegex(release.ReleaseError, "does not select"):
             release.validate(self.api, self.root, REPOSITORY, 42,
-                             "factory/factory.toml", "99", "true")
+                             "factory/factory.toml", "99")
         self.assertEqual(self.api.writes, [])
 
 
@@ -483,7 +566,7 @@ def archive_bytes(name, files):
 
 def plan_for(candidate):
     artifacts = {"sha256.sum": {"name": "sha256.sum", "kind": "unified-checksum"}}
-    for target in release.TARGETS:
+    for target in candidate["targets"]:
         suffix = ".zip" if "windows" in target else ".tar.xz"
         name = f'{candidate["package"]}-{target}{suffix}'
         executable = candidate["binary"] + (".exe" if "windows" in target else "")
@@ -498,7 +581,8 @@ def plan_for(candidate):
     for installer in candidate["installers"]:
         suffix = {"shell": "-installer.sh", "powershell": "-installer.ps1", "homebrew": ".rb"}[installer]
         name = candidate["package"] + suffix
-        artifacts[name] = {"name": name, "kind": "installer", "target_triples": list(release.TARGETS)}
+        artifacts[name] = {"name": name, "kind": "installer",
+                           "target_triples": candidate["targets"]}
     if candidate["source_tarball"]:
         artifacts["source.tar.gz"] = {"name": "source.tar.gz", "kind": "source-tarball",
                                      "checksum": "source.tar.gz.sha256"}
@@ -622,7 +706,7 @@ class ArtifactTests(HandoffFixture):
                 api = PublicationGitHub(candidate)
                 api.responses = copy.deepcopy(self.api.responses)
                 api.fail_after = fail_after
-                result = release.publish(api, candidate, self.root, bundle, "true")
+                result = release.publish(api, candidate, self.root, bundle)
                 self.assertEqual(result["publication"], "verified-new")
                 self.assertEqual(sum(write[0] == "DRAFT" for write in api.writes), 1)
                 self.assertFalse(any(path.startswith("/releases/tags/") for path in api.reads))
@@ -635,7 +719,7 @@ class ArtifactTests(HandoffFixture):
                        if name.endswith(".zip"))
         api.fail_before = archive
         with self.assertRaisesRegex(release.ReleaseError, "upload response unknown"):
-            release.publish(api, candidate, self.root, bundle, "true")
+            release.publish(api, candidate, self.root, bundle)
         self.assertTrue(api.release["draft"])
         with self.assertRaises(release.APIError) as error:
             api.request("GET", PREFIX + "/releases/tags/" + candidate["tag"])
@@ -643,14 +727,14 @@ class ArtifactTests(HandoffFixture):
         self.assertEqual(release.find_release(api, REPOSITORY, candidate["tag"])["id"], api.release["id"])
         first_evidence = api.asset_bytes[api.assets["release-evidence.json"]["id"]]
         api.writes.clear()
-        self.assertEqual(release.publish(api, candidate, self.root, bundle, "true")["publication"],
+        self.assertEqual(release.publish(api, candidate, self.root, bundle)["publication"],
                          "verified-new")
         self.assertFalse(any(write[0] == "DRAFT" for write in api.writes))
         self.assertEqual(first_evidence, api.asset_bytes[api.assets["release-evidence.json"]["id"]])
         api.extra_releases = [{**api.release, "id": api.release["id"] + 1, "draft": True}]
         api.writes.clear()
         with self.assertRaisesRegex(release.ReleaseError, "duplicate releases"):
-            release.publish(api, candidate, self.root, bundle, "true")
+            release.publish(api, candidate, self.root, bundle)
         self.assertEqual(api.writes, [])
 
     def captured(self, candidate):
@@ -658,7 +742,7 @@ class ArtifactTests(HandoffFixture):
         capture = self.root / "captures"
         capture.mkdir(exist_ok=True)
         records = []
-        for index, target in enumerate((*release.TARGETS, "global"), 1):
+        for index, target in enumerate((*candidate["targets"], "global"), 1):
             folder = capture / f"release-{target}-1"
             folder.mkdir()
             files = {}
@@ -716,12 +800,11 @@ class ArtifactTests(HandoffFixture):
         return candidate, bundle
 
     @staticmethod
-    def revalidate(api, root, repository, pr, config, run_id, gate):
-        release.require(gate == "true", "inactive")
+    def revalidate(api, root, repository, pr, config, run_id):
         return copy.deepcopy(api.candidate)
 
     def publish(self, api, candidate, bundle):
-        return release.publish(api, candidate, self.root, bundle, "true", revalidator=self.revalidate)
+        return release.publish(api, candidate, self.root, bundle, revalidator=self.revalidate)
 
     def test_complete_native_assets_collect_and_publish_evidence_first(self):
         self.policy.pop("bypass_actors", None)
@@ -740,6 +823,43 @@ class ArtifactTests(HandoffFixture):
         )
         self.assertEqual(set(evidence["assets"]), set(api.assets) - {"release-evidence.json"})
         self.assertNotIn("release-evidence.json", evidence["assets"])
+
+    def test_selected_subset_publishes_only_complete_selected_downloads(self):
+        self.select_targets(["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
+        candidate, bundle = self.bundle()
+        api = PublicationGitHub(candidate)
+        result = self.publish(api, candidate, bundle)
+        self.assertEqual(result["publication"], "verified-new")
+        self.assertEqual(len(result["assets"]), 7)
+        self.assertIn("package-name-x86_64-pc-windows-msvc.zip", api.assets)
+        self.assertNotIn("package-name-aarch64-apple-darwin.tar.xz", api.assets)
+
+    def test_subset_rejects_missing_extra_and_unselected_capture_plans(self):
+        self.select_targets(["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
+        candidate = self.validate()
+        capture, metadata = self.captured(candidate)
+        for records in (
+                metadata["artifacts"][1:],
+                metadata["artifacts"] + [{"id": 20, "target": "aarch64-apple-darwin",
+                                          "name": "release-aarch64-apple-darwin-1"}]):
+            with self.subTest(records=len(records)), self.assertRaisesRegex(
+                    release.ReleaseError, "artifacts"):
+                release.collect(candidate, self.root, capture,
+                                {**metadata, "artifacts": records}, self.root / "rejected")
+        full = {**candidate, "targets": list(release.TARGETS)}
+        with self.assertRaises(release.ReleaseError):
+            release.validate_plan(candidate, plan_for(full))
+        missing = {**candidate, "targets": ["x86_64-unknown-linux-gnu"]}
+        with self.assertRaisesRegex(release.ReleaseError, "targets"):
+            release.validate_plan(candidate, plan_for(missing))
+
+    def test_target_policy_change_blocks_publication_before_first_write(self):
+        candidate, bundle = self.bundle()
+        api = PublicationGitHub(candidate)
+        api.candidate = {**candidate, "targets": ["x86_64-unknown-linux-gnu"]}
+        with self.assertRaisesRegex(release.ReleaseError, "targets"):
+            self.publish(api, candidate, bundle)
+        self.assertEqual(api.writes, [])
 
     def test_lost_responses_reconcile_without_repeating_mutations(self):
         candidate, bundle = self.bundle()
@@ -1037,12 +1157,16 @@ class ArtifactTests(HandoffFixture):
         template = (ROOT / "modules/github-release-execution/assets/dist-workspace.toml").read_text()
         rendered_dist = (
             template.replace("__ACME_DIST_INCLUDE__", json.dumps(["LICENSE"]))
-            .replace("__ACME_DIST_BINARY__", json.dumps("tool"))
+            .replace("__ACME_DIST_TARGETS__", "\n".join(
+                f"  {json.dumps(target)}," for target in [native_target]))
+            .replace("__ACME_DIST_BINARIES__", "\n".join(
+                f'{target} = ["tool"]' for target in [native_target]))
         )
         (self.root / "factory/factory.toml").write_text(
             '[acme]\nrepository="owner/project"\nprofile="cli"\nlanguages=["rust"]\n'
-            '[acme.modules.release]\nenabled=true\nimplementation="cargo-dist"\n'
+            '[acme.modules.release]\nenabled=true\npublication_enabled=true\nimplementation="cargo-dist"\n'
             'release_label="release"\ndist_config="generated"\nbinary="tool"\ninclude=["LICENSE"]\n'
+            f"targets={json.dumps([native_target])}\n"
         )
         cargo = (self.root / "Cargo.toml").read_text().replace("[package.metadata.dist]\ndist=true\n", "")
         (self.root / "Cargo.toml").write_text(cargo)
@@ -1076,6 +1200,9 @@ class ArtifactTests(HandoffFixture):
         output = self.root / "github-output"
         summary = self.root / "github-summary"
         candidate_path = self.root / "candidate.json"
+        config_path = self.root / "factory/factory.toml"
+        original = config_path.read_text()
+        config_path.write_text(original.replace("publication_enabled=true", "publication_enabled=false"))
         with patch.dict(os.environ, {"ACME_GITHUB_RELEASE_ENABLED": "false",
                                      "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}):
             with patch("sys.stdout", new=io.StringIO()):
@@ -1085,6 +1212,7 @@ class ArtifactTests(HandoffFixture):
                                                "--output", str(candidate_path)]), 0)
         self.assertIn("release=false", output.read_text())
         self.assertIn("inactive", summary.read_text())
+        config_path.write_text(original)
         candidate = self.validate()
         release.write_json(candidate_path, candidate)
         with patch.dict(os.environ, {"GITHUB_RUN_ID": "99"}), patch.object(
@@ -1154,7 +1282,7 @@ class ArtifactTests(HandoffFixture):
             self.publish(api, candidate, bundle)
         api.writes.clear()
         with self.assertRaisesRegex(release.ReleaseError, "read-only retry"):
-            release.publish(api, candidate, self.root, bundle, "true",
+            release.publish(api, candidate, self.root, bundle,
                             revalidator=self.revalidate, read_only=True)
         self.assertEqual(api.writes, [])
 

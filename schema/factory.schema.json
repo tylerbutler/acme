@@ -917,6 +917,58 @@
     },
     "ModulesConfig": {
       "type": "object",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "release_intent"
+            ],
+            "properties": {
+              "release": {
+                "required": [
+                  "enabled",
+                  "implementation"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "cargo-dist"
+                  }
+                }
+              },
+              "release_intent": {
+                "required": [
+                  "enabled",
+                  "implementation"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "changie"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "release": {
+                "properties": {
+                  "release_label": {
+                    "not": {
+                      "pattern": ","
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
       "required": [
         "build_cloud",
         "build_local",
@@ -977,6 +1029,49 @@
         "release": {
           "type": "object",
           "allOf": [
+            {
+              "properties": {
+                "targets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/ReleaseTarget"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                }
+              }
+            },
+            {
+              "if": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "targets"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "publication_enabled"
+                    ],
+                    "properties": {
+                      "publication_enabled": {
+                        "const": true
+                      }
+                    }
+                  }
+                ]
+              },
+              "then": {
+                "required": [
+                  "implementation"
+                ],
+                "properties": {
+                  "implementation": {
+                    "const": "cargo-dist"
+                  }
+                }
+              }
+            },
             {
               "if": {
                 "required": [
@@ -1184,6 +1279,9 @@
                 "$ref": "#/definitions/ReleaseIncludePath"
               }
             },
+            "publication_enabled": {
+              "type": "boolean"
+            },
             "release_label": {
               "anyOf": [
                 {
@@ -1203,6 +1301,15 @@
                   "type": "null"
                 }
               ]
+            },
+            "targets": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/definitions/ReleaseTarget"
+              }
             },
             "trellis_hex": {
               "anyOf": [
@@ -1453,6 +1560,16 @@
         "ubuntu-26.04",
         "ubuntu-24.04",
         "ubuntu-22.04"
+      ]
+    },
+    "ReleaseTarget": {
+      "type": "string",
+      "enum": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-apple-darwin",
+        "aarch64-apple-darwin",
+        "x86_64-pc-windows-msvc"
       ]
     },
     "ReleaseVersionSource": {

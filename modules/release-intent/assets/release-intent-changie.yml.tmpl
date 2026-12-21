@@ -98,5 +98,5 @@ jobs:
           pr-title-template: @@ACME_PR_TITLE_TEMPLATE@@
           base: main
           branch-template: release/next
-          labels: ''
+          labels: @@ACME_RELEASE_LABEL@@
           token: ${{ steps.app-token.outputs.token }}@@ACME_LOCK_REFRESH@@

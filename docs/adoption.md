@@ -361,6 +361,7 @@ enabled = true
 implementation = "cargo-dist"
 release_label = "release"
 dist_config = "existing"
+publication_enabled = false
 ```
 
 ```toml
@@ -370,8 +371,10 @@ enabled = true
 implementation = "cargo-dist"
 release_label = "release"
 dist_config = "generated"
+publication_enabled = false
 binary = "YOUR_BINARY"
 include = ["LICENSE"]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
 ```
 
 In `existing` mode, Acme owns `.github/workflows/acme-release.yml` and
@@ -390,9 +393,34 @@ rustflags, wrappers, environment entries and source replacement remain
 unsupported. Release execution validates the committed config and records its
 hash before building; this does not validate ambient Cargo configuration.
 
-Selection does not activate publication or provision credentials. Live
-publication requires the owner-configured repository variable
-`ACME_GITHUB_RELEASE_ENABLED=true`, squash-only repository merge settings, and
+`enabled` selects assets, while `publication_enabled` controls execution.
+Omitted or false means off. After reviewing adoption, enable future eligible
+releases with `publication_enabled = true`; no GitHub activation variable is
+required. The previous `ACME_GITHUB_RELEASE_ENABLED` variable is ignored.
+Both current default-branch config and the approved release merge must enable
+publication, so enabling it later cannot authorize an older merge.
+
+`targets` accepts nonempty, unique subsets of Linux x64/ARM64 GNU, macOS
+Intel/ARM64 and Windows x64 MSVC. Omission retains all five. Rendering uses a
+fixed canonical order. Generated dist configuration uses this selection;
+existing dist configuration must match without being rewritten. All selected
+native builds and smoke checks must succeed before any release is published.
+
+When Changie intent and cargo-dist execution are both selected, preparation
+applies `release_label`. If the labels module is selected, its rendered fixture
+includes that label without duplicating an existing name. Apply the fixture
+through an approved provisioning operation, or have the owner create the label;
+sync never provisions remote labels. Existing release PRs may still need the
+label applied manually.
+The Changie handoff rejects commas in the label because its action accepts a
+comma-separated list. Existing label casing is preserved and accepted at release
+validation.
+
+These settings require a supporting Acme binary and reviewed adoption of its
+generated workflow and helper. Do not mix the new config contract with older
+installed assets that still use the repository variable. Selecting or syncing
+assets neither provisions credentials nor publishes releases. Live publication
+still requires squash-only repository merge settings and
 verified empty `bypass_actors` on active default-branch rulesets (checked via
 read-only `acme doctor` with repository-administration `gh` access; `doctor --fix`
 is rejected when release execution is enabled). Keep project-owned publishers

@@ -188,6 +188,56 @@ fn release_intent_accepts_changie_with_each_supported_runner() {
 }
 
 #[test]
+fn changie_handoff_rejects_comma_labels_only_for_the_enabled_composition() {
+    for (intent_enabled, publisher_enabled, label, valid) in [
+        (true, true, "release, reviewed", false),
+        (true, false, "release, reviewed", true),
+        (false, true, "release, reviewed", true),
+        (true, true, "release: reviewed", true),
+    ] {
+        let input = changie_config(intent_enabled, "ubuntu-24.04").replace(
+            "[acme.modules.release]\nenabled = false",
+            &format!(
+                "[acme.modules.release]\nenabled = {publisher_enabled}\nimplementation = \"cargo-dist\"\nrelease_label = \"{label}\"\ndist_config = \"generated\"\nbinary = \"fixture\"\ninclude = [\"LICENSE\"]"
+            ),
+        );
+        assert_eq!(
+            FactoryConfig::from_toml(&input).is_ok(),
+            valid,
+            "unexpected composition validation for {label:?}"
+        );
+        assert_schema_matches_parser(&input);
+    }
+}
+
+#[test]
+fn changie_handoff_uses_the_selected_publishers_literal_release_label() {
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    project.write(
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"1.0.0\"\nedition = \"2024\"\nrust-version = \"1.85\"\npublish = false\n[profile.dist]\ninherits = \"release\"\n",
+    );
+    project.write(
+        "Cargo.lock",
+        "version = 4\n[[package]]\nname = \"fixture\"\nversion = \"1.0.0\"\n",
+    );
+    project.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.85\"\n");
+    project.write("src/main.rs", "fn main() {}\n");
+    project.write("LICENSE", "Reviewed license\n");
+    project.write("CHANGELOG.md", "# Changelog\n\n## 1.0.0\n\nChanges.\n");
+    let document = changie_config(true, "ubuntu-24.04").replace(
+        "[acme.modules.release]\nenabled = false",
+        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"fixture\"\ninclude = [\"LICENSE\"]",
+    );
+    let destination = project.0.join("rendered");
+    render(&document, &project.0, &destination).unwrap();
+    let workflow =
+        fs::read_to_string(destination.join(".github/workflows/release-intent.yml")).unwrap();
+    assert!(workflow.contains("labels: \"release: reviewed\""));
+}
+
+#[test]
 fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
     for (mise_name, tool) in [
         ("mise.toml", "changie = \"1.27.0\""),

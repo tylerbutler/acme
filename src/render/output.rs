@@ -153,6 +153,26 @@ fn render_specialized_output(
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Option<Vec<u8>>, RenderError> {
     match &output.inputs {
+        TemplateInputs::ReleaseLabels { label } => {
+            let mut labels: Vec<serde_json::Value> = serde_json::from_slice(output.template)
+                .map_err(|error| RenderError(format!("invalid label template: {error}")))?;
+            if labels.iter().any(|entry| {
+                entry["name"]
+                    .as_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(label.as_str()))
+            }) {
+                return Ok(Some(output.template.to_vec()));
+            }
+            labels.push(serde_json::json!({
+                "name": label.as_str(),
+                "color": "0E8A16",
+                "description": "Reviewed release pull request"
+            }));
+            let mut bytes = serde_json::to_vec_pretty(&labels)
+                .map_err(|error| RenderError(format!("cannot render labels: {error}")))?;
+            bytes.push(b'\n');
+            Ok(Some(bytes))
+        }
         TemplateInputs::Release { repository, label } => Ok(Some(render_release(
             output.template,
             repository,
@@ -180,10 +200,15 @@ fn render_specialized_output(
                 output.path
             ))),
         },
-        TemplateInputs::ReleaseDist { binary, include } => Ok(Some(render_release_dist(
+        TemplateInputs::ReleaseDist {
+            binary,
+            include,
+            targets,
+        } => Ok(Some(render_release_dist(
             output.template,
             binary.as_str(),
             include,
+            targets,
         )?)),
         TemplateInputs::Ci {
             required_check,
@@ -223,6 +248,7 @@ fn resolve_template_bytes(output: &PlannedOutput) -> &[u8] {
                         implementation: crate::config::ReleaseIntentImplementation::Trellis,
                         ..
                     },
+                ..
             },
             ".github/workflows/changelog-check.yml",
         ) => {
@@ -236,6 +262,7 @@ fn resolve_template_bytes(output: &PlannedOutput) -> &[u8] {
                         implementation: crate::config::ReleaseIntentImplementation::Trellis,
                         ..
                     },
+                ..
             },
             ".github/workflows/release-intent.yml",
         ) => {
@@ -821,6 +848,7 @@ fn render_release_dist(
     template: &[u8],
     binary: &str,
     include: &[crate::config::ReleaseIncludePath],
+    targets: &[crate::config::ReleaseTarget],
 ) -> Result<Vec<u8>, RenderError> {
     let template = std::str::from_utf8(template)
         .map_err(|error| RenderError(format!("invalid release dist template: {error}")))?;
@@ -832,7 +860,16 @@ fn render_release_dist(
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let rendered_binary = json_string(binary);
+    let rendered_targets = targets
+        .iter()
+        .map(|target| format!("  {},", json_string(target.as_str())))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let rendered_binaries = targets
+        .iter()
+        .map(|target| format!("{} = [{}]", target.as_str(), json_string(binary)))
+        .collect::<Vec<_>>()
+        .join("\n");
     // Use one pass so inserted values cannot expand into additional placeholders.
     let mut rendered = String::new();
     let mut remaining = template;
@@ -843,7 +880,8 @@ fn render_release_dist(
             .ok_or_else(|| RenderError("unclosed release dist placeholder".to_owned()))?;
         rendered.push_str(match key {
             "DIST_INCLUDE" => &rendered_include,
-            "DIST_BINARY" => &rendered_binary,
+            "DIST_TARGETS" => &rendered_targets,
+            "DIST_BINARIES" => &rendered_binaries,
             _ => {
                 return Err(RenderError(format!(
                     "unknown release dist placeholder {key}"
@@ -863,6 +901,7 @@ fn output_substitutions(
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
     match &output.inputs {
         TemplateInputs::Static
+        | TemplateInputs::ReleaseLabels { .. }
         | TemplateInputs::Release { .. }
         | TemplateInputs::ReleaseCoordinated { .. }
         | TemplateInputs::ReleaseTrellisHex { .. }
@@ -913,7 +952,21 @@ fn output_substitutions(
             *required_approvals,
             *require_extra_approval_for_unattributed_changes,
         )),
-        TemplateInputs::ReleaseIntent { config } => release_intent_substitutions(config),
+        TemplateInputs::ReleaseIntent {
+            config,
+            release_label,
+        } => {
+            let mut values = release_intent_substitutions(config)?;
+            values.push((
+                "RELEASE_LABEL",
+                yaml_scalar(
+                    release_label
+                        .as_ref()
+                        .map_or("", crate::config::ReleaseLabel::as_str),
+                ),
+            ));
+            Ok(values)
+        }
     }
 }
 

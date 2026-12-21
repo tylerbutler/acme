@@ -213,12 +213,18 @@ workflow-level `permissions: contents: read` and
   `tylerbutler/actions/changie-release` action with the exact Changie version
   from the checked-out root mise config, `version: auto`, configured `version_files`,
   `pr_title_template` (or its default),
-  `base: main`, `branch-template: release/next`, `labels: ''`, the validated
+  `base: main`, `branch-template: release/next`, the validated
   `runs_on` runner for this job only, and the App token as `token:`. Grant the
   job only `contents: read`; the App token supplies the requested write
   permissions. Render `version_files` as a literal YAML block containing raw
   validated entries, one per line; do not quote entries inside the block
-  scalar. The action may batch
+  scalar. Pass `labels: ''` when no cargo-dist publisher is selected. When
+  cargo-dist execution is selected, pass its literal `release_label`, as
+  specified by the factory-settings amendment in [spec 0020](0020-github-release-execution.md).
+  This prepares the handoff even when publication is off; it does not activate
+  execution or provision remote labels. Reject commas in the selected label
+  when both modules are enabled, because the action splits its labels input.
+  The action may batch
   fragments, update `CHANGELOG.md` and
   the configured version files, then create or update the release PR. If
   `update_cargo_lock` is true, set
