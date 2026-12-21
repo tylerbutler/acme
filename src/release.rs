@@ -9,6 +9,23 @@ use toml::Value;
 pub const DIST_VERSION: &str = "0.32.0";
 pub const GENERATE: &str = "mise exec cargo-dist@0.32.0 -- dist generate --mode ci";
 
+pub const EXTERNAL_TOOL: crate::external::ToolDefinition = crate::external::ToolDefinition {
+    module: "github-release-execution",
+    tool: "cargo-dist",
+    executable: "dist",
+    version: DIST_VERSION,
+    generation_options: &["generate", "--mode", "ci"],
+    inputs: &[
+        ".cargo/config",
+        ".cargo/config.toml",
+        "Cargo.lock",
+        "Cargo.toml",
+        "dist-workspace.toml",
+        "rust-toolchain.toml",
+    ],
+    outputs: &[".github/workflows/release.yml"],
+};
+
 fn error(message: &str) -> SyncError {
     SyncError(format!("release preflight: {message}"))
 }

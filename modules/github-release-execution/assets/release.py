@@ -31,6 +31,11 @@ CANDIDATE = re.compile(
     r"acme-release/pr-([1-9][0-9]*)/(v[0-9]+\.[0-9]+\.[0-9]+)/"
     r"run-([1-9][0-9]*)-attempt-([1-9][0-9]*)")
 REGENERATE = "mise exec cargo-dist@0.32.0 -- dist generate --mode ci"
+EXTERNAL_RECORD = "factory/external-files.json"
+EXTERNAL_INPUTS = (
+    ".cargo/config", ".cargo/config.toml", "Cargo.lock", "Cargo.toml",
+    "dist-workspace.toml", "rust-toolchain.toml",
+)
 
 
 class ReleaseError(RuntimeError):
@@ -286,6 +291,48 @@ def revision_dist(root, revision):
                         lambda path: bool(run(["git", "ls-tree", revision, "--", path], root)))
 
 
+def verify_external(root, revision=None):
+    def read(name, optional=False):
+        if revision is not None:
+            if optional and not run(["git", "ls-tree", revision, "--", name], root):
+                return None
+            return git_file(root, revision, name)
+        path = Path(root) / name
+        require(not any(parent.is_symlink() for parent in (path, *path.parents)),
+                f"{EXTERNAL_RECORD}: unsafe external input: {name}")
+        if optional and not path.exists():
+            return None
+        return regular(root, name).read_bytes()
+
+    if revision is not None:
+        entry = run(["git", "ls-tree", revision, "--", ".cargo"], root)
+        require(not entry or entry.startswith("040000 "),
+                f"{EXTERNAL_RECORD}: .cargo must be a tracked directory")
+    record = json.loads(read(EXTERNAL_RECORD))
+    inputs = {}
+    for name in EXTERNAL_INPUTS:
+        data = read(name, optional=True)
+        require(data is None or b"\r\n" not in data,
+                f"{EXTERNAL_RECORD}: LF line endings required for {name}; "
+                "set text eol=lf for snapshot paths in .gitattributes and convert CRLF files")
+        inputs[name] = digest(data) if data is not None else None
+    output = read(DIST_WORKFLOW)
+    require(output and b"\r\n" not in output,
+            f"{EXTERNAL_RECORD}: nonempty LF file required for {DIST_WORKFLOW}")
+    expected = {
+        "format_version": 1,
+        "tools": [{
+            "module": "github-release-execution", "tool": "cargo-dist",
+            "version": DIST_VERSION, "generation_options": ["generate", "--mode", "ci"],
+            "inputs": inputs, "outputs": {DIST_WORKFLOW: digest(output)},
+        }],
+    }
+    require(isinstance(record, dict) and type(record.get("format_version")) is int
+            and record == expected,
+            f"{EXTERNAL_RECORD}: external tool identity, inputs or outputs differ from the baseline; "
+            f"review changes, run `{REGENERATE}`, then run `acme sync` and commit the reviewed record")
+
+
 def release_inputs(root, revision, dist):
     channel = tree_file(root, revision, "rust-toolchain.toml").get("toolchain", {}).get("channel", "")
     require(isinstance(channel, str) and re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?", channel),
@@ -359,6 +406,7 @@ def release_inputs(root, revision, dist):
 
 def check(root, command=run):
     config = local_dist(root)
+    verify_external(root)
     version = command(["dist", "--version"], root)
     require(re.search(r"\b0\.32\.0\b", version), "install cargo-dist 0.32.0 before running checks")
     try:
@@ -516,6 +564,7 @@ def validate(api, root, repository, pr_number, config_path, run_id, historical=F
     require(release.get("automatic_handoff_enabled", False) is True,
             "Acme automatic handoff is disabled in approved merged-release configuration")
     dist = revision_dist(root, revision)
+    verify_external(root, revision)
     inputs = release_inputs(root, revision, dist)
     version = dist["package"].get("version")
     require(stable(version) > stable(tree_file(root, parent, "Cargo.toml")["package"]["version"]),

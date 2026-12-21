@@ -105,6 +105,16 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 
 See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rules and [spec 0005](docs/specs/0005-m4-init-template-contract.md) for `acme init`.
 
+### External-tool outputs
+
+Modules can declare external tools and their input/output paths without taking ownership of those files. The cargo-dist release integration is the first supported case. Ordinary `acme sync` requires cargo-dist `0.32.0` on `PATH`, runs `dist --version` and `dist generate --mode ci --check`, and records the validated input/output SHA-256 hashes in `factory/external-files.json`. It does not install tools or regenerate their files. After changing external inputs, run the pinned generator, then sync and review both the external changes and the updated record.
+
+`sync --check` and `doctor` verify the recorded tool version, generation options and file hashes without invoking external tools or refreshing the record. Missing or stale snapshots fail verification. Release handoff checks the snapshot from the exact approved release commit, not the current checkout. CI still runs cargo-dist's generation check and non-publishing plan. Hashes detect drift from a validated snapshot; they do not prove generator authenticity.
+
+`init` remains local and does not create an unvalidated snapshot. Render, sync and module removal never overwrite or delete externally owned files. Disabling the module also preserves its external-file record.
+
+Recorded text files require LF line endings so their hashes agree with Git's committed bytes. On CRLF checkouts, set `text eol=lf` for the recorded paths in project-owned `.gitattributes` and convert existing files before syncing. Do not apply content-changing Git filters to these paths. Acme reports incompatible line endings without rewriting the files.
+
 ### Agent workflow compilation
 
 Enabling `intake` or `build_cloud` requires authored `AGENTS.md` (plus `commit-types.json` for `build_cloud`) and compiled inputs from `acme compile --output DIR` ([spec 0006](docs/specs/0006-m5-agent-modules-contract.md)).

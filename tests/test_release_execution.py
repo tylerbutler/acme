@@ -1,5 +1,6 @@
 import base64
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -88,6 +89,7 @@ class HandoffFixture(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(value)
+        self.record_external()
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", "initial")
         self.parent = self.git("rev-parse", "HEAD")
@@ -95,6 +97,7 @@ class HandoffFixture(unittest.TestCase):
         (self.root / "Cargo.lock").write_text(lockfile("1.1.0"))
         (self.root / "CHANGELOG.md").write_text(
             "# Changelog\n\n## 1.1.0\n\nReviewed release changes.\n\n## 1.0.0\n\nOld changes.\n")
+        self.record_external()
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", "release")
         self.revision = self.git("rev-parse", "HEAD")
@@ -158,6 +161,20 @@ class HandoffFixture(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE).decode().strip()
 
+    def record_external(self):
+        inputs = {}
+        for name in (".cargo/config", ".cargo/config.toml", "Cargo.lock", "Cargo.toml",
+                     "dist-workspace.toml", "rust-toolchain.toml"):
+            path = self.root / name
+            inputs[name] = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+        record = {"format_version": 1, "tools": [{
+            "module": "github-release-execution", "tool": "cargo-dist", "version": "0.32.0",
+            "generation_options": ["generate", "--mode", "ci"], "inputs": inputs,
+            "outputs": {".github/workflows/release.yml": hashlib.sha256(
+                (self.root / ".github/workflows/release.yml").read_bytes()).hexdigest()},
+        }]}
+        (self.root / "factory/external-files.json").write_text(json.dumps(record))
+
     def refresh(self):
         self.api.get("", self.repo)
         self.api.get("/git/ref/heads/main", {"object": {"type": "commit", "sha": self.revision}})
@@ -216,6 +233,7 @@ class HandoffFixture(unittest.TestCase):
             path = self.root / "dist-workspace.toml"
             path.write_text(path.read_text().replace('installers=[]', 'installers=["homebrew"]\n'
                             'publish-jobs=["homebrew"]\ntap="owner/homebrew-tap"'))
+            self.record_external()
             self.git("add", ".")
             self.git("commit", "--amend", "--quiet", "--no-edit")
             self.revision = self.git("rev-parse", "HEAD")
@@ -394,6 +412,38 @@ class EligibilityTests(HandoffFixture):
 
 
 class DispatchTests(HandoffFixture):
+    def test_external_verification_uses_the_approved_commit_not_the_checkout(self):
+        (self.root / release.DIST_WORKFLOW).write_text("uncommitted generated change\n")
+        (self.root / "factory/external-files.json").write_text("{}")
+        (self.root / "Cargo.toml").write_text("not the approved project\n")
+        self.write_endpoints()
+        self.assertEqual(self.handoff()["merge_sha"], self.revision)
+        self.assertEqual(len(self.api.writes), 2)
+
+    def test_stale_committed_external_outputs_block_all_handoff_writes(self):
+        (self.root / release.DIST_WORKFLOW).write_text("changed after validation\n")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "stale generated file")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        self.refresh()
+        self.write_endpoints()
+        with self.assertRaisesRegex(release.ReleaseError, "external-files.json"):
+            self.handoff()
+        self.assertEqual(self.api.writes, [])
+
+    def test_missing_external_baseline_blocks_handoff_before_writes(self):
+        (self.root / "factory/external-files.json").unlink()
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "missing baseline")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        self.refresh()
+        self.write_endpoints()
+        with self.assertRaisesRegex(release.ReleaseError, "external-files.json"):
+            self.handoff()
+        self.assertEqual(self.api.writes, [])
+
     def test_exact_merge_ref_and_tag_dispatch_and_no_packaging_writes(self):
         self.write_endpoints()
         records = []
@@ -685,6 +735,35 @@ class ObservationTests(HandoffFixture):
 
 
 class SetupTests(HandoffFixture):
+    def test_external_snapshot_rejects_crlf_even_when_the_hash_matches(self):
+        path = self.root / "rust-toolchain.toml"
+        path.write_bytes(b'[toolchain]\r\nchannel="1.85"\r\n')
+        self.record_external()
+        with self.assertRaisesRegex(release.ReleaseError, "LF.*rust-toolchain.toml"):
+            release.verify_external(self.root)
+
+    def test_external_snapshot_rejects_identity_inventory_and_optional_input_changes(self):
+        baseline = (self.root / "factory/external-files.json").read_text()
+        record = json.loads(baseline)
+        changes = [
+            {"format_version": True, "tools": record["tools"]},
+            {**record, "extra": "not supported"},
+            {**record, "tools": []},
+            {**record, "tools": [{**record["tools"][0], "version": "0.31.0"}]},
+            {**record, "tools": [{**record["tools"][0], "generation_options": ["generate"]}]},
+            {**record, "tools": [{**record["tools"][0], "outputs": {"../other": "a" * 64}}]},
+        ]
+        for invalid in changes:
+            with self.subTest(record=invalid):
+                (self.root / "factory/external-files.json").write_text(json.dumps(invalid))
+                with self.assertRaisesRegex(release.ReleaseError, "external-files.json"):
+                    release.verify_external(self.root)
+        (self.root / "factory/external-files.json").write_text(baseline)
+        (self.root / ".cargo").mkdir()
+        (self.root / ".cargo/config.toml").write_text("[net]\nretry=3\n")
+        with self.assertRaisesRegex(release.ReleaseError, "external-files.json"):
+            release.verify_external(self.root)
+
     def test_standard_metadata_and_workspace_forms_have_one_configuration_source(self):
         workspace = release.local_dist(self.root)
         self.assertEqual(workspace["source"], "dist-workspace.toml")
@@ -716,19 +795,21 @@ class SetupTests(HandoffFixture):
     def test_real_pinned_generator_and_non_publishing_plan(self):
         before = (self.root / "dist-workspace.toml").read_bytes()
         release.run(["dist", "generate", "--mode", "ci"], self.root)
+        self.record_external()
         result = release.check(self.root)
         self.assertEqual(result["generation"], "success")
         self.assertEqual(result["plan"], "success")
         self.assertEqual((self.root / "dist-workspace.toml").read_bytes(), before)
         workflow = self.root / release.DIST_WORKFLOW
         workflow.write_text(workflow.read_text() + "\n# Stale generated file.\n")
-        with self.assertRaisesRegex(release.ReleaseError, "review and commit"):
+        with self.assertRaisesRegex(release.ReleaseError, "external-files.json"):
             release.check(self.root)
 
     def test_generation_check_is_pinned_non_publishing_and_actionable_when_stale(self):
         (self.root / release.DIST_WORKFLOW).write_text(
             "jobs:\n  plan:\n    steps:\n      - uses: actions/checkout@" + "a" * 40
             + " # ratchet:actions/checkout@v7\n")
+        self.record_external()
         calls = []
 
         def command(args, root):
@@ -746,6 +827,7 @@ class SetupTests(HandoffFixture):
 
     def test_selected_generated_actions_need_complete_sha_pin_coverage(self):
         (self.root / release.DIST_WORKFLOW).write_text("- uses: selected/custom-action@v1\n")
+        self.record_external()
         with self.assertRaisesRegex(release.ReleaseError, "complete SHA"):
             release.check(self.root, lambda args, root: "cargo-dist 0.32.0")
 

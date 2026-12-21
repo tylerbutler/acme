@@ -168,6 +168,18 @@ fn check_config(
         return;
     }
     check_generated_workflow(root, report);
+    let external = crate::external::verify(config, root);
+    push(
+        report,
+        "local.release.external-files",
+        external.is_ok(),
+        "external tool identity, input hashes and output hashes match the recorded baseline",
+        external.map_or_else(
+            |error| error.to_string(),
+            |()| "matches the validated snapshot; not generator authenticity".into(),
+        ),
+        "Review external changes and run acme sync with the pinned cargo-dist installed.",
+    );
     push(
         report,
         "release.automatic-handoff",

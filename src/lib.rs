@@ -9,6 +9,7 @@ pub mod coordinator;
 pub mod coordinator_event;
 pub mod dispatch;
 pub mod doctor;
+pub mod external;
 pub mod github_state;
 pub mod manifest;
 mod presets;

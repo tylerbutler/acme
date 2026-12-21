@@ -116,6 +116,25 @@ pub fn sync_repository_with_compiled_inputs(
     check: bool,
     compiled_inputs: Option<&Path>,
 ) -> Result<SyncReport, SyncError> {
+    sync_repository_with_tools(
+        config,
+        root,
+        check,
+        compiled_inputs,
+        &crate::external::SystemTools,
+    )
+}
+
+/// Use the supplied runner for fixed external-tool checks.
+///
+/// Check mode never invokes the runner.
+pub fn sync_repository_with_tools(
+    config: &FactoryConfig,
+    root: &Path,
+    check: bool,
+    compiled_inputs: Option<&Path>,
+    tools: &impl crate::external::ExternalToolRunner,
+) -> Result<SyncReport, SyncError> {
     let root = checked_root(root, "sync")?;
     crate::release::ownership_handoff(config, &root)?;
     let inventory = OwnershipInventory::builtin()?;
@@ -123,7 +142,19 @@ pub fn sync_repository_with_compiled_inputs(
     reject_existing_release_dist_handoff(config, &root, &inventory)?;
     let plan = final_byte_plan(config, &root, compiled_inputs)
         .map_err(|error| SyncError(error.to_string()))?;
-    synchronize_with_inventory(&root, check, BTreeMap::new(), plan, &inventory)
+    let mut changes = BTreeMap::new();
+    if let Some(record) = crate::external::prepare(config, &root, check, tools)? {
+        if record.before.as_ref() != Some(&record.after) {
+            changes.insert(
+                crate::external::RECORD.to_owned(),
+                Change {
+                    before: record.before,
+                    after: Some(record.after),
+                },
+            );
+        }
+    }
+    synchronize_with_inventory(&root, check, changes, plan, &inventory)
 }
 
 /// Initialize from explicitly approved bytes without replacing existing config.
@@ -179,8 +210,9 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
             report.outputs.sort();
         }
         report.notes.push(format!(
-            "Cargo-dist config is project-owned, including any one-time starter. Run `{}`; review dist-workspace.toml or Cargo.toml and cargo-dist-generated .github/workflows/release.yml before use. Acme never generates or owns cargo-dist files. Generated plan/build jobs inherit contents: write. Disabling automatic_handoff_enabled does not disable direct manual cargo-dist releases or cancel existing runs.",
-            crate::release::GENERATE
+            "Cargo-dist config is project-owned, including any one-time starter. Run `{}`, then `acme sync` with cargo-dist {} installed to validate and record external-file hashes; review the config, generated .github/workflows/release.yml and factory/external-files.json before use. Acme never generates or owns cargo-dist files. Generated plan/build jobs inherit contents: write. Disabling automatic_handoff_enabled does not disable direct manual cargo-dist releases or cancel existing runs.",
+            crate::release::GENERATE,
+            crate::release::DIST_VERSION
         ));
     }
     Ok(report)

@@ -22,6 +22,7 @@ pub use compiled::{
 pub use output::{RenderError, render_to_directory, render_to_directory_with_compiled_inputs};
 pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
+    sync_repository_with_tools,
 };
 pub(crate) use sync::{check_directories, checked_root, read_regular};
 

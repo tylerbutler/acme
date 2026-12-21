@@ -374,7 +374,8 @@ Run the pinned generator locally after setup or packaging changes:
 
 ```sh
 mise exec cargo-dist@0.32.0 -- dist generate --mode ci
-mise exec cargo-dist@0.32.0 -- dist generate --mode ci --check
+mise exec cargo-dist@0.32.0 -- acme sync
+acme sync --check
 mise exec cargo-dist@0.32.0 -- dist plan --tag vYOUR_VERSION --output-format=json
 ```
 
@@ -383,6 +384,25 @@ generated files. Do not patch generated YAML. Configure `github-action-commits`
 in project config for SHA-pinned Actions, including all selected features.
 Cargo-dist's ordinary generated jobs inherit its `contents: write` permission;
 Acme does not make those build jobs read-only.
+
+Ordinary sync runs the pinned generator's `--check` mode and records its
+identity, generation options and input/output hashes in
+`factory/external-files.json`. Review and commit that record with the
+external files. Sync does not regenerate them or add them to managed
+ownership. Repeat the validated sync after recorded inputs change, including
+Cargo version or lockfile updates in a release PR. Missing tools or failed
+checks stop sync before Acme writes.
+
+`sync --check` and `doctor` verify the snapshot without invoking cargo-dist.
+Missing or stale snapshots fail; they never refresh hashes. Release handoff
+verifies the record at the approved release merge commit. The integration CI
+check still runs cargo-dist's own generation check and non-publishing plan.
+Disabling the module preserves the external files and snapshot.
+
+Keep recorded text files LF-only. On CRLF checkouts, set `text eol=lf` for
+snapshot paths in `.gitattributes` and convert existing files before sync.
+Avoid content-changing Git filters on these paths. Acme never rewrites line
+endings to make hashes match.
 
 Acme owns only `.github/workflows/acme-release.yml`,
 `.github/workflows/acme-release-check.yml`,
