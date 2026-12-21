@@ -1,3 +1,0 @@
-kind: Fixed
-body: Report a passing Changie changelog check when a pull request adds an entry, instead of saying the check failed before completing.
-time: 2026-12-19T21:18:15.524261158-08:00

@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.0] - 2026-12-21
+
+### Breaking
+
+- Replace Acme cargo-dist publishing and mirrored packaging settings with project-owned cargo-dist configuration, default-off automatic handoff, and integrated release checks and status. Existing installations require an explicit ownership handoff.
+
+### Added
+
+- Opt into issue management to install a repository-specific GitHub Actions workflow for manual previews, scheduled checks and bounded repairs. Inference, schedules and writes require separate approval.
+- Automatic release-label handoff for Changie release preparation.
+- Verify module external-tool inputs and generated outputs with snapshots recorded automatically by sync, starting with cargo-dist.
+
+### Changed
+
+- Allow projects to omit [acme.bootstrap] metadata when they have no bootstrap history to record.
+
+### Fixed
+
+- Allow supported Cargo settings for cargo-dist releases and release-enabled init without changing package publication settings.
+- Allow sync to clean up unchanged managed outputs explicitly retired by their former module during upgrades, without adopting unowned retired files.
+- Report a passing Changie changelog check when a pull request adds an entry, instead of saying the check failed before completing.
+
 ## [0.8.0] - 2026-12-17
 
 ### Features

@@ -1,3 +1,0 @@
-kind: Added
-body: Opt into issue management to install a repository-specific GitHub Actions workflow for manual previews, scheduled checks and bounded repairs. Inference, schedules and writes require separate approval.
-time: 2026-12-18T18:18:33.70215-08:00
