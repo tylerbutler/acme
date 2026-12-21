@@ -2989,9 +2989,10 @@ fn missing_or_duplicate_managed_labels_fail() {
 
 #[test]
 fn authentication_and_permission_errors_are_unsuccessful_without_leaking_values() {
-    let config =
+    let mut config =
         FactoryConfig::load(Path::new(ROOT).join("tests/fixtures/factory-cargo-dist.toml"))
             .expect("fixture config");
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
     for (error, observed) in [
         (
             GitHubError::AuthenticationRequired,
@@ -3004,7 +3005,7 @@ fn authentication_and_permission_errors_are_unsuccessful_without_leaking_values(
         github.error = Some(error);
         let report = run_doctor(&config, Path::new(ROOT), &github);
         assert!(!report.is_success());
-        assert!(report.to_string().contains(observed));
+        assert!(report.to_string().contains(observed), "{report}");
         assert!(!report.to_string().contains("secret-value"));
     }
 }
