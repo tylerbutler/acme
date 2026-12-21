@@ -89,7 +89,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
       - name: Prepare release pull request
-        uses: tylerbutler/actions/changie-release@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/changie-release@main
+        uses: tylerbutler/actions/changie-release@e00761127303f57a7d427f0a4a87b5a1618025ed # ratchet:tylerbutler/actions/changie-release@main
         with:
           version: auto
           changie-version: ${{ steps.trusted-version.outputs.action-version }}
