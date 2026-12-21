@@ -6,9 +6,10 @@ versionExt: md
 versionFormat: '## [{{.VersionNoPrefix}}] - {{.Time.Format "2006-01-02"}}'
 kindFormat: '### {{.Kind}}'
 changeFormat: '- {{.Body}}'
+# Restore major for Breaking and Removed when adopting 1.0.
 kinds:
   - label: Breaking
-    auto: major
+    auto: minor
   - label: Added
     auto: minor
   - label: Changed
@@ -16,7 +17,7 @@ kinds:
   - label: Deprecated
     auto: minor
   - label: Removed
-    auto: major
+    auto: minor
   - label: Fixed
     auto: patch
   - label: Security
