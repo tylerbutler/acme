@@ -956,9 +956,18 @@ fn output_substitutions(
             config,
             release_label,
             preparation_acme_version,
+            preparation_config_path,
         } => {
-            let mut values =
-                release_intent_substitutions(config, preparation_acme_version.is_some())?;
+            let config_argument = if preparation_config_path == "factory/factory.toml" {
+                String::new()
+            } else {
+                format!(" --config {}", shell_argument(preparation_config_path))
+            };
+            let mut values = release_intent_substitutions(
+                config,
+                preparation_acme_version.is_some(),
+                &config_argument,
+            )?;
             values.push((
                 "SNAPSHOT_SETUP",
                 preparation_acme_version
@@ -972,6 +981,7 @@ fn output_substitutions(
                             "@@ACME_PREPARATION_DIST_VERSION@@",
                             &yaml_scalar(crate::release::DIST_VERSION),
                         )
+                        .replace("@@ACME_PREPARATION_CONFIG_ARGUMENT@@", &config_argument)
                     }),
             ));
             values.push((
@@ -1453,6 +1463,7 @@ fn ruleset_substitutions(
 fn release_intent_substitutions(
     config: &crate::config::ReleaseIntentModuleConfig,
     prepare_external: bool,
+    preparation_config_argument: &str,
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
     let runs_on = match config.runs_on {
         crate::config::ReleaseRunner::Ubuntu2604 => "ubuntu-26.04",
@@ -1490,7 +1501,11 @@ fn release_intent_substitutions(
                 ),
                 (
                     "LOCK_REFRESH",
-                    changie_post_batch_command(changie, prepare_external),
+                    changie_post_batch_command(
+                        changie,
+                        prepare_external,
+                        preparation_config_argument,
+                    ),
                 ),
             ]);
         }
@@ -1518,6 +1533,7 @@ fn release_intent_substitutions(
 fn changie_post_batch_command(
     changie: &crate::config::ChangieReleaseIntentConfig,
     prepare_external: bool,
+    preparation_config_argument: &str,
 ) -> String {
     if prepare_external {
         let mut commands = Vec::new();
@@ -1525,10 +1541,15 @@ fn changie_post_batch_command(
             commands.push("cargo update --workspace".to_owned());
         }
         if let Some(command) = &changie.prepare_command {
-            // Isolate project exits and shell operators from the fixed recording step.
-            commands.push(format!("(\n{command}\n)"));
+            // A separate Bash process preserves failure checks inside an AND list.
+            commands.push(format!(
+                "bash -e -o pipefail -c {}",
+                shell_argument(command)
+            ));
         }
-        commands.push("\"$ACME_PREPARATION_BIN\" prepare-release".to_owned());
+        commands.push(format!(
+            "\"$ACME_PREPARATION_BIN\" prepare-release{preparation_config_argument}"
+        ));
         return format!(
             "\n          post-batch-command: {}",
             yaml_scalar(&commands.join(" && "))
@@ -1548,6 +1569,10 @@ fn changie_post_batch_command(
             format!("\n          post-batch-command: {}", yaml_scalar(command))
         }
     }
+}
+
+fn shell_argument(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 fn render_bypass_actor(actor: &BypassActorConfig) -> String {

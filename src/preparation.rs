@@ -33,6 +33,17 @@ fn relative(path: &Path) -> Result<&str, SyncError> {
     Ok(text)
 }
 
+pub(crate) fn relative_config_path(root: &Path, path: &Path) -> Result<String, SyncError> {
+    let path = crate::render::resolve_os_root_alias(path);
+    let path = if path.is_absolute() {
+        path.strip_prefix(root)
+            .map_err(|_| error("config must be inside the checkout"))?
+    } else {
+        &path
+    };
+    relative(path).map(str::to_owned)
+}
+
 fn git(root: &Path, arguments: &[&str]) -> Result<Vec<u8>, SyncError> {
     let output = Command::new("git")
         .args(["--no-replace-objects", "--literal-pathspecs"])
@@ -123,6 +134,48 @@ fn version_changes(
         ));
     }
     Ok(prepared)
+}
+
+fn lock_root<'a>(lock: &'a mut toml::Value, name: &str) -> Result<&'a mut toml::Value, SyncError> {
+    let packages = lock
+        .get_mut("package")
+        .and_then(toml::Value::as_array_mut)
+        .ok_or_else(|| error("Cargo.lock requires package records"))?;
+    let mut roots = packages.iter_mut().filter(|package| {
+        package.get("name").and_then(toml::Value::as_str) == Some(name)
+            && package.get("source").is_none()
+    });
+    let root = roots
+        .next()
+        .ok_or_else(|| error("Cargo.lock requires one root package"))?;
+    if roots.next().is_some() {
+        return Err(error("Cargo.lock requires one root package"));
+    }
+    Ok(root)
+}
+
+fn lock_changes(before: &[u8], after: &[u8], cargo: &toml::Value) -> Result<(), SyncError> {
+    let mut original = document(before, "Cargo.lock")?;
+    let mut normalized = document(after, "Cargo.lock")?;
+    let name = cargo
+        .get("package")
+        .and_then(|package| package.get("name"))
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| error("missing Cargo package name"))?;
+    let approved = lock_root(&mut original, name)?
+        .get("version")
+        .filter(|value| value.is_str())
+        .ok_or_else(|| error("Cargo.lock root version must be a string"))?
+        .clone();
+    let prepared = lock_root(&mut normalized, name)?
+        .get_mut("version")
+        .filter(|value| value.is_str())
+        .ok_or_else(|| error("Cargo.lock root version must be a string"))?;
+    *prepared = approved;
+    if original != normalized {
+        return Err(error("Cargo.lock changed outside the root package version"));
+    }
+    Ok(())
 }
 
 fn capture_protected(
@@ -252,27 +305,20 @@ fn prepare_release_with_tools(
     if top != root {
         return Err(error("run from the Git checkout root"));
     }
-    let config_path = if config_path.is_absolute() {
-        config_path
-            .strip_prefix(&root)
-            .map_err(|_| error("config must be inside the checkout"))?
-    } else {
-        config_path
-    };
-    let config_path = relative(config_path)?;
+    let config_path = relative_config_path(&root, config_path)?;
     let revision = head(&root)?;
     let mut protected = capture_protected(
         &root,
         &revision,
         &[
-            config_path,
+            &config_path,
             MANAGED_RECORD,
             ".mise.toml",
             "mise.toml",
             ".changie.yaml",
         ],
     )?;
-    let config_bytes = required(&root, config_path)?;
+    let config_bytes = required(&root, &config_path)?;
     let loaded = FactoryConfig::from_toml(std::str::from_utf8(&config_bytes).map_err(error)?)
         .map_err(error)?;
     let config = &loaded;
@@ -317,6 +363,9 @@ fn prepare_release_with_tools(
         &required(&root, "Cargo.toml")?,
         &intent.version_files,
     )?;
+    let before_lock = tracked(&root, &revision, "Cargo.lock")?
+        .ok_or_else(|| error("missing trusted Cargo.lock"))?;
+    lock_changes(&before_lock, &required(&root, "Cargo.lock")?, &cargo)?;
     release::preflight(config, &root)?;
     release_intent::preflight(config, &root).map_err(error)?;
     let captured = external::snapshot(&root, definition)?;

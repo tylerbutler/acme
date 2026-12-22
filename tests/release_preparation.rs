@@ -213,6 +213,49 @@ fn version_bump_preparation_changes_only_the_snapshot_and_is_repeatable() {
 }
 
 #[test]
+fn unrelated_lockfile_changes_do_not_advance_the_snapshot() {
+    let dependency = "\n[[package]]\nname = \"dependency\"\nversion = \"2.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"reviewed\"\n";
+    for (before, after) in [
+        (LOCK.to_owned(), format!("{LOCK}{dependency}")),
+        (
+            format!("{LOCK}{dependency}"),
+            format!("{LOCK}{}", dependency.replace("2.0.0", "2.0.1")),
+        ),
+        (
+            format!("{LOCK}{dependency}"),
+            format!("{LOCK}{}", dependency.replace("reviewed", "changed")),
+        ),
+        (format!("{LOCK}{dependency}"), LOCK.to_owned()),
+    ] {
+        let project = Project::new();
+        project.write("Cargo.lock", &before);
+        let config = FactoryConfig::load(project.0.join("factory/factory.toml")).unwrap();
+        sync_repository_with_tools(&config, &project.0, false, None, &CheckedTool).unwrap();
+        project.git(&["add", "."]);
+        project.git(&[
+            "-c",
+            "user.name=Acme test",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "Approved dependency baseline",
+        ]);
+        let record = project.bytes("factory/external-files.json");
+        project.bump();
+        project.write("Cargo.lock", &after.replacen("1.2.3", "1.2.4", 1));
+        let result = project.prepare(&[], "");
+        assert!(
+            !result.status.success(),
+            "unrelated lock change was recorded: {}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        assert_eq!(record, project.bytes("factory/external-files.json"));
+    }
+}
+
+#[test]
 fn prepare_release_rejects_unsupported_and_duplicate_arguments() {
     for (arguments, expected) in [
         (vec!["--check", "--check"], "--check must be specified once"),

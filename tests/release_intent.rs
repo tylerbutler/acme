@@ -247,7 +247,12 @@ fn changie_handoff_uses_the_selected_publishers_literal_release_label() {
 }
 
 #[cfg(unix)]
-fn run_post_batch(project: &TempProject, workflow: &str, fail_lock: bool) -> std::process::Output {
+fn run_post_batch(
+    project: &TempProject,
+    workflow: &str,
+    fail_lock: bool,
+    expected_config: Option<&str>,
+) -> std::process::Output {
     use std::os::unix::fs::PermissionsExt;
 
     let scalar = workflow
@@ -266,7 +271,12 @@ fn run_post_batch(project: &TempProject, workflow: &str, fail_lock: bool) -> std
         ),
         (
             "acme",
-            "#!/bin/sh\n[ \"$*\" = prepare-release ] || exit 98\nprintf 'snapshot\\n' >> \"$ORDER\"\n",
+            "#!/bin/sh\n[ \"$1\" = prepare-release ] || exit 98\nshift\n\
+             if [ \"$1\" = --check ]; then shift; fi\n\
+             if [ -n \"$EXPECTED_CONFIG_PATH\" ]; then\n\
+               [ \"$#\" = 2 ] && [ \"$1\" = --config ] && [ \"$2\" = \"$EXPECTED_CONFIG_PATH\" ] || exit 98\n\
+             else [ \"$#\" = 0 ] || exit 98; fi\n\
+             printf 'snapshot\\n' >> \"$ORDER\"\n",
         ),
     ] {
         project.write(&format!("tools/{name}"), script);
@@ -284,6 +294,7 @@ fn run_post_batch(project: &TempProject, workflow: &str, fail_lock: bool) -> std
         .env("ACME_PREPARATION_BIN", project.0.join("tools/acme"))
         .env("ORDER", project.0.join("order"))
         .env("FAIL_LOCK", if fail_lock { "true" } else { "false" })
+        .env("EXPECTED_CONFIG_PATH", expected_config.unwrap_or(""))
         .current_dir(&project.0)
         .output()
         .unwrap()
@@ -309,7 +320,7 @@ fn cargo_dist_post_batch_records_snapshot_after_lock_and_project_preparation() {
             render(&document, &project.0, &out).unwrap();
             let workflow =
                 fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
-            let result = run_post_batch(&project, &workflow, false);
+            let result = run_post_batch(&project, &workflow, false, None);
             assert!(
                 result.status.success(),
                 "{}",
@@ -337,6 +348,9 @@ fn cargo_dist_post_batch_stops_before_snapshot_when_native_preparation_fails() {
     for (command, fail_lock) in [
         ("printf 'project\\n' >> \"$ORDER\" || true", true),
         ("printf 'project\\n' >> \"$ORDER\"; exit 23", false),
+        ("set -e; false; printf 'continued\\n' >> \"$ORDER\"", false),
+        ("false; printf 'continued\\n' >> \"$ORDER\"", false),
+        ("false | cat; printf 'continued\\n' >> \"$ORDER\"", false),
     ] {
         let (project, document) = cargo_dist_changie_project();
         let document = format!(
@@ -348,7 +362,7 @@ fn cargo_dist_post_batch_stops_before_snapshot_when_native_preparation_fails() {
         render(&document, &project.0, &out).unwrap();
         let workflow =
             fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
-        let result = run_post_batch(&project, &workflow, fail_lock);
+        let result = run_post_batch(&project, &workflow, fail_lock, None);
         assert!(!result.status.success());
         let order = fs::read_to_string(project.0.join("order")).unwrap_or_default();
         assert!(!order.contains("snapshot"));
@@ -356,6 +370,50 @@ fn cargo_dist_post_batch_stops_before_snapshot_when_native_preparation_fails() {
             assert!(order.is_empty());
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
+    let (project, document) = cargo_dist_changie_project();
+    let config_path = "config/owner's approved.toml";
+    project.write(config_path, document);
+    let out = project.0.join("out");
+    let result = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .args(["render", "--config", config_path, "--output"])
+        .arg(&out)
+        .current_dir(&project.0)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let workflow = fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
+    let result = run_post_batch(&project, &workflow, false, Some(config_path));
+    assert!(
+        result.status.success(),
+        "post-batch ignored the selected config: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let (_, preflight) = workflow
+        .split_once("      - name: Validate release preparation baseline\n")
+        .unwrap();
+    let script = literal_block_scalar(preflight, "run").unwrap();
+    let result = Command::new("bash")
+        .args(["-c", &script])
+        .env("ACME_PREPARATION_BIN", project.0.join("tools/acme"))
+        .env("ORDER", project.0.join("order"))
+        .env("EXPECTED_CONFIG_PATH", config_path)
+        .current_dir(&project.0)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "baseline preflight ignored the selected config: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }
 
 #[test]

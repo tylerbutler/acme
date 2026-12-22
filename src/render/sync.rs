@@ -1,5 +1,6 @@
 use super::{
-    BytePlan, CiManagement, build_render_plan, final_byte_plan, init, m2_byte_plan_with_inputs,
+    BytePlan, CiManagement, build_render_plan_for_root, final_byte_plan, init,
+    m2_byte_plan_with_inputs,
 };
 use crate::agent_catalog::agent_modules;
 use crate::presets::{self, LibraryInputs, Preset};
@@ -176,7 +177,8 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
         .map_err(|error| SyncError(format!("approved config is not UTF-8: {error}")))?;
     let config = FactoryConfig::from_toml(text).map_err(|error| SyncError(error.to_string()))?;
     init::validate_config(&config)?;
-    let render_plan = build_render_plan(&config).map_err(|error| SyncError(error.to_string()))?;
+    let render_plan =
+        build_render_plan_for_root(&config, root).map_err(|error| SyncError(error.to_string()))?;
     let preset = presets::select(&config).map_err(|error| SyncError(error.to_string()))?;
     let root = checked_root(root, "sync")?;
     reject_initialized(&root)?;

@@ -302,13 +302,16 @@ changing module ownership or introducing a user-configurable hook:
    depend on crates.io publication or GitHub release assets. Provision exact
    cargo-dist `0.32.0` and verify both installed tool versions.
 2. Run `acme prepare-release --check` before obtaining the release App token.
+Pass the selected checkout-relative config path to both preparation
+invocations when it differs from `factory/factory.toml`.
    A missing, stale or unsafe baseline fails preparation. Tools are selected
    from the trusted base, not from release-PR edits.
 3. Let the existing pinned Changie action batch versions and changelog files.
    Run the fixed lock refresh when enabled, then any project `prepare_command`,
    then the fixed `acme prepare-release` writer as the final post-batch command.
-   Group the project command in a subshell so its shell operators or exits
-   cannot bypass recording. Propagate lock, project and recording failures.
+   Run the project command in a separate Bash process with failure and pipeline
+   checks, so shell operators or exits cannot bypass recording. Propagate lock,
+   project and recording failures, including intermediate command failures.
 4. Require the complete recording operation to succeed before the action
    commits or updates the release PR. Include `factory/external-files.json`
    with the native release changes. Keep the job's `contents: read` permission

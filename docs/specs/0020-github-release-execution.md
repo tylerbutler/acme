@@ -999,8 +999,9 @@ assets to match both their hashes and trusted HEAD bytes. Also protect the
 root mise configuration and `.changie.yaml`. These checks do not compile
 agent workflows or claim fresh generation of managed assets.
 
-Permit only configured string-valued Cargo.toml version fields and expected
-Cargo.lock updates to advance recorded native inputs. Normalize the permitted
+Permit only configured string-valued Cargo.toml version fields and the matching
+root-package Cargo.lock version to advance recorded native inputs. Reject
+unrelated dependency, checksum or lockfile metadata changes. Normalize the permitted
 version fields and compare the remaining TOML data; native-editor formatting
 changes do not authorize changes to other values. Preserve the existing
 single-root-package restriction. Other external inputs, optional-input

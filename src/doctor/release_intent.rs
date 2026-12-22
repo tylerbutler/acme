@@ -27,7 +27,7 @@ pub(super) fn check_local(config: &FactoryConfig, root: &Path, report: &mut Doct
         "Fix the selected tool's authored inputs and exact root mise pin; doctor never runs release tools.",
     );
 
-    let expected_workflows = expected_release_intent_workflows(config);
+    let expected_workflows = expected_release_intent_workflows(config, root);
     for path in WORKFLOWS {
         let expected = expected_workflows
             .as_ref()
@@ -153,9 +153,10 @@ fn enabled(config: &FactoryConfig) -> Option<&ReleaseIntentModuleConfig> {
 
 fn expected_release_intent_workflows(
     config: &FactoryConfig,
+    root: &Path,
 ) -> Option<BTreeMap<&'static str, Vec<u8>>> {
     let preset = crate::presets::select(config).ok()?;
-    let plan = crate::render::build_render_plan(config).ok()?;
+    let plan = crate::render::build_render_plan_for_root(config, root).ok()?;
     let mut workflows = BTreeMap::new();
     for output in &plan.outputs {
         if output.module == "release_intent" {

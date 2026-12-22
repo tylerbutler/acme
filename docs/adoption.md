@@ -408,12 +408,15 @@ The fixed `acme prepare-release [--check] [--config PATH]` operation runs from
 the Git checkout root. It requires an existing validated baseline, unchanged
 approved config and managed assets, and a concrete Acme pin matching the
 running binary. It permits configured Cargo version-field changes and expected
-lockfile updates, but rejects changes to other external inputs or the generated
+root-package lockfile version updates, but rejects dependency resolution changes,
+changes to other external inputs or the generated
 publisher. It runs cargo-dist's pinned generation check and non-publishing plan,
 then replaces only `factory/external-files.json`. It never compiles agents,
 runs full factory sync or regenerates cargo-dist files. Project preparation
-commands run in a subshell so their shell operators or exits cannot bypass the
-fixed recorder.
+commands run in a separate Bash process with failure and pipeline checks.
+Their shell operators or exits cannot bypass the fixed recorder. Both
+preparation invocations use the checkout-relative config path selected by
+file-based render/sync, including when handoff is disabled.
 
 `prepare-release --check` verifies the baseline without cargo-dist or
 writes. The workflow runs this preflight before obtaining its App token.
