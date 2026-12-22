@@ -78,7 +78,7 @@ jobs:
           set -euo pipefail
           actual="$(mise ls --current --json changie | jq -er 'if type == "array" and length == 1 then .[0].requested_version else error("expected one Changie version") end')"
           [[ "$actual" == "$EXPECTED_VERSION" ]]
-      - name: Create scoped release App token
+@@ACME_SNAPSHOT_SETUP@@      - name: Create scoped release App token
         id: app-token
         uses: @@ACME_PIN_ACTIONS_CREATE_GITHUB_APP_TOKEN@@
         with:

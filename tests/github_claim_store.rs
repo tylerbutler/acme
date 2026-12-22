@@ -24,7 +24,7 @@ const MERGE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const GENESIS: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
 fn sha(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn b64(bytes: &[u8]) -> String {

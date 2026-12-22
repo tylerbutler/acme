@@ -48,7 +48,7 @@ pub(crate) struct ToolDefinition {
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Record {
+pub(crate) struct Record {
     format_version: u32,
     tools: Vec<ToolRecord>,
 }
@@ -84,7 +84,7 @@ fn selected(config: &FactoryConfig) -> Option<&'static ToolDefinition> {
 }
 
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn file_hash(path: &str, bytes: &[u8]) -> Result<String, SyncError> {
@@ -96,14 +96,21 @@ fn file_hash(path: &str, bytes: &[u8]) -> Result<String, SyncError> {
     Ok(hash(bytes))
 }
 
-fn snapshot(root: &Path, definition: &ToolDefinition) -> Result<Record, SyncError> {
+pub(crate) fn snapshot(root: &Path, definition: &ToolDefinition) -> Result<Record, SyncError> {
+    snapshot_from(definition, |path| read_regular(&root.join(path)))
+}
+
+pub(crate) fn snapshot_from(
+    definition: &ToolDefinition,
+    mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>, SyncError>,
+) -> Result<Record, SyncError> {
     let inputs = definition
         .inputs
         .iter()
         .map(|path| {
             Ok((
                 (*path).to_owned(),
-                read_regular(&root.join(path))?
+                read(path)?
                     .map(|bytes| file_hash(path, &bytes))
                     .transpose()?,
             ))
@@ -113,7 +120,7 @@ fn snapshot(root: &Path, definition: &ToolDefinition) -> Result<Record, SyncErro
         .outputs
         .iter()
         .map(|path| {
-            let bytes = read_regular(&root.join(path))?
+            let bytes = read(path)?
                 .filter(|bytes| !bytes.is_empty())
                 .ok_or_else(|| error(format!("missing or empty external output: {path}")))?;
             Ok(((*path).to_owned(), file_hash(path, &bytes)?))
@@ -136,7 +143,7 @@ fn snapshot(root: &Path, definition: &ToolDefinition) -> Result<Record, SyncErro
     })
 }
 
-fn parse(bytes: &[u8], definition: &ToolDefinition) -> Result<Record, SyncError> {
+pub(crate) fn parse(bytes: &[u8], definition: &ToolDefinition) -> Result<Record, SyncError> {
     let record: Record = serde_json::from_slice(bytes)
         .map_err(|source| error(format!("invalid record: {source}")))?;
     if record.format_version != 1 || record.tools.len() != 1 {

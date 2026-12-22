@@ -955,8 +955,35 @@ fn output_substitutions(
         TemplateInputs::ReleaseIntent {
             config,
             release_label,
+            preparation_acme_version,
+            preparation_config_path,
         } => {
-            let mut values = release_intent_substitutions(config)?;
+            let config_argument = if preparation_config_path == "factory/factory.toml" {
+                String::new()
+            } else {
+                format!(" --config {}", shell_argument(preparation_config_path))
+            };
+            let mut values = release_intent_substitutions(
+                config,
+                preparation_acme_version.is_some(),
+                &config_argument,
+            )?;
+            values.push((
+                "SNAPSHOT_SETUP",
+                preparation_acme_version
+                    .as_ref()
+                    .map_or_else(String::new, |version| {
+                        include_str!(
+                            "../../modules/release-intent/assets/prepare-release-tools.yml.tmpl"
+                        )
+                        .replace("@@ACME_PREPARATION_VERSION@@", &yaml_scalar(version))
+                        .replace(
+                            "@@ACME_PREPARATION_DIST_VERSION@@",
+                            &yaml_scalar(crate::release::DIST_VERSION),
+                        )
+                        .replace("@@ACME_PREPARATION_CONFIG_ARGUMENT@@", &config_argument)
+                    }),
+            ));
             values.push((
                 "RELEASE_LABEL",
                 yaml_scalar(
@@ -1435,6 +1462,8 @@ fn ruleset_substitutions(
 
 fn release_intent_substitutions(
     config: &crate::config::ReleaseIntentModuleConfig,
+    prepare_external: bool,
+    preparation_config_argument: &str,
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
     let runs_on = match config.runs_on {
         crate::config::ReleaseRunner::Ubuntu2604 => "ubuntu-26.04",
@@ -1472,22 +1501,11 @@ fn release_intent_substitutions(
                 ),
                 (
                     "LOCK_REFRESH",
-                    match (
-                        changie.update_cargo_lock,
-                        changie.prepare_command.as_deref(),
-                    ) {
-                        (true, None) => {
-                            "\n          post-batch-command: cargo update --workspace".to_owned()
-                        }
-                        (false, None) => String::new(),
-                        (true, Some(command)) => format!(
-                            "\n          post-batch-command: {}",
-                            yaml_scalar(&format!("cargo update --workspace && {command}"))
-                        ),
-                        (false, Some(command)) => {
-                            format!("\n          post-batch-command: {}", yaml_scalar(command))
-                        }
-                    },
+                    changie_post_batch_command(
+                        changie,
+                        prepare_external,
+                        preparation_config_argument,
+                    ),
                 ),
             ]);
         }
@@ -1510,6 +1528,51 @@ fn release_intent_substitutions(
         }
     }
     Ok(values)
+}
+
+fn changie_post_batch_command(
+    changie: &crate::config::ChangieReleaseIntentConfig,
+    prepare_external: bool,
+    preparation_config_argument: &str,
+) -> String {
+    if prepare_external {
+        let mut commands = Vec::new();
+        if changie.update_cargo_lock {
+            commands.push("cargo update --workspace".to_owned());
+        }
+        if let Some(command) = &changie.prepare_command {
+            // A separate Bash process preserves failure checks inside an AND list.
+            commands.push(format!(
+                "bash -e -o pipefail -c {}",
+                shell_argument(command)
+            ));
+        }
+        commands.push(format!(
+            "\"$ACME_PREPARATION_BIN\" prepare-release{preparation_config_argument}"
+        ));
+        return format!(
+            "\n          post-batch-command: {}",
+            yaml_scalar(&commands.join(" && "))
+        );
+    }
+    match (
+        changie.update_cargo_lock,
+        changie.prepare_command.as_deref(),
+    ) {
+        (true, None) => "\n          post-batch-command: cargo update --workspace".to_owned(),
+        (false, None) => String::new(),
+        (true, Some(command)) => format!(
+            "\n          post-batch-command: {}",
+            yaml_scalar(&format!("cargo update --workspace && {command}"))
+        ),
+        (false, Some(command)) => {
+            format!("\n          post-batch-command: {}", yaml_scalar(command))
+        }
+    }
+}
+
+fn shell_argument(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 fn render_bypass_actor(actor: &BypassActorConfig) -> String {

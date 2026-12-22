@@ -240,7 +240,7 @@ fn run_existing_cli_doctor(
     compiled_inputs: Option<&Path>,
     report: &mut DoctorReport,
 ) {
-    let render_plan = match crate::render::build_render_plan(config) {
+    let render_plan = match crate::render::build_render_plan_for_root(config, root) {
         Ok(plan) => plan,
         Err(error) => {
             push(
@@ -377,7 +377,7 @@ fn run_planned_doctor(
     preset: Preset,
     report: &mut DoctorReport,
 ) {
-    let render_plan = match crate::render::build_render_plan(config) {
+    let render_plan = match crate::render::build_render_plan_for_root(config, root) {
         Ok(plan) => plan,
         Err(error) => {
             push(

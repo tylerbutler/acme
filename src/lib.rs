@@ -12,6 +12,7 @@ pub mod doctor;
 pub mod external;
 pub mod github_state;
 pub mod manifest;
+pub mod preparation;
 mod presets;
 mod release;
 pub(crate) mod release_intent;

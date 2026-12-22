@@ -2,9 +2,6 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "FactoryDocument",
   "type": "object",
-  "required": [
-    "acme"
-  ],
   "properties": {
     "acme": {
       "allOf": [
@@ -17,10 +14,6 @@
               "modules": {
                 "properties": {
                   "release": {
-                    "required": [
-                      "enabled",
-                      "implementation"
-                    ],
                     "properties": {
                       "enabled": {
                         "const": true
@@ -28,7 +21,11 @@
                       "implementation": {
                         "const": "cargo-dist"
                       }
-                    }
+                    },
+                    "required": [
+                      "enabled",
+                      "implementation"
+                    ]
                   }
                 }
               }
@@ -64,10 +61,6 @@
               "modules": {
                 "properties": {
                   "release": {
-                    "required": [
-                      "enabled",
-                      "implementation"
-                    ],
                     "properties": {
                       "enabled": {
                         "const": true
@@ -75,7 +68,11 @@
                       "implementation": {
                         "const": "rust_coordinated"
                       }
-                    }
+                    },
+                    "required": [
+                      "enabled",
+                      "implementation"
+                    ]
                   }
                 }
               }
@@ -103,10 +100,6 @@
               "modules": {
                 "properties": {
                   "release": {
-                    "required": [
-                      "enabled",
-                      "implementation"
-                    ],
                     "properties": {
                       "enabled": {
                         "const": true
@@ -114,7 +107,11 @@
                       "implementation": {
                         "const": "trellis_hex"
                       }
-                    }
+                    },
+                    "required": [
+                      "enabled",
+                      "implementation"
+                    ]
                   }
                 }
               }
@@ -136,13 +133,12 @@
       ]
     }
   },
+  "required": [
+    "acme"
+  ],
   "definitions": {
     "AcmeToolchainConfig": {
       "type": "object",
-      "required": [
-        "bootstrap",
-        "target_version"
-      ],
       "properties": {
         "bootstrap": {
           "type": "boolean"
@@ -151,16 +147,14 @@
           "type": "string"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "bootstrap",
+        "target_version"
+      ]
     },
     "BootstrapConfig": {
       "type": "object",
-      "required": [
-        "deferred",
-        "golden_source",
-        "live_loop_verified",
-        "milestone"
-      ],
       "properties": {
         "deferred": {
           "type": "array",
@@ -178,16 +172,16 @@
           "type": "string"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "milestone",
+        "golden_source",
+        "live_loop_verified",
+        "deferred"
+      ]
     },
     "BudgetConfig": {
       "type": "object",
-      "required": [
-        "enforce_ai_credits",
-        "enforce_monthly",
-        "max_ai_credits_per_run",
-        "reason"
-      ],
       "properties": {
         "enforce_ai_credits": {
           "type": "boolean"
@@ -198,21 +192,22 @@
         "max_ai_credits_per_run": {
           "type": "integer",
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 0
         },
         "reason": {
           "type": "string"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "enforce_monthly",
+        "enforce_ai_credits",
+        "max_ai_credits_per_run",
+        "reason"
+      ]
     },
     "BuildCloudEngineConfig": {
       "type": "object",
-      "required": [
-        "engine",
-        "model",
-        "token_secret"
-      ],
       "properties": {
         "controller_model": {
           "anyOf": [
@@ -244,25 +239,15 @@
           "type": "string"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "model",
+        "token_secret"
+      ]
     },
     "BuildCloudModuleConfig": {
       "type": "object",
-      "required": [
-        "assignment_enabled",
-        "enabled",
-        "gate",
-        "max_pull_requests",
-        "max_repositories",
-        "needs",
-        "provides",
-        "staged",
-        "target_minutes",
-        "token_configured",
-        "token_secret",
-        "token_verified",
-        "workflow_enabled"
-      ],
       "properties": {
         "assignment_enabled": {
           "type": "boolean"
@@ -276,12 +261,12 @@
         "max_pull_requests": {
           "type": "integer",
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 0
         },
         "max_repositories": {
           "type": "integer",
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 0
         },
         "needs": {
           "type": "array",
@@ -301,7 +286,7 @@
         "target_minutes": {
           "type": "integer",
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 0
         },
         "token_configured": {
           "type": "boolean"
@@ -316,21 +301,31 @@
           "type": "boolean"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "gate",
+        "staged",
+        "workflow_enabled",
+        "assignment_enabled",
+        "token_secret",
+        "token_configured",
+        "token_verified",
+        "max_repositories",
+        "max_pull_requests",
+        "target_minutes",
+        "needs",
+        "provides"
+      ]
     },
     "BypassActorConfig": {
       "type": "object",
-      "required": [
-        "actor_id",
-        "actor_type",
-        "bypass_mode"
-      ],
       "properties": {
         "actor_id": {
           "type": "integer",
           "format": "int64",
-          "exclusiveMaximum": 9.223372036854776e+18,
-          "minimum": 1.0
+          "exclusiveMaximum": 9223372036854775808,
+          "minimum": 1
         },
         "actor_type": {
           "$ref": "#/definitions/BypassActorType"
@@ -339,7 +334,12 @@
           "$ref": "#/definitions/BypassMode"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "actor_type",
+        "actor_id",
+        "bypass_mode"
+      ]
     },
     "BypassActorType": {
       "type": "string",
@@ -358,28 +358,25 @@
     },
     "ChangieReleaseIntentConfig": {
       "type": "object",
-      "required": [
-        "version_files"
-      ],
       "properties": {
         "missing_entry_hint": {
-          "default": null,
           "type": [
             "string",
             "null"
           ],
+          "default": null,
           "not": {
             "pattern": "\\$\\{\\{"
           },
           "pattern": "^[^\\x00-\\x1f\\x7f]*$"
         },
         "pr_title_template": {
-          "default": "Release {version}",
           "type": "string",
+          "default": "Release {version}",
+          "minLength": 1,
           "not": {
             "pattern": "\\$\\{\\{"
           },
-          "minLength": 1,
           "pattern": "^(?:[^{}\\x00-\\x1f\\x7f]|\\{version\\})+$"
         },
         "prepare_command": {
@@ -389,8 +386,8 @@
           ]
         },
         "update_cargo_lock": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "version_files": {
           "type": "array",
@@ -411,15 +408,18 @@
           "minItems": 1
         },
         "version_source": {
-          "default": "mise",
           "allOf": [
             {
               "$ref": "#/definitions/ReleaseVersionSource"
             }
-          ]
+          ],
+          "default": "mise"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "version_files"
+      ]
     },
     "CiImplementation": {
       "type": "string",
@@ -438,14 +438,6 @@
     },
     "CiModuleConfig": {
       "type": "object",
-      "required": [
-        "commands",
-        "enabled",
-        "gate",
-        "provides",
-        "required_checks",
-        "step_names"
-      ],
       "properties": {
         "commands": {
           "type": "array",
@@ -480,12 +472,12 @@
           ]
         },
         "management": {
-          "default": "generated",
           "allOf": [
             {
               "$ref": "#/definitions/CiManagement"
             }
-          ]
+          ],
+          "default": "generated"
         },
         "msrv": {
           "type": [
@@ -524,14 +516,18 @@
           }
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "gate",
+        "required_checks",
+        "commands",
+        "step_names",
+        "provides"
+      ]
     },
     "CiProjectCheck": {
       "type": "object",
-      "required": [
-        "command",
-        "name"
-      ],
       "properties": {
         "command": {
           "type": "string"
@@ -540,14 +536,14 @@
           "type": "string"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "command"
+      ]
     },
     "CiReusableWorkflowCall": {
       "type": "object",
-      "required": [
-        "name",
-        "path"
-      ],
       "properties": {
         "name": {
           "type": "string"
@@ -562,54 +558,54 @@
           ]
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path"
+      ]
     },
     "CoordinatorConfig": {
       "type": "object",
       "properties": {
         "automatic_dispatch": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "max_active_tasks": {
-          "default": 0,
           "type": "integer",
           "format": "uint32",
-          "minimum": 0.0
+          "default": 0,
+          "minimum": 0
         },
         "max_assignments_per_reconciliation": {
-          "default": 0,
           "type": "integer",
           "format": "uint32",
-          "minimum": 0.0
+          "default": 0,
+          "minimum": 0
         },
         "max_attempts": {
-          "default": 0,
           "type": "integer",
           "format": "uint32",
-          "minimum": 0.0
+          "default": 0,
+          "minimum": 0
         }
       },
       "additionalProperties": false
     },
     "DisabledModuleConfig": {
       "type": "object",
-      "required": [
-        "enabled"
-      ],
       "properties": {
         "enabled": {
           "type": "boolean"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ]
     },
     "EngineConfig": {
       "type": "object",
-      "required": [
-        "engine",
-        "token_secret"
-      ],
       "properties": {
         "controller_model": {
           "anyOf": [
@@ -638,15 +634,14 @@
           "type": "string"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "token_secret"
+      ]
     },
     "EnginesConfig": {
       "type": "object",
-      "required": [
-        "build_cloud",
-        "intake",
-        "review"
-      ],
       "properties": {
         "build_cloud": {
           "$ref": "#/definitions/BuildCloudEngineConfig"
@@ -658,19 +653,24 @@
           "$ref": "#/definitions/ReviewEngineConfig"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "intake",
+        "build_cloud",
+        "review"
+      ]
     },
     "GhAwToolchainConfig": {
       "type": "object",
-      "required": [
-        "version"
-      ],
       "properties": {
         "version": {
           "type": "string"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ]
     },
     "GitHubConfig": {
       "type": "object",
@@ -767,15 +767,6 @@
     },
     "IntakeModuleConfig": {
       "type": "object",
-      "required": [
-        "enabled",
-        "gate",
-        "needs",
-        "provides",
-        "roles",
-        "staged",
-        "workflow_enabled"
-      ],
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -808,34 +799,28 @@
           "type": "boolean"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "gate",
+        "staged",
+        "workflow_enabled",
+        "roles",
+        "needs",
+        "provides"
+      ]
     },
     "IssueManagementConfig": {
       "type": "object",
-      "if": {
-        "properties": {
-          "enabled": {
-            "const": true
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "report_issue"
-        ]
-      },
-      "required": [
-        "enabled"
-      ],
       "properties": {
         "coverage": {
-          "default": {},
           "type": "object",
           "additionalProperties": {
             "type": "integer",
             "format": "uint32",
-            "minimum": 1.0
+            "minimum": 1
           },
+          "default": {},
           "propertyNames": {
             "maxLength": 300,
             "pattern": "^docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\\.md$"
@@ -845,34 +830,39 @@
           "type": "boolean"
         },
         "report_issue": {
-          "default": null,
           "type": "integer",
           "format": "uint32",
-          "minimum": 1.0
+          "default": null,
+          "minimum": 1
         },
         "schedule": {
-          "default": null,
           "allOf": [
             {
               "$ref": "#/definitions/WeeklySchedule"
             }
-          ]
+          ],
+          "default": null
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "then": {
+        "required": [
+          "report_issue"
+        ]
+      }
     },
     "MergeModuleConfig": {
       "type": "object",
-      "required": [
-        "auto_merge",
-        "enabled",
-        "gate",
-        "implementation",
-        "needs",
-        "provides",
-        "require_extra_approval_for_unattributed_changes",
-        "required_approvals"
-      ],
       "properties": {
         "auto_merge": {
           "type": "boolean"
@@ -904,10 +894,20 @@
         "required_approvals": {
           "type": "integer",
           "format": "uint32",
-          "minimum": 0.0
+          "minimum": 0
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "implementation",
+        "gate",
+        "required_approvals",
+        "require_extra_approval_for_unattributed_changes",
+        "auto_merge",
+        "needs",
+        "provides"
+      ]
     },
     "ModelId": {
       "type": "string",
@@ -917,70 +917,6 @@
     },
     "ModulesConfig": {
       "type": "object",
-      "allOf": [
-        {
-          "if": {
-            "required": [
-              "release_intent"
-            ],
-            "properties": {
-              "release": {
-                "required": [
-                  "enabled",
-                  "implementation"
-                ],
-                "properties": {
-                  "enabled": {
-                    "const": true
-                  },
-                  "implementation": {
-                    "const": "cargo-dist"
-                  }
-                }
-              },
-              "release_intent": {
-                "required": [
-                  "enabled",
-                  "implementation"
-                ],
-                "properties": {
-                  "enabled": {
-                    "const": true
-                  },
-                  "implementation": {
-                    "const": "changie"
-                  }
-                }
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "release": {
-                "properties": {
-                  "release_label": {
-                    "not": {
-                      "pattern": ","
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      ],
-      "required": [
-        "build_cloud",
-        "build_local",
-        "ci",
-        "holdout",
-        "intake",
-        "merge",
-        "ops",
-        "release",
-        "review",
-        "spec"
-      ],
       "properties": {
         "build_cloud": {
           "$ref": "#/definitions/BuildCloudModuleConfig"
@@ -1028,256 +964,6 @@
         },
         "release": {
           "type": "object",
-          "allOf": [
-            {
-              "properties": {
-                "targets": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/definitions/ReleaseTarget"
-                  },
-                  "minItems": 1,
-                  "uniqueItems": true
-                }
-              }
-            },
-            {
-              "if": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "targets"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "automatic_handoff_enabled"
-                    ],
-                    "properties": {
-                      "automatic_handoff_enabled": {
-                        "const": true
-                      }
-                    }
-                  }
-                ]
-              },
-              "then": {
-                "required": [
-                  "implementation"
-                ],
-                "properties": {
-                  "implementation": {
-                    "const": "cargo-dist"
-                  }
-                }
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "enabled"
-                ],
-                "properties": {
-                  "enabled": {
-                    "const": true
-                  }
-                }
-              },
-              "then": {
-                "required": [
-                  "implementation"
-                ],
-                "properties": {
-                  "implementation": {
-                    "$ref": "#/definitions/ReleaseImplementation"
-                  }
-                }
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "enabled",
-                  "implementation"
-                ],
-                "properties": {
-                  "enabled": {
-                    "const": true
-                  },
-                  "implementation": {
-                    "const": "cargo-dist"
-                  }
-                }
-              },
-              "then": {
-                "required": [
-                  "release_label"
-                ],
-                "properties": {
-                  "release_label": {
-                    "$ref": "#/definitions/ReleaseLabel"
-                  }
-                }
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "implementation"
-                ],
-                "properties": {
-                  "implementation": {
-                    "const": "cargo-dist"
-                  }
-                }
-              },
-              "then": {
-                "description": "Remove retired cargo-dist factory fields. Set automatic_handoff_enabled explicitly; move packaging settings to project-owned cargo-dist configuration.",
-                "not": {
-                  "anyOf": [
-                    {
-                      "required": [
-                        "publication_enabled"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "dist_config"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "targets"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "binary"
-                      ]
-                    },
-                    {
-                      "required": [
-                        "include"
-                      ]
-                    }
-                  ]
-                }
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "enabled",
-                  "implementation"
-                ],
-                "properties": {
-                  "enabled": {
-                    "const": true
-                  },
-                  "implementation": {
-                    "const": "rust_coordinated"
-                  }
-                }
-              },
-              "then": {
-                "required": [
-                  "rust_coordinated"
-                ],
-                "properties": {
-                  "rust_coordinated": {
-                    "$ref": "#/definitions/RustCoordinatedReleaseConfig"
-                  }
-                }
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "enabled",
-                  "implementation"
-                ],
-                "properties": {
-                  "enabled": {
-                    "const": true
-                  },
-                  "implementation": {
-                    "const": "trellis_hex"
-                  }
-                }
-              },
-              "then": {
-                "required": [
-                  "trellis_hex"
-                ],
-                "properties": {
-                  "trellis_hex": {
-                    "$ref": "#/definitions/TrellisHexReleaseConfig"
-                  }
-                }
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "dist_config",
-                  "enabled"
-                ],
-                "properties": {
-                  "dist_config": {
-                    "const": "generated"
-                  },
-                  "enabled": {
-                    "const": true
-                  }
-                }
-              },
-              "then": {
-                "required": [
-                  "binary",
-                  "include"
-                ],
-                "properties": {
-                  "binary": {
-                    "$ref": "#/definitions/ReleaseBinaryName"
-                  },
-                  "include": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/definitions/ReleaseIncludePath"
-                    },
-                    "minItems": 1,
-                    "uniqueItems": true
-                  }
-                }
-              }
-            },
-            {
-              "if": {
-                "required": [
-                  "dist_config",
-                  "enabled"
-                ],
-                "properties": {
-                  "dist_config": {
-                    "const": "existing"
-                  },
-                  "enabled": {
-                    "const": true
-                  }
-                }
-              },
-              "then": {
-                "properties": {
-                  "binary": {
-                    "type": "null"
-                  },
-                  "include": {
-                    "maxItems": 0
-                  }
-                }
-              }
-            }
-          ],
           "properties": {
             "automatic_handoff_enabled": {
               "description": "Allow Acme-initiated cargo-dist dispatch. Defaults to false; does not control manual cargo-dist releases or cancel dispatched runs.",
@@ -1304,8 +990,8 @@
               ]
             },
             "enabled": {
-              "default": false,
-              "type": "boolean"
+              "type": "boolean",
+              "default": false
             },
             "implementation": {
               "anyOf": [
@@ -1363,7 +1049,257 @@
               ]
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "properties": {
+                "targets": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/ReleaseTarget"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                }
+              }
+            },
+            {
+              "if": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "targets"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "automatic_handoff_enabled": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "automatic_handoff_enabled"
+                    ]
+                  }
+                ]
+              },
+              "then": {
+                "properties": {
+                  "implementation": {
+                    "const": "cargo-dist"
+                  }
+                },
+                "required": [
+                  "implementation"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "implementation": {
+                    "$ref": "#/definitions/ReleaseImplementation"
+                  }
+                },
+                "required": [
+                  "implementation"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "cargo-dist"
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "implementation"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "release_label": {
+                    "$ref": "#/definitions/ReleaseLabel"
+                  }
+                },
+                "required": [
+                  "release_label"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "implementation": {
+                    "const": "cargo-dist"
+                  }
+                },
+                "required": [
+                  "implementation"
+                ]
+              },
+              "then": {
+                "description": "Remove retired cargo-dist factory fields. Set automatic_handoff_enabled explicitly; move packaging settings to project-owned cargo-dist configuration.",
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "publication_enabled"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "dist_config"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "targets"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "binary"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "include"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "rust_coordinated"
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "implementation"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "rust_coordinated": {
+                    "$ref": "#/definitions/RustCoordinatedReleaseConfig"
+                  }
+                },
+                "required": [
+                  "rust_coordinated"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "trellis_hex"
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "implementation"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "trellis_hex": {
+                    "$ref": "#/definitions/TrellisHexReleaseConfig"
+                  }
+                },
+                "required": [
+                  "trellis_hex"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "dist_config": {
+                    "const": "generated"
+                  },
+                  "enabled": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "dist_config"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "binary": {
+                    "$ref": "#/definitions/ReleaseBinaryName"
+                  },
+                  "include": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/definitions/ReleaseIncludePath"
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "binary",
+                  "include"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "dist_config": {
+                    "const": "existing"
+                  },
+                  "enabled": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "dist_config"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "binary": {
+                    "type": "null"
+                  },
+                  "include": {
+                    "maxItems": 0
+                  }
+                }
+              }
+            }
+          ]
         },
         "release_intent": {
           "anyOf": [
@@ -1382,23 +1318,74 @@
           "$ref": "#/definitions/SpecModuleConfig"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "release": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "cargo-dist"
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "implementation"
+                ]
+              },
+              "release_intent": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "implementation": {
+                    "const": "changie"
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "implementation"
+                ]
+              }
+            },
+            "required": [
+              "release_intent"
+            ]
+          },
+          "then": {
+            "properties": {
+              "release": {
+                "properties": {
+                  "release_label": {
+                    "not": {
+                      "pattern": ","
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "required": [
+        "intake",
+        "spec",
+        "build_cloud",
+        "ci",
+        "merge",
+        "review",
+        "holdout",
+        "build_local",
+        "release",
+        "ops"
+      ]
     },
     "RawFactoryConfig": {
       "type": "object",
-      "required": [
-        "autonomy",
-        "budget",
-        "engines",
-        "languages",
-        "modules",
-        "profile",
-        "repository",
-        "risk",
-        "schema_version",
-        "solo",
-        "toolchain"
-      ],
       "properties": {
         "autonomy": {
           "type": "string"
@@ -1410,17 +1397,17 @@
           "$ref": "#/definitions/BudgetConfig"
         },
         "coordinator": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CoordinatorConfig"
+            }
+          ],
           "default": {
             "automatic_dispatch": false,
             "max_active_tasks": 0,
             "max_assignments_per_reconciliation": 0,
             "max_attempts": 0
-          },
-          "allOf": [
-            {
-              "$ref": "#/definitions/CoordinatorConfig"
-            }
-          ]
+          }
         },
         "engines": {
           "$ref": "#/definitions/EnginesConfig"
@@ -1449,8 +1436,8 @@
         "schema_version": {
           "type": "integer",
           "format": "uint32",
-          "maximum": 0.0,
-          "minimum": 0.0
+          "maximum": 0,
+          "minimum": 0
         },
         "solo": {
           "type": "boolean"
@@ -1459,7 +1446,20 @@
           "$ref": "#/definitions/ToolchainConfig"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "repository",
+        "profile",
+        "languages",
+        "autonomy",
+        "solo",
+        "toolchain",
+        "budget",
+        "engines",
+        "modules",
+        "risk"
+      ]
     },
     "ReleaseBinaryName": {
       "type": "string",
@@ -1495,63 +1495,24 @@
     },
     "ReleaseIntentModuleConfig": {
       "type": "object",
-      "oneOf": [
-        {
-          "not": {
-            "required": [
-              "trellis"
-            ]
-          },
-          "required": [
-            "changie",
-            "implementation"
-          ],
-          "properties": {
-            "implementation": {
-              "const": "changie"
-            }
-          }
-        },
-        {
-          "not": {
-            "required": [
-              "changie"
-            ]
-          },
-          "required": [
-            "implementation",
-            "trellis"
-          ],
-          "properties": {
-            "implementation": {
-              "const": "trellis"
-            }
-          }
-        }
-      ],
-      "required": [
-        "enabled",
-        "implementation"
-      ],
       "properties": {
         "app_id_secret": {
-          "default": "RELEASE_APP_ID",
           "type": "string",
+          "default": "RELEASE_APP_ID",
           "not": {
             "pattern": "^GITHUB_"
           },
           "pattern": "^[A-Z][A-Z0-9_]*$"
         },
         "app_private_key_secret": {
-          "default": "RELEASE_APP_PRIVATE_KEY",
           "type": "string",
+          "default": "RELEASE_APP_PRIVATE_KEY",
           "not": {
             "pattern": "^GITHUB_"
           },
           "pattern": "^[A-Z][A-Z0-9_]*$"
         },
         "changie": {
-          "default": null,
           "anyOf": [
             {
               "$ref": "#/definitions/ChangieReleaseIntentConfig"
@@ -1559,7 +1520,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "default": null
         },
         "enabled": {
           "type": "boolean"
@@ -1568,15 +1530,14 @@
           "$ref": "#/definitions/ReleaseIntentImplementation"
         },
         "runs_on": {
-          "default": "ubuntu-24.04",
           "allOf": [
             {
               "$ref": "#/definitions/ReleaseRunner"
             }
-          ]
+          ],
+          "default": "ubuntu-24.04"
         },
         "trellis": {
-          "default": null,
           "anyOf": [
             {
               "$ref": "#/definitions/TrellisReleaseIntentConfig"
@@ -1584,10 +1545,49 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "default": null
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "implementation": {
+              "const": "changie"
+            }
+          },
+          "not": {
+            "required": [
+              "trellis"
+            ]
+          },
+          "required": [
+            "implementation",
+            "changie"
+          ]
+        },
+        {
+          "properties": {
+            "implementation": {
+              "const": "trellis"
+            }
+          },
+          "not": {
+            "required": [
+              "changie"
+            ]
+          },
+          "required": [
+            "implementation",
+            "trellis"
+          ]
+        }
+      ],
+      "required": [
+        "enabled",
+        "implementation"
+      ]
     },
     "ReleaseLabel": {
       "type": "string",
@@ -1621,9 +1621,6 @@
     },
     "RequiredStatusCheckConfig": {
       "type": "object",
-      "required": [
-        "context"
-      ],
       "properties": {
         "context": {
           "type": "string",
@@ -1633,19 +1630,17 @@
         "integration_id": {
           "type": "integer",
           "format": "int64",
-          "exclusiveMaximum": 9.223372036854776e+18,
-          "minimum": 1.0
+          "exclusiveMaximum": 9223372036854775808,
+          "minimum": 1
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "context"
+      ]
     },
     "ReviewEngineConfig": {
       "type": "object",
-      "required": [
-        "enabled",
-        "engine",
-        "model_policy"
-      ],
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -1657,17 +1652,15 @@
           "type": "string"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "enabled",
+        "model_policy"
+      ]
     },
     "RiskConfig": {
       "type": "object",
-      "required": [
-        "auto_merge",
-        "default",
-        "human_merge",
-        "never_agent",
-        "path_gate_enforced"
-      ],
       "properties": {
         "auto_merge": {
           "type": "array",
@@ -1694,7 +1687,14 @@
           "type": "boolean"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "default",
+        "auto_merge",
+        "human_merge",
+        "never_agent",
+        "path_gate_enforced"
+      ]
     },
     "RulesetTargetRef": {
       "type": "string",
@@ -1717,15 +1717,15 @@
           ]
         },
         "crates_io": {
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "crates_io_token_secret": {
-          "default": "CARGO_REGISTRY_TOKEN",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": "CARGO_REGISTRY_TOKEN"
         },
         "post_publish_workflow": {
           "type": [
@@ -1738,13 +1738,6 @@
     },
     "SpecModuleConfig": {
       "type": "object",
-      "required": [
-        "enabled",
-        "gate",
-        "implementation",
-        "needs",
-        "provides"
-      ],
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -1768,26 +1761,29 @@
           }
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "implementation",
+        "gate",
+        "needs",
+        "provides"
+      ]
     },
     "ToggleModuleConfig": {
       "type": "object",
-      "required": [
-        "enabled"
-      ],
       "properties": {
         "enabled": {
           "type": "boolean"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ]
     },
     "ToolchainConfig": {
       "type": "object",
-      "required": [
-        "acme",
-        "gh_aw"
-      ],
       "properties": {
         "acme": {
           "$ref": "#/definitions/AcmeToolchainConfig"
@@ -1796,26 +1792,30 @@
           "$ref": "#/definitions/GhAwToolchainConfig"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "acme",
+        "gh_aw"
+      ]
     },
     "TrellisHexReleaseConfig": {
       "type": "object",
       "properties": {
         "app_id_secret": {
-          "default": "RELEASE_APP_ID",
-          "type": "string"
+          "type": "string",
+          "default": "RELEASE_APP_ID"
         },
         "app_private_key_secret": {
-          "default": "RELEASE_APP_PRIVATE_KEY",
-          "type": "string"
+          "type": "string",
+          "default": "RELEASE_APP_PRIVATE_KEY"
         },
         "hex_api_key_secret": {
-          "default": "HEX_API_KEY",
-          "type": "string"
+          "type": "string",
+          "default": "HEX_API_KEY"
         },
         "lockfile_refresh": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "qualification_workflow": {
           "type": [
@@ -1824,25 +1824,22 @@
           ]
         },
         "require_sbom_attestation": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "workspace": {
-          "default": false,
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false
     },
     "TrellisReleaseIntentConfig": {
       "type": "object",
-      "required": [
-        "release_mode"
-      ],
       "properties": {
         "base_branch": {
-          "default": "main",
           "type": "string",
+          "default": "main",
           "not": {
             "anyOf": [
               {
@@ -1859,8 +1856,8 @@
           "pattern": "^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$"
         },
         "release_branch": {
-          "default": "release/pending",
           "type": "string",
+          "default": "release/pending",
           "not": {
             "anyOf": [
               {
@@ -1880,15 +1877,18 @@
           "$ref": "#/definitions/TrellisReleaseMode"
         },
         "version_source": {
-          "default": "mise",
           "allOf": [
             {
               "$ref": "#/definitions/ReleaseVersionSource"
             }
-          ]
+          ],
+          "default": "mise"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "release_mode"
+      ]
     },
     "TrellisReleaseMode": {
       "type": "string",
@@ -1900,32 +1900,32 @@
     },
     "WeeklySchedule": {
       "type": "object",
-      "required": [
-        "day",
-        "hour",
-        "minute"
-      ],
       "properties": {
         "day": {
           "type": "integer",
           "format": "uint8",
-          "maximum": 6.0,
-          "minimum": 0.0
+          "maximum": 6,
+          "minimum": 0
         },
         "hour": {
           "type": "integer",
           "format": "uint8",
-          "maximum": 23.0,
-          "minimum": 0.0
+          "maximum": 23,
+          "minimum": 0
         },
         "minute": {
           "type": "integer",
           "format": "uint8",
-          "maximum": 59.0,
-          "minimum": 0.0
+          "maximum": 59,
+          "minimum": 0
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "day",
+        "hour",
+        "minute"
+      ]
     }
   }
 }

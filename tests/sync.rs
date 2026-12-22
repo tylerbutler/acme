@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -173,7 +174,7 @@ fn sync_creates_sorted_hashed_inventory_and_second_sync_is_a_noop() {
     assert!(paths.windows(2).all(|pair| pair[0] < pair[1]));
     for entry in entries {
         let bytes = fs::read(workspace.0.join(entry["path"].as_str().unwrap())).unwrap();
-        assert_eq!(entry["sha256"], format!("{:x}", Sha256::digest(bytes)));
+        assert_eq!(entry["sha256"], hex::encode(Sha256::digest(bytes)));
     }
     assert_eq!(
         fs::read(workspace.0.join(CI)).unwrap(),
@@ -282,7 +283,7 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
                 .unwrap();
             old_bytes = old_bytes.replace(
                 entry["sha256"].as_str().unwrap(),
-                &format!("{:x}", Sha256::digest(old_ci.as_bytes())),
+                &hex::encode(Sha256::digest(old_ci.as_bytes())),
             );
         }
         fs::write(workspace.0.join(RECORD), &old_bytes).unwrap();
@@ -309,9 +310,9 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
         fails(&check, "drift");
         let mut expected = String::new();
         if output_changed {
-            expected.push_str(&format!("update {CI}\n"));
+            writeln!(expected, "update {CI}").unwrap();
         }
-        expected.push_str(&format!("update {RECORD}\n"));
+        writeln!(expected, "update {RECORD}").unwrap();
         assert_eq!(String::from_utf8(check.stdout).unwrap(), expected);
         assert_eq!(tree(&workspace.0), before);
 
@@ -419,7 +420,7 @@ fn previous_owned_forms_update_only_when_recorded_bytes_are_unchanged() {
                 .iter_mut()
                 .find(|entry| entry["path"] == path)
                 .unwrap();
-            entry["sha256"] = format!("{:x}", Sha256::digest(previous.as_bytes())).into();
+            entry["sha256"] = hex::encode(Sha256::digest(previous.as_bytes())).into();
         }
         workspace.write_record(&record);
         if modified {
@@ -708,7 +709,7 @@ fn forged_disabled_owner_cannot_delete_arbitrary_files() {
     let mut record = workspace.record();
     record["entries"][0] = json!({
         "module": "issue-forms", "path": "AGENTS.md",
-        "sha256": format!("{:x}", Sha256::digest(b"keep"))
+        "sha256": hex::encode(Sha256::digest(b"keep"))
     });
     workspace.write_record(&record);
     let before = tree(&workspace.0);
