@@ -1116,7 +1116,7 @@ fn receipts_require_external_provenance_and_valid_history() {
                 bad.remove(0);
             }
             _ => unreachable!(),
-        };
+        }
         store.0.lock().unwrap().receipts = bad;
         let assignment = FakeAssignment::default();
         assert!(matches!(

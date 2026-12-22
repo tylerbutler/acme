@@ -5,6 +5,7 @@ use acme::{
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -311,10 +312,12 @@ fn cargo_dist_post_batch_records_snapshot_after_lock_and_project_preparation() {
                     document.replace("update_cargo_lock = false", "update_cargo_lock = true");
             }
             if let Some(command) = project_command {
-                document.push_str(&format!(
-                    "\nprepare_command = {}\n",
+                writeln!(
+                    document,
+                    "\nprepare_command = {}",
                     serde_json::to_string(command).unwrap()
-                ));
+                )
+                .unwrap();
             }
             let out = project.0.join("out");
             render(&document, &project.0, &out).unwrap();

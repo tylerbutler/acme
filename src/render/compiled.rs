@@ -704,7 +704,7 @@ fn json(value: &impl Serialize) -> Result<Vec<u8>, CompileError> {
 }
 
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn error(message: impl Into<String>) -> CompileError {

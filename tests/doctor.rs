@@ -3052,11 +3052,11 @@ fn module_configuration_must_enable_declared_bindings() {
     }
 }
 
-fn disable_ci(config: &mut FactoryConfig) {
+const fn disable_ci(config: &mut FactoryConfig) {
     config.modules.ci.enabled = false;
 }
 
-fn disable_intake(config: &mut FactoryConfig) {
+const fn disable_intake(config: &mut FactoryConfig) {
     config.modules.intake.enabled = false;
 }
 

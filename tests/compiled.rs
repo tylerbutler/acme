@@ -297,7 +297,7 @@ fn full_reviewed_golden_render_adoption_and_check_never_invoke_compiler() {
             entries["entries"].as_array().unwrap().iter().any(|entry| {
                 entry["module"] == output.ownership.module.name()
                     && entry["path"] == output.ownership.path
-                    && entry["sha256"] == format!("{:x}", Sha256::digest(&output.contents))
+                    && entry["sha256"] == hex::encode(Sha256::digest(&output.contents))
             }),
             "missing ownership entry for {}",
             output.ownership.path
@@ -1012,7 +1012,7 @@ fn validator_rejects_all_stale_edited_and_extra_inputs() {
     let mut value: Value = serde_json::from_slice(&original).unwrap();
     for entry in value["outputs"].as_array_mut().unwrap() {
         if entry["path"] == ".github/workflows/intake.md" {
-            entry["sha256"] = format!("{:x}", Sha256::digest(b"mutated source")).into();
+            entry["sha256"] = hex::encode(Sha256::digest(b"mutated source")).into();
         }
     }
     fs::write(&record_path, serde_json::to_vec(&value).unwrap()).unwrap();
@@ -1093,7 +1093,7 @@ fn compiled_binding_ignores_foreign_and_format_edits_but_rejects_changed_acme_se
     normalized.push(b'\n');
     assert_eq!(
         record["config_sha256"],
-        format!("{:x}", Sha256::digest(normalized))
+        hex::encode(Sha256::digest(normalized))
     );
 
     for variant in [
