@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.9.1] - 2026-12-22
+
+### Fixed
+
+- Prepare validated cargo-dist snapshots automatically with Changie release pull requests, without a manual factory sync.
+
 ## [0.9.0] - 2026-12-21
 
 ### Breaking
