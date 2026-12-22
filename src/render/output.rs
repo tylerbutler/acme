@@ -182,6 +182,10 @@ fn render_specialized_output(
             output.template,
             repository,
             label.as_str(),
+            output
+                .tool_versions
+                .get("cargo-dist")
+                .ok_or_else(|| RenderError("missing resolved cargo-dist dependency".into()))?,
         )?)),
         TemplateInputs::ReleaseCoordinated { repository, config } => match output.path {
             ".github/workflows/acme-release.yml" => {
@@ -277,7 +281,12 @@ fn resolve_template_bytes(output: &PlannedOutput) -> &[u8] {
     }
 }
 
-fn render_release(template: &[u8], repository: &str, label: &str) -> Result<Vec<u8>, RenderError> {
+fn render_release(
+    template: &[u8],
+    repository: &str,
+    label: &str,
+    dist_version: &semver::Version,
+) -> Result<Vec<u8>, RenderError> {
     let template = std::str::from_utf8(template)
         .map_err(|error| RenderError(format!("invalid release template: {error}")))?;
     // Use one pass to prevent the renderer from treating inserted data as a token.
@@ -291,6 +300,7 @@ fn render_release(template: &[u8], repository: &str, label: &str) -> Result<Vec<
         rendered.push_str(&match key {
             "REPOSITORY" => json_string(repository),
             "RELEASE_LABEL" => json_string(label),
+            "DIST_VERSION" => dist_version.to_string(),
             _ => return Err(RenderError(format!("unknown release placeholder {key}"))),
         });
         remaining = rest;
@@ -973,22 +983,24 @@ fn output_substitutions(
                 preparation_acme_version.is_some(),
                 &config_argument,
             )?;
+            let tool = match config.implementation {
+                crate::config::ReleaseIntentImplementation::Changie => "changie",
+                crate::config::ReleaseIntentImplementation::Trellis => "trellis",
+            };
             values.push((
-                "SNAPSHOT_SETUP",
-                preparation_acme_version
-                    .as_ref()
-                    .map_or_else(String::new, |version| {
-                        include_str!(
-                            "../../modules/release-intent/assets/prepare-release-tools.yml.tmpl"
-                        )
-                        .replace("@@ACME_PREPARATION_VERSION@@", &yaml_scalar(version))
-                        .replace(
-                            "@@ACME_PREPARATION_DIST_VERSION@@",
-                            &yaml_scalar(crate::release::DIST_VERSION),
-                        )
-                        .replace("@@ACME_PREPARATION_CONFIG_ARGUMENT@@", &config_argument)
-                    }),
+                "TOOL_VERSION",
+                output
+                    .tool_versions
+                    .get(tool)
+                    .ok_or_else(|| RenderError(format!("missing resolved dependency {tool}")))?
+                    .to_string(),
             ));
+            let snapshot_setup = preparation_setup(
+                output,
+                preparation_acme_version.as_deref(),
+                &config_argument,
+            )?;
+            values.push(("SNAPSHOT_SETUP", snapshot_setup));
             values.push((
                 "RELEASE_LABEL",
                 yaml_scalar(
@@ -1000,6 +1012,29 @@ fn output_substitutions(
             Ok(values)
         }
     }
+}
+
+fn preparation_setup(
+    output: &PlannedOutput,
+    acme_version: Option<&str>,
+    config_argument: &str,
+) -> Result<String, RenderError> {
+    let Some(version) = acme_version else {
+        return Ok(String::new());
+    };
+    let dist_version = output
+        .tool_versions
+        .get("cargo-dist")
+        .ok_or_else(|| RenderError("missing resolved cargo-dist dependency".into()))?;
+    Ok(
+        include_str!("../../modules/release-intent/assets/prepare-release-tools.yml.tmpl")
+            .replace("@@ACME_PREPARATION_VERSION@@", &yaml_scalar(version))
+            .replace(
+                "@@ACME_PREPARATION_DIST_VERSION@@",
+                &yaml_scalar(&dist_version.to_string()),
+            )
+            .replace("@@ACME_PREPARATION_CONFIG_ARGUMENT@@", config_argument),
+    )
 }
 
 fn ci_substitutions(

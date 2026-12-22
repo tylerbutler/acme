@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import tomllib
 import unittest
 import uuid
 import zipfile
@@ -18,7 +19,10 @@ ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location(
     "release_execution", ROOT / "modules/github-release-execution/assets/release.py")
 release = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(release)
+manifest = tomllib.loads((ROOT / "modules/github-release-execution/module.toml").read_text())
+source = Path(SPEC.origin).read_text().replace(
+    "__ACME_DIST_VERSION__", manifest["dependencies"]["cargo-dist"].removeprefix("="))
+exec(compile(source, SPEC.origin, "exec"), release.__dict__)
 REPOSITORY = "owner/project"
 PREFIX = "repos/" + REPOSITORY
 HEAD = "b" * 40

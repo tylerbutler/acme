@@ -7,25 +7,37 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 use toml::Value;
 
-pub const DIST_VERSION: &str = "0.32.0";
-pub const GENERATE: &str = "mise exec cargo-dist@0.32.0 -- dist generate --mode ci";
+pub fn dist_version() -> &'static str {
+    crate::manifest::builtin_version("github-release-execution", "cargo-dist")
+}
 
-pub const EXTERNAL_TOOL: crate::external::ToolDefinition = crate::external::ToolDefinition {
-    module: "github-release-execution",
-    tool: "cargo-dist",
-    executable: "dist",
-    version: DIST_VERSION,
-    generation_options: &["generate", "--mode", "ci"],
-    inputs: &[
-        ".cargo/config",
-        ".cargo/config.toml",
-        "Cargo.lock",
-        "Cargo.toml",
-        "dist-workspace.toml",
-        "rust-toolchain.toml",
-    ],
-    outputs: &[".github/workflows/release.yml"],
-};
+pub fn generate() -> &'static str {
+    static COMMAND: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "mise exec cargo-dist@{} -- dist generate --mode ci",
+            dist_version()
+        )
+    });
+    &COMMAND
+}
+
+pub static EXTERNAL_TOOL: std::sync::LazyLock<crate::external::ToolDefinition> =
+    std::sync::LazyLock::new(|| crate::external::ToolDefinition {
+        module: "github-release-execution",
+        tool: "cargo-dist",
+        executable: "dist",
+        version: dist_version(),
+        generation_options: &["generate", "--mode", "ci"],
+        inputs: &[
+            ".cargo/config",
+            ".cargo/config.toml",
+            "Cargo.lock",
+            "Cargo.toml",
+            "dist-workspace.toml",
+            "rust-toolchain.toml",
+        ],
+        outputs: &[".github/workflows/release.yml"],
+    });
 
 fn error(message: &str) -> SyncError {
     SyncError(format!("release preflight: {message}"))
@@ -121,11 +133,11 @@ pub fn effective_dist(root: &Path) -> Result<DistIntegration, SyncError> {
         .and_then(|value| value.get("dist"));
     let (source, table) = existing_dist_table(&inputs, metadata)?;
     validate_dist(&table).map_err(|failure| error(&format!(
-        "{source}: {failure}; change this project-owned configuration, then run `{GENERATE}` and review generated files"
+        "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
     Ok(DistIntegration {
         source,
-        version: DIST_VERSION.to_owned(),
+        version: dist_version().to_owned(),
         targets: strings(&table, "targets")?
             .into_iter()
             .map(str::to_owned)
@@ -191,7 +203,7 @@ pub fn preflight_with_settings(
     let metadata = package.get("metadata").and_then(|value| value.get("dist"));
     let (source, effective) = existing_dist_table(&inputs, metadata)?;
     validate_dist(&effective).map_err(|failure| error(&format!(
-        "{source}: {failure}; change this project-owned configuration, then run `{GENERATE}` and review generated files"
+        "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
     if package.get("publish") == Some(&Value::Boolean(false))
         && effective.get("dist").and_then(Value::as_bool) != Some(true)
@@ -339,7 +351,8 @@ fn existing_dist_table(
         .and_then(Value::as_table)
         .ok_or_else(|| {
             error(&format!(
-                "{source}: missing [dist] table; configure cargo-dist {DIST_VERSION}"
+                "{source}: missing [dist] table; configure cargo-dist {}",
+                dist_version()
             ))
         })?;
     let mut effective = dist.clone();
@@ -438,8 +451,11 @@ fn selected_tap(dist: &toml::Table) -> Result<Option<String>, SyncError> {
 }
 
 fn validate_dist(dist: &toml::Table) -> Result<(), SyncError> {
-    if dist.get("cargo-dist-version").and_then(Value::as_str) != Some(DIST_VERSION) {
-        return Err(error("cargo-dist must be pinned to 0.32.0"));
+    if dist.get("cargo-dist-version").and_then(Value::as_str) != Some(dist_version()) {
+        return Err(error(&format!(
+            "cargo-dist must be pinned to {}",
+            dist_version()
+        )));
     }
     if dist.get("dispatch-releases").and_then(Value::as_bool) != Some(true) {
         return Err(error(

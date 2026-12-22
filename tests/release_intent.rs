@@ -58,9 +58,6 @@ enabled = {enabled}
 implementation = \"changie\"
 runs_on = \"{runner}\"
 
-[acme.modules.release_intent.settings]
-changie = \"1.27.0\"
-
 [acme.modules.release_intent.changie]
 version_files = [\"Cargo.toml:package.version\"]
 update_cargo_lock = false
@@ -76,9 +73,6 @@ fn trellis_config() -> String {
 [acme.modules.release_intent]
 enabled = true
 implementation = \"trellis\"
-
-[acme.modules.release_intent.settings]
-trellis = \"1.8.2\"
 
 [acme.modules.release_intent.trellis]
 release_mode = \"hex\"
@@ -148,6 +142,143 @@ fn assert_workflow_pins(workflow: &str) {
 }
 
 #[test]
+fn rendered_checks_require_the_manifest_pin_from_the_trusted_base() {
+    for (tool, expected, config) in [
+        ("changie", "1.27.0", changie_config(true, "ubuntu-24.04")),
+        ("trellis", "1.9.0", trellis_config()),
+    ] {
+        let project = TempProject::new();
+        changie_project(
+            &project,
+            "mise.toml",
+            &format!("[tools]\n{tool} = '{expected}'\n"),
+        );
+        project.write("gleam.toml", "[tools.trellis]\n");
+        let rendered = project.0.join("rendered");
+        render(&config, &project.0, &rendered).unwrap();
+        for filename in ["changelog-check.yml", "release-intent.yml"] {
+            let workflow =
+                fs::read_to_string(rendered.join(".github/workflows").join(filename)).unwrap();
+            let step = workflow
+                .split("      - name: ")
+                .find(|step| {
+                    step.starts_with("Validate trusted ") && step.contains("id: trusted-version")
+                })
+                .unwrap();
+            let script = literal_block_scalar(step, "run").unwrap();
+            for (trusted, valid) in [
+                (format!("[tools]\n{tool} = '{expected}'\n"), true),
+                (format!("[tools]\n{tool} = 'v{expected}'\n"), true),
+                (
+                    format!("[tools]\n{tool} = {{ version = '{expected}', source = 'keep' }}\n"),
+                    true,
+                ),
+                ("[tools]\n".to_owned(), false),
+                (format!("[tools]\n{tool} = '1.2.3'\n"), false),
+                (format!("[tools]\n{tool} = 'latest'\n"), false),
+                (format!("[tools]\n{tool} = '{expected}-01'\n"), false),
+                (
+                    format!("[tools]\n{tool} = '{expected}+unexpected'\n"),
+                    false,
+                ),
+            ] {
+                let (result, tool_used) = run_trusted_pin_validation(
+                    &project,
+                    tool,
+                    &script,
+                    &trusted,
+                    filename == "release-intent.yml",
+                );
+                assert_eq!(
+                    result.status.success(),
+                    valid,
+                    "{tool}: {trusted}: {}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                assert_eq!(tool_used, valid, "{tool}: {filename}: {trusted}");
+            }
+        }
+    }
+}
+
+fn run_trusted_pin_validation(
+    project: &TempProject,
+    tool: &str,
+    script: &str,
+    trusted: &str,
+    release: bool,
+) -> (std::process::Output, bool) {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let runner = TempProject::new();
+    runner.write("acme-trusted-mise.toml", trusted);
+    if release {
+        project.write("mise.toml", trusted);
+    }
+    let python = Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()
+        .unwrap();
+    assert!(python.status.success());
+    runner.write("mise", format!(
+        "#!/bin/sh\nif [ \"$1\" = install ] && [ \"$2\" = {tool} ]; then : > \"$RUNNER_TEMP/tool-used\"; exit 0; fi\n[ \"$1\" = '-C' ] && [ \"$3\" = 'which' ] && [ \"$4\" = 'python3' ] || exit 99\nprintf '%s\\n' '{}'\n",
+        String::from_utf8(python.stdout).unwrap().trim()
+    ));
+    fs::set_permissions(runner.0.join("mise"), fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("/bin/cp", runner.0.join("cp")).unwrap();
+    let result = Command::new("/bin/bash")
+        .args([
+            "-euo",
+            "pipefail",
+            "-c",
+            &format!("{script}\nmise install {tool}\n"),
+        ])
+        .current_dir(&project.0)
+        .env("PATH", &runner.0)
+        .env("RUNNER_TEMP", &runner.0)
+        .env("GITHUB_WORKSPACE", &project.0)
+        .env("GITHUB_ENV", runner.0.join("env"))
+        .env("GITHUB_OUTPUT", runner.0.join("output"))
+        .output()
+        .unwrap();
+    if !result.status.success() {
+        assert!(
+            !runner.0.join("output").exists(),
+            "bad trusted pin reached downstream tool setup"
+        );
+    }
+    (result, runner.0.join("tool-used").exists())
+}
+
+#[test]
+fn sync_migrates_old_guidance_and_preserves_user_comments_and_table_options() {
+    let project = TempProject::new();
+    let original = "[tools]\n# My comment\n# Managed by Acme. Edit acme.modules.release_intent.settings.changie in the factory config (default: factory/factory.toml).\nchangie = { version = '1.26.0', source = 'keep' } # keep\n";
+    changie_project(&project, "mise.toml", original);
+    let config = changie_config(true, "ubuntu-24.04");
+    sync(&config, &project.0, false).unwrap();
+    let record_path = project.0.join("factory/managed-files.json");
+    let mut record: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+    assert_eq!(record["format_version"], 2);
+    record["settings"][0]["last_value"] = "1.26.0".into();
+    fs::write(&record_path, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+    project.write("mise.toml", original);
+    assert!(!sync(&config, &project.0, true).unwrap().is_clean());
+    assert_eq!(
+        fs::read_to_string(project.0.join("mise.toml")).unwrap(),
+        original
+    );
+    sync(&config, &project.0, false).unwrap();
+    let managed = fs::read_to_string(project.0.join("mise.toml")).unwrap();
+    assert!(!managed.contains("acme.modules.release_intent.settings"));
+    assert!(managed.contains("# My comment\n"));
+    assert!(managed.contains("version = '1.27.0', source = 'keep' } # keep"));
+    assert!(sync(&config, &project.0, true).unwrap().is_clean());
+    sync(&base_factory(), &project.0, false).unwrap();
+    assert_eq!(fs::read_to_string(project.0.join("mise.toml")).unwrap(),
+        original.replace("# Managed by Acme. Edit acme.modules.release_intent.settings.changie in the factory config (default: factory/factory.toml).\n", "").replace("1.26.0", "1.27.0"));
+}
+
+#[test]
 fn managed_trellis_repairs_drift_and_relinquishes_only_the_marker() {
     let project = TempProject::new();
     project.write("gleam.toml", "[tools.trellis]\n");
@@ -159,17 +290,17 @@ fn managed_trellis_repairs_drift_and_relinquishes_only_the_marker() {
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
     sync(&config, &project.0, false).unwrap();
     let managed = fs::read_to_string(&path).unwrap();
-    assert!(managed.contains("acme.modules.release_intent.settings.trellis"));
-    assert!(managed.contains("version = '1.8.2' # keep"));
+    assert!(managed.contains("trellis release-intent integration"));
+    assert!(managed.contains("version = '1.9.0' # keep"));
     assert!(sync(&config, &project.0, true).unwrap().is_clean());
-    project.write("mise.toml", managed.replace("1.8.2", "latest"));
+    project.write("mise.toml", managed.replace("1.9.0", "latest"));
     let report = sync(&config, &project.0, false).unwrap();
     assert!(report.to_string().contains("local drift"));
     assert_eq!(fs::read_to_string(&path).unwrap(), managed);
     sync(&base_factory(), &project.0, false).unwrap();
     assert_eq!(
         fs::read_to_string(path).unwrap(),
-        original.replace("latest", "1.8.2")
+        original.replace("latest", "1.9.0")
     );
     let record: Value =
         serde_json::from_slice(&fs::read(project.0.join("factory/managed-files.json")).unwrap())
@@ -209,7 +340,7 @@ fn project_verify_mismatch_does_not_block_managed_changes() {
 }
 
 #[test]
-fn changie_pin_tracks_local_edits_and_approved_updates_independently() {
+fn changie_pin_restores_local_edits_and_preserves_unrelated_changes() {
     let project = TempProject::new();
     changie_project(&project, "mise.toml", "[tools]\njust = 'latest'\n");
     let path = project.0.join("mise.toml");
@@ -243,23 +374,14 @@ fn changie_pin_tracks_local_edits_and_approved_updates_independently() {
     assert_eq!(fs::read_to_string(&path).unwrap(), no_marker);
     sync(&config, &project.0, false).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), managed);
-    let next = config.replace("1.27.0", "1.28.0");
-    assert!(
-        sync(&next, &project.0, true)
-            .unwrap()
-            .to_string()
-            .contains("approved update")
-    );
     project.write("mise.toml", managed.replace("1.27.0", "1.26.0"));
     assert!(
-        sync(&next, &project.0, false)
+        sync(&config, &project.0, false)
             .unwrap()
             .to_string()
-            .contains("local drift and approved update")
+            .contains("local drift")
     );
-    project.write("mise.toml", &managed);
-    let only_record = sync(&config, &project.0, false).unwrap();
-    assert!(only_record.metadata_changed && only_record.updates.is_empty());
+    assert_eq!(fs::read_to_string(&path).unwrap(), managed);
     project.write("mise.toml", "[tools]\njust = '1.43.0'\n");
     sync(&config, &project.0, false).unwrap();
     assert_eq!(
@@ -812,7 +934,7 @@ fn changie_release_prepares_python_config_at_the_provisioning_path() {
 
 fn assert_trellis_python_config_is_isolated(workflow_path: &str, mise_name: &str) {
     let project = TempProject::new();
-    let tools = "[tools]\ntrellis = \"1.8.2\"\npython = \"3.12.8\"\n";
+    let tools = "[tools]\ntrellis = \"1.9.0\"\npython = \"3.12.8\"\n";
     project.write(mise_name, tools);
     project.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
     assert_python_config_is_isolated(&project, &trellis_config(), workflow_path);
@@ -868,7 +990,7 @@ fn trellis_render_resolves_tools_from_trusted_mise_before_pr_checkout() {
     let project = TempProject::new();
     project.write(
         "mise.toml",
-        "[tools]\n\"github:tylerbutler/trellis\" = { version = \"1.8.2\" }\ngleam = \"1.12.0\"\n",
+        "[tools]\n\"github:tylerbutler/trellis\" = { version = \"1.9.0\" }\ngleam = \"1.12.0\"\n",
     );
     project.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
     let output = project.0.join("rendered");
@@ -1028,7 +1150,7 @@ fn trellis_preflight_rejects_moving_versions_invalid_toml_and_ambiguous_aliases(
 }
 
 #[test]
-fn workflow_and_preflight_share_exact_tool_version_validation() {
+fn preflight_accepts_only_the_selected_manifest_version() {
     let version_cases = [
         ("1.2.3", true),
         ("v1.2.3-alpha.1+build.2", true),
@@ -1037,41 +1159,14 @@ fn workflow_and_preflight_share_exact_tool_version_validation() {
         ("1.2.3-.foo", false),
         ("1.2.3+bar.", false),
     ];
-    let workflows = [
-        include_str!("../modules/release-intent/assets/changelog-check-changie.yml.tmpl"),
-        include_str!("../modules/release-intent/assets/release-intent-changie.yml.tmpl"),
-        include_str!("../modules/release-intent/assets/changelog-check-trellis.yml.tmpl"),
-        include_str!("../modules/release-intent/assets/release-intent-trellis.yml.tmpl"),
-    ];
-    let expected_pattern = r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?";
-    for workflow in workflows {
-        let pattern = workflow
-            .split_once("re.fullmatch(r\"")
-            .and_then(|(_, rest)| rest.split_once("\", version)"))
-            .map(|(pattern, _)| pattern)
-            .expect("workflow must use its exact-version validator");
-        let versions: Vec<_> = version_cases.iter().map(|(version, _)| *version).collect();
-        let expected: Vec<_> = version_cases
-            .iter()
-            .map(|(_, expected)| *expected)
-            .collect();
-        let input = serde_json::to_string(&versions).unwrap();
-        let output = Command::new("python3")
-            .args([
-                "-c",
-                "import json,re,sys; print(json.dumps([bool(re.fullmatch(sys.argv[1], v)) for v in json.loads(sys.argv[2])]))",
-                pattern,
-                &input,
-            ])
-            .output()
-            .expect("Python standard-library regex should be available");
-        assert!(output.status.success());
-        let accepted: Vec<bool> = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(accepted, expected);
-        assert_eq!(pattern, expected_pattern);
-    }
-
-    for (version, expected) in version_cases {
+    for (version, _) in version_cases.into_iter().chain([
+        ("1.27.0", true),
+        ("v1.27.0", true),
+        ("1.9.0", true),
+        ("v1.9.0", true),
+        ("1.27.0-01", false),
+        ("1.9.0-01", false),
+    ]) {
         let changie = TempProject::new();
         changie_project(
             &changie,
@@ -1084,16 +1179,34 @@ fn workflow_and_preflight_share_exact_tool_version_validation() {
             &changie.0,
             &changie_output,
         );
-        assert_eq!(changie_result.is_ok(), expected, "Changie pin: {version}");
-        assert_eq!(changie_output.exists(), expected, "Changie pin: {version}");
+        let expected_changie = matches!(version, "1.27.0" | "v1.27.0");
+        assert_eq!(
+            changie_result.is_ok(),
+            expected_changie,
+            "Changie pin: {version}"
+        );
+        assert_eq!(
+            changie_output.exists(),
+            expected_changie,
+            "Changie pin: {version}"
+        );
 
         let trellis = TempProject::new();
         trellis.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
         trellis.write("mise.toml", format!("[tools]\ntrellis = \"{version}\"\n"));
         let trellis_output = trellis.0.join("trellis-output");
         let trellis_result = render(&trellis_config(), &trellis.0, &trellis_output);
-        assert_eq!(trellis_result.is_ok(), expected, "Trellis pin: {version}");
-        assert_eq!(trellis_output.exists(), expected, "Trellis pin: {version}");
+        let expected_trellis = matches!(version, "1.9.0" | "v1.9.0");
+        assert_eq!(
+            trellis_result.is_ok(),
+            expected_trellis,
+            "Trellis pin: {version}"
+        );
+        assert_eq!(
+            trellis_output.exists(),
+            expected_trellis,
+            "Trellis pin: {version}"
+        );
     }
 }
 

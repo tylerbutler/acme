@@ -1,0 +1,3 @@
+kind: Breaking
+body: Use module-owned exact versions for cargo-dist, Changie and Trellis. Remove the retired release_intent.settings table; init and sync restore supported native pins, and generated checks reject mismatched trusted-base versions before tool use.
+time: 2026-12-22T14:02:35.896708423-08:00

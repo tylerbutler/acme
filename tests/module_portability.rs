@@ -550,10 +550,6 @@ fn slice_d_changie_prepare_command_renders_post_batch_and_rejects_unsafe() {
                 "implementation".to_owned(),
                 toml::Value::String("changie".to_owned()),
             ),
-            (
-                "settings".to_owned(),
-                toml::toml! { changie = "1.24.0" }.into(),
-            ),
             ("changie".to_owned(), changie),
         ]
         .into_iter()
@@ -578,7 +574,7 @@ fn slice_d_changie_prepare_command_renders_post_batch_and_rejects_unsafe() {
         "[toolchain]\nchannel = \"1.85\"\n",
     )
     .unwrap();
-    fs::write(repo.0.join("mise.toml"), "[tools]\nchangie = \"1.24.0\"\n").unwrap();
+    fs::write(repo.0.join("mise.toml"), "[tools]\nchangie = \"1.27.0\"\n").unwrap();
     let dest = TempDir::new("changie-prepare-dest");
     render_to_directory_with_compiled_inputs(&config, &repo.0, &dest.0, None).unwrap();
 
@@ -634,10 +630,6 @@ fn slice_d_trellis_release_intent_works_for_workspace_and_mixed_native_repos() {
                 "implementation".to_owned(),
                 toml::Value::String("trellis".to_owned()),
             ),
-            (
-                "settings".to_owned(),
-                toml::toml! { trellis = "0.5.0" }.into(),
-            ),
             ("trellis".to_owned(), trellis),
         ]
         .into_iter()
@@ -658,7 +650,7 @@ fn slice_d_trellis_release_intent_works_for_workspace_and_mixed_native_repos() {
     .unwrap();
     fs::write(
         repo.0.join("mise.toml"),
-        "[tools]\ngleam = \"1.15.2\"\ntrellis = \"0.5.0\"\n",
+        "[tools]\ngleam = \"1.15.2\"\ntrellis = \"1.9.0\"\n",
     )
     .unwrap();
     let dest = TempDir::new("slate-intent-dest");

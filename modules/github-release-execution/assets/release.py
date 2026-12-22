@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 
-DIST_VERSION = "0.32.0"
+DIST_VERSION = "__ACME_DIST_VERSION__"
 DIST_WORKFLOW = ".github/workflows/release.yml"
 HANDOFF_WORKFLOW = ".github/workflows/acme-release.yml"
 TARGETS = (
@@ -30,7 +30,7 @@ VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 CANDIDATE = re.compile(
     r"acme-release/pr-([1-9][0-9]*)/(v[0-9]+\.[0-9]+\.[0-9]+)/"
     r"run-([1-9][0-9]*)-attempt-([1-9][0-9]*)")
-REGENERATE = "mise exec cargo-dist@0.32.0 -- dist generate --mode ci"
+REGENERATE = f"mise exec cargo-dist@{DIST_VERSION} -- dist generate --mode ci"
 EXTERNAL_RECORD = "factory/external-files.json"
 EXTERNAL_INPUTS = (
     ".cargo/config", ".cargo/config.toml", "Cargo.lock", "Cargo.toml",
@@ -232,7 +232,7 @@ def project_dist(read, exists):
             "dist-workspace.toml")
     dist = {**document.get("dist", {}), **metadata}
     require(dist.get("cargo-dist-version") == DIST_VERSION,
-            f"{source}: set cargo-dist-version = \"0.32.0\"; install that version, then {REGENERATE}")
+            f"{source}: set cargo-dist-version = \"{DIST_VERSION}\"; install that version, then {REGENERATE}")
     targets = dist.get("targets")
     require(isinstance(targets, list) and targets and len(targets) == len(set(targets))
             and all(target in TARGETS for target in targets),
@@ -405,12 +405,13 @@ def check(root, command=run):
     config = local_dist(root)
     verify_external(root)
     version = command(["dist", "--version"], root)
-    require(re.search(r"\b0\.32\.0\b", version), "install cargo-dist 0.32.0 before running checks")
+    require(version.strip() == f"cargo-dist {DIST_VERSION}",
+            f"install cargo-dist {DIST_VERSION} before running checks")
     try:
         command(["dist", "generate", "--mode", "ci", "--check"], root)
     except ReleaseError as error:
         raise ReleaseError("cargo-dist generated files are stale or invalid: install cargo-dist "
-                           f"0.32.0, run `{REGENERATE}`, review and commit its changes; {error}") from error
+                           f"{DIST_VERSION}, run `{REGENERATE}`, review and commit its changes; {error}") from error
     generated = regular(root, DIST_WORKFLOW).read_text()
     uses = re.findall(r"(?m)^\s*(?:-\s*)?uses:\s*([^\n]+)", generated)
     require(uses and all(value.startswith("./") or re.fullmatch(
@@ -421,7 +422,8 @@ def check(root, command=run):
     stable(version)
     plan = json.loads(command(["dist", "plan", "--tag", "v" + version,
                                "--output-format=json"], root))
-    require(plan.get("dist_version") == DIST_VERSION, "plan cargo-dist version differs from 0.32.0")
+    require(plan.get("dist_version") == DIST_VERSION,
+            f"plan cargo-dist version differs from {DIST_VERSION}")
     return {"generation": "success", "plan": "success", "source": config["source"],
             "targets": config["targets"], "tap_selected": config["tap_selected"],
             "scope": "read-only consistency and non-publishing plan; not hosted publication"}
