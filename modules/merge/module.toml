@@ -1,0 +1,9 @@
+name = "merge"
+needs = []
+provides = ["merged-pr"]
+gate = "required-ci-and-resolved-threads"
+
+[[labels]]
+name = "needs-human-review"
+color = "FBCA04"
+description = "Needs human review and merge"

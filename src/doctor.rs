@@ -246,7 +246,7 @@ fn run_checks(
     };
 
     let prefix = format!("repos/{owner}/{repository}");
-    check_labels(github, &prefix, &mut report);
+    check_labels(config, github, &prefix, &mut report);
     check_ruleset(config, github, &prefix, &mut report);
     check_repository_settings(config, github, &prefix, &mut report);
     check_actions_settings(github, &prefix, &mut report);
@@ -309,9 +309,7 @@ fn run_existing_cli_doctor(
         return;
     };
     let prefix = format!("repos/{owner}/{repository}");
-    if selected_modules.contains("labels") {
-        check_labels(github, &prefix, report);
-    }
+    check_labels(config, github, &prefix, report);
     if selected_modules.contains("ruleset") {
         check_planned_ruleset(config, expected_ruleset, github, &prefix, report);
     }
@@ -442,9 +440,7 @@ fn run_planned_doctor(
     };
 
     let prefix = format!("repos/{owner}/{repository}");
-    if selected_modules.contains("labels") {
-        check_labels(github, &prefix, report);
-    }
+    check_labels(config, github, &prefix, report);
     if selected_modules.contains("ruleset") {
         check_planned_ruleset(config, expected_ruleset, github, &prefix, report);
     }
@@ -679,11 +675,28 @@ fn check_library_assets(
 }
 
 fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
+    let plan = match crate::render::build_render_plan(config) {
+        Ok(plan) => plan,
+        Err(error) => {
+            push(
+                report,
+                "local.plan",
+                false,
+                "valid resource composition",
+                error.to_string(),
+                "Review factory.toml and module declarations.",
+            );
+            return;
+        }
+    };
     for module in builtin_modules() {
         let manifest = module.manifest();
         let name = manifest
             .as_ref()
             .map_or("invalid-manifest", |value| value.name.as_str());
+        if manifest.is_ok() && !plan.modules.iter().any(|selected| selected.name == name) {
+            continue;
+        }
         // The release doctor checks typed templates only when the release module is selected.
         if matches!(name, "github-release-execution" | "issue-management") {
             continue;
@@ -733,9 +746,25 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         }
     }
 
-    check_ci_contract(config, root, report);
-    check_action_pins(root, report);
-    check_issue_forms(root, report);
+    let resources: Vec<_> = plan
+        .outputs
+        .into_iter()
+        .filter(|output| output.module == crate::render::resources::OWNER)
+        .collect();
+    check_library_assets(root, &resources, Preset::RustCli, None, report);
+    if config.modules.ci.enabled {
+        check_ci_contract(config, root, report);
+        check_action_pins(root, report);
+    }
+    if config.modules.issue_forms_enabled() {
+        check_issue_forms(root, report);
+    }
+}
+
+fn uses_configurable_github_settings(config: &FactoryConfig) -> bool {
+    config.github.as_ref().is_some_and(|github| {
+        github.repository.is_some() || github.ruleset.is_some() || github.issue_forms.is_none()
+    })
 }
 
 fn check_local_module_asset(
@@ -746,36 +775,35 @@ fn check_local_module_asset(
 ) {
     let path = root.join(asset.output_path);
     let contents = crate::render::read_regular(&path);
-    let (expected, label, repair): (std::borrow::Cow<'_, [u8]>, &str, &str) = if config
-        .github
-        .is_some()
-        && asset.output_path == ".github/rulesets/main.json"
-    {
-        match crate::render::expected_ruleset_bytes(config) {
-            Ok(bytes) => (
-                std::borrow::Cow::Owned(bytes),
-                "planned module asset",
-                "Review the local change against its planned asset; doctor does not rewrite files.",
-            ),
-            Err(error) => {
-                push(
-                    report,
-                    &format!("local.asset.{}", stable_path(asset.output_path)),
-                    false,
-                    "valid planned module asset",
-                    error.to_string(),
-                    "Review factory.toml and local prerequisites.",
-                );
-                return;
+    let (expected, label, repair): (std::borrow::Cow<'_, [u8]>, &str, &str) =
+        if uses_configurable_github_settings(config)
+            && asset.output_path == ".github/rulesets/main.json"
+        {
+            match crate::render::expected_ruleset_bytes(config) {
+                Ok(bytes) => (
+                    std::borrow::Cow::Owned(bytes),
+                    "planned module asset",
+                    "Review the local change against its planned asset; doctor does not rewrite files.",
+                ),
+                Err(error) => {
+                    push(
+                        report,
+                        &format!("local.asset.{}", stable_path(asset.output_path)),
+                        false,
+                        "valid planned module asset",
+                        error.to_string(),
+                        "Review factory.toml and local prerequisites.",
+                    );
+                    return;
+                }
             }
-        }
-    } else {
-        (
-            std::borrow::Cow::Borrowed(asset.contents),
-            "bundled module asset",
-            "Review the local change against its module asset; doctor does not rewrite files.",
-        )
-    };
+        } else {
+            (
+                std::borrow::Cow::Borrowed(asset.contents),
+                "bundled module asset",
+                "Review the local change against its module asset; doctor does not rewrite files.",
+            )
+        };
     let passed = contents
         .as_ref()
         .is_ok_and(|actual| actual.as_deref() == Some(expected.as_ref()));
@@ -837,18 +865,15 @@ fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: 
         ConfigBinding::ModuleSection("modules.issue_management") => {
             name == "issue-management" && config.modules.issue_management_enabled()
         }
+        ConfigBinding::ModuleSection("modules.issue_forms") => {
+            name == "issue-forms" && config.modules.issue_forms_enabled()
+        }
         ConfigBinding::ModuleSection("modules.release") => {
             name == "github-release-execution" && config.modules.release.enabled
         }
         ConfigBinding::EnabledDependency("modules.intake") => {
             (config.modules.intake.enabled
                 && config.modules.intake.needs.iter().any(|need| need == name))
-                || (name == "labels"
-                    && config
-                        .modules
-                        .labels
-                        .as_ref()
-                        .is_some_and(|module| module.enabled))
                 || (name == "issue-forms"
                     && config
                         .modules
@@ -947,7 +972,7 @@ fn check_issue_forms(root: &Path, report: &mut DoctorReport) {
     ];
     let form_assets: Vec<_> = builtin_modules()
         .iter()
-        .filter(|module| module.binding == ConfigBinding::EnabledDependency("modules.intake"))
+        .filter(|module| module.binding == ConfigBinding::ModuleSection("modules.issue_forms"))
         .flat_map(|module| module.assets)
         .filter(|asset| asset.output_path.starts_with(".github/ISSUE_TEMPLATE/"))
         .collect();
@@ -956,13 +981,7 @@ fn check_issue_forms(root: &Path, report: &mut DoctorReport) {
         .filter_map(|asset| asset.output_path.rsplit('/').next())
         .collect();
     actual_names.sort_unstable();
-    let mut expected_names = vec![
-        "bug.yml",
-        "config.yml",
-        "idea.yml",
-        "spec-request.yml",
-        "tracking.yml",
-    ];
+    let mut expected_names = vec!["bug.yml", "idea.yml", "spec-request.yml", "tracking.yml"];
     expected_names.sort_unstable();
     let inventory_valid = actual_names == expected_names;
     push(
@@ -997,21 +1016,6 @@ fn check_issue_forms(root: &Path, report: &mut DoctorReport) {
             "Review the issue form against its module asset.",
         );
     }
-
-    let config_form = read_text(&root.join(".github/ISSUE_TEMPLATE/config.yml"));
-    let config_valid = config_form.is_ok_and(|form| form.contains("blank_issues_enabled: false"));
-    push(
-        report,
-        "local.issue-form.config",
-        config_valid,
-        "blank_issues_enabled: false",
-        if config_valid {
-            "blank issues are disabled"
-        } else {
-            "blank issue behavior differs or the file is missing"
-        },
-        "Review the issue-form configuration against its module asset.",
-    );
 }
 
 fn has_required_form_field(form: &str, field: &str) -> bool {
@@ -1032,18 +1036,29 @@ fn has_required_form_field(form: &str, field: &str) -> bool {
     false
 }
 
-fn check_labels(github: &impl GitHubTransport, prefix: &str, report: &mut DoctorReport) {
-    let Ok(Value::Array(expected)) = asset_json(".github/labels.yml") else {
-        push(
-            report,
-            "github.labels.expected",
-            false,
-            "valid bundled label data",
-            "invalid bundled label data",
-            "Review the labels module asset.",
-        );
-        return;
+fn check_labels(
+    config: &FactoryConfig,
+    github: &impl GitHubTransport,
+    prefix: &str,
+    report: &mut DoctorReport,
+) {
+    let expected = match crate::render::expected_labels(config) {
+        Ok(labels) => labels,
+        Err(error) => {
+            push(
+                report,
+                "github.labels.expected",
+                false,
+                "valid composed label data",
+                error.to_string(),
+                "Review selected module label declarations.",
+            );
+            return;
+        }
     };
+    if expected.is_empty() {
+        return;
+    }
     let pages = match github.get(&format!("{prefix}/labels?per_page=100")) {
         Ok(pages) => pages,
         Err(error) => {
@@ -1057,7 +1072,7 @@ fn check_labels(github: &impl GitHubTransport, prefix: &str, report: &mut Doctor
         .collect();
 
     for label in expected {
-        let name = label["name"].as_str().unwrap_or("unknown");
+        let name = label.name.as_str();
         let matches: Vec<_> = observed
             .iter()
             .filter(|candidate| {
@@ -1068,8 +1083,8 @@ fn check_labels(github: &impl GitHubTransport, prefix: &str, report: &mut Doctor
             .collect();
         let expected_fields = json!({
             "name": name,
-            "color": label["color"],
-            "description": label["description"]
+            "color": label.color,
+            "description": label.description
         });
         let actual_fields = matches.first().map(|label| {
             json!({
@@ -1106,7 +1121,7 @@ fn check_planned_ruleset(
     report: &mut DoctorReport,
 ) {
     match expected_ruleset {
-        Some(expected) if config.github.is_some() => {
+        Some(expected) if uses_configurable_github_settings(config) => {
             check_configured_ruleset(config, &expected, github, prefix, report);
         }
         Some(expected) => check_ruleset_against(&expected, github, prefix, report),
@@ -1127,7 +1142,7 @@ fn check_ruleset(
     prefix: &str,
     report: &mut DoctorReport,
 ) {
-    let expected = if config.github.is_some() {
+    let expected = if uses_configurable_github_settings(config) {
         crate::render::expected_ruleset(config).map_err(|_| ())
     } else {
         asset_json(".github/rulesets/main.json")
@@ -1143,7 +1158,7 @@ fn check_ruleset(
         );
         return;
     };
-    if config.github.is_some() {
+    if uses_configurable_github_settings(config) {
         check_configured_ruleset(config, &expected, github, prefix, report);
     } else {
         check_ruleset_against(&expected, github, prefix, report);

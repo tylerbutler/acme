@@ -4,6 +4,34 @@ use serde_json::Value;
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 
 #[test]
+fn form_policy_and_retired_label_selection_agree_with_the_schema() {
+    let validator = jsonschema::validator_for(&factory_schema().to_value()).unwrap();
+    for (replacement, valid) in [
+        ("blank_issues_enabled = true", true),
+        ("blank_issues_enabled = false", true),
+        ("blank_issues_enabled = 'false'", false),
+        ("blank_issues_enabled = 0", false),
+        ("", false),
+        ("blank_issues_enabled = false\nunknown = true", false),
+    ] {
+        let input = FACTORY.replace("blank_issues_enabled = false", replacement);
+        assert_eq!(
+            FactoryConfig::from_toml(&input).is_ok(),
+            valid,
+            "{replacement}"
+        );
+        assert_eq!(
+            validator.is_valid(&toml::from_str::<Value>(&input).unwrap()),
+            valid,
+            "{replacement}"
+        );
+    }
+    let retired = format!("{FACTORY}\n[acme.modules.labels]\nenabled = false\n");
+    assert!(FactoryConfig::from_toml(&retired).is_err());
+    assert!(!validator.is_valid(&toml::from_str::<Value>(&retired).unwrap()));
+}
+
+#[test]
 fn project_settings_validate_targets_and_preserve_value_types() {
     let validator = jsonschema::validator_for(&factory_schema().to_value()).unwrap();
     let legacy = FactoryConfig::from_toml(FACTORY).unwrap();

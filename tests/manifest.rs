@@ -124,3 +124,82 @@ fn ci_fixture_is_metadata_only() {
     assert_eq!(manifest.name, "ci");
     assert_eq!(manifest.provides, ["ci"]);
 }
+
+#[test]
+fn accepts_module_owned_label_definitions() {
+    let input = r#"
+name = "example"
+needs = []
+provides = []
+gate = "example-gate"
+
+[[labels]]
+name = "needs-spec"
+color = "D4C5F9"
+description = "Needs an explicit spec and acceptance scenarios"
+"#;
+    let result = ModuleManifest::from_toml(input);
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn rejects_invalid_label_definitions_with_module_context() {
+    for fields in [
+        "name = ''\ncolor = 'abcdef'\ndescription = 'A label'",
+        "name = ' bug'\ncolor = 'abcdef'\ndescription = 'A label'",
+        "name = 'bug'\ncolor = '#abcdef'\ndescription = 'A label'",
+        "name = 'bug'\ncolor = '12345g'\ndescription = 'A label'",
+        "name = 'bug'\ncolor = 'abcdef'\ndescription = ''",
+        "name = 'bug'\ncolor = 'abcdef'\ndescription = \"one\\ntwo\"",
+        "name = 'bug'\ncolor = 'abcdef'\ndescription = 'A label'\nunknown = true",
+    ] {
+        let input = format!(
+            "name = 'example'\nneeds = []\nprovides = []\ngate = 'example-gate'\n[[labels]]\n{fields}\n"
+        );
+        assert!(ModuleManifest::from_toml(&input).is_err(), "{fields}");
+    }
+}
+
+fn labeled_module(module: &str, name: &str, color: &str) -> ModuleManifest {
+    ModuleManifest::from_toml(&format!(
+        "name = '{module}'\nneeds = []\nprovides = []\ngate = 'example'\n\
+         [[labels]]\nname = '{name}'\ncolor = '{color}'\ndescription = 'A shared label'\n"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn shared_labels_coalesce_in_stable_order() {
+    let alpha = labeled_module("alpha", "shared", "abcdef");
+    let beta = labeled_module("beta", "shared", "abcdef");
+    let gamma = labeled_module("gamma", "another", "123456");
+    let labels = acme::labels::compose([&alpha, &beta, &gamma]).unwrap();
+    assert_eq!(
+        labels
+            .iter()
+            .map(|label| label.name.as_str())
+            .collect::<Vec<_>>(),
+        ["another", "shared"]
+    );
+    assert_eq!(
+        labels,
+        acme::labels::compose([&gamma, &beta, &alpha]).unwrap()
+    );
+    assert_eq!(
+        acme::labels::compose([&alpha, &beta]).unwrap(),
+        acme::labels::compose([&beta]).unwrap()
+    );
+}
+
+#[test]
+fn label_conflicts_name_both_modules_regardless_of_order() {
+    let alpha = labeled_module("alpha", "shared", "abcdef");
+    for beta in [
+        labeled_module("beta", "shared", "123456"),
+        labeled_module("beta", "Shared", "abcdef"),
+    ] {
+        let error = acme::labels::compose([&alpha, &beta]).unwrap_err();
+        assert!(error.contains("alpha") && error.contains("beta"), "{error}");
+        assert_eq!(error, acme::labels::compose([&beta, &alpha]).unwrap_err());
+    }
+}

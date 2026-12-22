@@ -387,6 +387,7 @@ impl FactoryConfig {
         document.get_mut().clear();
         document.get_mut().insert(namespace.0, namespace.1);
         reject_retired_cargo_dist_fields(document.get_ref())?;
+        reject_retired_label_module(document.get_ref())?;
         let parsed = FactoryDocument::deserialize(toml::de::Deserializer::from(document))
             .map_err(ConfigError::Parse)?;
         let parsed = parsed.acme;
@@ -443,19 +444,6 @@ impl FactoryConfig {
             .ci
             .validate()
             .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
-        if config.modules.intake.enabled {
-            if !config.modules.labels_enabled() {
-                return Err(ConfigError::Parse(serde::de::Error::custom(
-                    "enabled intake requires acme.modules.labels",
-                )));
-            }
-            if !config.modules.issue_forms_enabled() {
-                return Err(ConfigError::Parse(serde::de::Error::custom(
-                    "enabled intake requires acme.modules.issue_forms",
-                )));
-            }
-        }
-
         Ok(config)
     }
 
@@ -515,6 +503,23 @@ pub enum ConfigError {
     EnabledStubModule(&'static str),
     InvalidRelease(&'static str),
     InvalidGitHubSettings(String),
+}
+
+fn reject_retired_label_module(document: &toml::de::DeTable<'_>) -> Result<(), ConfigError> {
+    let modules = document
+        .get("acme")
+        .and_then(|value| match value.get_ref() {
+            toml::de::DeValue::Table(table) => table.get("modules"),
+            _ => None,
+        });
+    if modules.is_some_and(|value| {
+        matches!(value.get_ref(), toml::de::DeValue::Table(table) if table.contains_key("labels"))
+    }) {
+        return Err(ConfigError::Parse(serde::de::Error::custom(
+            "acme.modules.labels is retired; remove the table; enabled modules declare their own labels; select acme.modules.issue_forms explicitly to keep forms",
+        )));
+    }
+    Ok(())
 }
 
 fn reject_retired_cargo_dist_fields(document: &toml::de::DeTable<'_>) -> Result<(), ConfigError> {
@@ -602,6 +607,15 @@ pub struct GitHubConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "GitHubRulesetConfig")]
     pub ruleset: Option<GitHubRulesetConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "GitHubIssueFormsConfig")]
+    pub issue_forms: Option<GitHubIssueFormsConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubIssueFormsConfig {
+    pub blank_issues_enabled: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1019,8 +1033,6 @@ pub struct ReviewEngineConfig {
 #[serde(deny_unknown_fields)]
 pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub labels: Option<ToggleModuleConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_forms: Option<ToggleModuleConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "IssueManagementConfig")]
@@ -1049,17 +1061,10 @@ impl ModulesConfig {
     }
 
     #[must_use]
-    pub fn labels_enabled(&self) -> bool {
-        self.labels
-            .as_ref()
-            .map_or(self.intake.enabled, |module| module.enabled)
-    }
-
-    #[must_use]
     pub fn issue_forms_enabled(&self) -> bool {
         self.issue_forms
             .as_ref()
-            .map_or(self.intake.enabled, |module| module.enabled)
+            .is_some_and(|module| module.enabled)
     }
 }
 

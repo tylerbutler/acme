@@ -12,16 +12,11 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             "required-status-check",
             ConfigBinding::ModuleSection("modules.ci"),
         ),
-        (
-            "labels",
-            "enabled-intake",
-            ConfigBinding::EnabledDependency("modules.intake"),
-        ),
         ("ruleset", "human-merge", ConfigBinding::HumanMerge),
         (
             "issue-forms",
-            "enabled-intake",
-            ConfigBinding::EnabledDependency("modules.intake"),
+            "enabled-issue-forms",
+            ConfigBinding::ModuleSection("modules.issue_forms"),
         ),
         (
             "github-release-execution",
@@ -51,6 +46,7 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
         match module.binding {
             ConfigBinding::ModuleSection(section) => match section {
                 "modules.ci" => assert!(config.modules.ci.enabled),
+                "modules.issue_forms" => assert!(config.modules.issue_forms_enabled()),
                 "modules.issue_management" => assert!(!config.modules.issue_management_enabled()),
                 "modules.release" => assert!(config.modules.release.enabled),
                 "modules.release_intent" => {
@@ -90,10 +86,6 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
             include_bytes!("../.github/actions/setup-rust/action.yml").as_slice(),
         ),
         (
-            ".github/labels.yml",
-            include_bytes!("../modules/labels/assets/labels.yml").as_slice(),
-        ),
-        (
             ".github/rulesets/main.json",
             include_bytes!("../.github/rulesets/main.json").as_slice(),
         ),
@@ -112,10 +104,6 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         (
             ".github/ISSUE_TEMPLATE/tracking.yml",
             include_bytes!("../.github/ISSUE_TEMPLATE/tracking.yml").as_slice(),
-        ),
-        (
-            ".github/ISSUE_TEMPLATE/config.yml",
-            include_bytes!("../.github/ISSUE_TEMPLATE/config.yml").as_slice(),
         ),
         (
             ".github/workflows/acme-release.yml",

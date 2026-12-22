@@ -225,10 +225,44 @@ token_configured = false
 token_verified = false
 ```
 
-Intake supplies `triaged-issue` using labels and forms; human Spec supplies
+Intake supplies `triaged-issue` and declares its required labels; forms are
+optional and independent. Human Spec supplies
 `approved-spec`. Build-cloud needs `approved-spec` and `ci` to hand one issue
 to Copilot for one draft PR. Intake cannot authorize or assign builds.
 Automatic dispatch remains paused.
+
+### Migrate label and form packaging
+
+Use a binary that supports the [resource amendment to spec 0027](specs/0027-module-scoped-composition.md#module-owned-labels-and-independent-forms-approved-resource-amendment).
+Remove the retired `[acme.modules.labels]` table and remove `labels` and
+`issue-forms` from Intake's `needs`. Preserve any unrelated prerequisites.
+Modules now declare their own label definitions; there is no separate labels
+selection. Conflicting definitions stop planning before writes.
+
+To keep the existing forms and disabled blank issues, explicitly approve:
+
+```toml
+[acme.modules.issue_forms]
+enabled = true
+
+[acme.github.issue_forms]
+blank_issues_enabled = false
+```
+
+Omitted or disabled `issue_forms` generates no forms, even with Intake enabled.
+Omitted chooser policy generates no `config.yml`; explicit `true` enables blank
+issues. Neither option selects or activates Intake.
+
+Review the rendered label aggregate and chooser before sync. The two files now
+have the `factory` owner. Sync accepts only their exact former owner/path pairs
+and verifies recorded hashes before changes. Local edits still block sync;
+check mode reports metadata drift without writes. Do not edit the ownership
+record to force migration. Removing one consumer retains labels required by
+others; removing chooser policy does not remove forms. Sync never deletes or
+provisions live GitHub labels. Live adoption and remote changes require their
+normal separate approval.
+
+### Prepare bundled agent workflows
 
 Author nonempty `AGENTS.md` and valid `commit-types.json` before planning.
 Keep `version = "v1.4.8"` under `[acme.toolchain.gh_aw]`, Copilot engines
@@ -551,8 +585,9 @@ access. An unselected tap adds no credential requirement. Report GitHub success
 separately if the tap fails; do not roll back GitHub publication.
 
 When Changie intent and cargo-dist execution are both selected, preparation
-applies `release_label`. If the labels module is selected, its rendered fixture
-includes that label without duplicating an existing name. Apply the fixture
+applies `release_label`. The selected cargo-dist integration contributes that
+label to the combined fixture. Matching definitions coalesce; conflicting
+metadata or spelling fails before writes. Apply the fixture
 through an approved provisioning operation, or have the owner create the label;
 sync never provisions remote labels. Existing release PRs may still need the
 label applied manually.

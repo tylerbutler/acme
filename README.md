@@ -19,13 +19,14 @@ Each command reads `factory/factory.toml` by default, operates on the current wo
 
 ## Modules and implementations
 
-This catalog describes current `main` (see [version prerequisites](docs/adoption.md#start-with-a-supported-binary-and-project)). Configure modules under `[acme.modules]`. Modules pull in `labels`, `issue-forms`, and `ruleset` as dependencies.
+This catalog describes current `main` (see [version prerequisites](docs/adoption.md#start-with-a-supported-binary-and-project)). Configure modules under `[acme.modules]`. Each module declares the labels it uses; Acme combines them into one factory-owned `.github/labels.yml`. Forms are independently selected, and merge requires the `ruleset` capability.
 
 | Responsibility | Selection | Owned files or boundary |
 | --- | --- | --- |
 | CI | `ci`: `management = "generated"` (Rust) or `"existing"` (Rust, Gleam) | Generated: `.github/workflows/ci.yml`, `.github/actions/setup-rust/action.yml`. Existing: no CI files. |
-| Issue intake | `intake`: bundled Copilot `gh-aw` workflow | `.github/workflows/intake.{md,lock.yml}`, `.github/labels.yml`, `.github/ISSUE_TEMPLATE/*`. |
-| Issue management | Optional `issue_management`, requires `labels` and `approved-spec` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
+| Issue intake | `intake`: bundled Copilot `gh-aw` workflow | `.github/workflows/intake.{md,lock.yml}`. Declares its labels; does not require forms. |
+| Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`. Declares its static labels. |
+| Issue management | Optional `issue_management`, requires `approved-spec` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
 | Spec and build auth | `spec`: `implementation = "human"` | No generated files. A human defines scope under [build routes](AGENTS.md#build-routes). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Review and merge | `merge`: `implementation = "human"` | `.github/rulesets/main.json`. Human review and merge at L3 autonomy. |
@@ -35,10 +36,16 @@ This catalog describes current `main` (see [version prerequisites](docs/adoption
 
 Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) and the [SDLC module proposal](docs/sdlc-factory-module-proposal.md) for module contracts.
 
+Identical label definitions coalesce; conflicts fail before writes. There is no
+selectable labels module. Omitted forms are disabled. Optional
+`[acme.github.issue_forms]` with `blank_issues_enabled = false` (or `true`)
+independently selects the factory-owned chooser policy. See the
+[resource migration](docs/adoption.md#migrate-label-and-form-packaging).
+
 ### Issue management
 
 Choose an open `tracking` issue in `acme.repository` for reports. Enable the
-labels module and the human spec provider. Without Intake, set `needs = []`
+human spec provider. Labels come from the selected modules. Without Intake, set `needs = []`
 on the spec provider if it has no other prerequisites. Build-cloud is optional.
 For example, in the approved factory config:
 
@@ -153,9 +160,9 @@ cargo run -- doctor --compiled-inputs /tmp/acme-agent-review
 
 `acme doctor` runs read-only checks against local assets, compiled agent inputs (if supplied), and GitHub repository settings, workflows, variables, and secret-name presence. It does not read secret values, verify token scopes, run CI, enforce path-author policy or model separation, or inspect authored CI workflows. Uncheckable areas (such as authored CI execution or unmodeled `[acme.github]` ruleset parameters) report as `UNVERIFIED`.
 
-With CI and merge disabled, read-only `doctor` checks independently selected labels and issue forms without requiring project manifests, CI files, or a ruleset. It reads GitHub labels only when selected and still checks repository settings and Actions defaults.
+With CI and merge disabled, read-only `doctor` checks the labels required by selected modules and independently selected issue forms without requiring project manifests, CI files, or a ruleset. It skips the label API when no labels are required and still checks repository settings and Actions defaults.
 
-With explicit owner approval and repository-administration `gh` access, `acme doctor --fix` repairs managed labels, the `main` ruleset, repository merge settings, and Actions defaults, then re-verifies fresh state. It stops on the first failed write without rollback and does not provision secrets or change workflow activation. `--fix` supports generated-CI Rust CLI configs; it rejects library presets, non-Rust configs, existing-CI mode, `[acme.github]`, `release_intent`, and `release` before contacting GitHub.
+With explicit owner approval and repository-administration `gh` access, `acme doctor --fix` repairs required labels, the `main` ruleset, repository merge settings, and Actions defaults, then re-verifies fresh state. It never deletes live labels. It stops on the first failed write without rollback and does not provision secrets or change workflow activation. `--fix` supports generated-CI Rust CLI configs; it rejects library presets, non-Rust configs, existing-CI mode, configurable repository/ruleset settings, `release_intent`, and `release` before contacting GitHub. A policy-only `[acme.github.issue_forms]` table does not expand that repair scope.
 
 ## Documentation
 

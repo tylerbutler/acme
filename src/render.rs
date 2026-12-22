@@ -13,6 +13,7 @@ mod agent_sources;
 mod compiled;
 mod init;
 mod output;
+pub(crate) mod resources;
 mod sync;
 pub use agent_sources::{AgentSourceOutput, AgentSourcePlan, build_agent_source_plan};
 pub use compiled::{
@@ -62,6 +63,22 @@ pub(crate) fn resolve_os_root_alias(path: &Path) -> PathBuf {
 pub(crate) struct BytePlan {
     pub(crate) acme_version: &'static str,
     pub(crate) outputs: Vec<ByteOutput>,
+}
+
+pub(crate) fn expected_labels(
+    config: &FactoryConfig,
+) -> Result<Vec<crate::LabelDefinition>, RenderPlanError> {
+    Ok(build_render_plan(config)?
+        .outputs
+        .into_iter()
+        .find_map(|output| {
+            if let TemplateInputs::Labels { labels } = output.inputs {
+                Some(labels)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default())
 }
 
 pub(crate) fn expected_ruleset_bytes(config: &FactoryConfig) -> Result<Vec<u8>, RenderPlanError> {
@@ -245,8 +262,11 @@ pub struct PlannedOutput {
 #[derive(Debug, Eq, PartialEq)]
 pub enum TemplateInputs {
     Static,
-    ReleaseLabels {
-        label: crate::config::ReleaseLabel,
+    Labels {
+        labels: Vec<crate::LabelDefinition>,
+    },
+    IssueFormPolicy {
+        blank_issues_enabled: bool,
     },
     IssueManagement {
         repository: String,
@@ -357,10 +377,13 @@ pub fn build_render_plan_with_catalog(
     validate_config(config)?;
     let mut modules = BTreeMap::new();
     for module in catalog {
-        let manifest = module
+        let mut manifest = module
             .manifest()
             .map_err(|error| RenderPlanError(error.to_string()))?;
         let enabled = module_enabled(config, module, &manifest)?;
+        if enabled {
+            resources::instantiate_labels(config, &mut manifest)?;
+        }
         let name = manifest.name.clone();
         if modules
             .insert(name.clone(), (module, manifest, enabled))
@@ -369,7 +392,7 @@ pub fn build_render_plan_with_catalog(
             return Err(RenderPlanError(format!("duplicate catalog module {name}")));
         }
     }
-    for name in ["ci", "issue-forms", "labels", "ruleset"] {
+    for name in ["ci", "issue-forms", "ruleset"] {
         if !modules.contains_key(name) {
             return Err(RenderPlanError(format!("missing catalog module {name}")));
         }
@@ -380,7 +403,7 @@ pub fn build_render_plan_with_catalog(
         ));
     }
 
-    let mut external_stages = external_stages(config);
+    let mut external_stages = external_stages(config)?;
     let mut nodes = BTreeMap::new();
     for (_, manifest, enabled) in modules.values_mut() {
         if *enabled {
@@ -404,34 +427,30 @@ pub fn build_render_plan_with_catalog(
     };
     for name in order {
         if let Some((module, manifest, true)) = modules.remove(&name) {
-            let skip_ci_outputs =
-                name == "ci" && config.modules.ci.management == CiManagement::Existing;
-            let skip_rust_setup = name == "ci"
-                && config.modules.ci.effective_implementation() != CiImplementation::Rust;
-            if !skip_ci_outputs {
-                for asset in module.assets {
-                    if skip_rust_setup
-                        && asset.output_path == ".github/actions/setup-rust/action.yml"
-                    {
-                        continue;
-                    }
-                    if name == "github-release-execution"
-                        && !release_asset_selected(config, asset.output_path)
-                    {
-                        continue;
-                    }
-                    plan.outputs.push(PlannedOutput {
-                        module: name.clone(),
-                        path: asset.output_path,
-                        template: asset.template(),
-                        inputs: TemplateInputs::Static,
-                    });
-                }
+            for asset in module
+                .assets
+                .iter()
+                .filter(|asset| module_asset_selected(config, &name, asset.output_path))
+            {
+                plan.outputs.push(PlannedOutput {
+                    module: name.clone(),
+                    path: asset.output_path,
+                    template: asset.template(),
+                    inputs: TemplateInputs::Static,
+                });
             }
             plan.modules.push(manifest);
         }
     }
     plan.external_stages = external_stages;
+    for output in &mut plan.outputs {
+        output.inputs = template_inputs(config, output.path);
+    }
+    plan.outputs.extend(resources::outputs(
+        config,
+        &plan.modules,
+        &plan.external_stages,
+    )?);
     plan.outputs.sort_by_key(|output| output.path);
     validate_paths(
         &plan.outputs,
@@ -446,10 +465,20 @@ pub fn build_render_plan_with_catalog(
             .and_then(|cfg| cfg.cargo_dist),
         config.modules.release.implementation,
     )?;
-    for output in &mut plan.outputs {
-        output.inputs = template_inputs(config, output.path);
-    }
+    resources::validate_forms(&plan.outputs)?;
     Ok(plan)
+}
+
+fn module_asset_selected(config: &FactoryConfig, module: &str, path: &str) -> bool {
+    match module {
+        "ci" => {
+            config.modules.ci.management != CiManagement::Existing
+                && (path != ".github/actions/setup-rust/action.yml"
+                    || config.modules.ci.effective_implementation() == CiImplementation::Rust)
+        }
+        "github-release-execution" => release_asset_selected(config, path),
+        _ => true,
+    }
 }
 
 fn release_asset_selected(config: &FactoryConfig, path: &str) -> bool {
@@ -482,14 +511,9 @@ fn module_enabled(
             "required-status-check",
             config.modules.ci.enabled,
         ),
-        "labels" => (
-            ConfigBinding::EnabledDependency("modules.intake"),
-            "enabled-intake",
-            config.modules.labels_enabled(),
-        ),
         "issue-forms" => (
-            ConfigBinding::EnabledDependency("modules.intake"),
-            "enabled-intake",
+            ConfigBinding::ModuleSection("modules.issue_forms"),
+            "enabled-issue-forms",
             config.modules.issue_forms_enabled(),
         ),
         "issue-management" => (
@@ -582,7 +606,7 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
     crate::presets::select(config)
 }
 
-fn external_stages(config: &FactoryConfig) -> Vec<ModuleManifest> {
+fn external_stages(config: &FactoryConfig) -> Result<Vec<ModuleManifest>, RenderPlanError> {
     let modules = &config.modules;
     [
         (
@@ -615,21 +639,34 @@ fn external_stages(config: &FactoryConfig) -> Vec<ModuleManifest> {
         ),
     ]
     .into_iter()
-    .filter(|(_, enabled, _, _, _)| *enabled)
-    .map(|(name, _, gate, needs, provides)| {
+    .map(|(name, enabled, gate, needs, provides)| {
+        let source = match name {
+            "intake" => include_str!("../modules/intake/module.toml"),
+            "build_cloud" => include_str!("../modules/build-cloud/module.toml"),
+            "spec" => include_str!("../modules/spec/module.toml"),
+            "merge" => include_str!("../modules/merge/module.toml"),
+            _ => unreachable!(),
+        };
+        let manifest = ModuleManifest::from_toml(source)
+            .map_err(|error| RenderPlanError(error.to_string()))?;
+        if !enabled {
+            return Ok(None);
+        }
         let mut needs = needs.clone();
         if name == "merge" {
             needs.push("ruleset".to_owned());
             needs.push("ci".to_owned());
         }
-        ModuleManifest {
+        Ok(Some(ModuleManifest {
             name: name.to_owned(),
             gate: gate.clone(),
             needs,
             provides: provides.clone(),
-        }
+            labels: manifest.labels,
+        }))
     })
-    .collect()
+    .collect::<Result<Vec<_>, _>>()
+    .map(|stages| stages.into_iter().flatten().collect())
 }
 
 fn normalize(manifest: &mut ModuleManifest) -> Result<(), RenderPlanError> {
@@ -702,9 +739,6 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         .filter(|release| release.implementation == Some(ReleaseImplementation::CargoDist))
         .and_then(|release| release.release_label.clone());
     match path {
-        ".github/labels.yml" => release_label.map_or(TemplateInputs::Static, |label| {
-            TemplateInputs::ReleaseLabels { label }
-        }),
         ".github/workflows/issue-management.yml"
         | ".github/acme/issue_management/settings.json" => TemplateInputs::IssueManagement {
             repository: config.repository.clone(),
@@ -852,6 +886,9 @@ fn validate_paths(
 ) -> Result<(), RenderPlanError> {
     validate_output_paths(outputs.iter().map(|output| output.path))?;
     let mut inventory = BTreeMap::new();
+    for path in resources::PATHS {
+        inventory.insert(path, resources::OWNER.to_owned());
+    }
     for module in builtin_modules() {
         let manifest = module
             .manifest()

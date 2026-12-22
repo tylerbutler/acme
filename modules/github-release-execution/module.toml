@@ -2,3 +2,8 @@ name = "github-release-execution"
 needs = []
 provides = ["github-release-execution"]
 gate = "human-merged-release-pr"
+
+[[labels]]
+name = "release"
+color = "0E8A16"
+description = "Reviewed release pull request"

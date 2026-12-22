@@ -4,7 +4,7 @@ use crate::{BuiltinModule, ModuleAsset};
 
 const OLD: &str = "outputs/fileA";
 const NEW: &str = "outputs/fileB";
-const OWNER: &str = "labels";
+const OWNER: &str = "issue-forms";
 const BYTES: &[u8] = b"managed output\n";
 
 struct Workspace(PathBuf);

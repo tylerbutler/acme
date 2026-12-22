@@ -29,7 +29,6 @@ const DETECTION_SELECTION: &str =
     "${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'detection' }}";
 const DETECTION_FALLBACK: &str =
     "${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'auto' }}";
-type ConfigMutation = fn(&mut FactoryConfig);
 
 #[path = "support/shared_config.rs"]
 pub mod shared_config;
@@ -299,6 +298,8 @@ fn library_config(management: acme::config::CiManagement, with_agents: bool) -> 
         config.modules.intake.workflow_enabled = false;
         config.modules.build_cloud.workflow_enabled = false;
         config.modules.build_cloud.assignment_enabled = false;
+        config.modules.issue_forms = None;
+        config.github = None;
     }
     config
 }
@@ -310,8 +311,10 @@ fn independent_config(labels: bool, forms: bool) -> FactoryConfig {
     config.languages = vec!["gleam".into()];
     config.modules.ci.enabled = false;
     config.modules.merge.enabled = false;
-    config.modules.labels = labels.then_some(ToggleModuleConfig { enabled: true });
+    config.modules.spec.enabled = labels;
+    config.modules.spec.needs.clear();
     config.modules.issue_forms = forms.then_some(ToggleModuleConfig { enabled: true });
+    config.github = None;
     config
 }
 
@@ -380,7 +383,7 @@ fn independent_modules_check_only_selected_assets_and_global_settings() {
                     "{report}"
                 );
                 let mut expected = vec![REPOSITORY, ACTIONS];
-                if labels {
+                if labels || forms {
                     expected.push(LABELS);
                 }
                 expected.sort_unstable();
@@ -453,9 +456,10 @@ fn library_generated_doctor_checks_prerequisites_planned_assets_and_remote_setti
         !report
             .checks
             .iter()
-            .any(|c| c.id.starts_with("local.issue-form") || c.id.starts_with("github.label."))
+            .any(|c| c.id.starts_with("local.issue-form"))
     );
-    assert!(!github.calls.borrow().iter().any(|call| call == LABELS));
+    assert!(check(&report, "github.label.needs_human_review").passed);
+    assert!(github.calls.borrow().iter().any(|call| call == LABELS));
 
     // Local CI drift fails the planned asset check.
     let ci_path = root.join(".github/workflows/ci.yml");
@@ -743,6 +747,7 @@ impl AgentFixture {
     fn new(config: &FactoryConfig) -> Self {
         let root = temporary_root();
         copy_assets(&root);
+        write_factory_resources(config, &root);
         fs::copy(Path::new(ROOT).join("AGENTS.md"), root.join("AGENTS.md")).unwrap();
         fs::copy(
             Path::new(ROOT).join("commit-types.json"),
@@ -1826,8 +1831,7 @@ struct FakeGitHub {
 impl FakeGitHub {
     fn matching() -> Self {
         let mut labels: Value =
-            serde_json::from_str(include_str!("../modules/labels/assets/labels.yml"))
-                .expect("label fixture");
+            serde_json::from_str(include_str!("fixtures/labels.json")).expect("label fixture");
         labels
             .as_array_mut()
             .expect("label list")
@@ -2399,7 +2403,12 @@ fn configured_ruleset_duplicate_names_fail_and_fix_rejects_before_github_reads()
         }
     }
 
-    let empty = FACTORY.replace("[acme.bootstrap]", "[acme.github]\n\n[acme.bootstrap]");
+    let empty = FACTORY
+        .replace(
+            "[acme.github.issue_forms]\nblank_issues_enabled = false\n",
+            "",
+        )
+        .replace("[acme.bootstrap]", "[acme.github]\n\n[acme.bootstrap]");
     let equivalent_defaults = FACTORY.replace(
         "[acme.bootstrap]",
         r#"[acme.github.repository]
@@ -2604,6 +2613,7 @@ fn library_existing_opt_in_config() -> FactoryConfig {
     let mut config = library_config(acme::config::CiManagement::Existing, false);
     config.modules.ci.required_checks = vec!["CI".into(), "external/check".into()];
     config.github = Some(acme::config::GitHubConfig {
+        issue_forms: None,
         repository: Some(acme::config::GitHubRepositoryConfig {
             allow_auto_merge: Some(true),
             ..Default::default()
@@ -3025,52 +3035,14 @@ fn invalid_repository_identity_does_not_contact_github() {
 }
 
 #[test]
-fn module_configuration_must_enable_declared_bindings() {
-    let cases: [(&str, ConfigMutation); 5] = [
-        ("local.module.ci.config-binding", disable_ci),
-        ("local.module.labels.config-binding", disable_intake),
-        ("local.module.issue-forms.config-binding", disable_intake),
-        (
-            "local.module.labels.config-binding",
-            remove_labels_dependency,
-        ),
-        (
-            "local.module.ruleset.config-binding",
-            change_merge_implementation,
-        ),
-    ];
-    for (check_id, mutate_config) in cases {
-        let mut config = agent_config();
-        mutate_config(&mut config);
-        let report = run_doctor(&config, Path::new(ROOT), &FakeGitHub::matching());
-        assert!(
-            report
-                .checks
-                .iter()
-                .any(|check| check.id == check_id && !check.passed),
-            "{report}"
-        );
-    }
-}
-
-const fn disable_ci(config: &mut FactoryConfig) {
-    config.modules.ci.enabled = false;
-}
-
-const fn disable_intake(config: &mut FactoryConfig) {
+fn disabling_intake_does_not_disable_form_checks() {
+    let mut config = agent_config();
     config.modules.intake.enabled = false;
-}
-
-fn remove_labels_dependency(config: &mut FactoryConfig) {
-    config
-        .modules
-        .intake
-        .needs
-        .retain(|dependency| dependency != "labels");
-}
-
-fn change_merge_implementation(config: &mut FactoryConfig) {
-    "auto".clone_into(&mut config.modules.merge.implementation);
+    config.modules.spec.needs.clear();
+    let report = run_doctor(&config, Path::new(ROOT), &FakeGitHub::matching());
+    assert!(check(&report, "local.module.issue-forms.config-binding").passed);
+    assert!(check(&report, "local.issue-forms.inventory").passed);
+    assert!(check(&report, "github.label.bug").passed);
 }
 
 #[test]
@@ -3178,11 +3150,12 @@ impl Mutation {
     fn apply(&self, github: &mut FakeGitHub) {
         match self {
             Self::Label(field, value) => {
-                let page = &mut github.responses.get_mut(LABELS).expect("labels")[0];
-                let label = page
-                    .as_array_mut()
-                    .expect("label list")
+                let label = github
+                    .responses
+                    .get_mut(LABELS)
+                    .expect("labels")
                     .iter_mut()
+                    .flat_map(|page| page.as_array_mut().expect("label list"))
                     .find(|label| label["name"] == "needs-spec")
                     .expect("managed label");
                 label[field] = value.clone();
@@ -3260,6 +3233,28 @@ fn copy_assets(root: &Path) {
             fs::write(path, asset.contents).expect("copy module asset");
         }
     }
+    write_factory_resources(&agent_config(), root);
+}
+
+fn write_factory_resources(config: &FactoryConfig, root: &Path) {
+    use acme::render::TemplateInputs;
+    for output in acme::render::build_render_plan(config).unwrap().outputs {
+        let contents = match output.inputs {
+            TemplateInputs::Labels { labels } => {
+                format!(
+                    "{}\n",
+                    serde_json::to_string_pretty(&serde_json::to_value(labels).unwrap()).unwrap()
+                )
+            }
+            TemplateInputs::IssueFormPolicy {
+                blank_issues_enabled,
+            } => format!("blank_issues_enabled: {blank_issues_enabled}\n"),
+            _ => continue,
+        };
+        let path = root.join(output.path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
 }
 
 fn temporary_root() -> PathBuf {
@@ -3312,6 +3307,33 @@ impl RepairGitHub {
             Some(&compiled),
         )
     }
+}
+
+#[test]
+fn repairs_use_only_labels_required_by_selected_responsibilities() {
+    let mut config = agent_config();
+    for module in [
+        &mut config.modules.intake.enabled,
+        &mut config.modules.spec.enabled,
+        &mut config.modules.build_cloud.enabled,
+    ] {
+        *module = false;
+    }
+    config.modules.issue_forms = None;
+    let fixture = AgentFixture::new(&config);
+    let github = RepairGitHub::matching();
+    github
+        .state
+        .borrow_mut()
+        .responses
+        .insert(LABELS.into(), vec![json!([])]);
+    let report = run_doctor_fix(&config, &fixture.root, &github, Some("tylerbutler/acme"));
+    assert!(report.is_success(), "{report}");
+    let writes = github.writes.borrow();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].0, GitHubMethod::Post);
+    assert_eq!(writes[0].1, "repos/tylerbutler/acme/labels");
+    assert_eq!(writes[0].2["name"], "needs-human-review");
 }
 
 impl GitHubTransport for RepairGitHub {
@@ -3371,10 +3393,12 @@ impl GitHubTransport for RepairGitHub {
             (GitHubMethod::Patch, endpoint)
                 if endpoint.eq_ignore_ascii_case("repos/tylerbutler/acme/labels/needs-spec") =>
             {
-                let label = state.responses.get_mut(LABELS).expect("labels")[0]
-                    .as_array_mut()
-                    .expect("labels array")
+                let label = state
+                    .responses
+                    .get_mut(LABELS)
+                    .expect("labels")
                     .iter_mut()
+                    .flat_map(|page| page.as_array_mut().expect("labels array"))
                     .find(|label| {
                         label["name"]
                             .as_str()

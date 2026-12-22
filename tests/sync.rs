@@ -141,6 +141,119 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 #[test]
+fn factory_resources_upgrade_only_their_named_legacy_owners() {
+    let workspace = Workspace::new();
+    workspace.sync();
+    let mut record = workspace.record();
+    for (path, owner) in [
+        (LABELS, "labels"),
+        (".github/ISSUE_TEMPLATE/config.yml", "issue-forms"),
+    ] {
+        record["entries"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry["path"] == path)
+            .unwrap()["module"] = owner.into();
+    }
+    workspace.write_record(&record);
+    workspace
+        .change(|config| config["github"]["issue_forms"]["blank_issues_enabled"] = true.into());
+    fs::write(workspace.0.join("unrelated"), "keep\n").unwrap();
+    let before = tree(&workspace.0);
+    fails(&workspace.run(&["sync", "--check"]), "drift");
+    assert_eq!(tree(&workspace.0), before);
+    workspace.sync();
+    for path in [LABELS, ".github/ISSUE_TEMPLATE/config.yml"] {
+        assert_eq!(
+            workspace.record()["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["path"] == path)
+                .unwrap()["module"],
+            "factory"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(workspace.0.join(".github/ISSUE_TEMPLATE/config.yml")).unwrap(),
+        "blank_issues_enabled: true\n"
+    );
+    assert_eq!(
+        fs::read_to_string(workspace.0.join("unrelated")).unwrap(),
+        "keep\n"
+    );
+    succeeds(&workspace.run(&["sync", "--check"]));
+}
+
+#[test]
+fn legacy_resource_ownership_never_bypasses_hash_or_owner_checks() {
+    for (path, owner) in [
+        (LABELS, "labels"),
+        (".github/ISSUE_TEMPLATE/config.yml", "issue-forms"),
+    ] {
+        for forged in [false, true] {
+            let workspace = Workspace::new();
+            workspace.sync();
+            let mut record = workspace.record();
+            record["entries"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|entry| entry["path"] == path)
+                .unwrap()["module"] = if forged { "ci" } else { owner }.into();
+            workspace.write_record(&record);
+            if !forged {
+                fs::write(workspace.0.join(path), "edited locally\n").unwrap();
+            }
+            let before = tree(&workspace.0);
+            for args in [&["sync"][..], &["sync", "--check"][..]] {
+                fails(
+                    &workspace.run(args),
+                    if forged {
+                        "outside module"
+                    } else {
+                        "modified owned file"
+                    },
+                );
+                assert_eq!(tree(&workspace.0), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_chooser_policy_preserves_forms_and_shared_labels() {
+    let workspace = Workspace::new();
+    workspace.sync();
+    let form = fs::read(workspace.0.join(TRACKING)).unwrap();
+    workspace.change(|config| {
+        config["github"]
+            .as_table_mut()
+            .unwrap()
+            .remove("issue_forms");
+    });
+    workspace.sync();
+    assert!(
+        !workspace
+            .0
+            .join(".github/ISSUE_TEMPLATE/config.yml")
+            .exists()
+    );
+    assert_eq!(fs::read(workspace.0.join(TRACKING)).unwrap(), form);
+    let labels: Value =
+        serde_json::from_slice(&fs::read(workspace.0.join(LABELS)).unwrap()).unwrap();
+    assert!(
+        labels
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|label| label["name"] == "tracking")
+    );
+    succeeds(&workspace.run(&["sync", "--check"]));
+}
+
+#[test]
 fn check_lists_creates_without_creating_files_or_directories() {
     let workspace = Workspace::new();
     let before = tree(&workspace.0);
@@ -470,6 +583,7 @@ fn tracking_removal_requires_ownership_and_unmodified_bytes() {
             fs::write(workspace.0.join(TRACKING), "human edit").unwrap();
         }
         workspace.change(disable_intake);
+        workspace.change(|config| config["modules"]["issue_forms"]["enabled"] = false.into());
         workspace.change(|config| {
             config["modules"]["ci"]["step_names"][0] = "Changed step".into();
         });
@@ -555,7 +669,7 @@ fn owned_updates_and_missing_outputs_are_checked_then_applied() {
 }
 
 #[test]
-fn disabling_intake_removes_only_recorded_outputs_and_keeps_directories() {
+fn disabling_intake_preserves_independent_forms_and_shared_labels() {
     let workspace = Workspace::new();
     workspace.sync();
     let unrelated = workspace.0.join(".github/ISSUE_TEMPLATE/custom.yml");
@@ -572,19 +686,28 @@ fn disabling_intake_removes_only_recorded_outputs_and_keeps_directories() {
     let before = tree(&workspace.0);
     let output = workspace.run(&["sync", "--check"]);
     fails(&output, "drift");
-    assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("remove {LABELS}")));
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("remove .github/workflows/intake.lock.yml")
+    );
     assert_eq!(tree(&workspace.0), before);
     workspace.sync();
-    assert!(!workspace.0.join(LABELS).exists());
-    assert!(!workspace.0.join(".github/ISSUE_TEMPLATE/bug.yml").exists());
-    assert!(!workspace.0.join(TRACKING).exists());
+    assert!(workspace.0.join(LABELS).is_file());
+    assert!(workspace.0.join(".github/ISSUE_TEMPLATE/bug.yml").is_file());
+    assert!(workspace.0.join(TRACKING).is_file());
     assert!(workspace.0.join(".github/ISSUE_TEMPLATE").is_dir());
     assert_eq!(fs::read_to_string(unrelated).unwrap(), "keep");
     assert_eq!(
         fs::read_to_string(workspace.0.join(".github/workflows/intake.md")).unwrap(),
         "keep"
     );
-    assert_eq!(workspace.record()["entries"].as_array().unwrap().len(), 3);
+    assert!(
+        workspace.record()["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["module"] != "intake" && entry["module"] != "build-cloud")
+    );
     succeeds(&workspace.run(&["sync", "--check"]));
 }
 
@@ -831,7 +954,7 @@ fn staged_update_does_not_change_other_hard_links() {
 fn missing_obsolete_outputs_are_forgotten_without_deleting_unowned_files() {
     let workspace = Workspace::new();
     workspace.sync();
-    fs::remove_file(workspace.0.join(LABELS)).unwrap();
+    fs::remove_file(workspace.0.join(TRACKING)).unwrap();
     let mut record = workspace.record();
     record["entries"]
         .as_array_mut()
@@ -839,9 +962,10 @@ fn missing_obsolete_outputs_are_forgotten_without_deleting_unowned_files() {
         .retain(|entry| entry["path"] != ".github/ISSUE_TEMPLATE/bug.yml");
     workspace.write_record(&record);
     workspace.change(disable_intake);
+    workspace.change(|config| config["modules"]["issue_forms"]["enabled"] = false.into());
     workspace.sync();
     assert!(workspace.0.join(".github/ISSUE_TEMPLATE/bug.yml").is_file());
-    assert!(!workspace.0.join(LABELS).exists());
+    assert!(!workspace.0.join(TRACKING).exists());
     succeeds(&workspace.run(&["sync", "--check"]));
 }
 

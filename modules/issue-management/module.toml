@@ -1,4 +1,34 @@
 name = "issue-management"
-needs = ["labels", "approved-spec"]
+needs = ["approved-spec"]
 provides = ["issue-management"]
 gate = "enabled-issue-management"
+
+[[labels]]
+name = "tracking"
+color = "5319E7"
+description = "Coordinates work; not an agent build task"
+
+[[labels]]
+name = "task"
+color = "C5DEF5"
+description = "One work item; not build approval"
+
+[[labels]]
+name = "needs-spec"
+color = "D4C5F9"
+description = "Needs an explicit spec and acceptance scenarios"
+
+[[labels]]
+name = "bug"
+color = "D73A4A"
+description = "An existing behavior is incorrect"
+
+[[labels]]
+name = "idea"
+color = "A2EEEF"
+description = "A proposed change that needs a spec"
+
+[[labels]]
+name = "blocked"
+color = "B60205"
+description = "A human decision or prerequisite is missing"

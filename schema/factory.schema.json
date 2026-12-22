@@ -675,6 +675,9 @@
     "GitHubConfig": {
       "type": "object",
       "properties": {
+        "issue_forms": {
+          "$ref": "#/definitions/GitHubIssueFormsConfig"
+        },
         "repository": {
           "$ref": "#/definitions/GitHubRepositoryConfig"
         },
@@ -683,6 +686,18 @@
         }
       },
       "additionalProperties": false
+    },
+    "GitHubIssueFormsConfig": {
+      "type": "object",
+      "properties": {
+        "blank_issues_enabled": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "blank_issues_enabled"
+      ]
     },
     "GitHubRepositoryConfig": {
       "type": "object",
@@ -945,16 +960,6 @@
         },
         "issue_management": {
           "$ref": "#/definitions/IssueManagementConfig"
-        },
-        "labels": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ToggleModuleConfig"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "merge": {
           "$ref": "#/definitions/MergeModuleConfig"

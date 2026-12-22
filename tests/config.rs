@@ -65,6 +65,7 @@ bypass_actors = [{ actor_type = "Integration", actor_id = 123, bypass_mode = "pu
     assert_eq!(
         serialized["github"],
         serde_json::json!({
+            "issue_forms": {"blank_issues_enabled": false},
             "repository": {
                 "allow_auto_merge": true,
                 "has_wiki": false,
@@ -87,14 +88,19 @@ bypass_actors = [{ actor_type = "Integration", actor_id = 123, bypass_mode = "pu
             }
         })
     );
+    let without_github = FACTORY.replace(
+        "[acme.github.issue_forms]\nblank_issues_enabled = false\n",
+        "",
+    );
     assert!(
-        serde_json::to_value(FactoryConfig::from_toml(FACTORY).unwrap())
+        serde_json::to_value(FactoryConfig::from_toml(&without_github).unwrap())
             .unwrap()
             .get("github")
             .is_none(),
         "omitting the new tables must not change normalized legacy config"
     );
-    let explicitly_empty = FACTORY.replace("[acme.bootstrap]", "[acme.github]\n\n[acme.bootstrap]");
+    let explicitly_empty =
+        without_github.replace("[acme.bootstrap]", "[acme.github]\n\n[acme.bootstrap]");
     assert_eq!(
         serde_json::to_value(FactoryConfig::from_toml(&explicitly_empty).unwrap()).unwrap()["github"],
         serde_json::json!({}),
@@ -400,7 +406,7 @@ fn acme_string_fields_do_not_accept_toml_dates_or_times() {
 #[test]
 fn ruleset_target_ref_and_dismiss_stale_reviews_defaults_and_validation() {
     let default_config = FactoryConfig::from_toml(FACTORY).unwrap();
-    assert!(default_config.github.is_none());
+    assert!(default_config.github.as_ref().unwrap().ruleset.is_none());
 
     let configured_input = FACTORY.replace(
         "[acme.bootstrap]",
