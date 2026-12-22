@@ -887,8 +887,9 @@ generation options and fixed input/output inventory. The initial provider is
 `github-release-execution` with cargo-dist `0.32.0`; this does not add generic
 command hooks or support for other external tools.
 
-Integrate recording and verification into existing commands. Do not add a
-command or refresh flag:
+Integrate ordinary recording and verification into existing commands. The
+approved Changie preparation amendment below permits one narrow additional
+entry point; do not add a generic recording command or refresh flag:
 
 - Ordinary `sync` requires the declared tool on `PATH`, checks its actual
   version with `dist --version`, then runs
@@ -944,10 +945,11 @@ Neither the external files nor this snapshot becomes managed-file ownership.
 Render does not emit a snapshot. Sync never regenerates, adopts, replaces or
 deletes cargo-dist files. Disabling or switching away from this provider
 preserves its external files and snapshot. Do not silently refresh hashes in
-verification, CI or release handoff. Hashes establish consistency with a
+verification jobs or release handoff. The fixed, pre-commit preparation path
+below is the only workflow recording exception. Hashes establish consistency with a
 validated baseline, not compiler provenance or a universal publication gate.
-Changes to recorded inputs, including release version bumps, require a normal
-validated sync before their release PR can pass these checks.
+Changes to recorded inputs require a normal validated sync unless the bounded
+Changie preparation path below accepts their native version/lockfile changes.
 
 Acceptance scenarios:
 
@@ -964,6 +966,80 @@ Acceptance scenarios:
 5. A stale or missing snapshot at the approved merge blocks all handoff writes.
    Unrelated changes in the current checkout do not replace exact-commit
    evidence. Retain the real pinned generator check and non-publishing plan.
+
+### Approved Changie snapshot-preparation amendment
+
+The owner approved this concrete amendment and its bounded implementation
+through an authenticated direct conversation for
+[#296](https://github.com/tylerbutler/acme/issues/296).
+The [accepted proposal](https://github.com/tylerbutler/acme/issues/296#issuecomment-7932101994)
+uses default-branch base `3076d0c44a6a3254ab76ff3c528e9f6f63c73575`
+for this spec and spec 0026. This approval covers the amendment and matching
+implementation in one PR, not tagging, publication, activation, provisioning
+or later adoption.
+
+When enabled Changie release intent is combined with this cargo-dist executor,
+include the validated external snapshot in the same release PR as the native
+version and lockfile changes. Apply this integration regardless of
+`automatic_handoff_enabled`; other module combinations keep their existing
+behavior. No new config setting or snapshot format is introduced.
+
+Provide `acme prepare-release [--check] [--config PATH]` as a fixed preparation
+entry point. Default to `factory/factory.toml` and require the Git checkout
+root, selected module combination, and concrete non-bootstrap Acme pin matching
+the running binary. This is not a generic hash refresh or a substitute for
+reviewed ordinary sync after packaging/config changes.
+
+Use the trusted checked-out HEAD as the preparation base. Require its external
+record to match its regular-file Git blobs, fixed tool identity/options and
+input/output inventory. Reject unsafe paths, symlinks, malformed/missing
+records, untracked protected inputs and changed config. Validate the existing
+managed record with the ordinary ownership parser and require its recorded
+assets to match both their hashes and trusted HEAD bytes. Also protect the
+root mise configuration and `.changie.yaml`. These checks do not compile
+agent workflows or claim fresh generation of managed assets.
+
+Permit only configured string-valued Cargo.toml version fields and expected
+Cargo.lock updates to advance recorded native inputs. Normalize the permitted
+version fields and compare the remaining TOML data; native-editor formatting
+changes do not authorize changes to other values. Preserve the existing
+single-root-package restriction. Other external inputs, optional-input
+presence and the generated publisher must remain unchanged from the base.
+Project preparation retains its project-owned outputs.
+
+Reuse ordinary sync's external provider validation and deterministic recorder.
+Require actual cargo-dist `0.32.0`, `dist generate --mode ci --check`, and a
+successful non-publishing `dist plan --tag vVERSION --output-format=json`
+matching the prepared package version. Capture files before tool execution
+and reject changes during validation, including changes to protected managed
+assets, HEAD or the record. Replace only `factory/external-files.json`, with
+the normal staged writer, after all checks succeed. An already prepared,
+matching snapshot may be validated again without changing its bytes.
+
+Check mode does not invoke cargo-dist and writes nothing. It verifies the
+current snapshot as well as the trusted-base constraints; a stale version/lock
+snapshot fails instead of being refreshed. Ordinary sync, `sync --check`,
+doctor, integration verification and exact-approved-merge handoff retain their
+existing semantics.
+
+Spec 0026 defines workflow ordering and pinned tool provisioning. Validation
+failures leave the old record intact and stop the action before it commits or
+pushes a successful release-PR update. Native/project tool changes can remain
+in a failed workspace. Existing staged-I/O and concurrent-writer limits apply;
+do not promise rollback.
+
+Acceptance scenarios:
+
+1. A normal version/lock bump with real cargo-dist `0.32.0` produces a snapshot
+   that passes the existing integration check without manual sync. Repeating
+   preparation is deterministic, including with enabled agent modules and no
+   compiled-input argument.
+2. Wrong tools, stale generation, unsafe paths, protected drift, optional-input
+   changes and tool-induced mutations fail before record replacement or a
+   successful release-PR update.
+3. Focused checks establish metadata-only Acme writes, unchanged managed
+   ownership, read-only verification and nonselected behavior. Run the required
+   full checks and actionlint on affected rendered workflows.
 
 ### Automatic handoff
 

@@ -235,7 +235,7 @@ fn verify_unchanged(
 
 /// Record only validated release metadata. Do not synchronize factory outputs.
 ///
-/// The trusted base is HEAD. Check mode reads files without running external tools.
+/// The trusted base is HEAD. Check mode reads Git and local files without running cargo-dist.
 pub fn prepare_release(root: &Path, config_path: &Path, check: bool) -> Result<(), SyncError> {
     prepare_release_with_tools(root, config_path, check, &external::SystemTools)
 }
