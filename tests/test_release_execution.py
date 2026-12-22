@@ -764,7 +764,7 @@ class SetupTests(HandoffFixture):
         with self.assertRaisesRegex(release.ReleaseError, "external-files.json"):
             release.verify_external(self.root)
 
-    def test_standard_metadata_and_workspace_forms_have_one_configuration_source(self):
+    def test_package_metadata_cannot_replace_dist_workspace(self):
         workspace = release.local_dist(self.root)
         self.assertEqual(workspace["source"], "dist-workspace.toml")
         dist = (self.root / "dist-workspace.toml").read_text()
@@ -773,7 +773,8 @@ class SetupTests(HandoffFixture):
         package = package.replace('[package.metadata.dist]\n', '[package.metadata.dist]\ndist=true\n', 1)
         (self.root / "Cargo.toml").write_text(package)
         (self.root / "dist-workspace.toml").unlink()
-        self.assertEqual(release.local_dist(self.root)["source"], "Cargo.toml")
+        with self.assertRaisesRegex(release.ReleaseError, "dist-workspace.toml"):
+            release.local_dist(self.root)
 
     def test_retired_factory_fields_have_actionable_migration_errors(self):
         for field in ("publication_enabled", "dist_config", "targets", "binary", "include"):

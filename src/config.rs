@@ -27,6 +27,8 @@ pub struct FactoryConfig {
     pub bootstrap: Option<BootstrapConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<GitHubConfig>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<ProjectSetting>,
 }
 
 impl PartialEq for FactoryConfig {
@@ -46,6 +48,7 @@ impl PartialEq for FactoryConfig {
             && self.risk == other.risk
             && self.bootstrap == other.bootstrap
             && self.github == other.github
+            && self.settings == other.settings
     }
 }
 
@@ -72,6 +75,91 @@ struct RawFactoryConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "GitHubConfig")]
     github: Option<GitHubConfig>,
+    #[serde(default)]
+    settings: Vec<ProjectSetting>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectSetting {
+    #[schemars(regex(
+        pattern = r"^(?![Ff][Aa][Cc][Tt][Oo][Rr][Yy]/[Ff][Aa][Cc][Tt][Oo][Rr][Yy]\.toml$)(?!(?:[^/]+/)*(?:\.{1,2}|\.[Gg][Ii][Tt])/)(?:[^/:\\\x00-\x1f\x7f-\x9f]+/)*[^/:\\\x00-\x1f\x7f-\x9f]*\.toml$"
+    ))]
+    pub file: String,
+    #[schemars(schema_with = "project_key_schema")]
+    pub key: String,
+    pub mode: SettingMode,
+    #[schemars(schema_with = "project_value_schema")]
+    pub value: serde_json::Value,
+}
+
+fn project_key_schema(_: &mut SchemaGenerator) -> Schema {
+    let segment = r#"(?:[A-Za-z0-9_-]+|'[^'\x00-\x08\x0a-\x1f\x7f]*'|"(?:[^"\\\x00-\x08\x0a-\x1f\x7f]|\\(?:["\\btnfre]|x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}))*")"#;
+    json_schema!({
+        "type": "string",
+        "pattern": format!(r"^[ \t]*{segment}(?:[ \t]*\.[ \t]*{segment})*[ \t]*$")
+    })
+}
+
+fn project_value_schema(_: &mut SchemaGenerator) -> Schema {
+    let nested = json_schema!({"$ref": "#/definitions/ProjectSetting/properties/value"});
+    json_schema!({
+        "type": ["string", "number", "boolean", "array", "object"],
+        "items": nested,
+        "additionalProperties": nested,
+        "not": {"type": "object", "required": ["$__toml_private_datetime"]}
+    })
+}
+
+pub(crate) fn valid_setting_path(path: &str) -> bool {
+    path.as_bytes().ends_with(b".toml")
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && !path.eq_ignore_ascii_case("factory/factory.toml")
+        && !path
+            .split('/')
+            .any(|part| matches!(part, "" | "." | "..") || part.eq_ignore_ascii_case(".git"))
+}
+
+impl ProjectSetting {
+    fn validate(&self) -> Result<(), String> {
+        if !valid_setting_path(&self.file) {
+            return Err(format!(
+                "unsafe setting path {:?}: acme.settings requires a normalized repository-relative TOML path outside .git and not factory/factory.toml",
+                self.file
+            ));
+        }
+        toml_edit::Key::parse(&self.key)
+            .map_err(|error| format!("invalid acme.settings TOML key {:?}: {error}", self.key))?;
+        if !valid_project_value(&self.value) {
+            return Err(format!(
+                "acme.settings value for {}:{} cannot contain datetimes or non-finite floats",
+                self.file, self.key
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn valid_project_value(value: &serde_json::Value) -> bool {
+    // TOML datetimes deserialize as private marker maps; JSON represents
+    // non-finite floats as null. Neither is a supported setting value.
+    match value {
+        serde_json::Value::Null => false,
+        serde_json::Value::Object(table) => {
+            !table.contains_key("$__toml_private_datetime")
+                && table.values().all(valid_project_value)
+        }
+        serde_json::Value::Array(array) => array.iter().all(valid_project_value),
+        _ => true,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingMode {
+    Managed,
+    Verify,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -178,18 +266,9 @@ pub fn factory_schema() -> Schema {
     management["properties"]["coverage"]["propertyNames"] = serde_json::json!({
         "pattern": "^docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\\.md$", "maxLength": 300
     });
-    let release_intent = &mut schema["definitions"]["ReleaseIntentModuleConfig"];
-    release_intent["oneOf"] = serde_json::json!([
-        {
-            "properties": { "implementation": { "const": "changie" } },
-            "required": ["implementation", "changie"],
-            "not": { "required": ["trellis"] }
-        },
-        {
-            "properties": { "implementation": { "const": "trellis" } },
-            "required": ["implementation", "trellis"],
-            "not": { "required": ["changie"] }
-        }
+    schema["definitions"]["ReleaseIntentModuleConfig"]["oneOf"] = serde_json::json!([
+        release_intent_variant("changie", "trellis"),
+        release_intent_variant("trellis", "changie")
     ]);
     schema["definitions"]["ModulesConfig"]["allOf"] = serde_json::json!([{
         "if": {
@@ -246,6 +325,22 @@ pub fn factory_schema() -> Schema {
     }
 
     Schema::try_from(schema).expect("augmented factory schema should remain valid")
+}
+
+fn release_intent_variant(tool: &str, other: &str) -> Schema {
+    json_schema!({
+        "properties": {
+            "implementation": {"const": tool},
+            "settings": {"not": {"required": [other]}}
+        },
+        "required": ["implementation", tool],
+        "not": {"required": [other]},
+        "if": {"properties": {"enabled": {"const": true}}},
+        "then": {
+            "required": ["settings"],
+            "properties": {"settings": {"required": [tool]}}
+        }
+    })
 }
 
 impl FactoryConfig {
@@ -314,8 +409,14 @@ impl FactoryConfig {
             risk: parsed.risk,
             bootstrap: parsed.bootstrap,
             github: parsed.github,
+            settings: parsed.settings,
         };
 
+        for setting in &config.settings {
+            setting
+                .validate()
+                .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        }
         config.modules.issue_management = config.modules.issue_management.filter(|m| m.enabled);
         if let Some(module) = &config.modules.issue_management {
             module
@@ -441,7 +542,7 @@ fn reject_retired_cargo_dist_fields(document: &toml::de::DeTable<'_>) -> Result<
             .any(|field| release.contains_key(*field))
         {
             return Err(ConfigError::InvalidRelease(
-                "cargo-dist factory packaging fields are retired; remove dist_config, targets, binary and include and configure project-owned dist-workspace.toml or package.metadata.dist",
+                "cargo-dist factory packaging fields are retired; remove dist_config, targets, binary and include and configure project-owned dist-workspace.toml",
             ));
         }
     }
@@ -1037,6 +1138,8 @@ fn release_intent_is_disabled(module: &Option<ReleaseIntentModuleConfig>) -> boo
 pub struct ReleaseIntentModuleConfig {
     pub enabled: bool,
     pub implementation: ReleaseIntentImplementation,
+    #[serde(default)]
+    pub settings: ReleaseIntentSettings,
     #[serde(default = "default_release_app_id_secret")]
     pub app_id_secret: String,
     #[serde(default = "default_release_app_private_key_secret")]
@@ -1047,6 +1150,24 @@ pub struct ReleaseIntentModuleConfig {
     pub changie: Option<ChangieReleaseIntentConfig>,
     #[serde(default)]
     pub trellis: Option<TrellisReleaseIntentConfig>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseIntentSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "exact_pin_schema")]
+    pub changie: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "exact_pin_schema")]
+    pub trellis: Option<String>,
+}
+
+fn exact_pin_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "string",
+        "pattern": r"^v?(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?$"
+    })
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1136,6 +1257,36 @@ fn default_release_branch() -> String {
 
 impl ReleaseIntentModuleConfig {
     fn validate(&self) -> Result<(), String> {
+        let (tool, pin, other, unexpected) = match self.implementation {
+            ReleaseIntentImplementation::Changie => (
+                "changie",
+                &self.settings.changie,
+                "trellis",
+                &self.settings.trellis,
+            ),
+            ReleaseIntentImplementation::Trellis => (
+                "trellis",
+                &self.settings.trellis,
+                "changie",
+                &self.settings.changie,
+            ),
+        };
+        if unexpected.is_some() {
+            return Err(format!(
+                "release_intent implementation {tool} does not declare {other} in [acme.modules.release_intent.settings]"
+            ));
+        }
+        if let Some(pin) = pin {
+            if !crate::release_intent::is_exact_tool_version(pin) {
+                return Err(format!(
+                    "[acme.modules.release_intent.settings] {tool} requires an exact pinned version"
+                ));
+            }
+        } else if self.enabled {
+            return Err(format!(
+                "enabled release_intent requires {tool}; add {tool} to [acme.modules.release_intent.settings]"
+            ));
+        }
         validate_secret_name("app_id_secret", &self.app_id_secret)?;
         validate_secret_name("app_private_key_secret", &self.app_private_key_secret)?;
 

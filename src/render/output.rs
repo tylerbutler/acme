@@ -62,8 +62,13 @@ pub fn render_to_directory_with_compiled_inputs(
     destination: &Path,
     compiled_inputs: Option<&Path>,
 ) -> Result<(), RenderError> {
-    let plan = final_byte_plan(config, repository, compiled_inputs)
-        .map_err(|error| RenderError(error.to_string()))?;
+    let plan = final_byte_plan(
+        config,
+        repository,
+        compiled_inputs,
+        &std::collections::BTreeMap::new(),
+    )
+    .map_err(|error| RenderError(error.to_string()))?;
     let destination =
         std::path::absolute(destination).map_err(|error| io_error(destination, &error))?;
     if destination

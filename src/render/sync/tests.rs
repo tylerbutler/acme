@@ -61,6 +61,7 @@ impl Workspace {
                 }],
             },
             &inventory,
+            settings::Plan::default(),
         )
     }
 
@@ -216,6 +217,7 @@ fn agent_retirement_declaration_requires_its_exact_former_owner() {
     let owner = module.module.name();
     let inventory = OwnershipInventory::from_modules(&[], &[module]).unwrap();
     let mut record = OwnershipRecord {
+        settings: None,
         format_version: 1,
         acme_version: "N".to_owned(),
         entries: vec![OwnedFile {
@@ -332,6 +334,7 @@ fn retired_path_cannot_be_used_as_a_planned_output() {
                 }],
             },
             &inventory,
+            settings::Plan::default(),
         );
         assert!(result.unwrap_err().0.contains("current inventory"));
         assert!(!workspace.0.join(OLD).exists());
@@ -426,6 +429,39 @@ fn retired_symlink_and_non_regular_targets_fail_without_writes() {
             }
         }
     }
+}
+
+#[test]
+fn setting_records_reject_invalid_owners_paths_order_and_overlap() {
+    let inventory = OwnershipInventory::builtin().unwrap();
+    let claim = serde_json::json!({
+        "owner": "project", "path": "mise.toml", "key": ["tools","just"], "last_value": "1.43.0"
+    });
+    let read = |version, settings: serde_json::Value| {
+        let record = serde_json::json!({
+            "format_version": version, "acme_version":"1", "entries":[], "settings":settings
+        });
+        inventory.read_record(Some(&serde_json::to_vec(&record).unwrap()))
+    };
+    assert!(read(2, serde_json::json!([claim])).is_ok());
+    assert!(read(1, serde_json::json!([claim])).is_err());
+    assert!(read(2, serde_json::json!([])).is_err());
+    assert!(read(2, serde_json::json!([claim, claim])).is_err());
+    for (field, value) in [
+        ("owner", serde_json::json!("release_intent")),
+        ("path", serde_json::json!("../file.toml")),
+        ("last_value", serde_json::Value::Null),
+        ("key", serde_json::json!([])),
+    ] {
+        let mut invalid = claim.clone();
+        invalid[field] = value;
+        assert!(read(2, serde_json::json!([invalid])).is_err());
+    }
+    let mut parent = claim.clone();
+    parent["key"] = serde_json::json!(["tools"]);
+    assert!(read(2, serde_json::json!([parent, claim])).is_err());
+    parent["key"] = serde_json::json!(["z"]);
+    assert!(read(2, serde_json::json!([parent, claim])).is_err());
 }
 
 #[test]

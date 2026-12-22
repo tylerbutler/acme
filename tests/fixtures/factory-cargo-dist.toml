@@ -109,6 +109,9 @@ enabled = false
 enabled = true
 implementation = "changie"
 
+[acme.modules.release_intent.settings]
+changie = "1.27.0"
+
 [acme.modules.release_intent.changie]
 version_files = ["Cargo.toml:package.version"]
 update_cargo_lock = true

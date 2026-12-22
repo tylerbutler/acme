@@ -25,7 +25,8 @@ pub use sync::{
     sync_repository_with_tools,
 };
 pub(crate) use sync::{
-    check_directories, checked_root, read_regular, staged_replace, verified_managed_files,
+    check_directories, checked_root, read_regular, setting_checks, staged_replace,
+    verified_managed_files,
 };
 
 #[cfg(target_os = "macos")]
@@ -128,53 +129,58 @@ pub(crate) fn render_planned_output(
 pub(crate) fn m2_byte_plan(
     config: &FactoryConfig,
     root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<BytePlan, RenderPlanError> {
     let preset = validate_config(config)?;
     let plan = build_render_plan_for_root(config, root)?;
     crate::release::ownership_handoff(config, root)
         .map_err(|error| RenderPlanError(error.to_string()))?;
     if config.modules.release.enabled {
-        crate::release::preflight(config, root)
+        crate::release::preflight_with_settings(config, root, settings)
             .map_err(|error| RenderPlanError(error.to_string()))?;
     }
-    crate::release_intent::preflight(config, root).map_err(RenderPlanError)?;
+    crate::release_intent::preflight_with_settings(config, root, settings)
+        .map_err(RenderPlanError)?;
     let library_inputs = if config.modules.ci.enabled {
         match preset {
             Preset::RustLibrary => Some(
-                crate::presets::preflight_library(root)
+                crate::presets::preflight_library_with_settings(root, settings)
                     .map_err(|error| RenderPlanError(error.to_string()))?,
             ),
             Preset::GleamLibrary => {
                 if config.modules.ci.management == CiManagement::Generated {
-                    crate::presets::preflight_gleam_generated(
+                    crate::presets::preflight_gleam_generated_with_settings(
                         root,
                         config.modules.ci.effective_implementation(),
+                        settings,
                     )
                     .map_err(|error| RenderPlanError(error.to_string()))?;
                 } else {
-                    crate::presets::preflight_gleam(root)
+                    crate::presets::preflight_gleam_with_settings(root, settings)
                         .map_err(|error| RenderPlanError(error.to_string()))?;
                 }
                 None
             }
             Preset::Mixed => {
-                crate::presets::preflight_mixed(
+                crate::presets::preflight_mixed_with_settings(
                     root,
                     &config.languages,
                     config.modules.ci.management,
+                    settings,
                 )
                 .map_err(|error| RenderPlanError(error.to_string()))?;
                 if config.modules.ci.management == CiManagement::Generated {
-                    crate::presets::preflight_gleam_generated(
+                    crate::presets::preflight_gleam_generated_with_settings(
                         root,
                         config.modules.ci.effective_implementation(),
+                        settings,
                     )
                     .map_err(|error| RenderPlanError(error.to_string()))?;
                 }
                 None
             }
             Preset::RustCli if config.modules.ci.management == CiManagement::Existing => {
-                crate::presets::preflight_existing_cli(root)
+                crate::presets::preflight_existing_cli_with_settings(root, settings)
                     .map_err(|error| RenderPlanError(error.to_string()))?;
                 None
             }
@@ -190,8 +196,9 @@ fn final_byte_plan(
     config: &FactoryConfig,
     repository: &Path,
     compiled_inputs: Option<&Path>,
+    settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<BytePlan, RenderPlanError> {
-    let mut plan = m2_byte_plan(config, repository)?;
+    let mut plan = m2_byte_plan(config, repository, settings)?;
     if (config.modules.intake.enabled || config.modules.build_cloud.enabled)
         && compiled_inputs.is_none()
     {

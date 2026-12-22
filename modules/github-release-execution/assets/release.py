@@ -220,20 +220,17 @@ def project_dist(read, exists):
     package = cargo["package"]
     metadata = package.get("metadata", {}).get("dist", {})
     require(isinstance(metadata, dict), "Cargo.toml package.metadata.dist must be a table")
-    source = "dist-workspace.toml" if exists("dist-workspace.toml") else "Cargo.toml"
-    if source == "dist-workspace.toml":
-        document = tomllib.loads(read(source).decode())
-        require(document.get("workspace", {}).get("members", ["cargo:."]) == ["cargo:."],
-                "dist-workspace.toml: only cargo:. workspace membership is supported")
-        dist = document.get("dist", {})
-        overrides = {"dist", "binaries", "include", "auto-includes", "features",
-                     "all-features", "default-features", "unix-archive", "windows-archive"}
-        require(set(metadata) <= overrides,
-                "Cargo.toml: unsupported workspace cargo-dist override; move global settings to "
-                "dist-workspace.toml")
-        dist = {**dist, **metadata}
-    else:
-        dist = metadata
+    source = "dist-workspace.toml"
+    require(exists(source), "cargo-dist requires dist-workspace.toml; move workspace settings there")
+    document = tomllib.loads(read(source).decode())
+    require(document.get("workspace", {}).get("members", ["cargo:."]) == ["cargo:."],
+            "dist-workspace.toml: only cargo:. workspace membership is supported")
+    overrides = {"dist", "binaries", "include", "auto-includes", "features",
+                 "all-features", "default-features", "unix-archive", "windows-archive"}
+    require(set(metadata) <= overrides,
+            "Cargo.toml: unsupported workspace cargo-dist override; move global settings to "
+            "dist-workspace.toml")
+    dist = {**document.get("dist", {}), **metadata}
     require(dist.get("cargo-dist-version") == DIST_VERSION,
             f"{source}: set cargo-dist-version = \"0.32.0\"; install that version, then {REGENERATE}")
     targets = dist.get("targets")

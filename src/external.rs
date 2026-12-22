@@ -1,12 +1,15 @@
 //! Verify external outputs without taking file ownership.
 use crate::config::ReleaseImplementation;
-use crate::render::{SyncError, read_regular};
+use crate::render::{SyncError, check_directories, read_regular};
 use crate::{FactoryConfig, release};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const RECORD: &str = "factory/external-files.json";
 
@@ -22,6 +25,9 @@ impl ExternalToolRunner for SystemTools {
         let output = Command::new(executable)
             .args(arguments)
             .current_dir(root)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
             .stdin(Stdio::null())
             .output()
             .map_err(|error| format!("cannot run {executable}: {error}"))?;
@@ -200,11 +206,96 @@ pub(crate) fn verify(config: &FactoryConfig, root: &Path) -> Result<(), SyncErro
     Ok(())
 }
 
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(root: &Path) -> Result<Self, SyncError> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let parent = std::env::temp_dir().canonicalize().map_err(error)?;
+        if parent.starts_with(root.canonicalize().map_err(error)?) {
+            return Err(error("temporary directory must be outside the project"));
+        }
+        // dist resolves the workflow relative to an enclosing Git checkout.
+        // Never validate another repository's workflow instead of our copy.
+        for ancestor in parent.ancestors() {
+            match fs::symlink_metadata(ancestor.join(".git")) {
+                Ok(_) => return Err(error("temporary directory must be outside Git checkouts")),
+                Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+                Err(source) => return Err(error(source)),
+            }
+        }
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        for _ in 0..100 {
+            let path = parent.join(format!(
+                "acme-dist-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(source) => return Err(error(source)),
+            }
+        }
+        Err(error("cannot allocate private cargo-dist workspace"))
+    }
+
+    fn write(&self, relative: &Path, bytes: &[u8]) -> Result<(), SyncError> {
+        let path = self.0.join(relative);
+        fs::create_dir_all(path.parent().expect("scratch file has a parent")).map_err(error)?;
+        fs::write(path, bytes).map_err(error)
+    }
+
+    // Cargo metadata discovers targets by filename. It doesn't compile them;
+    // leave source contents, unrelated files and the Git checkout behind.
+    fn mirror_targets(&self, root: &Path) -> Result<(), SyncError> {
+        let mut paths = vec![PathBuf::from("src/main.rs"), PathBuf::from("src/lib.rs")];
+        let bin = root.join("src/bin");
+        check_directories(&bin)?;
+        if bin.is_dir() {
+            for entry in fs::read_dir(&bin).map_err(error)? {
+                let entry = entry.map_err(error)?;
+                let path = Path::new("src/bin").join(entry.file_name());
+                let kind = entry.file_type().map_err(error)?;
+                if kind.is_symlink() {
+                    return Err(error("symlink in src/bin"));
+                }
+                if kind.is_dir() {
+                    paths.push(path.join("main.rs"));
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    paths.push(path);
+                }
+            }
+        }
+        for path in paths {
+            match fs::symlink_metadata(root.join(&path)) {
+                Ok(metadata) if metadata.is_file() => self.write(&path, &[])?,
+                Ok(_) => return Err(error(format!("not a regular target: {}", path.display()))),
+                Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+                Err(source) => return Err(error(source)),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 pub(crate) fn prepare(
     config: &FactoryConfig,
     root: &Path,
     check: bool,
     tools: &impl ExternalToolRunner,
+    settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Option<PendingRecord>, SyncError> {
     let Some(definition) = selected(config) else {
         return Ok(None);
@@ -217,9 +308,41 @@ pub(crate) fn prepare(
     if let Some(bytes) = &before {
         parse(bytes, definition)?;
     }
-    let captured = snapshot(root, definition)?;
+    let planned = |path: &str| {
+        settings.get(path).filter(|_| {
+            definition.inputs.contains(&path)
+                && Path::new(path).extension().is_some_and(|ext| ext == "toml")
+        })
+    };
+    let scratch = definition
+        .inputs
+        .iter()
+        .any(|path| planned(path).is_some())
+        .then(|| Scratch::new(root))
+        .transpose()?;
+    // Capture the checkout and populate scratch from the same reads. Only the
+    // fixed inventory can become a destination, never a project-supplied path.
+    let original = snapshot_from(definition, |path| {
+        let bytes = read_regular(&root.join(path))?;
+        if let Some(scratch) = &scratch {
+            if let Some(bytes) = &bytes {
+                scratch.write(Path::new(path), planned(path).unwrap_or(bytes))?;
+            } else if planned(path).is_some() {
+                return Err(error(format!("missing planned input: {path}")));
+            }
+        }
+        Ok(bytes)
+    })?;
+    let candidate;
+    let (tool_root, captured) = if let Some(scratch) = &scratch {
+        scratch.mirror_targets(root)?;
+        candidate = snapshot(&scratch.0, definition)?;
+        (scratch.0.as_path(), &candidate)
+    } else {
+        (root, &original)
+    };
     let version = tools
-        .run(root, definition.executable, &["--version"])
+        .run(tool_root, definition.executable, &["--version"])
         .map_err(error)?;
     if String::from_utf8_lossy(&version).trim()
         != format!("{} {}", definition.tool, definition.version)
@@ -232,14 +355,16 @@ pub(crate) fn prepare(
     let mut arguments = definition.generation_options.to_vec();
     arguments.push("--check");
     tools
-        .run(root, definition.executable, &arguments)
+        .run(tool_root, definition.executable, &arguments)
         .map_err(error)?;
-    if captured != snapshot(root, definition)? {
+    if *captured != snapshot(tool_root, definition)?
+        || (scratch.is_some() && original != snapshot(root, definition)?)
+    {
         return Err(error(
             "external inputs or outputs changed during validation",
         ));
     }
-    let mut after = serde_json::to_vec_pretty(&captured).map_err(error)?;
+    let mut after = serde_json::to_vec_pretty(captured).map_err(error)?;
     after.push(b'\n');
     Ok(Some(PendingRecord { before, after }))
 }

@@ -379,7 +379,7 @@ fn prepare_release_with_tools(
     if check {
         return external::verify(config, &root);
     }
-    let pending = external::prepare(config, &root, false, tools)?
+    let pending = external::prepare(config, &root, false, tools, &BTreeMap::new())?
         .ok_or_else(|| error("missing cargo-dist recorder"))?;
     check_plan(&root, tools, &cargo)?;
     verify_unchanged(&root, &revision, &protected, &captured, &record_before)?;
