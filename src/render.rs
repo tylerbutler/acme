@@ -285,6 +285,7 @@ pub enum TemplateInputs {
     ReleaseIntent {
         config: ReleaseIntentModuleConfig,
         release_label: Option<crate::config::ReleaseLabel>,
+        preparation_acme_version: Option<String>,
     },
 }
 
@@ -514,6 +515,22 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
         }
     }
     let acme = &config.toolchain.acme;
+    if acme.bootstrap
+        && config.modules.release.enabled
+        && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist)
+        && config
+            .modules
+            .release_intent
+            .as_ref()
+            .is_some_and(|module| {
+                module.enabled
+                    && module.implementation == crate::config::ReleaseIntentImplementation::Changie
+            })
+    {
+        return Err(RenderPlanError(
+            "cargo-dist release preparation requires a concrete non-bootstrap Acme pin".into(),
+        ));
+    }
     if !acme.bootstrap && acme.target_version != env!("CARGO_PKG_VERSION") {
         return Err(RenderPlanError(format!(
             "acme.toolchain.acme.target_version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
@@ -705,9 +722,13 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
             .as_ref()
             .filter(|module| module.enabled)
             .cloned()
-            .map_or(TemplateInputs::Static, |config| {
+            .map_or(TemplateInputs::Static, |intent| {
                 TemplateInputs::ReleaseIntent {
-                    config,
+                    preparation_acme_version: (release_label.is_some()
+                        && intent.implementation
+                            == crate::config::ReleaseIntentImplementation::Changie)
+                        .then(|| config.toolchain.acme.target_version.clone()),
+                    config: intent,
                     release_label,
                 }
             }),

@@ -955,8 +955,25 @@ fn output_substitutions(
         TemplateInputs::ReleaseIntent {
             config,
             release_label,
+            preparation_acme_version,
         } => {
-            let mut values = release_intent_substitutions(config)?;
+            let mut values =
+                release_intent_substitutions(config, preparation_acme_version.is_some())?;
+            values.push((
+                "SNAPSHOT_SETUP",
+                preparation_acme_version
+                    .as_ref()
+                    .map_or_else(String::new, |version| {
+                        include_str!(
+                            "../../modules/release-intent/assets/prepare-release-tools.yml.tmpl"
+                        )
+                        .replace("@@ACME_PREPARATION_VERSION@@", &yaml_scalar(version))
+                        .replace(
+                            "@@ACME_PREPARATION_DIST_VERSION@@",
+                            &yaml_scalar(crate::release::DIST_VERSION),
+                        )
+                    }),
+            ));
             values.push((
                 "RELEASE_LABEL",
                 yaml_scalar(
@@ -1435,6 +1452,7 @@ fn ruleset_substitutions(
 
 fn release_intent_substitutions(
     config: &crate::config::ReleaseIntentModuleConfig,
+    prepare_external: bool,
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
     let runs_on = match config.runs_on {
         crate::config::ReleaseRunner::Ubuntu2604 => "ubuntu-26.04",
@@ -1472,22 +1490,7 @@ fn release_intent_substitutions(
                 ),
                 (
                     "LOCK_REFRESH",
-                    match (
-                        changie.update_cargo_lock,
-                        changie.prepare_command.as_deref(),
-                    ) {
-                        (true, None) => {
-                            "\n          post-batch-command: cargo update --workspace".to_owned()
-                        }
-                        (false, None) => String::new(),
-                        (true, Some(command)) => format!(
-                            "\n          post-batch-command: {}",
-                            yaml_scalar(&format!("cargo update --workspace && {command}"))
-                        ),
-                        (false, Some(command)) => {
-                            format!("\n          post-batch-command: {}", yaml_scalar(command))
-                        }
-                    },
+                    changie_post_batch_command(changie, prepare_external),
                 ),
             ]);
         }
@@ -1510,6 +1513,41 @@ fn release_intent_substitutions(
         }
     }
     Ok(values)
+}
+
+fn changie_post_batch_command(
+    changie: &crate::config::ChangieReleaseIntentConfig,
+    prepare_external: bool,
+) -> String {
+    if prepare_external {
+        let mut commands = Vec::new();
+        if changie.update_cargo_lock {
+            commands.push("cargo update --workspace".to_owned());
+        }
+        if let Some(command) = &changie.prepare_command {
+            // Isolate project exits and shell operators from the fixed recording step.
+            commands.push(format!("(\n{command}\n)"));
+        }
+        commands.push("\"$ACME_PREPARATION_BIN\" prepare-release".to_owned());
+        return format!(
+            "\n          post-batch-command: {}",
+            yaml_scalar(&commands.join(" && "))
+        );
+    }
+    match (
+        changie.update_cargo_lock,
+        changie.prepare_command.as_deref(),
+    ) {
+        (true, None) => "\n          post-batch-command: cargo update --workspace".to_owned(),
+        (false, None) => String::new(),
+        (true, Some(command)) => format!(
+            "\n          post-batch-command: {}",
+            yaml_scalar(&format!("cargo update --workspace && {command}"))
+        ),
+        (false, Some(command)) => {
+            format!("\n          post-batch-command: {}", yaml_scalar(command))
+        }
+    }
 }
 
 fn render_bypass_actor(actor: &BypassActorConfig) -> String {
