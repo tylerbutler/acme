@@ -3,6 +3,128 @@ use acme::{ManifestError, ModuleManifest};
 const CI_MANIFEST: &str = include_str!("../modules/ci/module.toml");
 
 #[test]
+fn accepts_only_full_exact_tool_requirements() {
+    for requirement in ["=1.2.3", "=1.2.3-rc.1+build.02"] {
+        ModuleManifest::from_toml(&format!(
+            "{CI_MANIFEST}\n[dependencies]\nexample = {requirement:?}\n"
+        ))
+        .expect("full exact requirement");
+    }
+    for requirement in [
+        "",
+        "1.2.3",
+        "=1.2",
+        "=v1.2.3",
+        "= 1.2.3",
+        " =1.2.3",
+        "=1.2.3 ",
+        "=1.2.3-01",
+        "*",
+        "^1.2.3",
+        ">=1.2.3",
+        "=1.2.3, <2.0.0",
+    ] {
+        let error = ModuleManifest::from_toml(&format!(
+            "{CI_MANIFEST}\n[dependencies]\nexample = {requirement:?}\n"
+        ))
+        .expect_err("invalid requirement");
+        let message = error.to_string();
+        assert!(
+            message.contains("ci") && message.contains("example"),
+            "{message}"
+        );
+        assert!(message.contains("=X.Y.Z"), "{message}");
+    }
+}
+
+#[test]
+fn rejects_empty_tool_names_and_invalid_dependency_tables() {
+    for declaration in [
+        "\"\" = \"=1.2.3\"",
+        "\" \" = \"=1.2.3\"",
+        "tool = 123",
+        "tool = \"=1.2.3\"\ntool = \"=1.2.3\"",
+    ] {
+        assert!(
+            ModuleManifest::from_toml(&format!("{CI_MANIFEST}\n[dependencies]\n{declaration}\n"))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn non_string_requirements_identify_the_module_tool_and_required_syntax() {
+    let error =
+        ModuleManifest::from_toml(&format!("{CI_MANIFEST}\n[dependencies]\nexample = 123\n"))
+            .unwrap_err()
+            .to_string();
+    for detail in ["ci", "example", "=X.Y.Z"] {
+        assert!(error.contains(detail), "{error}");
+    }
+}
+
+#[test]
+fn dependency_resolution_coalesces_equal_requests_and_reports_all_conflicts() {
+    let manifest = |name: &str, version: &str| {
+        ModuleManifest::from_toml(&format!(
+            "name={name:?}\nneeds=[]\nprovides=[]\ngate='test'\n[dependencies]\ntool={version:?}"
+        ))
+        .unwrap()
+    };
+    let config =
+        acme::FactoryConfig::from_toml(include_str!("fixtures/factory-no-release.toml")).unwrap();
+    let a = manifest("a", "=1.2.3+one");
+    let b = manifest("b", "=1.2.3+one");
+    let c = manifest("c", "=1.2.3+two");
+    let resolved = acme::manifest::resolve_dependencies(&config, [&a, &b]).unwrap();
+    assert_eq!(resolved["tool"].to_string(), "1.2.3+one");
+    assert_eq!(
+        acme::manifest::resolve_dependencies(&config, [&b]).unwrap(),
+        resolved
+    );
+    let first = acme::manifest::resolve_dependencies(&config, [&a, &b, &c]).unwrap_err();
+    let reversed = acme::manifest::resolve_dependencies(&config, [&c, &b, &a]).unwrap_err();
+    assert_eq!(first, reversed);
+    for text in ["tool", "a", "b", "c", "=1.2.3+one", "=1.2.3+two"] {
+        assert!(first.contains(text), "{first}");
+    }
+}
+
+#[test]
+fn implementation_selection_ignores_alternatives_and_requires_the_selected_declaration() {
+    let mut config =
+        acme::FactoryConfig::from_toml(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
+    let intent =
+        ModuleManifest::from_toml(include_str!("../modules/release-intent/module.toml")).unwrap();
+    let release = ModuleManifest::from_toml(include_str!(
+        "../modules/github-release-execution/module.toml"
+    ))
+    .unwrap();
+    let resolved = acme::manifest::resolve_dependencies(&config, [&intent, &release]).unwrap();
+    assert_eq!(resolved.len(), 2);
+    assert_eq!(resolved["changie"].to_string(), "1.27.0");
+    assert!(!resolved.contains_key("trellis"));
+    config
+        .modules
+        .release_intent
+        .as_mut()
+        .unwrap()
+        .implementation = acme::config::ReleaseIntentImplementation::Trellis;
+    config.modules.release.implementation =
+        Some(acme::config::ReleaseImplementation::RustCoordinated);
+    let resolved = acme::manifest::resolve_dependencies(&config, [&intent, &release]).unwrap();
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved["trellis"].to_string(), "1.9.0");
+    let mut missing = intent;
+    missing.dependencies.remove("trellis");
+    let error = acme::manifest::resolve_dependencies(&config, [&missing]).unwrap_err();
+    assert!(
+        error.contains("release_intent") && error.contains("trellis"),
+        "{error}"
+    );
+}
+
+#[test]
 fn loads_ci_manifest_fixture() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/modules/ci/module.toml");
     let manifest = ModuleManifest::load(path).expect("CI manifest should load");

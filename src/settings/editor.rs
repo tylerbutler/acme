@@ -152,9 +152,16 @@ fn normalize_marker(
     let mut output = String::new();
     let mut start = 0;
     let mut pending = "";
+    let legacy_marker = marker
+        .strip_prefix("# Managed by Acme. The ")
+        .and_then(|rest| rest.strip_suffix(" release-intent integration requires this version."))
+        .map(|tool| format!(
+            "# Managed by Acme. Edit acme.modules.release_intent.settings.{tool} in the factory config (default: factory/factory.toml)."
+        ));
     for line in text.split_inclusive('\n') {
         let content = line.lines().next().unwrap_or_default();
-        let is_marker = content.trim_start_matches([' ', '\t']) == marker
+        let trimmed = content.trim_start_matches([' ', '\t']);
+        let is_marker = (trimmed == marker || legacy_marker.as_deref() == Some(trimmed))
             && !values.iter().any(|v| v.contains(&start));
         if is_marker {
             pending = line;

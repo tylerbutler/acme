@@ -99,7 +99,7 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 
 `acme sync` records owned files in `factory/managed-files.json` (format 1 for whole files, format 2 when managed settings exist). Run `acme sync --check` to preview file and setting changes without writing; it exits nonzero on output or metadata drift.
 
-`init` and `sync` restore [managed TOML settings](docs/adoption.md#manage-individual-toml-settings) without taking ownership of the whole file. Enabled release intent requires an exact `changie` or `trellis` pin under `[acme.modules.release_intent.settings]`. The cargo-dist integration requires `dist-workspace.toml` and fixes `cargo-dist-version` and `dispatch-releases` there. It also pins `tools.cargo-dist` in an existing root mise file. Other packaging choices stay with the project.
+`init` and `sync` restore [managed TOML settings](docs/adoption.md#manage-individual-toml-settings) without taking ownership of the whole file. Module manifests own the exact supported tool versions: Changie 1.27.0, Trellis 1.9.0 and cargo-dist 0.32.0. Select a release-intent implementation, not a version override. The cargo-dist integration requires `dist-workspace.toml` and fixes `cargo-dist-version` and `dispatch-releases` there. It also pins `tools.cargo-dist` in an existing root mise file. Other packaging choices stay with the project.
 
 - First sync adopts existing files on exact byte match.
 - Sync verifies each owned file's recorded hash before updating or removing it, recreates missing owned files, and removes unmodified recorded outputs when you disable a module.

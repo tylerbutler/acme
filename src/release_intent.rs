@@ -180,7 +180,7 @@ fn exact_tool_version(document: &toml::Value, name: &str) -> Result<(), String> 
 }
 
 fn exact_tool_version_from(value: Option<&toml::Value>, name: &str) -> Result<(), String> {
-    value
+    let version = value
         .and_then(|value| match value {
             toml::Value::String(version) => Some(version.as_str()),
             toml::Value::Table(fields) => fields.get("version").and_then(toml::Value::as_str),
@@ -188,6 +188,17 @@ fn exact_tool_version_from(value: Option<&toml::Value>, name: &str) -> Result<()
         })
         .filter(|version| is_exact_tool_version(version))
         .ok_or_else(|| format!("mise [tools].{name} must have an exact pinned version"))?;
+    let tool = if name == "github:tylerbutler/trellis" {
+        "trellis"
+    } else {
+        name
+    };
+    let expected = crate::manifest::builtin_version("release_intent", tool);
+    if version.strip_prefix('v').unwrap_or(version) != expected {
+        return Err(format!(
+            "mise [tools].{name} must match the {tool} release-intent integration version {expected}"
+        ));
+    }
     Ok(())
 }
 
@@ -203,36 +214,7 @@ fn is_pinned_rust_channel(channel: &str) -> bool {
 
 pub fn is_exact_tool_version(version: &str) -> bool {
     let version = version.strip_prefix('v').unwrap_or(version);
-    if version.is_empty() || version.trim() != version {
-        return false;
-    }
-    let (version, build) = version
-        .split_once('+')
-        .map_or((version, None), |(version, build)| (version, Some(build)));
-    let (core, prerelease) = version
-        .split_once('-')
-        .map_or((version, None), |(core, prerelease)| {
-            (core, Some(prerelease))
-        });
-    let components: Vec<_> = core.split('.').collect();
-    if components.len() != 3
-        || components.iter().any(|component| {
-            component.is_empty()
-                || !component.bytes().all(|byte| byte.is_ascii_digit())
-                || (component.len() > 1 && component.starts_with('0'))
-        })
-    {
-        return false;
-    }
-    [prerelease, build].into_iter().flatten().all(|suffix| {
-        !suffix.is_empty()
-            && suffix.split('.').all(|identifier| {
-                !identifier.is_empty()
-                    && identifier
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            })
-    })
+    semver::Version::parse(version).is_ok()
 }
 
 #[cfg(test)]
@@ -282,7 +264,6 @@ mod tests {
              [acme.modules.release_intent]\n\
              enabled = true\n\
              implementation = \"changie\"\n\
-             [acme.modules.release_intent.settings]\nchangie = \"1.27.0\"\n\
              [acme.modules.release_intent.changie]\n\
              version_files = [\"Cargo.toml:package.version\"]\n\
              update_cargo_lock = true\n"

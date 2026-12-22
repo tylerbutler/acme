@@ -2,3 +2,6 @@ name = "github-release-execution"
 needs = []
 provides = ["github-release-execution"]
 gate = "human-merged-release-pr"
+
+[dependencies]
+cargo-dist = "=0.32.0"

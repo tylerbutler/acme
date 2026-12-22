@@ -25,6 +25,9 @@ impl ModuleAsset {
             ".github/rulesets/main.json" => {
                 include_bytes!("../modules/ruleset/assets/main.json.tmpl")
             }
+            ".github/workflows/acme-release-check.yml" => include_bytes!(
+                "../modules/github-release-execution/assets/acme-release-check.yml.tmpl"
+            ),
             _ => self.contents,
         }
     }

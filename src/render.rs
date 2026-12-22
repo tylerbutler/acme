@@ -75,6 +75,7 @@ pub(crate) fn expected_ruleset_bytes(config: &FactoryConfig) -> Result<Vec<u8>, 
         path: asset.output_path,
         template: asset.template(),
         inputs: template_inputs(config, asset.output_path),
+        tool_versions: BTreeMap::new(),
     };
     render_planned_output(&output, Preset::RustCli, None)
 }
@@ -232,10 +233,12 @@ pub struct RenderPlan {
     pub modules: Vec<ModuleManifest>,
     pub external_stages: Vec<ModuleManifest>,
     pub outputs: Vec<PlannedOutput>,
+    pub tool_versions: BTreeMap<String, semver::Version>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct PlannedOutput {
+    pub tool_versions: BTreeMap<String, semver::Version>,
     pub module: String,
     pub path: &'static str,
     pub template: &'static [u8],
@@ -256,6 +259,7 @@ pub enum TemplateInputs {
         repository: String,
         label: crate::config::ReleaseLabel,
     },
+    ReleaseCheck,
     ReleaseCoordinated {
         repository: String,
         config: RustCoordinatedReleaseConfig,
@@ -337,6 +341,181 @@ pub struct CiStep {
 #[derive(Debug, Eq, PartialEq)]
 pub struct RenderPlanError(pub(crate) String);
 
+#[cfg(test)]
+mod tool_dependency_tests {
+    use super::*;
+
+    struct Project(PathBuf);
+    impl Drop for Project {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_shared_pin_stays_managed_until_the_last_consumer_leaves() {
+        let mut config =
+            FactoryConfig::from_toml(include_str!("../tests/fixtures/factory-cargo-dist.toml"))
+                .unwrap();
+        config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
+        config.modules.release.enabled = false;
+        let mut catalog = builtin_modules().to_vec();
+        let ci = catalog
+            .iter_mut()
+            .find(|module| module.manifest().unwrap().name == "ci")
+            .unwrap();
+        ci.manifest_toml = Box::leak(
+            format!(
+                "{}\n[dependencies]\nchangie = '=1.27.0'\n",
+                ci.manifest_toml
+            )
+            .into_boxed_str(),
+        );
+        let project = Project(
+            std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("acme-shared-pins-{}", std::process::id())),
+        );
+        std::fs::create_dir(&project.0).unwrap();
+        std::fs::write(project.0.join("mise.toml"), "[tools]\n").unwrap();
+        let versions = build_render_plan_with_catalog(&config, &catalog)
+            .unwrap()
+            .tool_versions;
+        let initial =
+            crate::settings::plan(&config, &project.0, &[], &BTreeSet::new(), None, &versions)
+                .unwrap();
+        assert_eq!(initial.records.len(), 1);
+        std::fs::write(project.0.join("mise.toml"), &initial.after["mise.toml"]).unwrap();
+        config.modules.release_intent.as_mut().unwrap().enabled = false;
+        let versions = build_render_plan_with_catalog(&config, &catalog)
+            .unwrap()
+            .tool_versions;
+        let remaining = crate::settings::plan(
+            &config,
+            &project.0,
+            &initial.records,
+            &BTreeSet::new(),
+            None,
+            &versions,
+        )
+        .unwrap();
+        assert_eq!(remaining.records, initial.records);
+        assert!(remaining.after.is_empty());
+        let versions = build_render_plan(&config).unwrap().tool_versions;
+        let relinquished = crate::settings::plan(
+            &config,
+            &project.0,
+            &remaining.records,
+            &BTreeSet::new(),
+            None,
+            &versions,
+        )
+        .unwrap();
+        assert!(relinquished.records.is_empty());
+        let text = std::str::from_utf8(&relinquished.after["mise.toml"]).unwrap();
+        assert!(!text.contains("Managed by Acme"));
+        let doc: toml::Value = toml::from_str(text).unwrap();
+        assert_eq!(doc["tools"]["changie"].as_str(), Some("1.27.0"));
+    }
+
+    #[test]
+    fn a_manifest_change_reaches_rendered_tool_checks() {
+        let mut config =
+            FactoryConfig::from_toml(include_str!("../tests/fixtures/factory-cargo-dist.toml"))
+                .unwrap();
+        config.toolchain.acme.bootstrap = false;
+        config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
+        let mut catalog = builtin_modules().to_vec();
+        for module in &mut catalog {
+            module.manifest_toml = Box::leak(
+                module
+                    .manifest_toml
+                    .replace("=0.32.0", "=0.33.1-rc.2+reviewed")
+                    .replace("=1.27.0", "=1.28.1-rc.2+reviewed")
+                    .into_boxed_str(),
+            );
+        }
+        let plan = build_render_plan_with_catalog(&config, &catalog).unwrap();
+        let bytes = m2_byte_plan_with_inputs(&plan, Preset::RustCli, None).unwrap();
+        let helper = bytes
+            .outputs
+            .iter()
+            .find(|output| output.path == ".github/acme/release.py")
+            .unwrap();
+        let text = std::str::from_utf8(&helper.contents).unwrap();
+        assert!(text.contains("DIST_VERSION = \"0.33.1-rc.2+reviewed\""));
+        let release_check = bytes
+            .outputs
+            .iter()
+            .find(|output| output.path == ".github/workflows/acme-release-check.yml")
+            .unwrap();
+        assert!(
+            std::str::from_utf8(&release_check.contents)
+                .unwrap()
+                .contains(
+                    "cargo +stable install cargo-dist --version 0.33.1-rc.2+reviewed --locked"
+                )
+        );
+        let check = bytes
+            .outputs
+            .iter()
+            .find(|output| output.path == ".github/workflows/changelog-check.yml")
+            .unwrap();
+        let text = std::str::from_utf8(&check.contents).unwrap();
+        assert!(text.contains("version.removeprefix(\"v\") != \"1.28.1-rc.2+reviewed\""));
+        let preparation = bytes
+            .outputs
+            .iter()
+            .find(|output| output.path == ".github/workflows/release-intent.yml")
+            .unwrap();
+        assert!(
+            std::str::from_utf8(&preparation.contents)
+                .unwrap()
+                .contains("EXPECTED_DIST_VERSION: \"0.33.1-rc.2+reviewed\"")
+        );
+        let project = Project(
+            std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("acme-manifest-pins-{}", std::process::id())),
+        );
+        std::fs::create_dir(&project.0).unwrap();
+        std::fs::write(project.0.join("mise.toml"), "[tools]\n").unwrap();
+        std::fs::write(
+            project.0.join("Cargo.toml"),
+            "[package]\nname = 'fixture'\n",
+        )
+        .unwrap();
+        let native = crate::settings::plan(
+            &config,
+            &project.0,
+            &[],
+            &BTreeSet::new(),
+            Some(Path::new("approved.toml")),
+            &plan.tool_versions,
+        )
+        .unwrap();
+        let mise: toml::Value =
+            toml::from_str(std::str::from_utf8(&native.after["mise.toml"]).unwrap()).unwrap();
+        assert_eq!(
+            mise["tools"]["changie"].as_str(),
+            Some("1.28.1-rc.2+reviewed")
+        );
+        assert_eq!(
+            mise["tools"]["cargo-dist"].as_str(),
+            Some("0.33.1-rc.2+reviewed")
+        );
+        let dist: toml::Value =
+            toml::from_str(std::str::from_utf8(&native.after["dist-workspace.toml"]).unwrap())
+                .unwrap();
+        assert_eq!(
+            dist["dist"]["cargo-dist-version"].as_str(),
+            Some("0.33.1-rc.2+reviewed")
+        );
+    }
+}
+
 impl fmt::Display for RenderPlanError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
@@ -395,12 +574,15 @@ pub fn build_render_plan_with_catalog(
         normalize(stage)?;
         nodes.insert(stage.name.clone(), &*stage);
     }
+    let tool_versions = crate::manifest::resolve_dependencies(config, nodes.values().copied())
+        .map_err(RenderPlanError)?;
     let order = dependency_order(&nodes)?;
     let mut plan = RenderPlan {
         acme_version: env!("CARGO_PKG_VERSION"),
         modules: Vec::new(),
         external_stages: Vec::new(),
         outputs: Vec::new(),
+        tool_versions: tool_versions.clone(),
     };
     for name in order {
         if let Some((module, manifest, true)) = modules.remove(&name) {
@@ -421,6 +603,7 @@ pub fn build_render_plan_with_catalog(
                         continue;
                     }
                     plan.outputs.push(PlannedOutput {
+                        tool_versions: tool_versions.clone(),
                         module: name.clone(),
                         path: asset.output_path,
                         template: asset.template(),
@@ -627,6 +810,7 @@ fn external_stages(config: &FactoryConfig) -> Vec<ModuleManifest> {
             gate: gate.clone(),
             needs,
             provides: provides.clone(),
+            dependencies: BTreeMap::new(),
         }
     })
     .collect()
@@ -713,6 +897,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         ".github/workflows/acme-release.yml"
         | ".github/workflows/acme-release-status.yml"
         | ".github/acme/release.py" => release_template_inputs(config, path),
+        ".github/workflows/acme-release-check.yml" => TemplateInputs::ReleaseCheck,
         "dist-workspace.toml" => TemplateInputs::ReleaseDist {
             binary: modules
                 .release
@@ -796,7 +981,9 @@ fn release_template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs
         Some(ReleaseImplementation::CargoDist) | None => {
             if matches!(
                 path,
-                ".github/workflows/acme-release.yml" | ".github/workflows/acme-release-status.yml"
+                ".github/workflows/acme-release.yml"
+                    | ".github/workflows/acme-release-status.yml"
+                    | ".github/acme/release.py"
             ) {
                 TemplateInputs::Release {
                     repository: config.repository.clone(),

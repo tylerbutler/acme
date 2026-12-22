@@ -59,7 +59,7 @@ value = { versions = [1, 1.0, true, { label = "stable" }] }"#;
 }
 
 #[test]
-fn release_intent_settings_require_only_the_selected_enabled_pin() {
+fn release_intent_uses_module_pins_and_rejects_retired_settings() {
     let validator = jsonschema::validator_for(&factory_schema().to_value()).unwrap();
     for (tool, other, fields) in [
         (
@@ -72,12 +72,8 @@ fn release_intent_settings_require_only_the_selected_enabled_pin() {
         let base = format!(
             "{FACTORY}\n[acme.modules.release_intent]\nenabled = true\nimplementation = '{tool}'\n[acme.modules.release_intent.{tool}]\n{fields}"
         );
-        let error = FactoryConfig::from_toml(&base).unwrap_err().to_string();
-        assert!(
-            error.contains("[acme.modules.release_intent.settings]") && error.contains(tool),
-            "{error}"
-        );
-        assert!(!validator.is_valid(&toml::from_str::<Value>(&base).unwrap()));
+        FactoryConfig::from_toml(&base).unwrap();
+        assert!(validator.is_valid(&toml::from_str::<Value>(&base).unwrap()));
         let disabled = base.replace(
             "enabled = true\nimplementation = '",
             "enabled = false\nimplementation = '",
@@ -85,7 +81,8 @@ fn release_intent_settings_require_only_the_selected_enabled_pin() {
         FactoryConfig::from_toml(&disabled).unwrap();
         assert!(validator.is_valid(&toml::from_str::<Value>(&disabled).unwrap()));
         for (setting, valid) in [
-            (format!("{tool} = 'v1.2.3-rc.1+build'"), true),
+            (format!("{tool} = 'v1.2.3-rc.1+build'"), false),
+            (String::new(), false),
             (format!("{tool} = 'latest'"), false),
             (format!("{tool} = 123"), false),
             (format!("{tool} = '1.2.3'\n{other} = '1.2.3'"), false),

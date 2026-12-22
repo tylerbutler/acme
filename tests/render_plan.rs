@@ -10,6 +10,33 @@ fn config() -> FactoryConfig {
 }
 
 #[test]
+fn active_dependency_conflicts_fail_planning_in_any_catalog_order() {
+    let mut config = config();
+    config.toolchain.acme.bootstrap = true;
+    let mut catalog = builtin_modules().to_vec();
+    for (name, version) in [("ci", "=1.2.3"), ("ruleset", "=2.0.0")] {
+        let module = catalog
+            .iter_mut()
+            .find(|module| module.manifest().unwrap().name == name)
+            .unwrap();
+        module.manifest_toml = Box::leak(
+            format!(
+                "{}\n[dependencies]\nexample = '{version}'\n",
+                module.manifest_toml
+            )
+            .into_boxed_str(),
+        );
+    }
+    let first = build_render_plan_with_catalog(&config, &catalog).unwrap_err();
+    catalog.reverse();
+    let second = build_render_plan_with_catalog(&config, &catalog).unwrap_err();
+    assert_eq!(first, second);
+    for detail in ["example", "ci =1.2.3", "ruleset =2.0.0"] {
+        assert!(first.to_string().contains(detail), "{first}");
+    }
+}
+
+#[test]
 fn non_bootstrap_pin_must_match_the_running_version_in_both_planners() {
     let mut config = config();
     config.toolchain.acme.bootstrap = false;
