@@ -1,6 +1,6 @@
 {
-  "format_version": 1,
-  "acme_version": "0.9.1",
+  "format_version": 2,
+  "acme_version": "0.10.0",
   "entries": [
     {
       "module": "issue-forms",
@@ -30,7 +30,7 @@
     {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
-      "sha256": "1c9dd105b7a421da7507e84603fcc43bc09e553d8818c9c5beac8d2136919d51"
+      "sha256": "d5c91d11047e96922e056dac14c1953dc88ed3131e7ef4fc00ede8c444826568"
     },
     {
       "module": "ci",
@@ -60,7 +60,7 @@
     {
       "module": "github-release-execution",
       "path": ".github/workflows/acme-release.yml",
-      "sha256": "b13933f68fc70612dae33495b2643a0cc2da28d70448d87108cf17164072e530"
+      "sha256": "0de189326476271dc4830a4f10fbef1d7bee96c13178db4000d04e5ab07c9379"
     },
     {
       "module": "build_cloud",
@@ -75,7 +75,7 @@
     {
       "module": "release_intent",
       "path": ".github/workflows/changelog-check.yml",
-      "sha256": "87f5aa04e7c14ee9d117c84a0cda8e2ae33621d8f82790fb237418e86f4b8bb7"
+      "sha256": "3b1cce906f6abd9c85807f81f825e6009bf0cac47e42fbd980b968a03ada602d"
     },
     {
       "module": "ci",
@@ -95,12 +95,54 @@
     {
       "module": "release_intent",
       "path": ".github/workflows/release-intent.yml",
-      "sha256": "5bf48b023298760ef2d5ec3eb72094429e1fb5924c3a2af184e1bf614d8f09b1"
+      "sha256": "098e03bc2e39ac61e1f15a616e72a6f4258f63a88cd37b438d359a31242338ee"
     },
     {
       "module": "build_cloud",
       "path": "scripts/check-build-approval.py",
       "sha256": "df19b91bf0fdbf88ca7e414313844f1db3307384b0c2ce3b4d86cee388274bc8"
+    }
+  ],
+  "settings": [
+    {
+      "owner": "release",
+      "setting": "cargo-dist-version",
+      "path": "dist-workspace.toml",
+      "key": [
+        "dist",
+        "cargo-dist-version"
+      ],
+      "last_value": "0.32.0"
+    },
+    {
+      "owner": "release",
+      "setting": "dispatch-releases",
+      "path": "dist-workspace.toml",
+      "key": [
+        "dist",
+        "dispatch-releases"
+      ],
+      "last_value": true
+    },
+    {
+      "owner": "release",
+      "setting": "cargo-dist",
+      "path": "mise.toml",
+      "key": [
+        "tools",
+        "cargo-dist"
+      ],
+      "last_value": "0.32.0"
+    },
+    {
+      "owner": "release_intent",
+      "setting": "changie",
+      "path": "mise.toml",
+      "key": [
+        "tools",
+        "changie"
+      ],
+      "last_value": "1.27.0"
     }
   ]
 }

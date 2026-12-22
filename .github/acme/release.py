@@ -30,7 +30,7 @@ VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 CANDIDATE = re.compile(
     r"acme-release/pr-([1-9][0-9]*)/(v[0-9]+\.[0-9]+\.[0-9]+)/"
     r"run-([1-9][0-9]*)-attempt-([1-9][0-9]*)")
-REGENERATE = "mise exec cargo-dist@0.32.0 -- dist generate --mode ci"
+REGENERATE = f"mise exec cargo-dist@{DIST_VERSION} -- dist generate --mode ci"
 EXTERNAL_RECORD = "factory/external-files.json"
 EXTERNAL_INPUTS = (
     ".cargo/config", ".cargo/config.toml", "Cargo.lock", "Cargo.toml",
@@ -220,22 +220,19 @@ def project_dist(read, exists):
     package = cargo["package"]
     metadata = package.get("metadata", {}).get("dist", {})
     require(isinstance(metadata, dict), "Cargo.toml package.metadata.dist must be a table")
-    source = "dist-workspace.toml" if exists("dist-workspace.toml") else "Cargo.toml"
-    if source == "dist-workspace.toml":
-        document = tomllib.loads(read(source).decode())
-        require(document.get("workspace", {}).get("members", ["cargo:."]) == ["cargo:."],
-                "dist-workspace.toml: only cargo:. workspace membership is supported")
-        dist = document.get("dist", {})
-        overrides = {"dist", "binaries", "include", "auto-includes", "features",
-                     "all-features", "default-features", "unix-archive", "windows-archive"}
-        require(set(metadata) <= overrides,
-                "Cargo.toml: unsupported workspace cargo-dist override; move global settings to "
-                "dist-workspace.toml")
-        dist = {**dist, **metadata}
-    else:
-        dist = metadata
+    source = "dist-workspace.toml"
+    require(exists(source), "cargo-dist requires dist-workspace.toml; move workspace settings there")
+    document = tomllib.loads(read(source).decode())
+    require(document.get("workspace", {}).get("members", ["cargo:."]) == ["cargo:."],
+            "dist-workspace.toml: only cargo:. workspace membership is supported")
+    overrides = {"dist", "binaries", "include", "auto-includes", "features",
+                 "all-features", "default-features", "unix-archive", "windows-archive"}
+    require(set(metadata) <= overrides,
+            "Cargo.toml: unsupported workspace cargo-dist override; move global settings to "
+            "dist-workspace.toml")
+    dist = {**document.get("dist", {}), **metadata}
     require(dist.get("cargo-dist-version") == DIST_VERSION,
-            f"{source}: set cargo-dist-version = \"0.32.0\"; install that version, then {REGENERATE}")
+            f"{source}: set cargo-dist-version = \"{DIST_VERSION}\"; install that version, then {REGENERATE}")
     targets = dist.get("targets")
     require(isinstance(targets, list) and targets and len(targets) == len(set(targets))
             and all(target in TARGETS for target in targets),
@@ -408,12 +405,13 @@ def check(root, command=run):
     config = local_dist(root)
     verify_external(root)
     version = command(["dist", "--version"], root)
-    require(re.search(r"\b0\.32\.0\b", version), "install cargo-dist 0.32.0 before running checks")
+    require(version.strip() == f"cargo-dist {DIST_VERSION}",
+            f"install cargo-dist {DIST_VERSION} before running checks")
     try:
         command(["dist", "generate", "--mode", "ci", "--check"], root)
     except ReleaseError as error:
         raise ReleaseError("cargo-dist generated files are stale or invalid: install cargo-dist "
-                           f"0.32.0, run `{REGENERATE}`, review and commit its changes; {error}") from error
+                           f"{DIST_VERSION}, run `{REGENERATE}`, review and commit its changes; {error}") from error
     generated = regular(root, DIST_WORKFLOW).read_text()
     uses = re.findall(r"(?m)^\s*(?:-\s*)?uses:\s*([^\n]+)", generated)
     require(uses and all(value.startswith("./") or re.fullmatch(
@@ -424,7 +422,8 @@ def check(root, command=run):
     stable(version)
     plan = json.loads(command(["dist", "plan", "--tag", "v" + version,
                                "--output-format=json"], root))
-    require(plan.get("dist_version") == DIST_VERSION, "plan cargo-dist version differs from 0.32.0")
+    require(plan.get("dist_version") == DIST_VERSION,
+            f"plan cargo-dist version differs from {DIST_VERSION}")
     return {"generation": "success", "plan": "success", "source": config["source"],
             "targets": config["targets"], "tap_selected": config["tap_selected"],
             "scope": "read-only consistency and non-publishing plan; not hosted publication"}
@@ -610,7 +609,7 @@ def authenticate_origin(api, candidate):
     origin = api.request("GET", prefix + "/actions/runs/" + str(candidate["origin_run_id"]))
     require(origin.get("id") == candidate["origin_run_id"]
             and origin.get("path") == HANDOFF_WORKFLOW
-            and origin.get("event") == "pull_request_target"
+            and origin.get("event") == "pull_request"
             and origin.get("repository", {}).get("id") == candidate["repository_id"]
             and origin.get("run_attempt", 0) >= candidate["origin_run_attempt"],
             "candidate origin is not an authenticated Acme handoff run/attempt")

@@ -2,8 +2,10 @@
 members = ["cargo:."]
 
 [dist]
+# Managed by Acme. The cargo-dist integration requires cargo-dist-version.
 cargo-dist-version = "0.32.0"
 ci = "github"
+# Managed by Acme. The cargo-dist integration requires dispatch-releases.
 dispatch-releases = true
 github-release = "host"
 dist = true

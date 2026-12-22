@@ -15,7 +15,7 @@
         ".cargo/config.toml": null,
         "Cargo.lock": "1fa2d5403b74f6d1d94bdf9a0a2c3d806a6375089bcb551c5ae319c0dc4711aa",
         "Cargo.toml": "83cff4c4f805a11a8d51275bfcaf7b2b16878fde8995a00a2875bbecc6f9c193",
-        "dist-workspace.toml": "d44ac6dbc98a6eddc3995d8467ba56d204026c87adb98840103f419913a32d27",
+        "dist-workspace.toml": "d25554662bca5a26713070abe4f363d8d7c8e56166f373d160d20c08634fbaf3",
         "rust-toolchain.toml": "76d8136bdb3fe6fcbb84adb7776de07b90e1063951f1a29592d44ef470707db8"
       },
       "outputs": {
