@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const CHANGIE_CONFIG: &str = ".changie.yaml";
-const MISE_CONFIGS: [&str; 2] = [".mise.toml", "mise.toml"];
+pub const MISE_CONFIGS: [&str; 2] = [".mise.toml", "mise.toml"];
 
 pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), String> {
     preflight_with_settings(config, root, &BTreeMap::new())
@@ -113,6 +113,14 @@ pub fn read_mise(
     root: &Path,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(&'static str, toml::Value), String> {
+    read_optional_mise(root, settings)?
+        .ok_or_else(|| "expected exactly one root mise.toml or .mise.toml".to_owned())
+}
+
+pub fn read_optional_mise(
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<Option<(&'static str, toml::Value)>, String> {
     let mut existing = Vec::new();
     for path in MISE_CONFIGS {
         if let Some(bytes) =
@@ -125,11 +133,10 @@ pub fn read_mise(
             existing.push((path, value));
         }
     }
-    match existing.as_slice() {
-        [(path, value)] => Ok((path, value.clone())),
-        [] => Err("expected exactly one root mise.toml or .mise.toml".to_owned()),
-        _ => Err("both root mise.toml and .mise.toml are present".to_owned()),
+    if existing.len() > 1 {
+        return Err("both root mise.toml and .mise.toml are present".to_owned());
     }
+    Ok(existing.pop())
 }
 
 fn read_toml(

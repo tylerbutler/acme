@@ -161,6 +161,8 @@ fn inventory_contains_only_acme_integration_and_disable_preserves_project_files(
             .exists()
     );
     sync_repository(&config, &project.0, false).unwrap();
+    assert!(!project.0.join("mise.toml").exists());
+    assert!(!project.0.join(".mise.toml").exists());
     assert!(
         sync_repository(&config, &project.0, true)
             .unwrap()
@@ -346,6 +348,60 @@ fn sync_restores_fixed_settings_in_the_workspace() {
                 .is_clean()
         );
     }
+}
+
+#[test]
+fn cargo_dist_manages_an_existing_mise_pin_without_owning_the_file() {
+    let project = Project::new();
+    let mut config = config();
+    let path = project.0.join(".mise.toml");
+    let original = "[tools]\ncargo-dist = { version = 'latest', locked = true } # keep\n";
+    project.write(".mise.toml", original);
+    sync_repository(&config, &project.0, false).unwrap();
+    let pinned = fs::read_to_string(&path).unwrap();
+    assert!(pinned.contains("version = '0.32.0', locked = true } # keep"));
+    assert!(
+        sync_repository(&config, &project.0, true)
+            .unwrap()
+            .is_clean()
+    );
+    let drift = pinned.replace("0.32.0", "0.33.0");
+    project.write(".mise.toml", &drift);
+    let preview = sync_repository(&config, &project.0, true).unwrap();
+    assert!(preview.to_string().contains("local drift"));
+    assert!(
+        acme::run_doctor(&config, &project.0, &Unavailable)
+            .checks
+            .iter()
+            .any(|check| check.id == "local.settings" && !check.passed)
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), drift);
+    sync_repository(&config, &project.0, false).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), pinned);
+    config.modules.release.enabled = false;
+    sync_repository(&config, &project.0, false).unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        original.replace("latest", "0.32.0")
+    );
+}
+
+#[test]
+fn cargo_dist_init_inserts_a_pin_and_sync_rejects_ambiguous_mise_files() {
+    let project = Project::new();
+    let config = config();
+    project.approve(&config);
+    project.write("mise.toml", "[tools]\njust = 'latest'\n");
+    init_repository(&project.0, Path::new("approved.toml")).unwrap();
+    let path = project.0.join("mise.toml");
+    let pinned = fs::read_to_string(&path).unwrap();
+    let doc: toml::Value = toml::from_str(&pinned).unwrap();
+    assert_eq!(doc["tools"]["cargo-dist"].as_str(), Some("0.32.0"));
+    assert!(pinned.contains("just = 'latest'"));
+    project.write(".mise.toml", "");
+    let failure = sync_repository(&config, &project.0, false).unwrap_err();
+    assert!(failure.to_string().contains("both root"), "{failure}");
+    assert_eq!(fs::read_to_string(path).unwrap(), pinned);
 }
 
 #[test]

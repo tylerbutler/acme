@@ -828,6 +828,7 @@ settings instead of copying its entire configuration schema into Acme.
 | File class | Owner after setup | Acme behavior |
 | --- | --- | --- |
 | Cargo-dist configuration | Project except for two fixed settings | Manage only `cargo-dist-version` and `dispatch-releases` under [spec 0033](0033-managed-config-settings.md#fixed-cargo-dist-settings-301) |
+| Existing root mise file | Project except for managed pins | Manage `tools.cargo-dist` at the same version as `cargo-dist-version` |
 | Cargo-dist-generated files, including `.github/workflows/release.yml` | cargo-dist | Never render, adopt, rewrite or delete |
 | `.github/workflows/acme-release.yml` | Acme | Validate and dispatch the automatic handoff; do not package or publish |
 | `.github/workflows/acme-release-check.yml` | Acme | Check cargo-dist generation/plan and integration prerequisites |
@@ -835,7 +836,8 @@ settings instead of copying its entire configuration schema into Acme.
 | `.github/acme/release.py` | Acme | Support those integration workflows, not a second release uploader |
 
 Under the owner-approved #301 amendment at `be8f32e`, the managed-file record
-records these two settings, never whole cargo-dist config or generated paths.
+records the two workspace settings and the mise pin when applicable, never
+whole cargo-dist config or generated paths.
 Disabling the module removes only Acme-owned integration assets, not cargo-dist
 settings or its publisher. Project-owned references to an Acme asset require an
 explicit handoff before removing that asset.
@@ -849,7 +851,9 @@ release settings and host-phase GitHub publication. A package with Cargo
 enable crate publication. Keep the starter outside recurring managed ownership.
 
 `init` and ordinary `sync` insert or restore `cargo-dist-version = "0.32.0"`
-and `dispatch-releases = true` with their guidance markers. Preserve all
+and `dispatch-releases = true` with their guidance markers. In an existing
+root `mise.toml` or `.mise.toml`, also restore `tools.cargo-dist = "0.32.0"`.
+Reject both files together. Cargo-dist alone does not require mise. Preserve all
 unrelated bytes. Report other incompatible inputs with the failed requirement
 and the project-owned file to change; do not rewrite them. Validate the
 planned config before writing. `doctor` and `sync --check` report drift
@@ -1256,7 +1260,8 @@ their separately approved proofs; local generation is not that evidence.
    config and preserves existing compatible settings; target/installer edits
    use that config and cargo-dist's generator without factory mirrors.
 2. **Ownership and migration.** Render/sync/disable leave project-owned
-   settings and generated files untouched. Sync manages the two fixed keys;
+   settings and generated files untouched. Sync manages the two fixed keys
+   and the cargo-dist pin in an existing root mise file;
    disabling drops their markers and records, not their values. Old whole-file
    ownership blocks writes until the explicit handoff.
 3. **Bounded automatic handoff.** An eligible release PR dispatches exactly

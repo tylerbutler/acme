@@ -179,13 +179,21 @@ current pin, the first sync adds only the marker and the record.
 
 ### Fixed cargo-dist settings (#301)
 
-An enabled `release` module using `cargo-dist` declares two managed settings
+An enabled `release` module using `cargo-dist` declares two workspace settings
 whose only supported values come from the integration, not factory config:
 `cargo-dist-version = "0.32.0"` and `dispatch-releases = true`.
 Claim the keys only in `[dist]` of the required `dist-workspace.toml`.
 Root `Cargo.toml` may supply supported `[package.metadata.dist]` overrides,
 never these keys. Only the spec 0020 `init` starter may supply a missing
 file, and only when package metadata does not configure cargo-dist.
+
+When one root `mise.toml` or `.mise.toml` exists, also manage
+`tools.cargo-dist` with the same exact version as `cargo-dist-version`.
+Preserve the string or table form as for release intent pins. Insert a
+missing pin as a string. Reject both files together. If neither exists,
+skip this claim without creating a file. This does not relax the separate
+release intent requirement for a mise file.
+
 The owner is `release` and the setting is the native key name. Use this
 marker instead of directing users to a nonexistent factory field:
 

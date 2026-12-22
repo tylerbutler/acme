@@ -2,6 +2,7 @@ mod editor;
 
 use crate::FactoryConfig;
 use crate::config::{ReleaseImplementation, ReleaseIntentImplementation, SettingMode};
+use crate::release_intent::MISE_CONFIGS;
 use crate::render::{SyncError, read_regular};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,7 +12,6 @@ use std::path::Path;
 const TRELLIS: &str = "github:tylerbutler/trellis";
 const DIST: &str = "dist-workspace.toml";
 const CARGO: &str = "Cargo.toml";
-const MISE: [&str; 2] = ["mise.toml", ".mise.toml"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,7 +44,10 @@ impl Claim {
 
     fn location(&self, doc: &toml::Value) -> Vec<String> {
         let mut key = self.key.clone();
-        if self.owner == "release_intent" && lookup(doc, &key).is_some_and(toml::Value::is_table) {
+        if self.owner != "project"
+            && MISE_CONFIGS.contains(&self.path.as_str())
+            && lookup(doc, &key).is_some_and(toml::Value::is_table)
+        {
             key.push("version".into());
         }
         key
@@ -57,8 +60,9 @@ impl Claim {
         }
         let valid = match (self.owner.as_str(), self.setting.as_deref()) {
             ("project", None) => !self.key.is_empty() && valid_value(&self.last_value),
-            ("release_intent", Some(name @ ("trellis" | "changie"))) => {
-                MISE.contains(&path)
+            ("release_intent", Some(name @ ("trellis" | "changie")))
+            | ("release", Some(name @ "cargo-dist")) => {
+                MISE_CONFIGS.contains(&path)
                     && (self.key == ["tools", name]
                         || name == "trellis" && self.key == ["tools", TRELLIS])
                     && self
@@ -130,9 +134,11 @@ fn required(root: &Path, path: &str) -> Result<Vec<u8>, SyncError> {
 
 fn module_claims(config: &FactoryConfig, root: &Path, init: bool) -> Result<Vec<Claim>, SyncError> {
     let mut claims = Vec::new();
+    let mut mise_path = None;
     if let Some(module) = config.modules.release_intent.as_ref().filter(|m| m.enabled) {
         let (path, doc) =
             crate::release_intent::read_mise(root, &BTreeMap::new()).map_err(SyncError)?;
+        mise_path = Some(path);
         let (name, version) = match module.implementation {
             ReleaseIntentImplementation::Changie => ("changie", &module.settings.changie),
             ReleaseIntentImplementation::Trellis => ("trellis", &module.settings.trellis),
@@ -165,6 +171,20 @@ fn module_claims(config: &FactoryConfig, root: &Path, init: bool) -> Result<Vec<
     if config.modules.release.enabled
         && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist)
     {
+        if mise_path.is_none() {
+            mise_path = crate::release_intent::read_optional_mise(root, &BTreeMap::new())
+                .map_err(SyncError)?
+                .map(|(path, _)| path);
+        }
+        if let Some(path) = mise_path {
+            claims.push(Claim {
+                owner: "release".into(),
+                setting: Some("cargo-dist".into()),
+                path: path.into(),
+                key: vec!["tools".into(), "cargo-dist".into()],
+                last_value: Value::from(crate::release::DIST_VERSION),
+            });
+        }
         if read_regular(&root.join(DIST))?.is_none() {
             let cargo = required(root, CARGO)?;
             let doc = document(

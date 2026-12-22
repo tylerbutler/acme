@@ -401,11 +401,17 @@ automatic_handoff_enabled = false
 The project owns the required `dist-workspace.toml`.
 Targets, binaries, includes, installers, archives, checksums and publishing
 settings belong there, not in factory config. `init` can seed missing config
-once and does not run Cargo or the generator. `init` and `sync` manage only
+once and does not run Cargo or the generator. In that file `init` and `sync` manage only
 `cargo-dist-version = "0.32.0"` and `dispatch-releases = true` and their
 guidance comments. They preserve unrelated settings and formatting. Keep
 `publish = false`; cargo-dist needs `dist = true` for that package. Supply an
 authored `[profile.dist]` with `inherits = "release"` when requested.
+
+If the project has a root `mise.toml` or `.mise.toml`, `init` and `sync`
+also pin `tools.cargo-dist` to `0.32.0`. Keep only one of those files.
+Cargo-dist alone does not require mise, and Acme never creates a mise file
+or installs the executable. If a local upgrade prevents sync, run
+`mise exec cargo-dist@0.32.0 -- acme sync` to restore the pin.
 
 If you configure cargo-dist only in `Cargo.toml`, move workspace settings
 to `[dist]` in `dist-workspace.toml` and regenerate the publisher. Keep only
@@ -479,7 +485,7 @@ snapshot paths in `.gitattributes` and convert existing files before sync.
 Avoid content-changing Git filters on these paths. Acme never rewrites line
 endings to make hashes match.
 
-In addition to the two fixed settings, Acme owns `.github/workflows/acme-release.yml`,
+In addition to the managed settings, Acme owns `.github/workflows/acme-release.yml`,
 `.github/workflows/acme-release-check.yml`,
 `.github/workflows/acme-release-status.yml` and `.github/acme/release.py`.
 Render and sync do not generate or reconcile cargo-dist's publisher. Disabling Acme
