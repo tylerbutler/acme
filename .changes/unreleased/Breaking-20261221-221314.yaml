@@ -1,3 +1,3 @@
 kind: Breaking
-body: Enabled release intent now requires an exact Changie or Trellis version in `acme.modules.release_intent.settings`. Init and sync manage that mise pin, fixed cargo-dist settings and approved TOML claims; use `sync --check` to preview changes.
+body: Enabled release intent now requires an exact Changie or Trellis version in `acme.modules.release_intent.settings`. Cargo-dist requires `dist-workspace.toml`; keep only package overrides in `Cargo.toml`. Init and sync manage the mise pin, fixed cargo-dist settings and approved TOML claims; use `sync --check` to preview changes.
 time: 2026-12-21T22:13:14.735844841-08:00

@@ -398,7 +398,7 @@ release_label = "release"
 automatic_handoff_enabled = false
 ```
 
-The project owns `dist-workspace.toml` or root `[package.metadata.dist]`.
+The project owns the required `dist-workspace.toml`.
 Targets, binaries, includes, installers, archives, checksums and publishing
 settings belong there, not in factory config. `init` can seed missing config
 once and does not run Cargo or the generator. `init` and `sync` manage only
@@ -407,10 +407,11 @@ guidance comments. They preserve unrelated settings and formatting. Keep
 `publish = false`; cargo-dist needs `dist = true` for that package. Supply an
 authored `[profile.dist]` with `inherits = "release"` when requested.
 
-Prefer `dist-workspace.toml`. Acme recognizes root `[package.metadata.dist]`,
-but cargo-dist 0.32.0 rejects metadata-only CI configuration during generation.
-If that check fails, move the CI settings to `dist-workspace.toml` and
-regenerate the publisher. Sync does not bypass the generator or migrate files.
+If you configure cargo-dist only in `Cargo.toml`, move workspace settings
+to `[dist]` in `dist-workspace.toml` and regenerate the publisher. Keep only
+package overrides such as `features`, `include` and archive formats in
+`[package.metadata.dist]`. Acme does not migrate these settings. `init`
+seeds a starter only when neither configuration location exists.
 
 Run the pinned generator locally after setup or packaging changes:
 

@@ -542,7 +542,7 @@ fn reject_retired_cargo_dist_fields(document: &toml::de::DeTable<'_>) -> Result<
             .any(|field| release.contains_key(*field))
         {
             return Err(ConfigError::InvalidRelease(
-                "cargo-dist factory packaging fields are retired; remove dist_config, targets, binary and include and configure project-owned dist-workspace.toml or package.metadata.dist",
+                "cargo-dist factory packaging fields are retired; remove dist_config, targets, binary and include and configure project-owned dist-workspace.toml",
             ));
         }
     }

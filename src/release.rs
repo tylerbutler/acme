@@ -235,15 +235,10 @@ fn preflight_rust_coordinated(
     validate_lock_and_toolchain(inputs, package_name, version)?;
     if let Some(dist_mode) = coordinated.cargo_dist {
         validate_dist_profile(&cargo)?;
-        if dist_mode == ReleaseDistConfig::Existing
-            && inputs.read("dist-workspace.toml")?.is_none()
-            && package
-                .get("metadata")
-                .and_then(|value| value.get("dist"))
-                .is_none()
+        if dist_mode == ReleaseDistConfig::Existing && inputs.read("dist-workspace.toml")?.is_none()
         {
             return Err(error(
-                "cargo_dist = \"existing\" requires dist-workspace.toml or [package.metadata.dist]",
+                "cargo_dist = \"existing\" requires dist-workspace.toml",
             ));
         }
     }
@@ -315,56 +310,61 @@ fn validate_dist_profile(cargo: &Value) -> Result<(), SyncError> {
     Ok(())
 }
 
+pub fn missing_dist_workspace(has_metadata: bool) -> SyncError {
+    error(if has_metadata {
+        "cargo-dist requires dist-workspace.toml; move workspace settings out of Cargo.toml [package.metadata.dist] and keep only package overrides there"
+    } else {
+        "missing project-owned dist-workspace.toml; use acme init for an absent-config starter"
+    })
+}
+
 fn existing_dist_table(
     inputs: &Inputs<'_>,
     metadata: Option<&Value>,
 ) -> Result<(String, toml::Table), SyncError> {
-    let dist_file = if inputs.read("dist-workspace.toml")?.is_some() {
-        Some(inputs.document("dist-workspace.toml")?)
-    } else {
-        None
-    };
-    if let Some(workspace) = dist_file.as_ref().and_then(|value| value.get("workspace")) {
+    let source = "dist-workspace.toml";
+    if inputs.read(source)?.is_none() {
+        return Err(missing_dist_workspace(metadata.is_some()));
+    }
+    let dist_file = inputs.document(source)?;
+    if let Some(workspace) = dist_file.get("workspace") {
         if workspace.get("members") != Some(&Value::Array(vec![Value::String("cargo:.".into())])) {
             return Err(error(
                 "dist-workspace.toml requires workspace members = [\"cargo:.\"]",
             ));
         }
     }
-    let source = if dist_file.is_some() {
-        "dist-workspace.toml"
-    } else {
-        "Cargo.toml [package.metadata.dist]"
-    };
-    let dist = dist_file.as_ref().map_or(metadata, |file| file.get("dist"))
-        .and_then(Value::as_table).ok_or_else(|| error(&format!(
-        "{source}: missing project-owned cargo-dist configuration; use acme init for an absent-config starter or configure cargo-dist {DIST_VERSION}"
-    )))?;
+    let dist = dist_file
+        .get("dist")
+        .and_then(Value::as_table)
+        .ok_or_else(|| {
+            error(&format!(
+                "{source}: missing [dist] table; configure cargo-dist {DIST_VERSION}"
+            ))
+        })?;
     let mut effective = dist.clone();
-    if dist_file.is_some() {
-        if let Some(metadata) = metadata {
-            for (key, value) in metadata
-                .as_table()
-                .ok_or_else(|| error("Cargo.toml package.metadata.dist must be a table"))?
-            {
-                if matches!(
-                    key.as_str(),
-                    "dist"
-                        | "binaries"
-                        | "include"
-                        | "auto-includes"
-                        | "features"
-                        | "all-features"
-                        | "default-features"
-                        | "unix-archive"
-                        | "windows-archive"
-                ) {
-                    effective.insert(key.clone(), value.clone());
-                } else {
-                    return Err(error(&format!(
-                        "Cargo.toml [package.metadata.dist]: {key} is not a supported package override; move workspace settings to dist-workspace.toml"
-                    )));
-                }
+    if let Some(metadata) = metadata {
+        for (key, value) in metadata
+            .as_table()
+            .ok_or_else(|| error("Cargo.toml package.metadata.dist must be a table"))?
+        {
+            if matches!(
+                key.as_str(),
+                "dist"
+                    | "binaries"
+                    | "include"
+                    | "auto-includes"
+                    | "features"
+                    | "all-features"
+                    | "default-features"
+                    | "unix-archive"
+                    | "windows-archive"
+            ) {
+                effective.insert(key.clone(), value.clone());
+            } else {
+                return Err(error(&format!(
+                    "Cargo.toml [package.metadata.dist]: {key} is not a supported package override; move workspace settings to dist-workspace.toml"
+                )));
             }
         }
     }

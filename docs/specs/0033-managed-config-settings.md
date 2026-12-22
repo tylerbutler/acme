@@ -182,9 +182,10 @@ current pin, the first sync adds only the marker and the record.
 An enabled `release` module using `cargo-dist` declares two managed settings
 whose only supported values come from the integration, not factory config:
 `cargo-dist-version = "0.32.0"` and `dispatch-releases = true`.
-Claim the keys in `[dist]` of `dist-workspace.toml` when present; otherwise
-use `[package.metadata.dist]` in root `Cargo.toml`. Only the existing spec
-0020 `init` starter may supply a missing file. Keep override restrictions.
+Claim the keys only in `[dist]` of the required `dist-workspace.toml`.
+Root `Cargo.toml` may supply supported `[package.metadata.dist]` overrides,
+never these keys. Only the spec 0020 `init` starter may supply a missing
+file, and only when package metadata does not configure cargo-dist.
 The owner is `release` and the setting is the native key name. Use this
 marker instead of directing users to a nonexistent factory field:
 

@@ -817,8 +817,10 @@ publication switch as the narrower handoff switch.
 
 Targets, binaries, includes, archives, checksums, installers,
 runner mappings and publishing settings belong in project-owned cargo-dist
-configuration. Preserve the supported `dist-workspace.toml` and root
-`[package.metadata.dist]` configuration forms and supported override rules.
+configuration. Require `dist-workspace.toml` for workspace settings. Root
+`[package.metadata.dist]` may contain only supported package overrides.
+Reject metadata-only configuration before generation or writes. Do not
+migrate settings automatically.
 Read the effective settings without requiring a second factory target list.
 Validate integration requirements; let cargo-dist validate its packaging
 settings instead of copying its entire configuration schema into Acme.
@@ -840,8 +842,8 @@ explicit handoff before removing that asset.
 
 ### Setup and checks
 
-`init` may seed `dist-workspace.toml` only when no supported cargo-dist config
-exists. Seed the current five targets, supported version, dispatch-based
+`init` may seed `dist-workspace.toml` only when neither that file nor root
+`[package.metadata.dist]` exists. Seed the current five targets, supported version, dispatch-based
 release settings and host-phase GitHub publication. A package with Cargo
 `publish = false` needs cargo-dist `dist = true`; binary distribution must not
 enable crate publication. Keep the starter outside recurring managed ownership.

@@ -255,103 +255,96 @@ fn init_seeds_only_absent_config_outside_recurring_ownership_and_explains_genera
 }
 
 #[test]
-fn init_only_adds_markers_to_compatible_workspace_or_cargo_metadata() {
-    for metadata_only in [false, true] {
+fn metadata_only_dist_requires_a_workspace_before_writes() {
+    let project = Project::new();
+    let config = config();
+    project.approve(&config);
+    fs::remove_file(project.0.join("dist-workspace.toml")).unwrap();
+    let dist =
+        STARTER[STARTER.find("[dist]").unwrap()..].replace("[dist", "[package.metadata.dist");
+    let cargo = format!("{CARGO}\n{dist}");
+    project.write("Cargo.toml", &cargo);
+    for error in [
+        project.render(&config).unwrap_err(),
+        init_repository(&project.0, Path::new("approved.toml"))
+            .unwrap_err()
+            .to_string(),
+        sync_repository(&config, &project.0, true)
+            .unwrap_err()
+            .to_string(),
+        sync_repository(&config, &project.0, false)
+            .unwrap_err()
+            .to_string(),
+    ] {
+        assert!(error.contains("dist-workspace.toml"), "{error}");
+    }
+    assert_eq!(
+        fs::read_to_string(project.0.join("Cargo.toml")).unwrap(),
+        cargo
+    );
+    assert!(!project.0.join("dist-workspace.toml").exists());
+    assert!(!project.0.join("factory").exists());
+}
+
+#[test]
+fn init_preserves_package_overrides_and_marks_only_workspace_settings() {
+    let project = Project::new();
+    let settings = STARTER.replace("cache-builds = false", "cache-builds = false\ncustom-runners = { x86_64-unknown-linux-gnu = \"ubuntu-24.04\" }\nplan-jobs = [\"./project-plan\"]");
+    project.write("dist-workspace.toml", &settings);
+    let cargo = format!("{CARGO}\n[package.metadata.dist]\ndist = true\ninclude = [\"LICENSE\"]\n");
+    project.write("Cargo.toml", &cargo);
+    let config = config();
+    project.approve(&config);
+    init_repository(&project.0, Path::new("approved.toml")).unwrap();
+    assert_eq!(
+        fs::read_to_string(project.0.join("Cargo.toml")).unwrap(),
+        cargo
+    );
+    assert_eq!(
+        fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap(),
+        marked_dist(&settings)
+    );
+    assert!(sync_repository(&config, &project.0, true).is_err());
+    sync_repository(&config, &project.0, false).unwrap();
+    assert!(
+        sync_repository(&config, &project.0, true)
+            .unwrap()
+            .is_clean()
+    );
+}
+
+#[test]
+fn sync_restores_fixed_settings_in_the_workspace() {
+    let config = config();
+    let path = "dist-workspace.toml";
+    for missing in [false, true] {
         let project = Project::new();
-        let settings = STARTER.replace("cache-builds = false", "cache-builds = false\ncustom-runners = { x86_64-unknown-linux-gnu = \"ubuntu-24.04\" }\nplan-jobs = [\"./project-plan\"]");
-        let cargo = if metadata_only {
-            fs::remove_file(project.0.join("dist-workspace.toml")).unwrap();
-            format!(
-                "{CARGO}\n{}",
-                settings
-                    .split("[dist]")
-                    .nth(1)
-                    .unwrap()
-                    .replace(
-                        "[dist.github-action-commits]",
-                        "[package.metadata.dist.github-action-commits]"
-                    )
-                    .replace(
-                        "cargo-dist-version",
-                        "[package.metadata.dist]\ncargo-dist-version"
-                    )
-            )
+        let original = STARTER;
+        let drift = if missing {
+            original
+                .replace("cargo-dist-version = \"0.32.0\"\n", "")
+                .replace("dispatch-releases = true\n", "")
         } else {
-            project.write("dist-workspace.toml", &settings);
-            format!("{CARGO}\n[package.metadata.dist]\ndist = true\ninclude = [\"LICENSE\"]\n")
+            original
+                .replace("0.32.0", "0.34.0")
+                .replace("dispatch-releases = true", "dispatch-releases = false")
         };
-        project.write("Cargo.toml", &cargo);
-        let config = config();
-        project.approve(&config);
-        init_repository(&project.0, Path::new("approved.toml")).unwrap();
-        assert_eq!(
-            fs::read_to_string(project.0.join("Cargo.toml")).unwrap(),
-            marked_dist(&cargo)
-        );
-        if metadata_only {
-            assert!(!project.0.join("dist-workspace.toml").exists());
-        } else {
-            assert_eq!(
-                fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap(),
-                marked_dist(&settings)
-            );
-        }
-        assert!(sync_repository(&config, &project.0, true).is_err());
+        project.write(path, &drift);
+        assert!(project.render(&config).is_err());
         sync_repository(&config, &project.0, false).unwrap();
+        let repaired: toml::Value =
+            toml::from_str(&fs::read_to_string(project.0.join(path)).unwrap()).unwrap();
+        assert_eq!(repaired, toml::from_str::<toml::Value>(original).unwrap());
         assert!(
             sync_repository(&config, &project.0, true)
                 .unwrap()
                 .is_clean()
         );
-    }
-}
-
-#[test]
-fn sync_restores_fixed_settings_in_the_effective_dist_table() {
-    let config = config();
-    for path in ["dist-workspace.toml", "Cargo.toml"] {
-        for missing in [false, true] {
-            let project = Project::new();
-            let original = if path == "Cargo.toml" {
-                fs::remove_file(project.0.join("dist-workspace.toml")).unwrap();
-                let dist = STARTER.split_once("[dist]").unwrap().1;
-                format!(
-                    "{CARGO}\n[package.metadata.dist]{}",
-                    dist.replace("[dist.", "[package.metadata.dist.")
-                )
-            } else {
-                STARTER.to_owned()
-            };
-            let drift = if missing {
-                original
-                    .replace("cargo-dist-version = \"0.32.0\"\n", "")
-                    .replace("dispatch-releases = true\n", "")
-            } else {
-                original
-                    .replace("0.32.0", "0.34.0")
-                    .replace("dispatch-releases = true", "dispatch-releases = false")
-            };
-            project.write(path, &drift);
-            assert!(project.render(&config).is_err());
-            sync_repository(&config, &project.0, false).unwrap();
-            let repaired: toml::Value =
-                toml::from_str(&fs::read_to_string(project.0.join(path)).unwrap()).unwrap();
-            assert_eq!(repaired, toml::from_str::<toml::Value>(&original).unwrap());
-            assert_eq!(
-                project.0.join("dist-workspace.toml").exists(),
-                path != "Cargo.toml"
-            );
-            assert!(
-                sync_repository(&config, &project.0, true)
-                    .unwrap()
-                    .is_clean()
-            );
-            assert!(
-                sync_repository(&config, &project.0, false)
-                    .unwrap()
-                    .is_clean()
-            );
-        }
+        assert!(
+            sync_repository(&config, &project.0, false)
+                .unwrap()
+                .is_clean()
+        );
     }
 }
 
@@ -359,78 +352,58 @@ fn sync_restores_fixed_settings_in_the_effective_dist_table() {
 #[ignore = "requires cargo-dist 0.32.0, Git and Cargo on PATH"]
 fn real_pinned_dist_checks_the_planned_settings() {
     let config = config();
-    for metadata in [false, true] {
-        let project = Project::new();
-        // dist writes the workflow at the Git root, not necessarily its cwd.
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "--quiet"])
-                .current_dir(&project.0)
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .env_remove("GIT_COMMON_DIR")
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert!(project.0.join(".git").is_dir());
-        project.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.88\"\n");
-        let mut cargo = CARGO.replace(
-            "[package]",
-            "[package]\nrepository = \"https://github.com/owner/demo\"",
-        );
-        let path = if metadata {
-            fs::remove_file(project.0.join("dist-workspace.toml")).unwrap();
-            cargo.push_str(
-                &STARTER[STARTER.find("[dist]").unwrap()..]
-                    .replace("[dist", "[package.metadata.dist"),
-            );
-            "Cargo.toml"
-        } else {
-            "dist-workspace.toml"
-        };
-        project.write("Cargo.toml", &cargo);
-        if metadata {
-            // 0.32.0 accepts these CI keys only in workspace configuration.
-            // Static support must not bypass a real generation-check failure.
-            let failure = acme::render::sync_repository(&config, &project.0, false).unwrap_err();
-            assert!(failure.to_string().contains("dist init"), "{failure}");
-            assert_eq!(fs::read_to_string(project.0.join(path)).unwrap(), cargo);
-            assert!(!project.0.join("factory").exists());
-            continue;
-        }
-        let output = std::process::Command::new("dist")
-            .args(["generate", "--mode", "ci"])
+    let project = Project::new();
+    // dist writes the workflow at the Git root, not necessarily its cwd.
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "--quiet"])
             .current_dir(&project.0)
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_COMMON_DIR")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let workflow = project.0.join(".github/workflows/release.yml");
-        let generated = fs::read(&workflow).unwrap();
-        let original = fs::read_to_string(project.0.join(path)).unwrap();
-        project.write(
-            path,
-            &original.replace("dispatch-releases = true", "dispatch-releases = false"),
-        );
-        acme::render::sync_repository(&config, &project.0, false).unwrap();
-        assert_eq!(fs::read(&workflow).unwrap(), generated);
-        assert_eq!(
-            fs::read_to_string(project.0.join(path)).unwrap(),
-            marked_dist(&original)
-        );
-        assert!(
-            acme::render::sync_repository(&config, &project.0, true)
-                .unwrap()
-                .is_clean()
-        );
-    }
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(project.0.join(".git").is_dir());
+    project.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.88\"\n");
+    let cargo = CARGO.replace(
+        "[package]",
+        "[package]\nrepository = \"https://github.com/owner/demo\"",
+    );
+    let path = "dist-workspace.toml";
+    project.write("Cargo.toml", &cargo);
+    let output = std::process::Command::new("dist")
+        .args(["generate", "--mode", "ci"])
+        .current_dir(&project.0)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let workflow = project.0.join(".github/workflows/release.yml");
+    let generated = fs::read(&workflow).unwrap();
+    let original = fs::read_to_string(project.0.join(path)).unwrap();
+    project.write(
+        path,
+        &original.replace("dispatch-releases = true", "dispatch-releases = false"),
+    );
+    acme::render::sync_repository(&config, &project.0, false).unwrap();
+    assert_eq!(fs::read(&workflow).unwrap(), generated);
+    assert_eq!(
+        fs::read_to_string(project.0.join(path)).unwrap(),
+        marked_dist(&original)
+    );
+    assert!(
+        acme::render::sync_repository(&config, &project.0, true)
+            .unwrap()
+            .is_clean()
+    );
 }
 
 #[test]

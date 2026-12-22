@@ -67,8 +67,8 @@ impl Claim {
                         .is_some_and(crate::release_intent::is_exact_tool_version)
             }
             ("release", Some(name)) => {
-                (path == DIST && self.key == ["dist", name]
-                    || path == CARGO && self.key == ["package", "metadata", "dist", name])
+                path == DIST
+                    && self.key == ["dist", name]
                     && match name {
                         "cargo-dist-version" => self.last_value.is_string(),
                         "dispatch-releases" => self.last_value == true,
@@ -165,28 +165,22 @@ fn module_claims(config: &FactoryConfig, root: &Path, init: bool) -> Result<Vec<
     if config.modules.release.enabled
         && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist)
     {
-        let path = if read_regular(&root.join(DIST))?.is_some() {
-            DIST
-        } else {
+        if read_regular(&root.join(DIST))?.is_none() {
             let cargo = required(root, CARGO)?;
             let doc = document(
                 CARGO,
                 std::str::from_utf8(&cargo)
                     .map_err(|_| SyncError("invalid UTF-8 Cargo.toml".into()))?,
             )?;
-            if doc
+            let has_metadata = doc
                 .get("package")
                 .and_then(|p| p.get("metadata"))
                 .and_then(|m| m.get("dist"))
-                .is_some()
-            {
-                CARGO
-            } else if init {
-                DIST
-            } else {
-                return Err(SyncError("missing project-owned cargo-dist configuration; use acme init for an absent-config starter".into()));
+                .is_some();
+            if has_metadata || !init {
+                return Err(crate::release::missing_dist_workspace(has_metadata));
             }
-        };
+        }
         for (name, value) in [
             (
                 "cargo-dist-version",
@@ -194,17 +188,11 @@ fn module_claims(config: &FactoryConfig, root: &Path, init: bool) -> Result<Vec<
             ),
             ("dispatch-releases", Value::Bool(true)),
         ] {
-            let mut key = if path == CARGO {
-                vec!["package".into(), "metadata".into()]
-            } else {
-                vec![]
-            };
-            key.extend(["dist".into(), name.into()]);
             claims.push(Claim {
                 owner: "release".into(),
                 setting: Some(name.into()),
-                path: path.into(),
-                key,
+                path: DIST.into(),
+                key: vec!["dist".into(), name.into()],
                 last_value: value,
             });
         }
