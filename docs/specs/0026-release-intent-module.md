@@ -10,6 +10,10 @@ preparation contract below and aligns this spec with
 or Rust release contract, implement the new Trellis integration, or establish
 upstream compatibility.
 
+The separately approved Changie/cargo-dist amendment below covers the bounded
+implementation in [#296](https://github.com/tylerbutler/acme/issues/296).
+It does not authorize the deferred Trellis integration or operational actions.
+
 ## Goal and boundary
 
 Define one optional built-in `release_intent` owner with two interchangeable
@@ -242,15 +246,17 @@ workflow-level `permissions: contents: read` and
   The action may batch
   fragments, update `CHANGELOG.md` and
   the configured version files, then create or update the release PR. If
-  `update_cargo_lock` is true, set
+  `update_cargo_lock` is true and cargo-dist is not selected, set
   `post-batch-command` only to the fixed `cargo update --workspace` command;
   if false, omit it unless `prepare_command` is configured. When optional
   `prepare_command` is configured, append it after the fixed lock refresh (or
   pass it alone when `update_cargo_lock` is false) so project-owned release
   preparation such as metrics generation runs in the unprivileged preparation
   job before the release PR is updated; a nonzero exit fails the job without
-  pushing partial changes. When `prepare_command` is omitted, rendered bytes
-  are unchanged. The checked-out repository's `Cargo.toml` and pinned
+  pushing partial changes. Without the selected cargo-dist composition, omitted
+  `prepare_command` preserves existing rendered bytes. With cargo-dist selected,
+  append the fixed snapshot preparation operation below after both commands.
+  The checked-out repository's `Cargo.toml` and pinned
   `rust-toolchain.toml` are required when lock updates are enabled. Do not
   assume a `Cargo.lock` already exists; the fixed command may create one.
 - **Trellis:** resolve the exact `trellis_version` from the checked-out root
@@ -275,6 +281,52 @@ workflow-level `permissions: contents: read` and
   callee's fixed `ubuntu-latest`; `runs_on` does not apply. Keep `phase:
   select` and `phase: publish` in the repository-owned release workflow;
   preparation does not publish.
+
+### Approved Changie/cargo-dist snapshot preparation
+
+The owner approved this amendment and matching bounded implementation for
+[#296](https://github.com/tylerbutler/acme/issues/296), using base
+`3076d0c44a6a3254ab76ff3c528e9f6f63c73575`.
+The [accepted proposal](https://github.com/tylerbutler/acme/issues/296#issuecomment-7932101994)
+and [spec 0020](0020-github-release-execution.md#approved-changie-snapshot-preparation-amendment)
+define the recorder, safety boundaries and acceptance scenarios.
+
+When both Changie release intent and cargo-dist execution are enabled, require
+a concrete non-bootstrap Acme pin. Add these fixed preparation steps without
+changing module ownership or introducing a user-configurable hook:
+
+1. Use the trusted main checkout and rendered approved Acme version to provision
+   Acme from `https://github.com/tylerbutler/acme` at its exact `vVERSION` tag.
+   Build with locked dependencies and the project's pinned stable Rust
+   toolchain, in isolated runner-temporary Cargo/install paths. This must not
+   depend on crates.io publication or GitHub release assets. Provision exact
+   cargo-dist `0.32.0` and verify both installed tool versions.
+2. Run `acme prepare-release --check` before obtaining the release App token.
+Pass the selected checkout-relative config path to both preparation
+invocations when it differs from `factory/factory.toml`.
+   A missing, stale or unsafe baseline fails preparation. Tools are selected
+   from the trusted base, not from release-PR edits.
+3. Let the existing pinned Changie action batch versions and changelog files.
+   Run the fixed lock refresh when enabled, then any project `prepare_command`,
+   then the fixed `acme prepare-release` writer as the final post-batch command.
+   Run the project command in a separate Bash process with failure and pipeline
+   checks, so shell operators or exits cannot bypass recording. Propagate lock,
+   project and recording failures, including intermediate command failures.
+4. Require the complete recording operation to succeed before the action
+   commits or updates the release PR. Include `factory/external-files.json`
+   with the native release changes. Keep the job's `contents: read` permission
+   and do not pass its App token to the installation or recording commands.
+
+This path needs no compiled agent inputs or full sync. It does not regenerate
+the publisher, adopt unrelated factory drift, publish anything, or change
+Trellis behavior. The App token remains confined to the existing release-PR
+action interface. The action's pinned post-batch hook runs before its
+create-pull-request step; no upstream action amendment is required.
+
+A supporting Acme version tag must exist before a project adopts this generated
+workflow. The v0.9.0 tag stays unchanged; its binary does not implement this
+operation. Qualification and a later supporting release are separate from
+adoption #294 / #295 and do not inherit publication or activation approval.
 
 ### Trellis external-snapshot preparation
 
@@ -315,8 +367,9 @@ release intent does not create an external baseline.
 Acme still owns only the two caller workflows. The external snapshot is
 validation metadata, not managed ownership of native files. Trellis does not
 need a workflow generator: Acme renders the callers, and this recording path
-does not run or pretend to run a generation-consistency check. The unchanged
-Changie/cargo-dist path follows spec 0020's separate contract.
+does not run or pretend to run a generation-consistency check. The
+Changie/cargo-dist path follows spec 0020's separate contract and the approved
+preparation amendment above.
 
 These workflows may write the fixed `release/next` or configured
 `release_branch` using the App identity and create/update a release PR. They do

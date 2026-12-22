@@ -389,9 +389,41 @@ Ordinary sync runs the pinned generator's `--check` mode and records its
 identity, generation options and input/output hashes in
 `factory/external-files.json`. Review and commit that record with the
 external files. Sync does not regenerate them or add them to managed
-ownership. Repeat the validated sync after recorded inputs change, including
-Cargo version or lockfile updates in a release PR. Missing tools or failed
-checks stop sync before Acme writes.
+ownership. Repeat the validated sync after reviewed packaging changes or
+manual changes to other recorded inputs. Missing tools or failed checks stop
+sync before Acme writes.
+
+**Automatic release preparation.** When Changie release intent and cargo-dist
+execution are both enabled, Acme adds snapshot recording to the generated
+release preparation workflow. It runs after the version bump, optional lock
+refresh and project `prepare_command`, but before the release PR is committed
+or updated. Normal generated version/lockfile bumps need no manual sync.
+
+The workflow provisions the exact approved Acme from its canonical version tag
+and cargo-dist `0.32.0` before it obtains the release App token. It does not need
+a crates.io package or GitHub release assets. Acme v0.9.0 predates this
+integration; adopt a supporting release before using the generated workflow.
+
+The fixed `acme prepare-release [--check] [--config PATH]` operation runs from
+the Git checkout root. It requires an existing validated baseline, unchanged
+approved config and managed assets, and a concrete Acme pin matching the
+running binary. It permits configured Cargo version-field changes and expected
+root-package lockfile version updates, but rejects dependency resolution changes,
+changes to other external inputs or the generated
+publisher. It runs cargo-dist's pinned generation check and non-publishing plan,
+then replaces only `factory/external-files.json`. It never compiles agents,
+runs full factory sync or regenerates cargo-dist files. Project preparation
+commands run in a separate Bash process with failure and pipeline checks.
+Their shell operators or exits cannot bypass the fixed recorder. Both
+preparation invocations use the checkout-relative config path selected by
+file-based render/sync, including when handoff is disabled.
+
+`prepare-release --check` verifies the baseline without cargo-dist or
+writes. The workflow runs this preflight before obtaining its App token.
+Validation failures leave the prior record intact and stop the release-PR
+update. Native/project preparation changes can remain in the failed workspace;
+the operation does not promise rollback. This integration applies even with
+automatic handoff disabled and does not authorize publication.
 
 `sync --check` and `doctor` verify the snapshot without invoking cargo-dist.
 Missing or stale snapshots fail; they never refresh hashes. Release handoff

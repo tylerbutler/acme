@@ -11,10 +11,11 @@ Start with the [adoption guide](docs/adoption.md) to configure a project, or rea
 | `acme init [--config PATH]` | Prepare an unmanaged repository from an approved config (agent modules off) and write `factory/managed-files.json`. |
 | `acme render --output DIR [--config PATH] [--compiled-inputs DIR]` | Render the deterministic file inventory into a new or empty directory without modifying the checkout. |
 | `acme sync [--check] [--config PATH] [--compiled-inputs DIR]` | Apply or verify managed files in the current checkout and update `factory/managed-files.json`. |
+| `acme prepare-release [--check] [--config PATH]` | Validate Changie/cargo-dist release preparation and record only `factory/external-files.json` before the release PR is created. |
 | `acme compile --output DIR [--config PATH]` | Compile enabled `gh-aw` agent workflows into an isolated review directory with `compiled-workflows.json`. |
 | `acme doctor [--fix] [--config PATH] [--compiled-inputs DIR]` | Run read-only checks against local assets and GitHub settings using authenticated `gh`. Pass `--fix` with owner approval to repair supported remote drift. |
 
-Each command reads `factory/factory.toml` by default, operates on the current working directory, and validates the complete plan before writing. No command runs project build tools, installs dependencies, or merges PRs.
+Each command reads `factory/factory.toml` by default, operates on the current working directory, and validates its supported inputs before writing. The CLI does not install tools or merge PRs. Sync and release preparation run their fixed external validation commands.
 
 ## Modules and implementations
 
@@ -108,6 +109,8 @@ See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rule
 ### External-tool outputs
 
 Modules can declare external tools and their input/output paths without taking ownership of those files. The cargo-dist release integration is the first supported case. Ordinary `acme sync` requires cargo-dist `0.32.0` on `PATH`, runs `dist --version` and `dist generate --mode ci --check`, and records the validated input/output SHA-256 hashes in `factory/external-files.json`. It does not install tools or regenerate their files. After changing external inputs, run the pinned generator, then sync and review both the external changes and the updated record.
+
+When Changie release intent and cargo-dist execution are both enabled, generated release preparation records the snapshot after version/lockfile updates and any project preparation command, before creating the release PR. Normal generated release PRs need no manual sync. The narrow `prepare-release` command checks the trusted Git HEAD baseline and permits only configured manifest version changes and lockfile updates; it rejects other protected drift. It requires a matching non-bootstrap Acme pin and an existing validated baseline, but no compiled agent inputs. See [release setup](docs/adoption.md#publish-github-releases).
 
 `sync --check` and `doctor` verify the recorded tool version, generation options and file hashes without invoking external tools or refreshing the record. Missing or stale snapshots fail verification. Release handoff checks the snapshot from the exact approved release commit, not the current checkout. CI still runs cargo-dist's generation check and non-publishing plan. Hashes detect drift from a validated snapshot; they do not prove generator authenticity.
 

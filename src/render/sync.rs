@@ -1,5 +1,6 @@
 use super::{
-    BytePlan, CiManagement, build_render_plan, final_byte_plan, init, m2_byte_plan_with_inputs,
+    BytePlan, CiManagement, build_render_plan_for_root, final_byte_plan, init,
+    m2_byte_plan_with_inputs,
 };
 use crate::agent_catalog::agent_modules;
 use crate::presets::{self, LibraryInputs, Preset};
@@ -176,7 +177,8 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
         .map_err(|error| SyncError(format!("approved config is not UTF-8: {error}")))?;
     let config = FactoryConfig::from_toml(text).map_err(|error| SyncError(error.to_string()))?;
     init::validate_config(&config)?;
-    let render_plan = build_render_plan(&config).map_err(|error| SyncError(error.to_string()))?;
+    let render_plan =
+        build_render_plan_for_root(&config, root).map_err(|error| SyncError(error.to_string()))?;
     let preset = presets::select(&config).map_err(|error| SyncError(error.to_string()))?;
     let root = checked_root(root, "sync")?;
     reject_initialized(&root)?;
@@ -620,6 +622,24 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+pub fn verified_managed_files(
+    root: &Path,
+    record: &[u8],
+) -> Result<BTreeMap<String, Vec<u8>>, SyncError> {
+    OwnershipInventory::builtin()?
+        .read_record(Some(record))?
+        .into_iter()
+        .map(|entry| {
+            let bytes = read_regular(&root.join(&entry.path))?
+                .filter(|bytes| hash(bytes) == entry.sha256)
+                .ok_or_else(|| {
+                    SyncError(format!("missing or modified owned file: {}", entry.path))
+                })?;
+            Ok((entry.path, bytes))
+        })
+        .collect()
+}
+
 pub fn check_directories(path: &Path) -> Result<(), SyncError> {
     let path = super::resolve_os_root_alias(path);
     for ancestor in path.ancestors() {
@@ -670,7 +690,7 @@ fn verify_snapshot(path: &Path, expected: Option<&[u8]>) -> Result<(), SyncError
     Ok(())
 }
 
-fn staged_replace(path: &Path, bytes: &[u8]) -> Result<(), SyncError> {
+pub fn staged_replace(path: &Path, bytes: &[u8]) -> Result<(), SyncError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let parent = path.parent().expect("sync file has a parent");
     let mut directory = std::path::PathBuf::new();

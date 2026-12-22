@@ -24,7 +24,9 @@ pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
     sync_repository_with_tools,
 };
-pub(crate) use sync::{check_directories, checked_root, read_regular};
+pub(crate) use sync::{
+    check_directories, checked_root, read_regular, staged_replace, verified_managed_files,
+};
 
 #[cfg(target_os = "macos")]
 pub(crate) fn resolve_os_root_alias(path: &Path) -> PathBuf {
@@ -128,7 +130,7 @@ pub(crate) fn m2_byte_plan(
     root: &Path,
 ) -> Result<BytePlan, RenderPlanError> {
     let preset = validate_config(config)?;
-    let plan = build_render_plan(config)?;
+    let plan = build_render_plan_for_root(config, root)?;
     crate::release::ownership_handoff(config, root)
         .map_err(|error| RenderPlanError(error.to_string()))?;
     if config.modules.release.enabled {
@@ -283,7 +285,40 @@ pub enum TemplateInputs {
     ReleaseIntent {
         config: ReleaseIntentModuleConfig,
         release_label: Option<crate::config::ReleaseLabel>,
+        preparation_acme_version: Option<String>,
+        preparation_config_path: String,
     },
+}
+
+pub(crate) fn build_render_plan_for_root(
+    config: &FactoryConfig,
+    root: &Path,
+) -> Result<RenderPlan, RenderPlanError> {
+    let mut plan = build_render_plan(config)?;
+    if let Some(source) = &config.source_path {
+        for output in &mut plan.outputs {
+            if let TemplateInputs::ReleaseIntent {
+                preparation_acme_version: Some(_),
+                preparation_config_path,
+                ..
+            } = &mut output.inputs
+            {
+                let root = std::path::absolute(root)
+                    .map_err(|error| RenderPlanError(error.to_string()))?;
+                let root = resolve_os_root_alias(&root);
+                let path = crate::preparation::relative_config_path(&root, source)
+                    .map_err(|error| RenderPlanError(error.to_string()))?;
+                if path.contains("${{") {
+                    return Err(RenderPlanError(
+                        "release preparation config path must not contain GitHub Actions expressions"
+                            .to_owned(),
+                    ));
+                }
+                *preparation_config_path = path;
+            }
+        }
+    }
+    Ok(plan)
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -512,6 +547,22 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
         }
     }
     let acme = &config.toolchain.acme;
+    if acme.bootstrap
+        && config.modules.release.enabled
+        && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist)
+        && config
+            .modules
+            .release_intent
+            .as_ref()
+            .is_some_and(|module| {
+                module.enabled
+                    && module.implementation == crate::config::ReleaseIntentImplementation::Changie
+            })
+    {
+        return Err(RenderPlanError(
+            "cargo-dist release preparation requires a concrete non-bootstrap Acme pin".into(),
+        ));
+    }
     if !acme.bootstrap && acme.target_version != env!("CARGO_PKG_VERSION") {
         return Err(RenderPlanError(format!(
             "acme.toolchain.acme.target_version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
@@ -703,9 +754,14 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
             .as_ref()
             .filter(|module| module.enabled)
             .cloned()
-            .map_or(TemplateInputs::Static, |config| {
+            .map_or(TemplateInputs::Static, |intent| {
                 TemplateInputs::ReleaseIntent {
-                    config,
+                    preparation_config_path: "factory/factory.toml".to_owned(),
+                    preparation_acme_version: (release_label.is_some()
+                        && intent.implementation
+                            == crate::config::ReleaseIntentImplementation::Changie)
+                        .then(|| config.toolchain.acme.target_version.clone()),
+                    config: intent,
                     release_label,
                 }
             }),

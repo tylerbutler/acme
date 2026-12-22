@@ -6,8 +6,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Eq, Serialize)]
 pub struct FactoryConfig {
+    // Keep the loaded path as runtime context, not configuration.
+    #[serde(skip)]
+    pub(crate) source_path: Option<PathBuf>,
     pub schema_version: u32,
     pub repository: String,
     pub coordinator: CoordinatorConfig,
@@ -24,6 +27,26 @@ pub struct FactoryConfig {
     pub bootstrap: Option<BootstrapConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<GitHubConfig>,
+}
+
+impl PartialEq for FactoryConfig {
+    fn eq(&self, other: &Self) -> bool {
+        // The source path is runtime context. Compare only approved settings.
+        self.schema_version == other.schema_version
+            && self.repository == other.repository
+            && self.coordinator == other.coordinator
+            && self.profile == other.profile
+            && self.languages == other.languages
+            && self.autonomy == other.autonomy
+            && self.solo == other.solo
+            && self.toolchain == other.toolchain
+            && self.budget == other.budget
+            && self.engines == other.engines
+            && self.modules == other.modules
+            && self.risk == other.risk
+            && self.bootstrap == other.bootstrap
+            && self.github == other.github
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -232,7 +255,12 @@ impl FactoryConfig {
             path: path.to_owned(),
             source,
         })?;
-        Self::from_toml(&input)
+        let mut config = Self::from_toml(&input)?;
+        config.source_path = Some(std::path::absolute(path).map_err(|source| ConfigError::Io {
+            path: path.to_owned(),
+            source,
+        })?);
+        Ok(config)
     }
 
     pub fn from_toml(input: &str) -> Result<Self, ConfigError> {
@@ -271,6 +299,7 @@ impl FactoryConfig {
             return Err(ConfigError::UnsupportedSchemaVersion(parsed.schema_version));
         }
         let mut config = Self {
+            source_path: None,
             schema_version: parsed.schema_version,
             repository: parsed.repository,
             coordinator: parsed.coordinator,

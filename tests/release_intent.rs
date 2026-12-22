@@ -210,8 +210,7 @@ fn changie_handoff_rejects_comma_labels_only_for_the_enabled_composition() {
     }
 }
 
-#[test]
-fn changie_handoff_uses_the_selected_publishers_literal_release_label() {
+fn cargo_dist_changie_project() -> (TempProject, String) {
     let project = TempProject::new();
     changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
     project.write(
@@ -234,11 +233,197 @@ fn changie_handoff_uses_the_selected_publishers_literal_release_label() {
         "dist-workspace.toml",
         include_str!("../modules/github-release-execution/assets/dist-workspace.toml"),
     );
+    (project, document)
+}
+
+#[test]
+fn changie_handoff_uses_the_selected_publishers_literal_release_label() {
+    let (project, document) = cargo_dist_changie_project();
     let destination = project.0.join("rendered");
     render(&document, &project.0, &destination).unwrap();
     let workflow =
         fs::read_to_string(destination.join(".github/workflows/release-intent.yml")).unwrap();
     assert!(workflow.contains("labels: \"release: reviewed\""));
+}
+
+#[cfg(unix)]
+fn run_post_batch(
+    project: &TempProject,
+    workflow: &str,
+    fail_lock: bool,
+    expected_config: Option<&str>,
+) -> std::process::Output {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scalar = workflow
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("post-batch-command: "))
+        .expect("cargo-dist release preparation must supply a post-batch command");
+    let command = if scalar.starts_with('"') {
+        serde_json::from_str::<String>(scalar).unwrap()
+    } else {
+        scalar.to_owned()
+    };
+    for (name, script) in [
+        (
+            "cargo",
+            "#!/bin/sh\n[ \"$*\" = 'update --workspace' ] || exit 97\n[ \"$FAIL_LOCK\" != true ] || exit 19\nprintf 'lock\\n' >> \"$ORDER\"\n",
+        ),
+        (
+            "acme",
+            "#!/bin/sh\n[ \"$1\" = prepare-release ] || exit 98\nshift\n\
+             if [ \"$1\" = --check ]; then shift; fi\n\
+             if [ -n \"$EXPECTED_CONFIG_PATH\" ]; then\n\
+               [ \"$#\" = 2 ] && [ \"$1\" = --config ] && [ \"$2\" = \"$EXPECTED_CONFIG_PATH\" ] || exit 98\n\
+             else [ \"$#\" = 0 ] || exit 98; fi\n\
+             printf 'snapshot\\n' >> \"$ORDER\"\n",
+        ),
+    ] {
+        project.write(&format!("tools/{name}"), script);
+        fs::set_permissions(
+            project.0.join(format!("tools/{name}")),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let original = std::env::var_os("PATH").unwrap();
+    let path = std::iter::once(project.0.join("tools")).chain(std::env::split_paths(&original));
+    Command::new("bash")
+        .args(["-c", &command])
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .env("ACME_PREPARATION_BIN", project.0.join("tools/acme"))
+        .env("ORDER", project.0.join("order"))
+        .env("FAIL_LOCK", if fail_lock { "true" } else { "false" })
+        .env("EXPECTED_CONFIG_PATH", expected_config.unwrap_or(""))
+        .current_dir(&project.0)
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn cargo_dist_post_batch_records_snapshot_after_lock_and_project_preparation() {
+    for update_lock in [false, true] {
+        for project_command in [None, Some("printf 'project\\n' >> \"$ORDER\"")] {
+            let (project, mut document) = cargo_dist_changie_project();
+            if update_lock {
+                document =
+                    document.replace("update_cargo_lock = false", "update_cargo_lock = true");
+            }
+            if let Some(command) = project_command {
+                document.push_str(&format!(
+                    "\nprepare_command = {}\n",
+                    serde_json::to_string(command).unwrap()
+                ));
+            }
+            let out = project.0.join("out");
+            render(&document, &project.0, &out).unwrap();
+            let workflow =
+                fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
+            let result = run_post_batch(&project, &workflow, false, None);
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let mut expected = String::new();
+            if update_lock {
+                expected.push_str("lock\n");
+            }
+            if project_command.is_some() {
+                expected.push_str("project\n");
+            }
+            expected.push_str("snapshot\n");
+            assert_eq!(
+                fs::read_to_string(project.0.join("order")).unwrap(),
+                expected
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cargo_dist_post_batch_stops_before_snapshot_when_native_preparation_fails() {
+    for (command, fail_lock) in [
+        ("printf 'project\\n' >> \"$ORDER\" || true", true),
+        ("printf 'project\\n' >> \"$ORDER\"; exit 23", false),
+        ("set -e; false; printf 'continued\\n' >> \"$ORDER\"", false),
+        ("false; printf 'continued\\n' >> \"$ORDER\"", false),
+        ("false | cat; printf 'continued\\n' >> \"$ORDER\"", false),
+    ] {
+        let (project, document) = cargo_dist_changie_project();
+        let document = format!(
+            "{}\nprepare_command = {}\n",
+            document.replace("update_cargo_lock = false", "update_cargo_lock = true"),
+            serde_json::to_string(command).unwrap(),
+        );
+        let out = project.0.join("out");
+        render(&document, &project.0, &out).unwrap();
+        let workflow =
+            fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
+        let result = run_post_batch(&project, &workflow, fail_lock, None);
+        assert!(!result.status.success());
+        let order = fs::read_to_string(project.0.join("order")).unwrap_or_default();
+        assert!(!order.contains("snapshot"));
+        if fail_lock {
+            assert!(order.is_empty());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
+    let (project, document) = cargo_dist_changie_project();
+    let config_path = "config/owner's approved.toml";
+    project.write(config_path, document);
+    let out = project.0.join("out");
+    let result = Command::new(env!("CARGO_BIN_EXE_acme"))
+        .args(["render", "--config", config_path, "--output"])
+        .arg(&out)
+        .current_dir(&project.0)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let workflow = fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
+    let result = run_post_batch(&project, &workflow, false, Some(config_path));
+    assert!(
+        result.status.success(),
+        "post-batch ignored the selected config: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let (_, preflight) = workflow
+        .split_once("      - name: Validate release preparation baseline\n")
+        .unwrap();
+    let script = literal_block_scalar(preflight, "run").unwrap();
+    let result = Command::new("bash")
+        .args(["-c", &script])
+        .env("ACME_PREPARATION_BIN", project.0.join("tools/acme"))
+        .env("ORDER", project.0.join("order"))
+        .env("EXPECTED_CONFIG_PATH", config_path)
+        .current_dir(&project.0)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "baseline preflight ignored the selected config: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn cargo_dist_snapshot_preparation_requires_a_concrete_nonbootstrap_acme_pin() {
+    let (project, document) = cargo_dist_changie_project();
+    let document = document.replace("bootstrap = false", "bootstrap = true");
+    let out = project.0.join("out");
+    let failure = render(&document, &project.0, &out).unwrap_err();
+    assert!(failure.contains("concrete"), "{failure}");
+    assert!(!out.exists());
 }
 
 #[test]

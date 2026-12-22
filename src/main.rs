@@ -39,6 +39,9 @@ fn run() -> Result<(), String> {
     if command == "sync" {
         return sync(args);
     }
+    if command == "prepare-release" {
+        return prepare_release(args);
+    }
     if command == "init" {
         return init(args);
     }
@@ -138,6 +141,41 @@ fn init(mut args: impl Iterator<Item = String>) -> Result<(), String> {
          git commit -m \"chore: initialize factory\"\n\
          gh pr create --draft\n\
          No provisioning or agent activation was performed."
+    );
+    Ok(())
+}
+
+fn prepare_release(mut args: impl Iterator<Item = String>) -> Result<(), String> {
+    let mut config_path = None;
+    let mut check = false;
+    while let Some(argument) = args.next() {
+        match argument.as_str() {
+            "--check" if !check => check = true,
+            "--check" => return Err("--check must be specified once.".to_owned()),
+            "--config" => {
+                let path = args
+                    .next()
+                    .filter(|path| !path.starts_with("--") && !path.is_empty())
+                    .ok_or("--config requires a path.")?;
+                if config_path.replace(PathBuf::from(path)).is_some() {
+                    return Err("--config must be specified once.".to_owned());
+                }
+            }
+            _ => return Err(format!("unknown prepare-release argument: {argument}")),
+        }
+    }
+    let config_path = config_path.unwrap_or_else(|| PathBuf::from("factory/factory.toml"));
+    let root =
+        env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
+    acme::preparation::prepare_release(&root, &config_path, check)
+        .map_err(|error| error.to_string())?;
+    println!(
+        "{}",
+        if check {
+            "Release preparation baseline is valid."
+        } else {
+            "Release preparation validated and external snapshot recorded."
+        }
     );
     Ok(())
 }

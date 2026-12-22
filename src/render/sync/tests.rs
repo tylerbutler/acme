@@ -1,4 +1,5 @@
 use super::*;
+use crate::render::build_render_plan;
 use crate::{BuiltinModule, ModuleAsset};
 
 const OLD: &str = "outputs/fileA";

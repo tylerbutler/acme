@@ -1,0 +1,3 @@
+kind: Fixed
+body: Prepare validated cargo-dist snapshots automatically with Changie release pull requests, without a manual factory sync.
+time: 2026-12-21T17:30:00.678058096-08:00
