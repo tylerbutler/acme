@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "acme_version": "0.8.0",
+  "acme_version": "0.9.0",
   "entries": [
     {
       "module": "issue-forms",
@@ -30,7 +30,7 @@
     {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
-      "sha256": "622cc71ab6f61ca8ccc290bad4eb72c7ec63efb95e05e40483b0aa3c8e7e9c10"
+      "sha256": "1c9dd105b7a421da7507e84603fcc43bc09e553d8818c9c5beac8d2136919d51"
     },
     {
       "module": "ci",
@@ -40,7 +40,7 @@
     {
       "module": "labels",
       "path": ".github/labels.yml",
-      "sha256": "b56e484bf1fd03b00368371d829035bc706df67534647740128634708b4df622"
+      "sha256": "167bcd9a2d7003b829135ed72535d00268b8dac6d0e2c57fe6ae5ea744dd8afa"
     },
     {
       "module": "ruleset",
@@ -49,8 +49,18 @@
     },
     {
       "module": "github-release-execution",
+      "path": ".github/workflows/acme-release-check.yml",
+      "sha256": "18ab5476c464a2a1a93aad3876cad48a460c0614dab2a34e4010164352125096"
+    },
+    {
+      "module": "github-release-execution",
+      "path": ".github/workflows/acme-release-status.yml",
+      "sha256": "1bd5a2cdb6d19d15bc85f556ab5623d5d1d2229b9d1377332da95c20017695f4"
+    },
+    {
+      "module": "github-release-execution",
       "path": ".github/workflows/acme-release.yml",
-      "sha256": "0cd5c8703a945c3a31636333e806373ebe4a260d3a6f36be735b7d9fe99cf10f"
+      "sha256": "b13933f68fc70612dae33495b2643a0cc2da28d70448d87108cf17164072e530"
     },
     {
       "module": "build_cloud",
@@ -65,7 +75,7 @@
     {
       "module": "release_intent",
       "path": ".github/workflows/changelog-check.yml",
-      "sha256": "f437702bbf71568a0f9a7e3c3844044387e2dde98bbf2ee07cf7eeaafe08fd65"
+      "sha256": "87f5aa04e7c14ee9d117c84a0cda8e2ae33621d8f82790fb237418e86f4b8bb7"
     },
     {
       "module": "ci",
@@ -85,12 +95,7 @@
     {
       "module": "release_intent",
       "path": ".github/workflows/release-intent.yml",
-      "sha256": "a23ae9fd2abeaac272cae7d83bdb893e98f5c4ac4391a04ded7d2c09065c2cd0"
-    },
-    {
-      "module": "github-release-execution",
-      "path": "dist-workspace.toml",
-      "sha256": "8f8b5d1a2ef80e6d4f5187397be4f3f2e9cb6ab8f604f65d7f4b25b69ede80ed"
+      "sha256": "46dad6bdb4f8d9ec3135791804cf8903468dd3f9308da8185ddd5130b00c7ede"
     },
     {
       "module": "build_cloud",

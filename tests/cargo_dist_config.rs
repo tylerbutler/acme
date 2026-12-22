@@ -109,10 +109,7 @@ fn rust_coordinated_keeps_generated_binary_and_include_settings() {
 }
 
 #[test]
-fn installed_legacy_factory_requires_explicit_migration_without_changing_its_bytes() {
-    let legacy = include_str!("../factory/factory.toml");
-    assert_parser_and_schema(legacy, false);
-    let error = FactoryConfig::from_toml(legacy).unwrap_err().to_string();
-    assert!(error.contains("publication_enabled is retired"), "{error}");
-    assert!(error.contains("automatic_handoff_enabled"), "{error}");
+fn installed_factory_matches_parser_and_schema_after_migration() {
+    let installed = include_str!("../factory/factory.toml");
+    assert_parser_and_schema(installed, true);
 }

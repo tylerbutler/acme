@@ -1,0 +1,26 @@
+{
+  "format_version": 1,
+  "tools": [
+    {
+      "module": "github-release-execution",
+      "tool": "cargo-dist",
+      "version": "0.32.0",
+      "generation_options": [
+        "generate",
+        "--mode",
+        "ci"
+      ],
+      "inputs": {
+        ".cargo/config": null,
+        ".cargo/config.toml": null,
+        "Cargo.lock": "7ef94a126179ae63c1e8e618baee0f2bb37ae1d731cbb65d55e750fa822d694e",
+        "Cargo.toml": "fe39adf4e250fd16b94d812284523b3ea82b7ed76df043875ed00a9a4ed2ec1e",
+        "dist-workspace.toml": "d44ac6dbc98a6eddc3995d8467ba56d204026c87adb98840103f419913a32d27",
+        "rust-toolchain.toml": "5524a9c4ecabdaf5e18c97943fa1194267373f2d308ef007327d7c940df39d9d"
+      },
+      "outputs": {
+        ".github/workflows/release.yml": "18bd1661be530c2a6bdcad7902c3ea2fbf19765a3fbad18e4cdbacee08c20139"
+      }
+    }
+  ]
+}

@@ -37,7 +37,7 @@ const GOLDENS: &[(&str, &[u8])] = &[
     ),
     (
         ".github/labels.yml",
-        include_bytes!("../.github/labels.yml"),
+        include_bytes!("../modules/labels/assets/labels.yml"),
     ),
     (
         ".github/workflows/intake.md",

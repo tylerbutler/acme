@@ -91,7 +91,7 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         ),
         (
             ".github/labels.yml",
-            include_bytes!("../.github/labels.yml").as_slice(),
+            include_bytes!("../modules/labels/assets/labels.yml").as_slice(),
         ),
         (
             ".github/rulesets/main.json",

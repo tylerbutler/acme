@@ -26,11 +26,10 @@ just check
 Rust and Python tests. These ordinary local checks do not require a PAT,
 repository secrets, or Copilot access.
 
-Acme v0.8.0 rejects the project's `.cargo/config.toml` during cargo-dist
-preflight. Until [#252](https://github.com/tylerbutler/acme/issues/252)
-is resolved, we omit that file and use Cargo's default build parallelism.
-Set `CARGO_BUILD_JOBS=-1` locally to keep the previous limit. Cargo already
-provides the same aliases and retry count.
+The project uses Cargo's default build parallelism. Set `CARGO_BUILD_JOBS=-1`
+locally to limit parallel builds. Acme v0.9.0 also accepts the
+[supported Cargo settings](docs/specs/0014-rust-library-preset.md#bounded-cargo-config)
+in a project-owned `.cargo/config.toml`.
 
 GitHub CLI with the gh-aw extension pinned to `v1.4.8` and actionlint are
 needed only to recompile agent workflows with `just workflows`, not for
