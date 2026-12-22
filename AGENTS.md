@@ -491,6 +491,11 @@ Use Rust 2024 and the pinned toolchain.
 Keep errors explicit; no success-shaped placeholders.
 Add focused tests for new behavior.
 Keep the renderer deterministic and test its output against these fixtures.
+Fix this repository's factory in two steps: change the bundled sources first,
+then apply the fix here through a separate upgrade to a released Acme version.
+Do not hotfix installed managed assets or edit ownership hashes to match
+unreleased changes. Keep installed assets on the approved version until that
+upgrade. `just check` verifies their recorded ownership through the Rust tests.
 Removing a module must remove only files owned by that module.
 Use SHA-pinned Actions with ratchet comments in authored workflows.
 Recompile gh-aw sources with the pinned compiler.
