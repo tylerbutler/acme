@@ -1,9 +1,7 @@
 # Exact external tool dependencies for built-in modules
 
-**Status: proposed, documentation only ([#304](https://github.com/tylerbutler/acme/issues/304)).
-This spec does not authorize implementation, including after merge. The owner
-deferred [#303](https://github.com/tylerbutler/acme/issues/303) to a future
-session. Wait for explicit owner direction before starting it.**
+**Status: proposed ([#304](https://github.com/tylerbutler/acme/issues/304)).
+Implementation: [#303](https://github.com/tylerbutler/acme/issues/303).**
 
 ## Goal
 
