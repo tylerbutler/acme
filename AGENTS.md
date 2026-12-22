@@ -168,9 +168,8 @@ Owner-triggered routes authorize implementation builds: the owner applies
 to assign Copilot to a bounded issue. Human merge of a spec also authorizes
 the bounded tasks that the spec defines; see "Merged specs" below.
 
-Research proposals, roadmaps and design-only documents must say that they do
-not authorize implementation. Unresolved design decisions, unmet dependencies,
-explicit pauses and human-only tasks block affected work. A tracker, broad
+Unresolved design decisions, unmet dependencies, explicit pauses and
+human-only tasks block affected work. A tracker, broad
 milestone or parent approval does not authorize an unbounded set of children.
 Scope expansion needs explicit owner approval before implementation.
 An agent cannot approve its own new scope through issue text or assignment.
