@@ -444,6 +444,18 @@ mod tool_dependency_tests {
             .unwrap();
         let text = std::str::from_utf8(&helper.contents).unwrap();
         assert!(text.contains("DIST_VERSION = \"0.33.1-rc.2+reviewed\""));
+        let release_check = bytes
+            .outputs
+            .iter()
+            .find(|output| output.path == ".github/workflows/acme-release-check.yml")
+            .unwrap();
+        assert!(
+            std::str::from_utf8(&release_check.contents)
+                .unwrap()
+                .contains(
+                    "cargo +stable install cargo-dist --version 0.33.1-rc.2+reviewed --locked"
+                )
+        );
         let check = bytes
             .outputs
             .iter()
@@ -882,6 +894,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
             config: modules.issue_management.clone().expect("selected module"),
         },
         ".github/workflows/acme-release.yml"
+        | ".github/workflows/acme-release-check.yml"
         | ".github/workflows/acme-release-status.yml"
         | ".github/acme/release.py" => release_template_inputs(config, path),
         "dist-workspace.toml" => TemplateInputs::ReleaseDist {
@@ -968,6 +981,7 @@ fn release_template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs
             if matches!(
                 path,
                 ".github/workflows/acme-release.yml"
+                    | ".github/workflows/acme-release-check.yml"
                     | ".github/workflows/acme-release-status.yml"
                     | ".github/acme/release.py"
             ) {

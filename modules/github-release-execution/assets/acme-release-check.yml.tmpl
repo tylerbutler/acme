@@ -1,0 +1,26 @@
+name: Acme release integration check
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install qualified cargo-dist
+        run: cargo +stable install cargo-dist --version __ACME_DIST_VERSION__ --locked
+      - name: Check generated CI and non-publishing release plan
+        run: python3 .github/acme/release.py check
