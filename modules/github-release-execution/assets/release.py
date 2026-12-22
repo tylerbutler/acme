@@ -609,7 +609,7 @@ def authenticate_origin(api, candidate):
     origin = api.request("GET", prefix + "/actions/runs/" + str(candidate["origin_run_id"]))
     require(origin.get("id") == candidate["origin_run_id"]
             and origin.get("path") == HANDOFF_WORKFLOW
-            and origin.get("event") == "pull_request_target"
+            and origin.get("event") == "pull_request"
             and origin.get("repository", {}).get("id") == candidate["repository_id"]
             and origin.get("run_attempt", 0) >= candidate["origin_run_attempt"],
             "candidate origin is not an authenticated Acme handoff run/attempt")

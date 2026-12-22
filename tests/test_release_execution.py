@@ -129,7 +129,7 @@ class HandoffFixture(unittest.TestCase):
         self.check = {"name": "CI", "id": 55, "app": {"id": 15368, "slug": "github-actions"},
                       "head_sha": HEAD, "status": "completed", "conclusion": "success"}
         self.branch = "acme-release/pr-42/v1.1.0/run-99-attempt-1"
-        self.origin = {"id": 99, "path": release.HANDOFF_WORKFLOW, "event": "pull_request_target",
+        self.origin = {"id": 99, "path": release.HANDOFF_WORKFLOW, "event": "pull_request",
                        "repository": {"id": 7}, "run_attempt": 1, "head_sha": self.revision,
                        "created_at": NOW, "pull_requests": []}
         self.observed = {
@@ -416,6 +416,25 @@ class EligibilityTests(HandoffFixture):
 
 
 class DispatchTests(HandoffFixture):
+    def test_non_release_pr_skips_handoff_without_writes(self):
+        self.api.get("/pulls/42", {**self.pr, "labels": []})
+        result = self.handoff()
+        self.assertFalse(result["release"])
+        self.assertEqual(self.api.writes, [])
+
+    def test_unrelated_origin_events_or_identity_block_handoff_before_writes(self):
+        self.write_endpoints()
+        for field, value in (
+                ("event", "pull_request_target"), ("event", "push"),
+                ("event", "workflow_dispatch"), ("path", ".github/workflows/other.yml"),
+                ("repository", {"id": 8}), ("id", 100), ("run_attempt", 0)):
+            with self.subTest(field=field, value=value):
+                self.api.writes.clear()
+                self.api.get("/actions/runs/99", {**self.origin, field: value})
+                with self.assertRaisesRegex(release.ReleaseError, "origin"):
+                    self.handoff()
+                self.assertEqual(self.api.writes, [])
+
     def test_external_verification_uses_the_approved_commit_not_the_checkout(self):
         (self.root / release.DIST_WORKFLOW).write_text("uncommitted generated change\n")
         (self.root / "factory/external-files.json").write_text("{}")
@@ -589,10 +608,14 @@ class ObservationTests(HandoffFixture):
 
     def test_forged_origin_or_artifact_cannot_authorize_pr_report(self):
         self.publication()
-        self.api.get("/actions/runs/99", {**self.origin, "path": ".github/workflows/other.yml"})
-        with self.assertRaisesRegex(release.ReleaseError, "origin"):
-            release.report(self.api, self.root, REPOSITORY, 100)
-        self.assertEqual(self.api.writes, [])
+        for field, value in (
+                ("path", ".github/workflows/other.yml"), ("event", "pull_request_target"),
+                ("event", "push"), ("repository", {"id": 8})):
+            with self.subTest(field=field, value=value):
+                self.api.get("/actions/runs/99", {**self.origin, field: value})
+                with self.assertRaisesRegex(release.ReleaseError, "origin"):
+                    release.report(self.api, self.root, REPOSITORY, 100)
+                self.assertEqual(self.api.writes, [])
 
     def test_run_must_not_predate_recorded_dispatch(self):
         self.publication()
