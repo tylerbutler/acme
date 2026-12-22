@@ -9,7 +9,7 @@ solo = true
 
 [acme.toolchain.acme]
 bootstrap = false
-target_version = "0.9.0"
+target_version = "0.9.1"
 
 [acme.toolchain.gh_aw]
 version = "v1.4.8"

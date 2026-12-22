@@ -39,7 +39,7 @@ access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-The factory uses Acme v0.9.0, built from release tag `v0.9.0`, and delegates
+The factory uses Acme v0.9.1, built from release tag `v0.9.1`, and delegates
 packaging and publication to project-owned `dist-workspace.toml` and
 cargo-dist-generated `.github/workflows/release.yml`. The approved ownership
 handoff removes only `dist-workspace.toml` from Acme's managed inventory;
@@ -63,9 +63,11 @@ runs already dispatched. The old repository variable does not control this path.
 1. Review the App's `release/next` PR into `main`. Check that the new
    `CHANGELOG.md` section matches the increased root `package.version`
    without the `v` prefix and review the `cargo update --workspace` changes
-   in `Cargo.lock`. Refresh `factory/external-files.json` with the pinned
-   Acme sync after version or lockfile changes; release integration checks
-   reject a stale snapshot. Keep `publish = false`.
+   in `Cargo.lock`. The generated workflow uses the pinned Acme
+   `prepare-release` command to validate and record `factory/external-files.json`
+   before it updates the release PR. Normal version and root-package lockfile
+   bumps need no manual sync. Other packaging or dependency changes still
+   require reviewed ordinary sync. Keep `publish = false`.
 2. Confirm `release` and successful `CI` on the final PR head. The new generated
    Changie workflow applies the selected publisher's label; PRs prepared by
    older assets may still need it applied by hand. Have a human squash-merge it.
@@ -81,9 +83,9 @@ runs already dispatched. The old repository variable does not control this path.
 ### Upgrading Acme's factory
 
 Adopt a release in a separate change. Use a clean checkout of the verified
-release tag, not a later `main` at the same package version. For `v0.9.0`,
-check that `git rev-parse 'v0.9.0^{commit}'` and `git rev-parse HEAD` both
-print `c81367ca43047d5ae60242b98ad225e9c9312032`. Then run
+release tag, not a later `main` at the same package version. For `v0.9.1`,
+check that `git rev-parse 'v0.9.1^{commit}'` and `git rev-parse HEAD` both
+print `9080dcb5743e8a3046e5b1b5b0f411fcc0a5c382`. Then run
 `cargo build --locked --release --bin acme`.
 Set `ACME` to the absolute path of that binary and update
 `acme.toolchain.acme.target_version` in the adoption checkout. Keep

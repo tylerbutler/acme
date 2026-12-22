@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "acme_version": "0.9.0",
+  "acme_version": "0.9.1",
   "entries": [
     {
       "module": "issue-forms",
@@ -95,7 +95,7 @@
     {
       "module": "release_intent",
       "path": ".github/workflows/release-intent.yml",
-      "sha256": "46dad6bdb4f8d9ec3135791804cf8903468dd3f9308da8185ddd5130b00c7ede"
+      "sha256": "5bf48b023298760ef2d5ec3eb72094429e1fb5924c3a2af184e1bf614d8f09b1"
     },
     {
       "module": "build_cloud",
