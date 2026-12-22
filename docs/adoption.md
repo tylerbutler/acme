@@ -321,9 +321,6 @@ In the complete baseline config, add **one** of these alternatives:
 enabled = true
 implementation = "changie"
 
-[acme.modules.release_intent.settings]
-changie = "1.27.0"
-
 [acme.modules.release_intent.changie]
 version_files = ["Cargo.toml:package.version"]
 update_cargo_lock = true
@@ -331,7 +328,7 @@ update_cargo_lock = true
 
 Use this for a supported Rust project with a project-owned `.changie.yaml`,
 changelog, change fragments, version file and pinned `rust-toolchain.toml`.
-Set `settings.changie` to the exact version Acme should manage in the
+Acme manages the module-declared Changie version, initially `1.27.0`, in the
 single root `mise.toml` or `.mise.toml`.
 
 If `.changie.yaml` is missing, **back up any existing `CHANGELOG.md` first**.
@@ -350,22 +347,28 @@ For a supported Gleam library that already uses Trellis:
 enabled = true
 implementation = "trellis"
 
-[acme.modules.release_intent.settings]
-trellis = "1.8.2"
-
 [acme.modules.release_intent.trellis]
 release_mode = "git_only"
 ```
 
 Author `[tools.trellis]` and the native changelog settings in `gleam.toml`.
-Acme manages the exact `settings.trellis` pin in the single root mise config under either
+Acme manages the module-declared Trellis version, initially `1.9.0`, in the single root mise config under either
 `tools.trellis` or `tools."github:tylerbutler/trellis"`, not both.
 Other supported modes are `hex` and `mixed`. These select the intent tool's
 release mode; preparation does not publish.
 
-When upgrading, add the matching `settings` table above. First merge an exact
-pin in the trusted base branch if it still uses `latest`. A pin only in the
-PR head cannot satisfy the trusted-base check.
+When migrating from project-selected tool versions, remove the entire
+`[acme.modules.release_intent.settings]` table, even if its version already
+matches. Keep the selected implementation and its implementation-specific
+table. Preview with `acme sync --check`, review native pins and generated
+assets, then sync with the qualified tools. Acme does not rewrite approved
+factory config or install tools.
+
+First land the required pin in the trusted base branch if it differs from
+the module declaration. A missing, malformed or exact-but-different trusted
+pin fails before the intent tool is installed or run. A pin only in the
+PR head cannot satisfy that check. Future tool upgrades require a reviewed
+Acme manifest change, compatibility evidence and a new Acme version.
 
 Both alternatives own the selected pin, `.github/workflows/changelog-check.yml` and
 `.github/workflows/release-intent.yml`. They leave other tool settings, fragments,

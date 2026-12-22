@@ -4,6 +4,23 @@ use std::fmt::Write;
 const FACTORY: &str = include_str!("fixtures/factory-cargo-dist.toml");
 
 #[test]
+fn retired_release_intent_settings_explain_the_migration() {
+    let mut document: toml::Value = toml::from_str(FACTORY).unwrap();
+    document["acme"]["modules"]["release_intent"]
+        .as_table_mut()
+        .unwrap()
+        .insert(
+            "settings".into(),
+            toml::Value::try_from(serde_json::json!({"changie": "1.27.0"})).unwrap(),
+        );
+    let input = toml::to_string(&document).unwrap();
+    let error = FactoryConfig::from_toml(&input).unwrap_err().to_string();
+    for guidance in ["remove", "implementation", "acme sync --check"] {
+        assert!(error.contains(guidance), "{error}");
+    }
+}
+
+#[test]
 fn loads_factory_fixture_and_disabled_module_stubs() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),

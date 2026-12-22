@@ -62,7 +62,6 @@ impl Project {
         project.write(".github/workflows/release.yml", GENERATED);
         let document = format!(
             "{}\n[acme.modules.release_intent]\nenabled = true\nimplementation = \"changie\"\n\
-             [acme.modules.release_intent.settings]\nchangie = \"1.22.0\"\n\
              [acme.modules.release_intent.changie]\nversion_files = [\"Cargo.toml:package.version\"]\n",
             include_str!("fixtures/factory-no-release.toml").replace(
                 "[acme.modules.release]\nenabled = false",

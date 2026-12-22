@@ -77,16 +77,16 @@ pub(crate) struct PendingRecord {
 
 fn error(message: impl std::fmt::Display) -> SyncError {
     SyncError(format!(
-        "{RECORD}: {message}; review external inputs, run `{}`, then run `acme sync` with cargo-dist {} installed",
-        release::GENERATE,
-        release::DIST_VERSION
+        "{RECORD}: {message}; review external inputs, run `{}`, then run `mise exec cargo-dist@{} -- acme sync` with the qualified tool installed",
+        release::generate(),
+        release::dist_version()
     ))
 }
 
 fn selected(config: &FactoryConfig) -> Option<&'static ToolDefinition> {
     (config.modules.release.enabled
         && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist))
-    .then_some(&release::EXTERNAL_TOOL)
+    .then_some(&*release::EXTERNAL_TOOL)
 }
 
 fn hash(bytes: &[u8]) -> String {

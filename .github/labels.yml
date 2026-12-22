@@ -1,28 +1,13 @@
 [
   {
-    "color": "B60205",
-    "description": "A human decision or prerequisite is missing",
-    "name": "blocked"
+    "color": "5319E7",
+    "description": "Coordinates work; not an agent build task",
+    "name": "tracking"
   },
   {
-    "color": "D73A4A",
-    "description": "An existing behavior is incorrect",
-    "name": "bug"
-  },
-  {
-    "color": "A2EEEF",
-    "description": "A proposed change that needs a spec",
-    "name": "idea"
-  },
-  {
-    "color": "1D76DB",
-    "description": "An approved task is being built",
-    "name": "in-progress"
-  },
-  {
-    "color": "FBCA04",
-    "description": "Needs human review and merge",
-    "name": "needs-human-review"
+    "color": "C5DEF5",
+    "description": "One work item; not build approval",
+    "name": "task"
   },
   {
     "color": "D4C5F9",
@@ -35,18 +20,33 @@
     "name": "ready-for-agent"
   },
   {
+    "color": "1D76DB",
+    "description": "An approved task is being built",
+    "name": "in-progress"
+  },
+  {
+    "color": "B60205",
+    "description": "A human decision or prerequisite is missing",
+    "name": "blocked"
+  },
+  {
+    "color": "FBCA04",
+    "description": "Needs human review and merge",
+    "name": "needs-human-review"
+  },
+  {
+    "color": "D73A4A",
+    "description": "An existing behavior is incorrect",
+    "name": "bug"
+  },
+  {
+    "color": "A2EEEF",
+    "description": "A proposed change that needs a spec",
+    "name": "idea"
+  },
+  {
     "color": "0E8A16",
     "description": "Reviewed release pull request",
     "name": "release"
-  },
-  {
-    "color": "C5DEF5",
-    "description": "One work item; not build approval",
-    "name": "task"
-  },
-  {
-    "color": "5319E7",
-    "description": "Coordinates work; not an agent build task",
-    "name": "tracking"
   }
 ]

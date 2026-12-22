@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::fs;
@@ -12,6 +13,7 @@ pub struct ModuleManifest {
     pub provides: Vec<String>,
     pub gate: String,
     pub labels: Vec<LabelDefinition>,
+    pub dependencies: BTreeMap<String, semver::Version>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -55,6 +57,8 @@ struct RawModuleManifest {
     gate: String,
     #[serde(default)]
     labels: Vec<LabelDefinition>,
+    #[serde(default)]
+    dependencies: BTreeMap<String, toml::Value>,
 }
 
 impl ModuleManifest {
@@ -66,15 +70,121 @@ impl ModuleManifest {
         })?;
         Self::from_toml(&input)
     }
+}
 
+pub fn resolve_dependencies<'a>(
+    config: &crate::FactoryConfig,
+    manifests: impl IntoIterator<Item = &'a ModuleManifest>,
+) -> Result<BTreeMap<String, semver::Version>, String> {
+    use crate::config::{ReleaseImplementation, ReleaseIntentImplementation};
+    let mut requests: BTreeMap<&str, BTreeMap<&str, &semver::Version>> = BTreeMap::new();
+    for manifest in manifests {
+        let selected = match manifest.name.as_str() {
+            "release_intent" => config
+                .modules
+                .release_intent
+                .as_ref()
+                .filter(|module| module.enabled)
+                .map(|module| match module.implementation {
+                    ReleaseIntentImplementation::Changie => "changie",
+                    ReleaseIntentImplementation::Trellis => "trellis",
+                }),
+            "github-release-execution" => (config.modules.release.enabled
+                && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist))
+            .then_some("cargo-dist"),
+            _ => None,
+        };
+        if let Some(tool) = selected {
+            if !manifest.dependencies.contains_key(tool) {
+                return Err(format!(
+                    "module {} requires a {tool} dependency in =X.Y.Z syntax",
+                    manifest.name
+                ));
+            }
+        }
+        for (tool, version) in &manifest.dependencies {
+            if (manifest.name == "release_intent" && matches!(tool.as_str(), "changie" | "trellis")
+                || manifest.name == "github-release-execution" && tool == "cargo-dist")
+                && selected != Some(tool.as_str())
+            {
+                continue;
+            }
+            requests
+                .entry(tool)
+                .or_default()
+                .insert(&manifest.name, version);
+        }
+    }
+    requests
+        .into_iter()
+        .map(|(tool, consumers)| {
+            let first = *consumers.values().next().expect("nonempty request group");
+            if consumers.values().any(|version| *version != first) {
+                let details = consumers
+                    .iter()
+                    .map(|(module, version)| format!("{module} ={version}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(format!(
+                    "conflicting dependencies for tool {tool}: {details}"
+                ));
+            }
+            Ok((tool.to_owned(), first.clone()))
+        })
+        .collect()
+}
+
+pub(crate) fn builtin_version(module: &str, tool: &str) -> &'static str {
+    static VERSIONS: std::sync::LazyLock<BTreeMap<(String, String), String>> =
+        std::sync::LazyLock::new(|| {
+            crate::builtin_modules()
+                .iter()
+                .flat_map(|module| {
+                    let manifest = module.manifest().expect("valid embedded module manifest");
+                    manifest
+                        .dependencies
+                        .into_iter()
+                        .map(move |(tool, version)| {
+                            ((manifest.name.clone(), tool), version.to_string())
+                        })
+                })
+                .collect()
+        });
+    VERSIONS
+        .get(&(module.to_owned(), tool.to_owned()))
+        .expect("required dependency is declared in the embedded module manifest")
+}
+
+impl ModuleManifest {
     pub fn from_toml(input: &str) -> Result<Self, ManifestError> {
         let parsed: RawModuleManifest = toml::from_str(input).map_err(ManifestError::Parse)?;
+        let dependencies = parsed
+            .dependencies
+            .into_iter()
+            .map(|(tool, requirement)| {
+                let invalid = || ManifestError::Dependency {
+                    module: parsed.name.clone(),
+                    tool: tool.clone(),
+                    requirement: requirement.to_string(),
+                };
+                let requirement = requirement.as_str().ok_or_else(invalid)?;
+                if tool.trim().is_empty() || requirement.chars().any(char::is_whitespace) {
+                    return Err(invalid());
+                }
+                let version = requirement
+                    .strip_prefix('=')
+                    .and_then(|version| semver::Version::parse(version).ok())
+                    .ok_or_else(invalid)?;
+                Ok((tool, version))
+            })
+            .collect::<Result<_, ManifestError>>()?;
         let manifest = Self {
             name: parsed.name,
             needs: parsed.needs,
             provides: parsed.provides,
             gate: parsed.gate,
             labels: parsed.labels,
+            dependencies,
         };
         manifest.validate()?;
         Ok(manifest)
@@ -119,6 +229,11 @@ pub enum ManifestError {
         label: String,
         reason: &'static str,
     },
+    Dependency {
+        module: String,
+        tool: String,
+        requirement: String,
+    },
 }
 
 impl fmt::Display for ManifestError {
@@ -142,6 +257,14 @@ impl fmt::Display for ManifestError {
             } => {
                 write!(f, "module {module} label {label:?}: {reason}")
             }
+            Self::Dependency {
+                module,
+                tool,
+                requirement,
+            } => write!(
+                f,
+                "module {module} tool {tool:?}: expected =X.Y.Z (full exact SemVer), got {requirement:?}"
+            ),
         }
     }
 }
@@ -151,7 +274,7 @@ impl Error for ManifestError {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Parse(source) => Some(source),
-            Self::EmptyValue(_) | Self::InvalidLabel { .. } => None,
+            Self::EmptyValue(_) | Self::InvalidLabel { .. } | Self::Dependency { .. } => None,
         }
     }
 }

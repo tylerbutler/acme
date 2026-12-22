@@ -1,6 +1,6 @@
 use super::{PlannedOutput, RenderPlanError, TemplateInputs};
 use crate::{FactoryConfig, ModuleManifest};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const OWNER: &str = "factory";
 pub const LABELS: &str = ".github/labels.yml";
@@ -39,11 +39,13 @@ pub(super) fn outputs(
     config: &FactoryConfig,
     modules: &[ModuleManifest],
     stages: &[ModuleManifest],
+    tool_versions: &BTreeMap<String, semver::Version>,
 ) -> Result<Vec<PlannedOutput>, RenderPlanError> {
     let labels = crate::labels::compose(modules.iter().chain(stages)).map_err(RenderPlanError)?;
     let mut outputs = Vec::new();
     if !labels.is_empty() {
         outputs.push(PlannedOutput {
+            tool_versions: tool_versions.clone(),
             module: OWNER.into(),
             path: LABELS,
             template: b"",
@@ -56,6 +58,7 @@ pub(super) fn outputs(
         .and_then(|github| github.issue_forms.as_ref())
     {
         outputs.push(PlannedOutput {
+            tool_versions: tool_versions.clone(),
             module: OWNER.into(),
             path: CHOOSER,
             template: b"",

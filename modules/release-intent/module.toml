@@ -2,3 +2,7 @@ name = "release_intent"
 needs = []
 provides = ["release-intent"]
 gate = "enabled-release-intent"
+
+[dependencies]
+changie = "=1.27.0"
+trellis = "=1.9.0"

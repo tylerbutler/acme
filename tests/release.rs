@@ -192,7 +192,7 @@ fn inventory_contains_only_acme_integration_and_disable_preserves_project_files(
     );
     fs::write(
         project.0.join(".github/acme/release.py"),
-        include_bytes!("../modules/github-release-execution/assets/release.py"),
+        fs::read(project.0.join("rendered/.github/acme/release.py")).unwrap(),
     )
     .unwrap();
     sync_repository(&config, &project.0, false).unwrap();

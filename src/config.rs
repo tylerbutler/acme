@@ -330,16 +330,10 @@ pub fn factory_schema() -> Schema {
 fn release_intent_variant(tool: &str, other: &str) -> Schema {
     json_schema!({
         "properties": {
-            "implementation": {"const": tool},
-            "settings": {"not": {"required": [other]}}
+            "implementation": {"const": tool}
         },
         "required": ["implementation", tool],
-        "not": {"required": [other]},
-        "if": {"properties": {"enabled": {"const": true}}},
-        "then": {
-            "required": ["settings"],
-            "properties": {"settings": {"required": [tool]}}
-        }
+        "not": {"required": [other]}
     })
 }
 
@@ -386,6 +380,7 @@ impl FactoryConfig {
         };
         document.get_mut().clear();
         document.get_mut().insert(namespace.0, namespace.1);
+        reject_retired_release_intent_settings(document.get_ref())?;
         reject_retired_cargo_dist_fields(document.get_ref())?;
         reject_retired_label_module(document.get_ref())?;
         let parsed = FactoryDocument::deserialize(toml::de::Deserializer::from(document))
@@ -518,6 +513,25 @@ fn reject_retired_label_module(document: &toml::de::DeTable<'_>) -> Result<(), C
         return Err(ConfigError::Parse(serde::de::Error::custom(
             "acme.modules.labels is retired; remove the table; enabled modules declare their own labels; select acme.modules.issue_forms explicitly to keep forms",
         )));
+    }
+    Ok(())
+}
+
+fn reject_retired_release_intent_settings(
+    document: &toml::de::DeTable<'_>,
+) -> Result<(), ConfigError> {
+    let mut value = document.get("acme");
+    for key in ["modules", "release_intent"] {
+        value = value.and_then(|value| match value.get_ref() {
+            toml::de::DeValue::Table(table) => table.get(key),
+            _ => None,
+        });
+    }
+    if matches!(value.map(toml::Spanned::get_ref), Some(toml::de::DeValue::Table(table)) if table.contains_key("settings"))
+    {
+        return Err(ConfigError::InvalidRelease(
+            "[acme.modules.release_intent.settings] is retired; remove the entire settings table, retain the selected implementation and its implementation-specific table, then preview with `acme sync --check`; the integration now owns the tool version",
+        ));
     }
     Ok(())
 }
@@ -1143,8 +1157,6 @@ fn release_intent_is_disabled(module: &Option<ReleaseIntentModuleConfig>) -> boo
 pub struct ReleaseIntentModuleConfig {
     pub enabled: bool,
     pub implementation: ReleaseIntentImplementation,
-    #[serde(default)]
-    pub settings: ReleaseIntentSettings,
     #[serde(default = "default_release_app_id_secret")]
     pub app_id_secret: String,
     #[serde(default = "default_release_app_private_key_secret")]
@@ -1155,24 +1167,6 @@ pub struct ReleaseIntentModuleConfig {
     pub changie: Option<ChangieReleaseIntentConfig>,
     #[serde(default)]
     pub trellis: Option<TrellisReleaseIntentConfig>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReleaseIntentSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "exact_pin_schema")]
-    pub changie: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "exact_pin_schema")]
-    pub trellis: Option<String>,
-}
-
-fn exact_pin_schema(_: &mut SchemaGenerator) -> Schema {
-    json_schema!({
-        "type": "string",
-        "pattern": r"^v?(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?$"
-    })
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1262,36 +1256,6 @@ fn default_release_branch() -> String {
 
 impl ReleaseIntentModuleConfig {
     fn validate(&self) -> Result<(), String> {
-        let (tool, pin, other, unexpected) = match self.implementation {
-            ReleaseIntentImplementation::Changie => (
-                "changie",
-                &self.settings.changie,
-                "trellis",
-                &self.settings.trellis,
-            ),
-            ReleaseIntentImplementation::Trellis => (
-                "trellis",
-                &self.settings.trellis,
-                "changie",
-                &self.settings.changie,
-            ),
-        };
-        if unexpected.is_some() {
-            return Err(format!(
-                "release_intent implementation {tool} does not declare {other} in [acme.modules.release_intent.settings]"
-            ));
-        }
-        if let Some(pin) = pin {
-            if !crate::release_intent::is_exact_tool_version(pin) {
-                return Err(format!(
-                    "[acme.modules.release_intent.settings] {tool} requires an exact pinned version"
-                ));
-            }
-        } else if self.enabled {
-            return Err(format!(
-                "enabled release_intent requires {tool}; add {tool} to [acme.modules.release_intent.settings]"
-            ));
-        }
         validate_secret_name("app_id_secret", &self.app_id_secret)?;
         validate_secret_name("app_private_key_secret", &self.app_private_key_secret)?;
 

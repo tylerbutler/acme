@@ -190,28 +190,20 @@ fn plan_settings(
     init_source: Option<&Path>,
 ) -> Result<settings::Plan, SyncError> {
     let old = inventory.read_record(read_regular(&root.join(RECORD))?.as_deref())?;
-    if old.settings.is_empty()
-        && config.settings.is_empty()
-        && !config
-            .modules
-            .release_intent
-            .as_ref()
-            .is_some_and(|m| m.enabled)
-        && !(config.modules.release.enabled
-            && config.modules.release.implementation
-                == Some(crate::config::ReleaseImplementation::CargoDist))
-    {
+    let plan = super::build_render_plan(config).map_err(|e| SyncError(e.to_string()))?;
+    if old.settings.is_empty() && config.settings.is_empty() && plan.tool_versions.is_empty() {
         return Ok(settings::Plan::default());
     }
     let mut whole: BTreeSet<_> = old.entries.into_iter().map(|e| e.path).collect();
-    whole.extend(
-        super::build_render_plan(config)
-            .map_err(|e| SyncError(e.to_string()))?
-            .outputs
-            .into_iter()
-            .map(|o| o.path.to_owned()),
-    );
-    settings::plan(config, root, &old.settings, &whole, init_source)
+    whole.extend(plan.outputs.into_iter().map(|o| o.path.to_owned()));
+    settings::plan(
+        config,
+        root,
+        &old.settings,
+        &whole,
+        init_source,
+        &plan.tool_versions,
+    )
 }
 
 pub fn setting_checks(
@@ -283,8 +275,8 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     {
         report.notes.push(format!(
             "Cargo-dist config is project-owned except for cargo-dist-version and dispatch-releases. Run `{}`, then `acme sync` with cargo-dist {} installed to validate and record external-file hashes; review the config, generated .github/workflows/release.yml and factory/external-files.json before use. Acme never generates or owns cargo-dist workflows. Generated plan/build jobs inherit contents: write. Disabling automatic_handoff_enabled does not disable direct manual cargo-dist releases or cancel existing runs.",
-            crate::release::GENERATE,
-            crate::release::DIST_VERSION
+            crate::release::generate(),
+            crate::release::dist_version()
         ));
     }
     Ok(report)

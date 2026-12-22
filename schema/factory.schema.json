@@ -1593,14 +1593,6 @@
           ],
           "default": "ubuntu-24.04"
         },
-        "settings": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ReleaseIntentSettings"
-            }
-          ],
-          "default": {}
-        },
         "trellis": {
           "anyOf": [
             {
@@ -1619,20 +1611,6 @@
           "properties": {
             "implementation": {
               "const": "changie"
-            },
-            "settings": {
-              "not": {
-                "required": [
-                  "trellis"
-                ]
-              }
-            }
-          },
-          "if": {
-            "properties": {
-              "enabled": {
-                "const": true
-              }
             }
           },
           "not": {
@@ -1643,38 +1621,12 @@
           "required": [
             "implementation",
             "changie"
-          ],
-          "then": {
-            "properties": {
-              "settings": {
-                "required": [
-                  "changie"
-                ]
-              }
-            },
-            "required": [
-              "settings"
-            ]
-          }
+          ]
         },
         {
           "properties": {
             "implementation": {
               "const": "trellis"
-            },
-            "settings": {
-              "not": {
-                "required": [
-                  "changie"
-                ]
-              }
-            }
-          },
-          "if": {
-            "properties": {
-              "enabled": {
-                "const": true
-              }
             }
           },
           "not": {
@@ -1685,39 +1637,13 @@
           "required": [
             "implementation",
             "trellis"
-          ],
-          "then": {
-            "properties": {
-              "settings": {
-                "required": [
-                  "trellis"
-                ]
-              }
-            },
-            "required": [
-              "settings"
-            ]
-          }
+          ]
         }
       ],
       "required": [
         "enabled",
         "implementation"
       ]
-    },
-    "ReleaseIntentSettings": {
-      "type": "object",
-      "properties": {
-        "changie": {
-          "type": "string",
-          "pattern": "^v?(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){2}(?:-[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?(?:\\+[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?$"
-        },
-        "trellis": {
-          "type": "string",
-          "pattern": "^v?(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){2}(?:-[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?(?:\\+[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?$"
-        }
-      },
-      "additionalProperties": false
     },
     "ReleaseLabel": {
       "type": "string",

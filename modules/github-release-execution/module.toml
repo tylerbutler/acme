@@ -3,6 +3,9 @@ needs = []
 provides = ["github-release-execution"]
 gate = "human-merged-release-pr"
 
+[dependencies]
+cargo-dist = "=0.32.0"
+
 [[labels]]
 name = "release"
 color = "0E8A16"

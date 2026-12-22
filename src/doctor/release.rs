@@ -91,7 +91,7 @@ pub(super) fn check(
     check_config(config, root, github, report);
     report.unverified.push(UnverifiedCheck {
         id: "release.generation".into(),
-        detail: format!("Static reads do not prove generation consistency. Run `{}` and review .github/workflows/release.yml and other generated files. The Acme release-check workflow runs generation --check and a non-publishing plan. Cargo-dist-generated plan/build jobs inherit contents: write; Acme does not limit those tokens.", crate::release::GENERATE),
+        detail: format!("Static reads do not prove generation consistency. Run `{}` and review .github/workflows/release.yml and other generated files. The Acme release-check workflow runs generation --check and a non-publishing plan. Cargo-dist-generated plan/build jobs inherit contents: write; Acme does not limit those tokens.", crate::release::generate()),
     });
     let Some((owner, repository)) = split_repository(&config.repository) else {
         push(
@@ -151,7 +151,7 @@ fn check_generated_workflow(root: &Path, report: &mut DoctorReport) {
         },
         &format!(
             "Run `{}` and review generated files; Acme never rewrites them.",
-            crate::release::GENERATE
+            crate::release::generate()
         ),
     );
 }

@@ -7,6 +7,18 @@ const NEW: &str = "outputs/fileB";
 const OWNER: &str = "issue-forms";
 const BYTES: &[u8] = b"managed output\n";
 
+#[test]
+fn installed_factory_assets_match_recorded_ownership() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let record = read_regular(&root.join(RECORD))
+        .unwrap()
+        .expect("the installed factory must have an ownership record");
+    verified_managed_files(root, &record).expect(
+        "installed factory assets must match their ownership record; fix bundled sources first, \
+         then adopt a released Acme version in a separate factory upgrade",
+    );
+}
+
 struct Workspace(PathBuf);
 
 impl Workspace {

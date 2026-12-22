@@ -1,7 +1,7 @@
 mod editor;
 
 use crate::FactoryConfig;
-use crate::config::{ReleaseImplementation, ReleaseIntentImplementation, SettingMode};
+use crate::config::SettingMode;
 use crate::release_intent::MISE_CONFIGS;
 use crate::render::{SyncError, read_regular};
 use serde::{Deserialize, Serialize};
@@ -35,7 +35,11 @@ impl Claim {
             Some(name) if self.owner == "release" => {
                 return format!("# Managed by Acme. The cargo-dist integration requires {name}.");
             }
-            Some(name) => format!("acme.modules.{}.settings.{name}", self.owner),
+            Some(name) => {
+                return format!(
+                    "# Managed by Acme. The {name} release-intent integration requires this version."
+                );
+            }
         };
         format!(
             "# Managed by Acme. Edit {source} in the factory config (default: factory/factory.toml)."
@@ -132,17 +136,27 @@ fn required(root: &Path, path: &str) -> Result<Vec<u8>, SyncError> {
         .ok_or_else(|| SyncError(format!("missing required regular file {path}")))
 }
 
-fn module_claims(config: &FactoryConfig, root: &Path, init: bool) -> Result<Vec<Claim>, SyncError> {
+fn module_claims(
+    root: &Path,
+    init: bool,
+    versions: &BTreeMap<String, semver::Version>,
+) -> Result<Vec<Claim>, SyncError> {
+    let version = |tool: &str| {
+        versions
+            .get(tool)
+            .map(ToString::to_string)
+            .ok_or_else(|| SyncError(format!("missing resolved dependency {tool}")))
+    };
     let mut claims = Vec::new();
     let mut mise_path = None;
-    if let Some(module) = config.modules.release_intent.as_ref().filter(|m| m.enabled) {
+    for name in ["changie", "trellis"]
+        .into_iter()
+        .filter(|name| versions.contains_key(*name))
+    {
         let (path, doc) =
             crate::release_intent::read_mise(root, &BTreeMap::new()).map_err(SyncError)?;
         mise_path = Some(path);
-        let (name, version) = match module.implementation {
-            ReleaseIntentImplementation::Changie => ("changie", &module.settings.changie),
-            ReleaseIntentImplementation::Trellis => ("trellis", &module.settings.trellis),
-        };
+        let version = version(name)?;
         let key = if name == "trellis" && doc.get("tools").and_then(|v| v.get(TRELLIS)).is_some() {
             if doc["tools"].get(name).is_some() {
                 return Err(SyncError(
@@ -158,19 +172,10 @@ fn module_claims(config: &FactoryConfig, root: &Path, init: bool) -> Result<Vec<
             setting: Some(name.into()),
             path: path.into(),
             key: vec!["tools".into(), key.into()],
-            last_value: version
-                .clone()
-                .ok_or_else(|| {
-                    SyncError(format!(
-                        "missing acme.modules.release_intent.settings.{name}"
-                    ))
-                })?
-                .into(),
+            last_value: version.into(),
         });
     }
-    if config.modules.release.enabled
-        && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist)
-    {
+    if versions.contains_key("cargo-dist") {
         if mise_path.is_none() {
             mise_path = crate::release_intent::read_optional_mise(root, &BTreeMap::new())
                 .map_err(SyncError)?
@@ -182,7 +187,7 @@ fn module_claims(config: &FactoryConfig, root: &Path, init: bool) -> Result<Vec<
                 setting: Some("cargo-dist".into()),
                 path: path.into(),
                 key: vec!["tools".into(), "cargo-dist".into()],
-                last_value: Value::from(crate::release::DIST_VERSION),
+                last_value: Value::from(version("cargo-dist")?),
             });
         }
         if read_regular(&root.join(DIST))?.is_none() {
@@ -202,10 +207,7 @@ fn module_claims(config: &FactoryConfig, root: &Path, init: bool) -> Result<Vec<
             }
         }
         for (name, value) in [
-            (
-                "cargo-dist-version",
-                Value::from(crate::release::DIST_VERSION),
-            ),
+            ("cargo-dist-version", Value::from(version("cargo-dist")?)),
             ("dispatch-releases", Value::Bool(true)),
         ] {
             claims.push(Claim {
@@ -353,8 +355,9 @@ pub fn plan(
     old: &[Claim],
     whole: &BTreeSet<String>,
     init_source: Option<&Path>,
+    versions: &BTreeMap<String, semver::Version>,
 ) -> Result<Plan, SyncError> {
-    let mut claims = module_claims(config, root, init_source.is_some())?;
+    let mut claims = module_claims(root, init_source.is_some(), versions)?;
     let verify = add_project_claims(config, &mut claims)?;
     let mut plan = Plan::default();
     let paths: BTreeSet<_> = claims.iter().chain(old).map(|c| c.path.as_str()).collect();
