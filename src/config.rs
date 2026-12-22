@@ -1,4 +1,4 @@
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings, json_schema};
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt;
@@ -80,11 +80,9 @@ struct FactoryDocument {
     acme: RawFactoryConfig,
 }
 
-fn factory_config_schema(
-    generator: &mut schemars::r#gen::SchemaGenerator,
-) -> schemars::schema::Schema {
-    let mut cargo_dist_cond = schemars::schema::SchemaObject::default();
-    cargo_dist_cond.extensions.insert(
+fn factory_config_schema(generator: &mut SchemaGenerator) -> Schema {
+    let mut cargo_dist_cond = Schema::default();
+    cargo_dist_cond.insert(
         "if".into(),
         serde_json::json!({
             "properties": {"modules": {"properties": {"release": {
@@ -96,7 +94,7 @@ fn factory_config_schema(
             }}}}
         }),
     );
-    cargo_dist_cond.extensions.insert(
+    cargo_dist_cond.insert(
         "then".into(),
         serde_json::json!({
             "properties": {
@@ -114,8 +112,8 @@ fn factory_config_schema(
             }
         }),
     );
-    let mut rust_coord_cond = schemars::schema::SchemaObject::default();
-    rust_coord_cond.extensions.insert(
+    let mut rust_coord_cond = Schema::default();
+    rust_coord_cond.insert(
         "if".into(),
         serde_json::json!({
             "properties": {"modules": {"properties": {"release": {
@@ -127,7 +125,7 @@ fn factory_config_schema(
             }}}}
         }),
     );
-    rust_coord_cond.extensions.insert(
+    rust_coord_cond.insert(
         "then".into(),
         serde_json::json!({
             "properties": {
@@ -136,8 +134,8 @@ fn factory_config_schema(
             }
         }),
     );
-    let mut trellis_hex_cond = schemars::schema::SchemaObject::default();
-    trellis_hex_cond.extensions.insert(
+    let mut trellis_hex_cond = Schema::default();
+    trellis_hex_cond.insert(
         "if".into(),
         serde_json::json!({
             "properties": {"modules": {"properties": {"release": {
@@ -149,7 +147,7 @@ fn factory_config_schema(
             }}}}
         }),
     );
-    trellis_hex_cond.extensions.insert(
+    trellis_hex_cond.insert(
         "then".into(),
         serde_json::json!({
             "properties": {
@@ -158,20 +156,22 @@ fn factory_config_schema(
             }
         }),
     );
-    let mut schema = schemars::schema::SchemaObject::default();
-    schema.subschemas().all_of = Some(vec![
-        generator.subschema_for::<RawFactoryConfig>(),
-        cargo_dist_cond.into(),
-        rust_coord_cond.into(),
-        trellis_hex_cond.into(),
-    ]);
-    schema.into()
+    json_schema!({
+        "allOf": [
+            generator.subschema_for::<RawFactoryConfig>(),
+            cargo_dist_cond,
+            rust_coord_cond,
+            trellis_hex_cond
+        ]
+    })
 }
 
 #[must_use]
-pub fn factory_schema() -> schemars::schema::RootSchema {
-    let mut schema = serde_json::to_value(schemars::schema_for!(FactoryDocument))
-        .expect("generated JSON Schema should serialize");
+pub fn factory_schema() -> Schema {
+    let mut schema = SchemaSettings::draft07()
+        .into_generator()
+        .into_root_schema_for::<FactoryDocument>()
+        .to_value();
     let management = &mut schema["definitions"]["IssueManagementConfig"];
     management["if"] = serde_json::json!({"properties": {"enabled": {"const": true}}});
     management["then"] = serde_json::json!({"required": ["report_issue"]});
@@ -245,7 +245,7 @@ pub fn factory_schema() -> schemars::schema::RootSchema {
         });
     }
 
-    serde_json::from_value(schema).expect("augmented factory schema should remain valid")
+    Schema::try_from(schema).expect("augmented factory schema should remain valid")
 }
 
 impl FactoryConfig {
@@ -781,29 +781,24 @@ fn valid_setting_name(value: &str) -> bool {
     !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
 }
 
-fn setting_name_schema(
-    generator: &mut schemars::r#gen::SchemaGenerator,
-) -> schemars::schema::Schema {
-    let mut schema = String::json_schema(generator).into_object();
-    schema.string().min_length = Some(1);
-    schema.string().pattern = Some(
-        r"^(?![\s\S]*[\u0000-\u001f\u007f-\u009f])[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000](?:[\s\S]*[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000])?$"
-            .to_owned(),
-    );
-    schema.into()
+fn setting_name_schema(generator: &mut SchemaGenerator) -> Schema {
+    let mut schema = String::json_schema(generator);
+    schema.insert("minLength".into(), 1.into());
+    schema.insert(
+        "pattern".into(),
+        r"^(?![\s\S]*[\u0000-\u001f\u007f-\u009f])[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000](?:[\s\S]*[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000])?$".into());
+    schema
 }
 
-fn positive_i64_schema(
-    generator: &mut schemars::r#gen::SchemaGenerator,
-) -> schemars::schema::Schema {
-    let mut schema = i64::json_schema(generator).into_object();
-    schema.number().minimum = Some(1.0);
+fn positive_i64_schema(generator: &mut SchemaGenerator) -> Schema {
+    let mut schema = i64::json_schema(generator);
+    schema.insert("minimum".into(), 1.into());
     // Excluding 2^63 exactly caps IDs at i64::MAX without f64 rounding it up.
-    schema.extensions.insert(
+    schema.insert(
         "exclusiveMaximum".to_owned(),
         serde_json::json!(1_u64 << 63),
     );
-    schema.into()
+    schema
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -868,17 +863,16 @@ pub struct BuildCloudEngineConfig {
 pub struct ModelId(String);
 
 impl JsonSchema for ModelId {
-    fn schema_name() -> String {
-        "ModelId".to_owned()
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ModelId".into()
     }
 
-    fn json_schema(generator: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
-        let mut schema = String::json_schema(generator).into_object();
-        let validation = schema.string();
-        validation.min_length = Some(1);
-        validation.max_length = Some(128);
-        validation.pattern = Some("^[A-Za-z0-9][A-Za-z0-9._-]*$".to_owned());
-        schema.into()
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let mut schema = String::json_schema(generator);
+        schema.insert("minLength".into(), 1.into());
+        schema.insert("maxLength".into(), 128.into());
+        schema.insert("pattern".into(), "^[A-Za-z0-9][A-Za-z0-9._-]*$".into());
+        schema
     }
 }
 
@@ -1628,20 +1622,16 @@ impl ReleaseTarget {
     }
 }
 
-fn release_module_schema(
-    generator: &mut schemars::r#gen::SchemaGenerator,
-) -> schemars::schema::Schema {
-    let mut schema = ReleaseModuleConfig::json_schema(generator).into_object();
-    schema.extensions.insert(
+fn release_module_schema(generator: &mut SchemaGenerator) -> Schema {
+    let mut schema = ReleaseModuleConfig::json_schema(generator);
+    schema.insert(
         "allOf".into(),
         serde_json::Value::Array(release_module_schema_rules(generator)),
     );
-    schema.into()
+    schema
 }
 
-fn release_module_schema_rules(
-    generator: &mut schemars::r#gen::SchemaGenerator,
-) -> Vec<serde_json::Value> {
+fn release_module_schema_rules(generator: &mut SchemaGenerator) -> Vec<serde_json::Value> {
     vec![
         serde_json::json!({
             "properties": {
@@ -2022,16 +2012,15 @@ impl TryFrom<String> for ReleaseBinaryName {
 }
 
 impl JsonSchema for ReleaseBinaryName {
-    fn schema_name() -> String {
-        "ReleaseBinaryName".to_owned()
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ReleaseBinaryName".into()
     }
 
-    fn json_schema(generator: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
-        let mut schema = String::json_schema(generator).into_object();
-        let validation = schema.string();
-        validation.min_length = Some(1);
-        validation.pattern = Some("^[A-Za-z0-9_-]+$".to_owned());
-        schema.into()
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let mut schema = String::json_schema(generator);
+        schema.insert("minLength".into(), 1.into());
+        schema.insert("pattern".into(), "^[A-Za-z0-9_-]+$".into());
+        schema
     }
 }
 
@@ -2068,19 +2057,19 @@ impl TryFrom<String> for ReleaseIncludePath {
 }
 
 impl JsonSchema for ReleaseIncludePath {
-    fn schema_name() -> String {
-        "ReleaseIncludePath".to_owned()
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ReleaseIncludePath".into()
     }
 
-    fn json_schema(generator: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
-        let mut schema = String::json_schema(generator).into_object();
-        let validation = schema.string();
-        validation.min_length = Some(1);
-        validation.pattern = Some(
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let mut schema = String::json_schema(generator);
+        schema.insert("minLength".into(), 1.into());
+        schema.insert(
+            "pattern".into(),
             r"^[^./\\:\x00-\x1f\x7f-\x9f][^/\\:\x00-\x1f\x7f-\x9f]*(/[^./\\:\x00-\x1f\x7f-\x9f][^/\\:\x00-\x1f\x7f-\x9f]*)*$"
-                .to_owned(),
+                .into(),
         );
-        schema.into()
+        schema
     }
 }
 
@@ -2116,20 +2105,20 @@ impl TryFrom<String> for ReleaseLabel {
 }
 
 impl JsonSchema for ReleaseLabel {
-    fn schema_name() -> String {
-        "ReleaseLabel".to_owned()
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ReleaseLabel".into()
     }
 
-    fn json_schema(generator: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
-        let mut schema = String::json_schema(generator).into_object();
-        let validation = schema.string();
-        validation.min_length = Some(1);
-        validation.max_length = Some(50);
-        validation.pattern = Some(
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let mut schema = String::json_schema(generator);
+        schema.insert("minLength".into(), 1.into());
+        schema.insert("maxLength".into(), 50.into());
+        schema.insert(
+            "pattern".into(),
             r"^[^\s${}`\x00-\x1f\x7f-\x9f]([^\r\n${}`\x00-\x1f\x7f-\x9f]*[^\s${}`\x00-\x1f\x7f-\x9f])?$"
-                .to_owned(),
+                .into(),
         );
-        schema.into()
+        schema
     }
 }
 

@@ -223,7 +223,7 @@ fn verification_parser_rejects_asserted_predicate_identity_missing_timestamps_an
     let result = json!([{"verificationResult":{
         "signature":{"certificate":certificate},
         "verifiedTimestamps":[{"type":"Tlog"}],
-        "statement":{"subject":[{"name":"entry.json","digest":{"sha256":format!("{:x}", Sha256::digest(bytes))}}],
+        "statement":{"subject":[{"name":"entry.json","digest":{"sha256":hex::encode(Sha256::digest(bytes))}}],
             "predicateType":acme::claim_store::PREDICATE,"predicate":{}}
     }}]);
     assert!(parse_verification(&serde_json::to_vec(&result).unwrap(), bytes).is_ok());
@@ -239,7 +239,7 @@ fn verification_parser_rejects_asserted_predicate_identity_missing_timestamps_an
             }
             "digest" => {
                 changed[0]["verificationResult"]["statement"]["subject"][0]["digest"]["sha256"] =
-                    json!(format!("{:x}", Sha256::digest(b"{\"entry\":true}\n")));
+                    json!(hex::encode(Sha256::digest(b"{\"entry\":true}\n")));
             }
             _ => unreachable!(),
         }

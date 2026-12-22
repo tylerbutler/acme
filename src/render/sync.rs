@@ -42,7 +42,7 @@ pub struct SyncReport {
 
 impl SyncReport {
     #[must_use]
-    pub fn is_clean(&self) -> bool {
+    pub const fn is_clean(&self) -> bool {
         self.creates.is_empty()
             && self.updates.is_empty()
             && self.removals.is_empty()
@@ -619,7 +619,7 @@ impl OwnershipInventory {
 }
 
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 pub fn verified_managed_files(

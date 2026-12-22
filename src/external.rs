@@ -84,7 +84,7 @@ fn selected(config: &FactoryConfig) -> Option<&'static ToolDefinition> {
 }
 
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn file_hash(path: &str, bytes: &[u8]) -> Result<String, SyncError> {
