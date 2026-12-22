@@ -1826,7 +1826,8 @@ struct FakeGitHub {
 impl FakeGitHub {
     fn matching() -> Self {
         let mut labels: Value =
-            serde_json::from_str(include_str!("../.github/labels.yml")).expect("label fixture");
+            serde_json::from_str(include_str!("../modules/labels/assets/labels.yml"))
+                .expect("label fixture");
         labels
             .as_array_mut()
             .expect("label list")
@@ -1905,6 +1906,7 @@ fn matching_local_tree_and_paginated_github_state_pass_without_writes() {
     let config = agent_config();
     let fixture = AgentFixture::new(&config);
     let compiled = fixture.compiled();
+    fixture.adopt(&config, &compiled);
     let mut github = FakeGitHub::matching();
     let labels = github.responses.get(LABELS).expect("labels").clone();
     let rulesets = github.responses.get(RULESETS).expect("rulesets").clone();
@@ -1919,8 +1921,7 @@ fn matching_local_tree_and_paginated_github_state_pass_without_writes() {
         vec![json!([{"id": 6, "name": "unmanaged"}]), rulesets[0].clone()],
     );
 
-    let report =
-        run_doctor_with_compiled_inputs(&config, Path::new(ROOT), &github, Some(&compiled));
+    let report = run_doctor_with_compiled_inputs(&config, &fixture.root, &github, Some(&compiled));
 
     assert!(report.is_success(), "{report}");
     assert!(report.unverified.is_empty(), "{report}");
@@ -3298,13 +3299,14 @@ impl RepairGitHub {
         }
     }
 
-    fn fix(&self, root: &Path) -> acme::DoctorReport {
+    fn fix(&self, root: Option<&Path>) -> acme::DoctorReport {
         let config = agent_config();
         let fixture = AgentFixture::new(&config);
         let compiled = fixture.compiled();
+        fixture.adopt(&config, &compiled);
         run_doctor_fix_with_compiled_inputs(
             &config,
-            root,
+            root.unwrap_or(&fixture.root),
             self,
             Some("tylerbutler/acme"),
             Some(&compiled),
@@ -3534,10 +3536,10 @@ fn fix_repairs_each_supported_setting_and_second_fix_is_a_no_op() {
         let github = RepairGitHub::matching();
         mutation.apply(&mut github.state.borrow_mut());
 
-        let report = github.fix(Path::new(ROOT));
+        let report = github.fix(None);
         assert!(report.is_success(), "{mutation:?}\n{report}");
         assert_eq!(github.writes.borrow().len(), 1, "{mutation:?}");
-        let report = github.fix(Path::new(ROOT));
+        let report = github.fix(None);
         assert!(report.is_success(), "{report}");
         assert_eq!(github.writes.borrow().len(), 1, "second fix wrote state");
     }
@@ -3550,10 +3552,10 @@ fn label_hex_color_case_is_not_drift_and_needs_no_write() {
     let config = agent_config();
     let fixture = AgentFixture::new(&config);
     let compiled = fixture.compiled();
-    let report =
-        run_doctor_with_compiled_inputs(&config, Path::new(ROOT), &github, Some(&compiled));
+    fixture.adopt(&config, &compiled);
+    let report = run_doctor_with_compiled_inputs(&config, &fixture.root, &github, Some(&compiled));
     assert!(report.is_success(), "{report}");
-    let report = github.fix(Path::new(ROOT));
+    let report = github.fix(None);
     assert!(report.is_success(), "{report}");
     assert!(github.writes.borrow().is_empty());
 }
@@ -3575,7 +3577,7 @@ fn fix_preserves_unrelated_resources_and_only_patches_drifted_settings() {
         "read-only doctor wrote state"
     );
 
-    let report = github.fix(Path::new(ROOT));
+    let report = github.fix(None);
     assert!(report.is_success(), "{report}");
     let writes = github.writes.borrow();
     assert_eq!(writes.len(), 3);
@@ -3613,7 +3615,7 @@ fn fix_creates_missing_managed_resources_without_deleting_unrelated_resources() 
             vec![json!([{"id": 6, "name": "unmanaged"}])],
         );
     }
-    let report = github.fix(Path::new(ROOT));
+    let report = github.fix(None);
     assert!(report.is_success(), "{report}");
     let writes = github.writes.borrow();
     assert_eq!(writes.len(), 2);
@@ -3654,7 +3656,7 @@ fn fix_validates_the_whole_plan_before_any_write() {
             Mutation::Label("color", json!("000000")).apply(&mut state);
             state.responses.insert(endpoint.to_owned(), vec![response]);
         }
-        let report = github.fix(Path::new(ROOT));
+        let report = github.fix(None);
         assert!(!report.is_success(), "{endpoint}\n{report}");
         assert!(github.writes.borrow().is_empty(), "{endpoint}\n{report}");
     }
@@ -3680,7 +3682,7 @@ fn fix_authentication_and_api_failures_never_write() {
     ] {
         let github = RepairGitHub::matching();
         github.state.borrow_mut().error = Some(error);
-        let report = github.fix(Path::new(ROOT));
+        let report = github.fix(None);
         assert!(!report.is_success(), "{report}");
         assert!(github.writes.borrow().is_empty());
     }
@@ -3696,7 +3698,7 @@ fn fix_reports_partial_application_and_rechecks_after_write_failure() {
         Mutation::Repository("has_wiki", json!(true)).apply(&mut state);
         Mutation::Actions("default_workflow_permissions", json!("write")).apply(&mut state);
     }
-    let report = github.fix(Path::new(ROOT));
+    let report = github.fix(None);
     assert!(!report.is_success(), "{report}");
     assert_eq!(
         github.writes.borrow().len(),
@@ -3723,7 +3725,7 @@ fn fix_does_not_trust_successful_writes_without_verification() {
     let mut github = RepairGitHub::matching();
     github.ignore_writes = true;
     Mutation::Label("color", json!("000000")).apply(&mut github.state.borrow_mut());
-    let report = github.fix(Path::new(ROOT));
+    let report = github.fix(None);
     assert!(!report.is_success(), "{report}");
     assert!(
         report
@@ -3741,7 +3743,7 @@ fn fix_leaves_local_drift_manual() {
     fs::write(&form, "name: incomplete\n").expect("change form");
     let github = RepairGitHub::matching();
     Mutation::Label("color", json!("000000")).apply(&mut github.state.borrow_mut());
-    let report = github.fix(&root);
+    let report = github.fix(Some(&root));
     assert!(!report.is_success(), "{report}");
     assert!(
         report
@@ -3774,7 +3776,7 @@ fn fix_handles_pagination_and_blocks_inherited_or_ambiguous_resources() {
         );
         Mutation::Label("color", json!("000000")).apply(&mut state);
     }
-    let report = github.fix(Path::new(ROOT));
+    let report = github.fix(None);
     assert!(report.is_success(), "{report}");
     for (endpoint, response) in [
         (
@@ -3797,7 +3799,7 @@ fn fix_handles_pagination_and_blocks_inherited_or_ambiguous_resources() {
             Mutation::Repository("has_wiki", json!(true)).apply(&mut state);
             state.responses.insert(endpoint.to_owned(), vec![response]);
         }
-        let report = github.fix(Path::new(ROOT));
+        let report = github.fix(None);
         assert!(!report.is_success(), "{report}");
         assert!(github.writes.borrow().is_empty(), "{report}");
     }
@@ -3808,7 +3810,7 @@ fn fix_fails_if_fresh_verification_cannot_read_the_remote_state() {
     let mut github = RepairGitHub::matching();
     github.fail_verification = true;
     Mutation::Label("color", json!("000000")).apply(&mut github.state.borrow_mut());
-    let report = github.fix(Path::new(ROOT));
+    let report = github.fix(None);
     assert!(!report.is_success(), "{report}");
     assert!(report.to_string().contains("GitHub API request failed"));
     assert_eq!(github.writes.borrow().len(), 1);

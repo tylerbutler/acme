@@ -78,6 +78,46 @@ jobs:
           set -euo pipefail
           actual="$(mise ls --current --json changie | jq -er 'if type == "array" and length == 1 then .[0].requested_version else error("expected one Changie version") end')"
           [[ "$actual" == "$EXPECTED_VERSION" ]]
+      - name: Provision pinned release preparation tools
+        shell: bash
+        env:
+          EXPECTED_ACME_VERSION: "0.9.1"
+          EXPECTED_DIST_VERSION: "0.32.0"
+        run: |
+          set -euo pipefail
+          tool_root="$RUNNER_TEMP/acme-release-preparation"
+          python_bin="$(MISE_CONFIG_FILE="$RUNNER_TEMP/.tool-versions" MISE_GLOBAL_CONFIG_FILE="$RUNNER_TEMP/.tool-versions" MISE_CEILING_PATHS="$RUNNER_TEMP" MISE_IGNORED_CONFIG_PATHS="$GITHUB_WORKSPACE" mise -C "$RUNNER_TEMP" which python3)"
+          [[ "$python_bin" = /* && -x "$python_bin" ]]
+          [[ -f rust-toolchain.toml && ! -L rust-toolchain.toml ]]
+          rust_channel="$("$python_bin" - <<'PY'
+          import re, tomllib
+          with open("rust-toolchain.toml", "rb") as source:
+              channel = tomllib.load(source).get("toolchain", {}).get("channel")
+          if not isinstance(channel, str) or not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?", channel):
+              raise SystemExit("Release preparation requires a pinned stable Rust channel.")
+          print(channel)
+          PY
+          )"
+          rustup toolchain install "$rust_channel" --profile minimal
+          (
+            cd "$RUNNER_TEMP"
+            CARGO_HOME="$tool_root/cargo-home" CARGO_TARGET_DIR="$tool_root/target" \
+              cargo "+$rust_channel" install --locked --root "$tool_root" \
+                --git https://github.com/tylerbutler/acme --tag "v$EXPECTED_ACME_VERSION" \
+                --bin acme acme
+          )
+          mise install "cargo-dist@$EXPECTED_DIST_VERSION"
+          dist_bin="$(mise which dist --tool "cargo-dist@$EXPECTED_DIST_VERSION")"
+          install -m 0755 -- "$dist_bin" "$tool_root/bin/dist"
+          [[ "$("$tool_root/bin/acme" --version)" == "acme $EXPECTED_ACME_VERSION" ]]
+          [[ "$("$tool_root/bin/dist" --version)" == "cargo-dist $EXPECTED_DIST_VERSION" ]]
+          printf '%s\n' "$tool_root/bin" >> "$GITHUB_PATH"
+          printf 'ACME_PREPARATION_BIN=%s\n' "$tool_root/bin/acme" >> "$GITHUB_ENV"
+      - name: Validate release preparation baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ACME_PREPARATION_BIN" prepare-release --check
       - name: Create scoped release App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # ratchet:actions/create-github-app-token@v3
@@ -98,6 +138,6 @@ jobs:
           pr-title-template: "chore: release acme {version}"
           base: main
           branch-template: release/next
-          labels: ''
+          labels: release
           token: ${{ steps.app-token.outputs.token }}
-          post-batch-command: cargo update --workspace
+          post-batch-command: cargo update --workspace && "$ACME_PREPARATION_BIN" prepare-release

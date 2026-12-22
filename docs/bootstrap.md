@@ -33,36 +33,41 @@ Offline fixtures check prompt requirements and authority bounds, not model compl
 
 **Before merging the workflows**, the owner must approve release preparation.
 `Release intent` runs on pushes to `main` and manual runs on `main`, even
-when publication is off. Install a GitHub App for this repository with write
+when automatic handoff is off. Install a GitHub App for this repository with write
 access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 `RELEASE_APP_PRIVATE_KEY` as repository Actions secrets. Doctor checks the
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-The source implementation now delegates packaging and publication to
-project-owned cargo-dist configuration and cargo-dist-generated workflows.
-Acme's default-off `automatic_handoff_enabled` controls only Acme dispatch.
-The installed factory config, v0.8.0 workflow/helper and ownership record remain
-unchanged; they do not implement this replacement. Their old
-`publication_enabled`, `dist_config`, `targets`, `binary` and `include`
-factory fields need an explicit migration. Preserve cargo-dist config bytes,
-review removal of old Acme ownership, generate cargo-dist's publisher and adopt
-matching Acme integration assets in a separately approved change. See
+The factory uses Acme v0.9.1, built from release tag `v0.9.1`, and delegates
+packaging and publication to project-owned `dist-workspace.toml` and
+cargo-dist-generated `.github/workflows/release.yml`. The approved ownership
+handoff removes only `dist-workspace.toml` from Acme's managed inventory;
+`factory/external-files.json` records cargo-dist inputs and generated output.
+The config enables `automatic_handoff_enabled`, which controls Acme dispatch,
+not direct manual cargo-dist releases. Publication targets GitHub only:
+`Cargo.toml` retains `publish = false`, and no crates.io or tap publisher is
+selected. Acme manages the handoff, integration-check and status workflows
+and their helper. These changes take effect after human merge. See
 [setup and migration](adoption.md#publish-github-releases).
 
 **Before publishing**, the owner must provide the `release` label in GitHub.
 The selected labels module now includes it in the rendered fixture, but sync
 does not provision remote labels. Verify squash-only merges, required `CI`, no
-ruleset bypasses and no competing publisher. After handoff approval, set
-`acme.modules.release.automatic_handoff_enabled = true` in reviewed factory
-config. Both current config and the approved release merge must enable it.
+ruleset bypasses and no competing publisher. The owner approved
+`acme.modules.release.automatic_handoff_enabled = true` for this adoption.
+Both current config and the approved release merge must enable it.
 False or omitted blocks new Acme dispatch, not direct cargo-dist releases or
 runs already dispatched. The old repository variable does not control this path.
 
 1. Review the App's `release/next` PR into `main`. Check that the new
    `CHANGELOG.md` section matches the increased root `package.version`
    without the `v` prefix and review the `cargo update --workspace` changes
-   in `Cargo.lock`. Keep `publish = false`.
+   in `Cargo.lock`. The generated workflow uses the pinned Acme
+   `prepare-release` command to validate and record `factory/external-files.json`
+   before it updates the release PR. Normal version and root-package lockfile
+   bumps need no manual sync. Other packaging or dependency changes still
+   require reviewed ordinary sync. Keep `publish = false`.
 2. Confirm `release` and successful `CI` on the final PR head. The new generated
    Changie workflow applies the selected publisher's label; PRs prepared by
    older assets may still need it applied by hand. Have a human squash-merge it.
@@ -78,9 +83,9 @@ runs already dispatched. The old repository variable does not control this path.
 ### Upgrading Acme's factory
 
 Adopt a release in a separate change. Use a clean checkout of the verified
-release tag, not a later `main` at the same package version. For `v0.8.0`,
-check that `git rev-parse 'v0.8.0^{commit}'` and `git rev-parse HEAD` both
-print `399618ce204d41a9cfcaa3b252307265b32ee55b`. Then run
+release tag, not a later `main` at the same package version. For `v0.9.1`,
+check that `git rev-parse 'v0.9.1^{commit}'` and `git rev-parse HEAD` both
+print `9080dcb5743e8a3046e5b1b5b0f411fcc0a5c382`. Then run
 `cargo build --locked --release --bin acme`.
 Set `ACME` to the absolute path of that binary and update
 `acme.toolchain.acme.target_version` in the adoption checkout. Keep
@@ -110,8 +115,9 @@ just check
 ```
 
 Expect a no-op second sync and a clean check. Resolve doctor failures before
-activation. Never edit generated workflows, the helper, `dist-workspace.toml`
-or ownership hashes by hand.
+activation. Never edit generated workflows, the helper or ownership hashes
+by hand. Change project-owned cargo-dist inputs when needed, then regenerate
+and refresh the external snapshot through sync.
 
 ### Build authorization and installed routes
 

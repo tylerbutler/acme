@@ -9,7 +9,7 @@ solo = true
 
 [acme.toolchain.acme]
 bootstrap = false
-target_version = "0.8.0"
+target_version = "0.9.1"
 
 [acme.toolchain.gh_aw]
 version = "v1.4.8"
@@ -118,19 +118,9 @@ pr_title_template = "chore: release acme {version}"
 
 [acme.modules.release]
 enabled = true
-publication_enabled = false
 implementation = "cargo-dist"
-dist_config = "generated"
+automatic_handoff_enabled = true
 release_label = "release"
-binary = "acme"
-include = ["LICENSE-MIT", "LICENSE-APACHE"]
-targets = [
-  "x86_64-unknown-linux-gnu",
-  "aarch64-unknown-linux-gnu",
-  "x86_64-apple-darwin",
-  "aarch64-apple-darwin",
-  "x86_64-pc-windows-msvc",
-]
 
 [acme.modules.ops]
 enabled = false

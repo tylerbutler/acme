@@ -250,9 +250,13 @@ fn full_reviewed_golden_render_adoption_and_check_never_invoke_compiler() {
         ".github/rulesets/main.json",
         ".github/workflows/ci.yml",
     ] {
+        let fixture = match path {
+            ".github/labels.yml" => "modules/labels/assets/labels.yml",
+            _ => path,
+        };
         assert_eq!(
             fs::read(workspace.0.join("rendered").join(path)).unwrap(),
-            fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap(),
+            fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture)).unwrap(),
             "{path}"
         );
     }
