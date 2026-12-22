@@ -1,0 +1,346 @@
+use crate::FactoryConfig;
+use crate::config::{ReleaseImplementation, ReleaseIntentImplementation};
+use crate::external::{self, ExternalToolRunner};
+use crate::render::{
+    SyncError, checked_root, read_regular, staged_replace, verified_managed_files,
+};
+use crate::{release, release_intent};
+use std::collections::BTreeMap;
+use std::path::{Component, Path};
+use std::process::{Command, Stdio};
+
+const MANAGED_RECORD: &str = "factory/managed-files.json";
+type ProtectedFiles = BTreeMap<String, Option<Vec<u8>>>;
+
+fn error(message: impl std::fmt::Display) -> SyncError {
+    SyncError(format!("release preparation: {message}"))
+}
+
+fn relative(path: &Path) -> Result<&str, SyncError> {
+    let text = path.to_str().ok_or_else(|| error("paths must be UTF-8"))?;
+    if text.is_empty()
+        || text.contains(['\\', ':'])
+        || text.chars().any(char::is_control)
+        || text.split('/').any(|part| {
+            part.is_empty() || matches!(part, "." | "..") || part.eq_ignore_ascii_case(".git")
+        })
+        || path
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(error(format!("unsafe relative path: {text:?}")));
+    }
+    Ok(text)
+}
+
+fn git(root: &Path, arguments: &[&str]) -> Result<Vec<u8>, SyncError> {
+    let output = Command::new("git")
+        .args(["--no-replace-objects", "--literal-pathspecs"])
+        .args(arguments)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|source| error(format!("cannot run Git: {source}")))?;
+    if !output.status.success() {
+        return Err(error(format!(
+            "Git failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(output.stdout)
+}
+
+fn head(root: &Path) -> Result<String, SyncError> {
+    let bytes = git(root, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+    let revision = std::str::from_utf8(&bytes).map_err(error)?.trim();
+    if !matches!(revision.len(), 40 | 64) || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(error("HEAD must resolve to one commit"));
+    }
+    Ok(revision.to_owned())
+}
+
+fn tracked(root: &Path, revision: &str, path: &str) -> Result<Option<Vec<u8>>, SyncError> {
+    relative(Path::new(path))?;
+    let listing = git(root, &["ls-tree", "-z", revision, "--", path])?;
+    if listing.is_empty() {
+        return Ok(None);
+    }
+    let entry = std::str::from_utf8(&listing).map_err(error)?;
+    let (metadata, actual) = entry
+        .split_once('\t')
+        .ok_or_else(|| error("invalid Git tree entry"))?;
+    let fields: Vec<_> = metadata.split_whitespace().collect();
+    if actual != format!("{path}\0")
+        || fields.len() != 3
+        || !matches!(fields[0], "100644" | "100755")
+        || fields[1] != "blob"
+    {
+        return Err(error(format!("trusted {path} must be a regular Git blob")));
+    }
+    git(root, &["cat-file", "blob", fields[2]]).map(Some)
+}
+
+fn required(root: &Path, path: &str) -> Result<Vec<u8>, SyncError> {
+    read_regular(&root.join(path))?.ok_or_else(|| error(format!("missing {path}")))
+}
+
+fn document(bytes: &[u8], path: &str) -> Result<toml::Value, SyncError> {
+    toml::from_str(std::str::from_utf8(bytes).map_err(error)?)
+        .map_err(|source| error(format!("invalid {path}: {source}")))
+}
+
+fn version_changes(
+    before: &[u8],
+    after: &[u8],
+    fields: &[String],
+) -> Result<toml::Value, SyncError> {
+    let original = document(before, "Cargo.toml")?;
+    let prepared = document(after, "Cargo.toml")?;
+    let mut normalized = prepared.clone();
+    for field in fields {
+        let Some(("Cargo.toml", key)) = field.split_once(':') else {
+            continue;
+        };
+        let mut old = &original;
+        let mut new = &mut normalized;
+        for component in key.split('.') {
+            old = old
+                .get(component)
+                .ok_or_else(|| error(format!("missing version field {field}")))?;
+            new = new
+                .get_mut(component)
+                .ok_or_else(|| error(format!("missing version field {field}")))?;
+        }
+        if !old.is_str() || !new.is_str() {
+            return Err(error(format!("version field must be a string: {field}")));
+        }
+        *new = old.clone();
+    }
+    if original != normalized {
+        return Err(error(
+            "Cargo.toml changed outside configured version fields",
+        ));
+    }
+    Ok(prepared)
+}
+
+fn capture_protected(
+    root: &Path,
+    revision: &str,
+    paths: &[&str],
+) -> Result<ProtectedFiles, SyncError> {
+    paths
+        .iter()
+        .map(|path| {
+            let approved = tracked(root, revision, path)?;
+            if read_regular(&root.join(path))? != approved {
+                return Err(error(format!(
+                    "protected file differs from trusted HEAD: {path}"
+                )));
+            }
+            Ok(((*path).to_owned(), approved))
+        })
+        .collect()
+}
+
+fn check_plan(
+    root: &Path,
+    tools: &impl ExternalToolRunner,
+    cargo: &toml::Value,
+) -> Result<(), SyncError> {
+    let version = cargo
+        .get("package")
+        .and_then(|package| package.get("version"))
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| error("missing Cargo package version"))?;
+    let tag = format!("v{version}");
+    let plan = tools
+        .run(
+            root,
+            "dist",
+            &["plan", "--tag", &tag, "--output-format=json"],
+        )
+        .map_err(|source| error(format!("dist plan failed: {source}")))?;
+    let plan: serde_json::Value = serde_json::from_slice(&plan)
+        .map_err(|source| error(format!("invalid dist plan: {source}")))?;
+    if plan
+        .get("announcement_tag")
+        .and_then(serde_json::Value::as_str)
+        != Some(&tag)
+    {
+        return Err(error("dist plan does not match the prepared release tag"));
+    }
+    Ok(())
+}
+
+fn capture_external_base(
+    root: &Path,
+    revision: &str,
+    protected: &mut ProtectedFiles,
+) -> Result<Vec<u8>, SyncError> {
+    let definition = &release::EXTERNAL_TOOL;
+    let approved_record = tracked(root, revision, external::RECORD)?.ok_or_else(|| {
+        error("missing trusted factory/external-files.json; run ordinary acme sync first")
+    })?;
+    let approved_snapshot =
+        external::snapshot_from(definition, |path| tracked(root, revision, path))?;
+    if external::parse(&approved_record, definition)? != approved_snapshot {
+        return Err(error(
+            "factory/external-files.json does not match trusted HEAD inputs",
+        ));
+    }
+    for path in definition.inputs.iter().chain(definition.outputs) {
+        if matches!(*path, "Cargo.toml" | "Cargo.lock") {
+            continue;
+        }
+        let approved = tracked(root, revision, path)?;
+        if read_regular(&root.join(path))? != approved {
+            return Err(error(format!(
+                "protected external file differs from trusted HEAD: {path}"
+            )));
+        }
+        protected.insert((*path).to_owned(), approved);
+    }
+    Ok(approved_record)
+}
+
+fn verify_unchanged(
+    root: &Path,
+    revision: &str,
+    protected: &ProtectedFiles,
+    captured: &external::Record,
+    record_before: &[u8],
+) -> Result<(), SyncError> {
+    if *captured != external::snapshot(root, &release::EXTERNAL_TOOL)? {
+        return Err(error("external files changed during release validation"));
+    }
+    for (path, bytes) in protected {
+        if read_regular(&root.join(path))? != *bytes {
+            return Err(error(format!(
+                "protected file changed during validation: {path}"
+            )));
+        }
+    }
+    if head(root)? != revision {
+        return Err(error("HEAD changed during validation"));
+    }
+    if read_regular(&root.join(external::RECORD))?.as_deref() != Some(record_before) {
+        return Err(error(
+            "factory/external-files.json changed during validation",
+        ));
+    }
+    Ok(())
+}
+
+/// Record only validated release metadata. Do not synchronize factory outputs.
+///
+/// The trusted base is HEAD. Check mode reads files without running external tools.
+pub fn prepare_release(root: &Path, config_path: &Path, check: bool) -> Result<(), SyncError> {
+    prepare_release_with_tools(root, config_path, check, &external::SystemTools)
+}
+
+fn prepare_release_with_tools(
+    root: &Path,
+    config_path: &Path,
+    check: bool,
+    tools: &impl ExternalToolRunner,
+) -> Result<(), SyncError> {
+    let root = checked_root(root, "release preparation")?;
+    let top = git(&root, &["rev-parse", "--show-toplevel"])?;
+    let top = Path::new(std::str::from_utf8(&top).map_err(error)?.trim());
+    if top != root {
+        return Err(error("run from the Git checkout root"));
+    }
+    let config_path = if config_path.is_absolute() {
+        config_path
+            .strip_prefix(&root)
+            .map_err(|_| error("config must be inside the checkout"))?
+    } else {
+        config_path
+    };
+    let config_path = relative(config_path)?;
+    let revision = head(&root)?;
+    let mut protected = capture_protected(
+        &root,
+        &revision,
+        &[
+            config_path,
+            MANAGED_RECORD,
+            ".mise.toml",
+            "mise.toml",
+            ".changie.yaml",
+        ],
+    )?;
+    let config_bytes = required(&root, config_path)?;
+    let loaded = FactoryConfig::from_toml(std::str::from_utf8(&config_bytes).map_err(error)?)
+        .map_err(error)?;
+    let config = &loaded;
+    if config.toolchain.acme.bootstrap
+        || config.toolchain.acme.target_version != env!("CARGO_PKG_VERSION")
+    {
+        return Err(error(format!(
+            "requires a concrete Acme pin matching {}",
+            env!("CARGO_PKG_VERSION")
+        )));
+    }
+    if !config.modules.release.enabled
+        || config.modules.release.implementation != Some(ReleaseImplementation::CargoDist)
+    {
+        return Err(error("requires enabled cargo-dist execution"));
+    }
+    let intent = config
+        .modules
+        .release_intent
+        .as_ref()
+        .filter(|module| {
+            module.enabled && module.implementation == ReleaseIntentImplementation::Changie
+        })
+        .and_then(|module| module.changie.as_ref())
+        .ok_or_else(|| error("requires enabled Changie release intent"))?;
+
+    let owned = required(&root, MANAGED_RECORD)?;
+    for (path, bytes) in verified_managed_files(&root, &owned)? {
+        if tracked(&root, &revision, &path)?.as_deref() != Some(&bytes) {
+            return Err(error(format!(
+                "owned file differs from trusted HEAD: {path}"
+            )));
+        }
+        protected.insert(path, Some(bytes));
+    }
+    let definition = &release::EXTERNAL_TOOL;
+    let approved_record = capture_external_base(&root, &revision, &mut protected)?;
+    let before_cargo = tracked(&root, &revision, "Cargo.toml")?
+        .ok_or_else(|| error("missing trusted Cargo.toml"))?;
+    let cargo = version_changes(
+        &before_cargo,
+        &required(&root, "Cargo.toml")?,
+        &intent.version_files,
+    )?;
+    release::preflight(config, &root)?;
+    release_intent::preflight(config, &root).map_err(error)?;
+    let captured = external::snapshot(&root, definition)?;
+    let record_before = required(&root, external::RECORD)?;
+    if record_before != approved_record && external::parse(&record_before, definition)? != captured
+    {
+        return Err(error(
+            "factory/external-files.json differs from the trusted or prepared baseline",
+        ));
+    }
+    if check {
+        return external::verify(config, &root);
+    }
+    let pending = external::prepare(config, &root, false, tools)?
+        .ok_or_else(|| error("missing cargo-dist recorder"))?;
+    check_plan(&root, tools, &cargo)?;
+    verify_unchanged(&root, &revision, &protected, &captured, &record_before)?;
+    if pending.before.as_deref() != Some(&record_before) {
+        return Err(error(
+            "factory/external-files.json changed during validation",
+        ));
+    }
+    if record_before != pending.after {
+        staged_replace(&root.join(external::RECORD), &pending.after)?;
+    }
+    Ok(())
+}

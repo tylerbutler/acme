@@ -620,6 +620,24 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+pub fn verified_managed_files(
+    root: &Path,
+    record: &[u8],
+) -> Result<BTreeMap<String, Vec<u8>>, SyncError> {
+    OwnershipInventory::builtin()?
+        .read_record(Some(record))?
+        .into_iter()
+        .map(|entry| {
+            let bytes = read_regular(&root.join(&entry.path))?
+                .filter(|bytes| hash(bytes) == entry.sha256)
+                .ok_or_else(|| {
+                    SyncError(format!("missing or modified owned file: {}", entry.path))
+                })?;
+            Ok((entry.path, bytes))
+        })
+        .collect()
+}
+
 pub fn check_directories(path: &Path) -> Result<(), SyncError> {
     let path = super::resolve_os_root_alias(path);
     for ancestor in path.ancestors() {
@@ -670,7 +688,7 @@ fn verify_snapshot(path: &Path, expected: Option<&[u8]>) -> Result<(), SyncError
     Ok(())
 }
 
-fn staged_replace(path: &Path, bytes: &[u8]) -> Result<(), SyncError> {
+pub fn staged_replace(path: &Path, bytes: &[u8]) -> Result<(), SyncError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let parent = path.parent().expect("sync file has a parent");
     let mut directory = std::path::PathBuf::new();

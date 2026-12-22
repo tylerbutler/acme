@@ -24,7 +24,9 @@ pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
     sync_repository_with_tools,
 };
-pub(crate) use sync::{check_directories, checked_root, read_regular};
+pub(crate) use sync::{
+    check_directories, checked_root, read_regular, staged_replace, verified_managed_files,
+};
 
 #[cfg(target_os = "macos")]
 pub(crate) fn resolve_os_root_alias(path: &Path) -> PathBuf {
