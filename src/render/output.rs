@@ -921,6 +921,9 @@ fn output_substitutions(
         | TemplateInputs::ReleaseCoordinated { .. }
         | TemplateInputs::ReleaseTrellisHex { .. }
         | TemplateInputs::ReleaseDist { .. } => Ok(Vec::new()),
+        TemplateInputs::ReleaseCheck => {
+            Ok(vec![("DIST_VERSION", tool_version(output, "cargo-dist")?)])
+        }
         TemplateInputs::IssueManagement { repository, config } => {
             let schedule = config.schedule.as_ref().map_or_else(String::new, |s| {
                 format!(
@@ -987,14 +990,7 @@ fn output_substitutions(
                 crate::config::ReleaseIntentImplementation::Changie => "changie",
                 crate::config::ReleaseIntentImplementation::Trellis => "trellis",
             };
-            values.push((
-                "TOOL_VERSION",
-                output
-                    .tool_versions
-                    .get(tool)
-                    .ok_or_else(|| RenderError(format!("missing resolved dependency {tool}")))?
-                    .to_string(),
-            ));
+            values.push(("TOOL_VERSION", tool_version(output, tool)?));
             let snapshot_setup = preparation_setup(
                 output,
                 preparation_acme_version.as_deref(),
@@ -1012,6 +1008,14 @@ fn output_substitutions(
             Ok(values)
         }
     }
+}
+
+fn tool_version(output: &PlannedOutput, tool: &str) -> Result<String, RenderError> {
+    output
+        .tool_versions
+        .get(tool)
+        .ok_or_else(|| RenderError(format!("missing resolved dependency {tool}")))
+        .map(ToString::to_string)
 }
 
 fn preparation_setup(

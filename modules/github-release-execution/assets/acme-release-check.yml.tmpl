@@ -17,10 +17,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+      - uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
         with:
           persist-credentials: false
       - name: Install qualified cargo-dist
-        run: cargo +stable install cargo-dist --version __ACME_DIST_VERSION__ --locked
+        run: cargo +stable install cargo-dist --version @@ACME_DIST_VERSION@@ --locked
       - name: Check generated CI and non-publishing release plan
         run: python3 .github/acme/release.py check

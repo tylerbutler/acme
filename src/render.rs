@@ -259,6 +259,7 @@ pub enum TemplateInputs {
         repository: String,
         label: crate::config::ReleaseLabel,
     },
+    ReleaseCheck,
     ReleaseCoordinated {
         repository: String,
         config: RustCoordinatedReleaseConfig,
@@ -894,9 +895,9 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
             config: modules.issue_management.clone().expect("selected module"),
         },
         ".github/workflows/acme-release.yml"
-        | ".github/workflows/acme-release-check.yml"
         | ".github/workflows/acme-release-status.yml"
         | ".github/acme/release.py" => release_template_inputs(config, path),
+        ".github/workflows/acme-release-check.yml" => TemplateInputs::ReleaseCheck,
         "dist-workspace.toml" => TemplateInputs::ReleaseDist {
             binary: modules
                 .release
@@ -981,7 +982,6 @@ fn release_template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs
             if matches!(
                 path,
                 ".github/workflows/acme-release.yml"
-                    | ".github/workflows/acme-release-check.yml"
                     | ".github/workflows/acme-release-status.yml"
                     | ".github/acme/release.py"
             ) {
