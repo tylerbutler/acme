@@ -42,8 +42,17 @@ Use Conventional Commits. `commit-types.json` defines the supported types.
 After changing it, run `just generate-configs`. Do not edit
 `.commitlintrc.json` directly.
 
-Keep reviewed factory fixtures and their bundled module assets consistent.
-Review rendered output before adoption.
+Fix this repository's factory in two steps:
+
+1. Change and test the bundled module sources. Leave installed managed assets,
+   the factory pin and ownership record unchanged.
+2. After publication, apply the fix through a separate upgrade to that released
+   Acme version. Follow [Upgrading Acme's factory](docs/bootstrap.md#upgrading-acmes-factory)
+   and review rendered output before adoption.
+
+Do not copy bundled fixes into installed assets or edit ownership hashes to
+accept them. `just check` runs a read-only ownership check in the Rust suite;
+missing or modified installed assets fail before merge.
 Do not enable an agent workflow or create a secret as part of an unrelated PR.
 
 The repository owner approves a build by adding `ready-for-agent`, which runs
