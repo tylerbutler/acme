@@ -167,6 +167,28 @@ fn run_checks(
         );
         return report;
     }
+    match crate::render::setting_checks(config, root) {
+        Ok(checks) => {
+            for (passed, detail) in checks {
+                push(
+                    &mut report,
+                    "local.settings",
+                    passed,
+                    "configured value, marker and ownership record",
+                    detail,
+                    "Run acme sync for managed settings. Correct verify-only settings in the project file.",
+                );
+            }
+        }
+        Err(error) => push(
+            &mut report,
+            "local.settings.inputs",
+            false,
+            "safe setting files and valid claims",
+            error.to_string(),
+            "Correct the setting inputs before running acme sync.",
+        ),
+    }
     if config.modules.release.enabled {
         release::check(config, root, github, &mut report);
     }

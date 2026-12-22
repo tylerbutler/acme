@@ -1,11 +1,21 @@
 use crate::config::{FactoryConfig, ReleaseIntentImplementation};
+use crate::presets::read_with_settings;
 use crate::render::read_regular;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const CHANGIE_CONFIG: &str = ".changie.yaml";
 const MISE_CONFIGS: [&str; 2] = [".mise.toml", "mise.toml"];
 
 pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), String> {
+    preflight_with_settings(config, root, &BTreeMap::new())
+}
+
+pub fn preflight_with_settings(
+    config: &FactoryConfig,
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
     let Some(module) = config
         .modules
         .release_intent
@@ -16,14 +26,15 @@ pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), String> {
     };
 
     match module.implementation {
-        ReleaseIntentImplementation::Changie => preflight_changie(module, root),
-        ReleaseIntentImplementation::Trellis => preflight_trellis(module, root),
+        ReleaseIntentImplementation::Changie => preflight_changie(module, root, settings),
+        ReleaseIntentImplementation::Trellis => preflight_trellis(module, root, settings),
     }
 }
 
 fn preflight_changie(
     module: &crate::config::ReleaseIntentModuleConfig,
     root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let changie = module
         .changie
@@ -39,7 +50,7 @@ fn preflight_changie(
     }
     if changie.update_cargo_lock {
         require_text_file(root, "Cargo.toml", false)?;
-        let rust_toolchain = read_toml(root, "rust-toolchain.toml")?;
+        let rust_toolchain = read_toml(root, "rust-toolchain.toml", settings)?;
         let channel = rust_toolchain
             .get("toolchain")
             .and_then(toml::Value::as_table)
@@ -55,7 +66,7 @@ fn preflight_changie(
             );
         }
     }
-    let mise = read_mise(root)?;
+    let (_, mise) = read_mise(root, settings)?;
     exact_tool_version(&mise, "changie")?;
     Ok(())
 }
@@ -63,12 +74,13 @@ fn preflight_changie(
 fn preflight_trellis(
     module: &crate::config::ReleaseIntentModuleConfig,
     root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let trellis = module
         .trellis
         .as_ref()
         .ok_or_else(|| "Trellis release intent requires a trellis table".to_owned())?;
-    let gleam = read_toml(root, "gleam.toml")?;
+    let gleam = read_toml(root, "gleam.toml", settings)?;
     if !gleam
         .get("tools")
         .and_then(toml::Value::as_table)
@@ -77,7 +89,7 @@ fn preflight_trellis(
     {
         return Err("gleam.toml must contain a [tools.trellis] table".to_owned());
     }
-    let mise = read_mise(root)?;
+    let (_, mise) = read_mise(root, settings)?;
     let tools = mise
         .get("tools")
         .and_then(toml::Value::as_table)
@@ -97,10 +109,15 @@ fn preflight_trellis(
     Ok(())
 }
 
-fn read_mise(root: &Path) -> Result<toml::Value, String> {
+pub fn read_mise(
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<(&'static str, toml::Value), String> {
     let mut existing = Vec::new();
     for path in MISE_CONFIGS {
-        if let Some(bytes) = read_regular(&root.join(path)).map_err(|error| error.to_string())? {
+        if let Some(bytes) =
+            read_with_settings(root, path, settings).map_err(|error| error.to_string())?
+        {
             let text = std::str::from_utf8(&bytes)
                 .map_err(|_| format!("{path} must contain valid UTF-8 TOML"))?;
             let value: toml::Value = toml::from_str(text)
@@ -109,14 +126,18 @@ fn read_mise(root: &Path) -> Result<toml::Value, String> {
         }
     }
     match existing.as_slice() {
-        [(_, value)] => Ok(value.clone()),
+        [(path, value)] => Ok((path, value.clone())),
         [] => Err("expected exactly one root mise.toml or .mise.toml".to_owned()),
         _ => Err("both root mise.toml and .mise.toml are present".to_owned()),
     }
 }
 
-fn read_toml(root: &Path, path: &str) -> Result<toml::Value, String> {
-    let bytes = read_regular(&root.join(path))
+fn read_toml(
+    root: &Path,
+    path: &str,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<toml::Value, String> {
+    let bytes = read_with_settings(root, path, settings)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("missing required regular file {path}"))?;
     let text = std::str::from_utf8(&bytes).map_err(|_| format!("{path} must be valid UTF-8"))?;
@@ -173,7 +194,7 @@ fn is_pinned_rust_channel(channel: &str) -> bool {
         })
 }
 
-fn is_exact_tool_version(version: &str) -> bool {
+pub fn is_exact_tool_version(version: &str) -> bool {
     let version = version.strip_prefix('v').unwrap_or(version);
     if version.is_empty() || version.trim() != version {
         return false;
@@ -254,6 +275,7 @@ mod tests {
              [acme.modules.release_intent]\n\
              enabled = true\n\
              implementation = \"changie\"\n\
+             [acme.modules.release_intent.settings]\nchangie = \"1.27.0\"\n\
              [acme.modules.release_intent.changie]\n\
              version_files = [\"Cargo.toml:package.version\"]\n\
              update_cargo_lock = true\n"

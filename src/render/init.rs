@@ -1,5 +1,7 @@
 use super::sync::{SyncError, read_regular};
 use crate::FactoryConfig;
+use crate::presets::read_with_settings;
+use std::collections::BTreeMap;
 use std::path::{Component, Path};
 use toml::Value;
 
@@ -35,7 +37,11 @@ pub(super) fn validate_config(config: &FactoryConfig) -> Result<(), SyncError> {
     Ok(())
 }
 
-pub(super) fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+pub(super) fn preflight(
+    config: &FactoryConfig,
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), SyncError> {
     let mut locked = false;
     if config.modules.ci.enabled {
         for command in &config.modules.ci.commands {
@@ -46,20 +52,20 @@ pub(super) fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), SyncE
         && config.modules.release.implementation
             == Some(crate::config::ReleaseImplementation::CargoDist)
     {
-        crate::presets::validate_cargo_config(root)?;
+        crate::presets::validate_cargo_config_with_settings(root, settings)?;
     } else {
         for path in [".cargo/config", ".cargo/config.toml"] {
-            if read_regular(&root.join(path))?.is_some() {
+            if read_with_settings(root, path, settings)?.is_some() {
                 return Err(error(
                     "init does not support .cargo config overrides; review them outside init",
                 ));
             }
         }
     }
-    validate_toolchain(root)?;
-    validate_manifest(root)?;
+    validate_toolchain(root, settings)?;
+    validate_manifest(root, settings)?;
     if locked {
-        let lock = read_toml(root, "Cargo.lock")?;
+        let lock = read_toml(root, "Cargo.lock", settings)?;
         if lock.as_table().is_none_or(toml::Table::is_empty) {
             return Err(error(
                 "Cargo.lock must be nonempty; generate it before init",
@@ -111,9 +117,9 @@ fn validate_command(command: &str) -> Result<bool, SyncError> {
     Ok(flags.contains(&"--locked"))
 }
 
-fn validate_toolchain(root: &Path) -> Result<(), SyncError> {
+fn validate_toolchain(root: &Path, settings: &BTreeMap<String, Vec<u8>>) -> Result<(), SyncError> {
     let legacy = read_regular(&root.join("rust-toolchain"))?;
-    let modern = read_regular(&root.join("rust-toolchain.toml"))?;
+    let modern = read_with_settings(root, "rust-toolchain.toml", settings)?;
     if legacy.is_some() && modern.is_some() {
         return Err(error("use only one Rust toolchain input"));
     }
@@ -143,8 +149,8 @@ fn validate_toolchain(root: &Path) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn validate_manifest(root: &Path) -> Result<(), SyncError> {
-    let manifest = read_toml(root, "Cargo.toml")?;
+fn validate_manifest(root: &Path, settings: &BTreeMap<String, Vec<u8>>) -> Result<(), SyncError> {
+    let manifest = read_toml(root, "Cargo.toml", settings)?;
     if manifest.get("workspace").is_some() {
         return Err(error(
             "init supports single-package Cargo projects, not workspaces",
@@ -276,8 +282,13 @@ fn require_source(root: &Path, path: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn read_toml(root: &Path, path: &str) -> Result<Value, SyncError> {
-    parse_toml(&required(root, path)?, path)
+fn read_toml(
+    root: &Path,
+    path: &str,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<Value, SyncError> {
+    let bytes = read_with_settings(root, path, settings)?.ok_or_else(|| missing(path))?;
+    parse_toml(&bytes, path)
 }
 
 fn parse_toml(bytes: &[u8], path: &str) -> Result<Value, SyncError> {
@@ -287,13 +298,23 @@ fn parse_toml(bytes: &[u8], path: &str) -> Result<Value, SyncError> {
 }
 
 fn required(root: &Path, path: &str) -> Result<Vec<u8>, SyncError> {
-    read_regular(&root.join(path))?.ok_or_else(|| {
-        error(&format!(
-            "missing init prerequisite {path}; prepare the project before init"
-        ))
-    })
+    read_regular(&root.join(path))?.ok_or_else(|| missing(path))
+}
+
+fn missing(path: &str) -> SyncError {
+    error(&format!(
+        "missing init prerequisite {path}; prepare the project before init"
+    ))
 }
 
 fn error(message: &str) -> SyncError {
     SyncError(message.to_owned())
+}
+
+#[test]
+fn candidate_manifest_cannot_turn_an_init_project_into_a_workspace() {
+    let root = Path::new("tests/fixtures/rust-library");
+    let settings = BTreeMap::from([(String::from("Cargo.toml"), b"[workspace]".to_vec())]);
+    let error = validate_manifest(root, &settings).unwrap_err();
+    assert!(error.to_string().contains("not workspaces"), "{error}");
 }

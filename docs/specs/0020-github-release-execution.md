@@ -815,7 +815,7 @@ from this implementation's factory contract. Reject their use with an
 actionable migration error before writes; do not silently reinterpret the old
 publication switch as the narrower handoff switch.
 
-Targets, binaries, includes, archives, checksums, installers, cargo-dist version,
+Targets, binaries, includes, archives, checksums, installers,
 runner mappings and publishing settings belong in project-owned cargo-dist
 configuration. Preserve the supported `dist-workspace.toml` and root
 `[package.metadata.dist]` configuration forms and supported override rules.
@@ -825,14 +825,15 @@ settings instead of copying its entire configuration schema into Acme.
 
 | File class | Owner after setup | Acme behavior |
 | --- | --- | --- |
-| Cargo-dist configuration | Project | Read and validate; never reconcile through sync |
+| Cargo-dist configuration | Project except for two fixed settings | Manage only `cargo-dist-version` and `dispatch-releases` under [spec 0033](0033-managed-config-settings.md#fixed-cargo-dist-settings-301) |
 | Cargo-dist-generated files, including `.github/workflows/release.yml` | cargo-dist | Never render, adopt, rewrite or delete |
 | `.github/workflows/acme-release.yml` | Acme | Validate and dispatch the automatic handoff; do not package or publish |
 | `.github/workflows/acme-release-check.yml` | Acme | Check cargo-dist generation/plan and integration prerequisites |
 | `.github/workflows/acme-release-status.yml` | Acme | Observe correlated runs, verify downloads and report results |
 | `.github/acme/release.py` | Acme | Support those integration workflows, not a second release uploader |
 
-Acme's managed-file record must not claim cargo-dist config or generated paths.
+Under the owner-approved #301 amendment at `be8f32e`, the managed-file record
+records these two settings, never whole cargo-dist config or generated paths.
 Disabling the module removes only Acme-owned integration assets, not cargo-dist
 settings or its publisher. Project-owned references to an Acme asset require an
 explicit handoff before removing that asset.
@@ -845,9 +846,12 @@ release settings and host-phase GitHub publication. A package with Cargo
 `publish = false` needs cargo-dist `dist = true`; binary distribution must not
 enable crate publication. Keep the starter outside recurring managed ownership.
 
-Preserve compatible existing configuration byte-for-byte. Report incompatible
-inputs with the failed requirement and the project-owned file to change; do
-not rewrite them. Missing Cargo/profile prerequisites need clear setup steps,
+`init` and ordinary `sync` insert or restore `cargo-dist-version = "0.32.0"`
+and `dispatch-releases = true` with their guidance markers. Preserve all
+unrelated bytes. Report other incompatible inputs with the failed requirement
+and the project-owned file to change; do not rewrite them. Validate the
+planned config before writing. `doctor` and `sync --check` report drift
+without edits. Missing Cargo/profile prerequisites need clear setup steps,
 not unrelated source or toolchain edits.
 
 Init remains local and deterministic. It does not invoke Cargo, `dist init`,
@@ -1250,8 +1254,9 @@ their separately approved proofs; local generation is not that evidence.
    config and preserves existing compatible settings; target/installer edits
    use that config and cargo-dist's generator without factory mirrors.
 2. **Ownership and migration.** Render/sync/disable leave project-owned
-   cargo-dist config and generated files untouched. Old ownership blocks writes
-   until the explicit handoff; only Acme integration assets enter its inventory.
+   settings and generated files untouched. Sync manages the two fixed keys;
+   disabling drops their markers and records, not their values. Old whole-file
+   ownership blocks writes until the explicit handoff.
 3. **Bounded automatic handoff.** An eligible release PR dispatches exactly
    `M`, despite later main merges. Disabled current or merged config, invalid
    eligibility and ambiguous duplicates produce no new Acme dispatch/ref

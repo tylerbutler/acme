@@ -2,7 +2,8 @@
 use crate::FactoryConfig;
 use crate::config::{ReleaseDistConfig, ReleaseImplementation};
 use crate::render::{SyncError, check_directories, read_regular};
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 use toml::Value;
 
@@ -30,26 +31,39 @@ fn error(message: &str) -> SyncError {
     SyncError(format!("release preflight: {message}"))
 }
 
-fn required(root: &Path, path: &str) -> Result<Vec<u8>, SyncError> {
-    if path.is_empty()
-        || path.contains(['\\', ':'])
-        || path.chars().any(char::is_control)
-        || path
-            .split('/')
-            .any(|part| part.is_empty() || part.eq_ignore_ascii_case(".git"))
-        || Path::new(path)
-            .components()
-            .any(|part| !matches!(part, Component::Normal(_)))
-    {
-        return Err(error("inputs require safe relative regular-file paths"));
-    }
-    read_regular(&root.join(path))?.ok_or_else(|| error(&format!("missing {path}")))
+struct Inputs<'a> {
+    root: &'a Path,
+    settings: &'a BTreeMap<String, Vec<u8>>,
 }
 
-fn document(root: &Path, path: &str) -> Result<Value, SyncError> {
-    let bytes = required(root, path)?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| error(&format!("{path} must be UTF-8")))?;
-    toml::from_str(text).map_err(|source| error(&format!("invalid {path}: {source}")))
+impl Inputs<'_> {
+    fn read(&self, path: &str) -> Result<Option<Cow<'_, [u8]>>, SyncError> {
+        crate::presets::read_with_settings(self.root, path, self.settings)
+    }
+
+    fn required(&self, path: &str) -> Result<Cow<'_, [u8]>, SyncError> {
+        if path.is_empty()
+            || path.contains(['\\', ':'])
+            || path.chars().any(char::is_control)
+            || path
+                .split('/')
+                .any(|part| part.is_empty() || part.eq_ignore_ascii_case(".git"))
+            || Path::new(path)
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return Err(error("inputs require safe relative regular-file paths"));
+        }
+        self.read(path)?
+            .ok_or_else(|| error(&format!("missing {path}")))
+    }
+
+    fn document(&self, path: &str) -> Result<Value, SyncError> {
+        let bytes = self.required(path)?;
+        let text =
+            std::str::from_utf8(&bytes).map_err(|_| error(&format!("{path} must be UTF-8")))?;
+        toml::from_str(text).map_err(|source| error(&format!("invalid {path}: {source}")))
+    }
 }
 
 fn stable_version(version: &str, components: usize) -> bool {
@@ -96,12 +110,16 @@ pub struct DistIntegration {
 }
 
 pub fn effective_dist(root: &Path) -> Result<DistIntegration, SyncError> {
-    let cargo = document(root, "Cargo.toml")?;
+    let inputs = Inputs {
+        root,
+        settings: &BTreeMap::new(),
+    };
+    let cargo = inputs.document("Cargo.toml")?;
     let metadata = cargo
         .get("package")
         .and_then(|value| value.get("metadata"))
         .and_then(|value| value.get("dist"));
-    let (source, table) = existing_dist_table(root, metadata)?;
+    let (source, table) = existing_dist_table(&inputs, metadata)?;
     validate_dist(&table).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{GENERATE}` and review generated files"
     )))?;
@@ -117,33 +135,33 @@ pub fn effective_dist(root: &Path) -> Result<DistIntegration, SyncError> {
 }
 
 pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
-    preflight_with_starter(config, root, false).map(|_| ())
+    preflight_with_settings(config, root, &BTreeMap::new())
 }
 
-pub fn init_starter(config: &FactoryConfig, root: &Path) -> Result<Option<Vec<u8>>, SyncError> {
-    preflight_with_starter(config, root, true)
-}
-
-fn preflight_with_starter(
+pub fn preflight_with_settings(
     config: &FactoryConfig,
     root: &Path,
-    seed_missing: bool,
-) -> Result<Option<Vec<u8>>, SyncError> {
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), SyncError> {
     if root.components().any(|part| part == Component::ParentDir) {
         return Err(error("root must not contain parent components"));
     }
     let root = std::path::absolute(root).map_err(|source| error(&source.to_string()))?;
     check_directories(&root)?;
+    let inputs = Inputs {
+        root: &root,
+        settings,
+    };
     match config.modules.release.implementation {
         Some(ReleaseImplementation::RustCoordinated) => {
-            return preflight_rust_coordinated(config, &root).map(|()| None);
+            return preflight_rust_coordinated(config, &inputs);
         }
         Some(ReleaseImplementation::TrellisHex) => {
-            return preflight_trellis_hex(config, &root).map(|()| None);
+            return preflight_trellis_hex(config, &inputs);
         }
         Some(ReleaseImplementation::CargoDist) | None => {}
     }
-    let cargo = document(&root, "Cargo.toml")?;
+    let cargo = inputs.document("Cargo.toml")?;
     let package = cargo
         .get("package")
         .and_then(Value::as_table)
@@ -166,34 +184,12 @@ fn preflight_with_starter(
         .and_then(Value::as_str)
         .filter(|value| stable_version(value, 3))
         .ok_or_else(|| error("requires a literal stable package version"))?;
-    validate_lock_and_toolchain(&root, package_name, version)?;
-    crate::presets::validate_cargo_config(&root).map_err(|source| error(&source.to_string()))?;
+    validate_lock_and_toolchain(&inputs, package_name, version)?;
+    crate::presets::validate_cargo_config_with_settings(&root, settings)
+        .map_err(|source| error(&source.to_string()))?;
     validate_dist_profile(&cargo)?;
     let metadata = package.get("metadata").and_then(|value| value.get("dist"));
-    let starter = if seed_missing
-        && metadata.is_none()
-        && read_regular(&root.join("dist-workspace.toml"))?.is_none()
-    {
-        Some(
-            include_bytes!("../modules/github-release-execution/assets/dist-workspace.toml")
-                .to_vec(),
-        )
-    } else {
-        None
-    };
-    let (source, effective) = if let Some(bytes) = &starter {
-        let value: Value = toml::from_str(std::str::from_utf8(bytes).expect("UTF-8 starter"))
-            .map_err(|source| error(&source.to_string()))?;
-        (
-            "dist-workspace.toml starter".to_owned(),
-            value["dist"]
-                .as_table()
-                .expect("starter dist table")
-                .clone(),
-        )
-    } else {
-        existing_dist_table(&root, metadata)?
-    };
+    let (source, effective) = existing_dist_table(&inputs, metadata)?;
     validate_dist(&effective).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{GENERATE}` and review generated files"
     )))?;
@@ -204,21 +200,24 @@ fn preflight_with_starter(
             "{source}: Cargo.toml publish=false requires cargo-dist dist = true; keep crate publication disabled"
         )));
     }
-    if required(&root, "CHANGELOG.md")?.is_empty() {
+    if inputs.required("CHANGELOG.md")?.is_empty() {
         return Err(error("changelog must be nonempty"));
     }
     overlapping_publishers(&root)?;
-    Ok(starter)
+    Ok(())
 }
 
-fn preflight_rust_coordinated(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+fn preflight_rust_coordinated(
+    config: &FactoryConfig,
+    inputs: &Inputs<'_>,
+) -> Result<(), SyncError> {
     let coordinated = config
         .modules
         .release
         .rust_coordinated
         .as_ref()
         .ok_or_else(|| error("rust_coordinated requires a rust_coordinated table"))?;
-    let cargo = document(root, "Cargo.toml")?;
+    let cargo = inputs.document("Cargo.toml")?;
     let package = cargo
         .get("package")
         .and_then(Value::as_table)
@@ -233,11 +232,11 @@ fn preflight_rust_coordinated(config: &FactoryConfig, root: &Path) -> Result<(),
         .and_then(Value::as_str)
         .filter(|value| stable_version(value, 3))
         .ok_or_else(|| error("requires a literal stable package version"))?;
-    validate_lock_and_toolchain(root, package_name, version)?;
+    validate_lock_and_toolchain(inputs, package_name, version)?;
     if let Some(dist_mode) = coordinated.cargo_dist {
         validate_dist_profile(&cargo)?;
         if dist_mode == ReleaseDistConfig::Existing
-            && read_regular(&root.join("dist-workspace.toml"))?.is_none()
+            && inputs.read("dist-workspace.toml")?.is_none()
             && package
                 .get("metadata")
                 .and_then(|value| value.get("dist"))
@@ -249,22 +248,22 @@ fn preflight_rust_coordinated(config: &FactoryConfig, root: &Path) -> Result<(),
         }
     }
     if let Some(workflow) = coordinated.post_publish_workflow.as_deref() {
-        required(root, workflow.trim_start_matches("./"))?;
+        inputs.required(workflow.trim_start_matches("./"))?;
     }
-    if required(root, "CHANGELOG.md")?.is_empty() {
+    if inputs.required("CHANGELOG.md")?.is_empty() {
         return Err(error("changelog must be nonempty"));
     }
     Ok(())
 }
 
-fn preflight_trellis_hex(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+fn preflight_trellis_hex(config: &FactoryConfig, inputs: &Inputs<'_>) -> Result<(), SyncError> {
     let hex = config
         .modules
         .release
         .trellis_hex
         .as_ref()
         .ok_or_else(|| error("trellis_hex requires a trellis_hex table"))?;
-    let gleam = document(root, "gleam.toml")?;
+    let gleam = inputs.document("gleam.toml")?;
     if !gleam
         .get("tools")
         .and_then(Value::as_table)
@@ -276,8 +275,8 @@ fn preflight_trellis_hex(config: &FactoryConfig, root: &Path) -> Result<(), Sync
     let mut mise_count = 0usize;
     let mut has_trellis = false;
     for path in [".mise.toml", "mise.toml"] {
-        if read_regular(&root.join(path))?.is_some() {
-            let mise = document(root, path)?;
+        if inputs.read(path)?.is_some() {
+            let mise = inputs.document(path)?;
             if mise
                 .get("tools")
                 .and_then(Value::as_table)
@@ -296,7 +295,7 @@ fn preflight_trellis_hex(config: &FactoryConfig, root: &Path) -> Result<(), Sync
         ));
     }
     if let Some(workflow) = hex.qualification_workflow.as_deref() {
-        required(root, workflow.trim_start_matches("./"))?;
+        inputs.required(workflow.trim_start_matches("./"))?;
     }
     Ok(())
 }
@@ -317,11 +316,11 @@ fn validate_dist_profile(cargo: &Value) -> Result<(), SyncError> {
 }
 
 fn existing_dist_table(
-    root: &Path,
+    inputs: &Inputs<'_>,
     metadata: Option<&Value>,
 ) -> Result<(String, toml::Table), SyncError> {
-    let dist_file = if read_regular(&root.join("dist-workspace.toml"))?.is_some() {
-        Some(document(root, "dist-workspace.toml")?)
+    let dist_file = if inputs.read("dist-workspace.toml")?.is_some() {
+        Some(inputs.document("dist-workspace.toml")?)
     } else {
         None
     };
@@ -373,11 +372,11 @@ fn existing_dist_table(
 }
 
 fn validate_lock_and_toolchain(
-    root: &Path,
+    inputs: &Inputs<'_>,
     package_name: &str,
     version: &str,
 ) -> Result<(), SyncError> {
-    let lock = document(root, "Cargo.lock")?;
+    let lock = inputs.document("Cargo.lock")?;
     let roots: Vec<_> = lock
         .get("package")
         .and_then(Value::as_array)
@@ -394,14 +393,14 @@ fn validate_lock_and_toolchain(
     if !matches!(lock.get("version").and_then(Value::as_integer), Some(3 | 4)) {
         return Err(error("unsupported lockfile format"));
     }
-    let toolchain = document(root, "rust-toolchain.toml")?;
+    let toolchain = inputs.document("rust-toolchain.toml")?;
     let channel = toolchain
         .get("toolchain")
         .and_then(|value| value.get("channel"))
         .and_then(Value::as_str)
         .ok_or_else(|| error("requires a concrete Rust toolchain"))?;
     if !(stable_version(channel, 2) || stable_version(channel, 3))
-        || read_regular(&root.join("rust-toolchain"))?.is_some()
+        || inputs.read("rust-toolchain")?.is_some()
     {
         return Err(error("requires one concrete Rust toolchain pin"));
     }

@@ -130,7 +130,20 @@ fn init(mut args: impl Iterator<Item = String>) -> Result<(), String> {
         .collect();
     paths.sort_unstable();
     paths.dedup();
-    let stage_paths = paths.join(" ");
+    let stage_paths = paths
+        .into_iter()
+        .map(|path| {
+            if path
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+            {
+                path.to_owned()
+            } else {
+                format!("'{}'", path.replace('\'', "'\\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     println!(
         "Init prepared local files only. Review before publishing:\n\
          git diff\n\

@@ -1154,6 +1154,7 @@ fn changie_init_preflights_and_records_both_stable_release_intent_outputs() {
     workspace.change(|config| {
         let release_intent: toml::Value = toml::from_str(
             "[modules.release_intent]\nenabled = true\nimplementation = \"changie\"\n\
+             [modules.release_intent.settings]\nchangie = \"1.27.0\"\n\
              [modules.release_intent.changie]\nversion_files = [\"Cargo.toml:package.version\"]\n\
              update_cargo_lock = false\n",
         )
@@ -1164,7 +1165,7 @@ fn changie_init_preflights_and_records_both_stable_release_intent_outputs() {
         );
     });
     workspace.write(".changie.yaml", "changesDir: .changes\n");
-    workspace.write(".mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    workspace.write(".mise.toml", "[tools]\nchangie = \"latest\"\n");
 
     succeeds(&workspace.run(&["init"]));
 
@@ -1177,6 +1178,11 @@ fn changie_init_preflights_and_records_both_stable_release_intent_outputs() {
     let record: serde_json::Value =
         serde_json::from_slice(&fs::read(workspace.0.join(RECORD)).unwrap()).unwrap();
     let entries = record["entries"].as_array().unwrap();
+    assert_eq!(record["settings"][0]["last_value"], "1.27.0");
+    assert_eq!(record["settings"].as_array().unwrap().len(), 1);
+    let mise = fs::read_to_string(workspace.0.join(".mise.toml")).unwrap();
+    assert!(mise.contains("acme.modules.release_intent.settings.changie"));
+    assert!(mise.contains("changie = \"1.27.0\""));
     assert_eq!(
         entries
             .iter()
@@ -1193,6 +1199,7 @@ fn invalid_release_intent_prerequisite_blocks_init_before_writes() {
     workspace.change(|config| {
         let release_intent: toml::Value = toml::from_str(
             "[modules.release_intent]\nenabled = true\nimplementation = \"changie\"\n\
+             [modules.release_intent.settings]\nchangie = \"1.27.0\"\n\
              [modules.release_intent.changie]\nversion_files = [\"Cargo.toml:package.version\"]\n\
              update_cargo_lock = false\n",
         )
@@ -1203,9 +1210,9 @@ fn invalid_release_intent_prerequisite_blocks_init_before_writes() {
         );
     });
     workspace.write(".changie.yaml", "changesDir: .changes\n");
-    workspace.write(".mise.toml", "[tools]\nchangie = \"latest\"\n");
+    workspace.write(".mise.toml", "[tools]\nchangie = \n");
 
-    workspace.rejects(&["init"], "exact pinned version");
+    workspace.rejects(&["init"], "valid UTF-8 TOML");
     assert!(!workspace.0.join(RECORD).exists());
     assert!(
         !workspace

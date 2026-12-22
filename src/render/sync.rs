@@ -4,6 +4,7 @@ use super::{
 };
 use crate::agent_catalog::agent_modules;
 use crate::presets::{self, LibraryInputs, Preset};
+use crate::settings::{self, Claim};
 use crate::{FactoryConfig, builtin_modules};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -38,6 +39,7 @@ pub struct SyncReport {
     pub removals: Vec<String>,
     pub metadata_changed: bool,
     pub notes: Vec<String>,
+    pub verify_mismatch: bool,
 }
 
 impl SyncReport {
@@ -47,6 +49,7 @@ impl SyncReport {
             && self.updates.is_empty()
             && self.removals.is_empty()
             && !self.metadata_changed
+            && !self.verify_mismatch
     }
 }
 
@@ -78,6 +81,14 @@ struct OwnershipRecord {
     format_version: u32,
     acme_version: String,
     entries: Vec<OwnedFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<Vec<Claim>>,
+}
+
+#[derive(Default)]
+struct OwnershipState {
+    entries: Vec<OwnedFile>,
+    settings: Vec<Claim>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -141,10 +152,13 @@ pub fn sync_repository_with_tools(
     let inventory = OwnershipInventory::builtin()?;
     reject_existing_ci_handoff(config, &root, &inventory)?;
     reject_existing_release_dist_handoff(config, &root, &inventory)?;
-    let plan = final_byte_plan(config, &root, compiled_inputs)
+    let settings = plan_settings(config, &root, &inventory, None)?;
+    let plan = final_byte_plan(config, &root, compiled_inputs, &settings.after)
         .map_err(|error| SyncError(error.to_string()))?;
     let mut changes = BTreeMap::new();
-    if let Some(record) = crate::external::prepare(config, &root, check, tools)? {
+    if let Some(record) = crate::external::prepare(config, &root, check, tools, &settings.after)
+        .map_err(|error| settings_error(error, &settings))?
+    {
         if record.before.as_ref() != Some(&record.after) {
             changes.insert(
                 crate::external::RECORD.to_owned(),
@@ -155,7 +169,57 @@ pub fn sync_repository_with_tools(
             );
         }
     }
-    synchronize_with_inventory(&root, check, changes, plan, &inventory)
+    synchronize_with_inventory(&root, check, changes, plan, &inventory, settings)
+}
+
+fn settings_error(error: SyncError, plan: &settings::Plan) -> SyncError {
+    let mut lines: Vec<_> = plan
+        .checks
+        .iter()
+        .filter(|(clean, _)| !clean)
+        .map(|(_, note)| note.clone())
+        .collect();
+    lines.push(error.0);
+    SyncError(lines.join("\n"))
+}
+
+fn plan_settings(
+    config: &FactoryConfig,
+    root: &Path,
+    inventory: &OwnershipInventory,
+    init_source: Option<&Path>,
+) -> Result<settings::Plan, SyncError> {
+    let old = inventory.read_record(read_regular(&root.join(RECORD))?.as_deref())?;
+    if old.settings.is_empty()
+        && config.settings.is_empty()
+        && !config
+            .modules
+            .release_intent
+            .as_ref()
+            .is_some_and(|m| m.enabled)
+        && !(config.modules.release.enabled
+            && config.modules.release.implementation
+                == Some(crate::config::ReleaseImplementation::CargoDist))
+    {
+        return Ok(settings::Plan::default());
+    }
+    let mut whole: BTreeSet<_> = old.entries.into_iter().map(|e| e.path).collect();
+    whole.extend(
+        super::build_render_plan(config)
+            .map_err(|e| SyncError(e.to_string()))?
+            .outputs
+            .into_iter()
+            .map(|o| o.path.to_owned()),
+    );
+    settings::plan(config, root, &old.settings, &whole, init_source)
+}
+
+pub fn setting_checks(
+    config: &FactoryConfig,
+    root: &Path,
+) -> Result<Vec<(bool, String)>, SyncError> {
+    let root = checked_root(root, "doctor")?;
+    Ok(plan_settings(config, &root, &OwnershipInventory::builtin()?, None)?.checks)
 }
 
 /// Initialize from explicitly approved bytes without replacing existing config.
@@ -184,35 +248,41 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     reject_initialized(&root)?;
     let mut changes = BTreeMap::new();
     crate::release::ownership_handoff(&config, &root)?;
+    let inventory = OwnershipInventory::builtin()?;
+    let settings = plan_settings(&config, &root, &inventory, Some(&path))?;
     if config.modules.release.enabled {
-        if let Some(bytes) = crate::release::init_starter(&config, &root)? {
-            changes.insert(
-                "dist-workspace.toml".to_owned(),
-                Change {
-                    before: None,
-                    after: Some(bytes),
-                },
-            );
-        }
+        crate::release::preflight_with_settings(&config, &root, &settings.after)?;
     }
-    let library_inputs = prepare_init(&config, preset, &root, &bytes, &mut changes)?;
+    let library_inputs = prepare_init(
+        &config,
+        preset,
+        &root,
+        &bytes,
+        &mut changes,
+        &settings.after,
+    )?;
     let plan = m2_byte_plan_with_inputs(&render_plan, preset, library_inputs.as_ref())
         .map_err(|error| SyncError(error.to_string()))?;
-    let mut report = synchronize_with_changes(&root, false, changes, plan)?;
+    let mut report = synchronize_with_inventory(&root, false, changes, plan, &inventory, settings)?;
+    report.outputs.extend(
+        report
+            .updates
+            .iter()
+            .chain(&report.creates)
+            .filter(|path| {
+                Path::new(path).extension().is_some_and(|ext| ext == "toml")
+                    && *path != "factory/factory.toml"
+            })
+            .cloned(),
+    );
+    report.outputs.sort();
+    report.outputs.dedup();
     if config.modules.release.enabled
         && config.modules.release.implementation
             == Some(crate::config::ReleaseImplementation::CargoDist)
     {
-        if report
-            .creates
-            .iter()
-            .any(|path| path == "dist-workspace.toml")
-        {
-            report.outputs.push("dist-workspace.toml".into());
-            report.outputs.sort();
-        }
         report.notes.push(format!(
-            "Cargo-dist config is project-owned, including any one-time starter. Run `{}`, then `acme sync` with cargo-dist {} installed to validate and record external-file hashes; review the config, generated .github/workflows/release.yml and factory/external-files.json before use. Acme never generates or owns cargo-dist files. Generated plan/build jobs inherit contents: write. Disabling automatic_handoff_enabled does not disable direct manual cargo-dist releases or cancel existing runs.",
+            "Cargo-dist config is project-owned except for cargo-dist-version and dispatch-releases. Run `{}`, then `acme sync` with cargo-dist {} installed to validate and record external-file hashes; review the config, generated .github/workflows/release.yml and factory/external-files.json before use. Acme never generates or owns cargo-dist workflows. Generated plan/build jobs inherit contents: write. Disabling automatic_handoff_enabled does not disable direct manual cargo-dist releases or cancel existing runs.",
             crate::release::GENERATE,
             crate::release::DIST_VERSION
         ));
@@ -247,13 +317,27 @@ pub fn checked_root(root: &Path, label: &str) -> Result<PathBuf, SyncError> {
     Ok(root)
 }
 
-fn synchronize_with_changes(
-    root: &Path,
-    check: bool,
-    changes: BTreeMap<String, Change>,
-    plan: BytePlan,
-) -> Result<SyncReport, SyncError> {
-    synchronize_with_inventory(root, check, changes, plan, &OwnershipInventory::builtin()?)
+fn add_settings(
+    changes: &mut BTreeMap<String, Change>,
+    entries: &[OwnedFile],
+    settings: &mut settings::Plan,
+) -> Result<(), SyncError> {
+    for (path, after) in std::mem::take(&mut settings.after) {
+        let before = settings.before.remove(&path);
+        if desired_path_collision(entries, &path) || changes.contains_key(&path) {
+            return Err(SyncError(format!(
+                "whole-file ownership and setting ownership overlap at {path}"
+            )));
+        }
+        changes.insert(
+            path,
+            Change {
+                before,
+                after: Some(after),
+            },
+        );
+    }
+    Ok(())
 }
 
 fn synchronize_with_inventory(
@@ -262,6 +346,7 @@ fn synchronize_with_inventory(
     mut changes: BTreeMap<String, Change>,
     plan: BytePlan,
     inventory: &OwnershipInventory,
+    mut settings: settings::Plan,
 ) -> Result<SyncReport, SyncError> {
     let record_path = root.join(RECORD);
     let old_bytes = read_regular(&record_path)?;
@@ -284,7 +369,7 @@ fn synchronize_with_inventory(
         });
         desired.insert(path, output.contents);
     }
-    for entry in old {
+    for entry in old.entries {
         let before = read_regular(&root.join(&entry.path))?;
         if let Some(bytes) = &before {
             if hash(bytes) != entry.sha256 {
@@ -311,8 +396,10 @@ fn synchronize_with_inventory(
             );
         }
     }
+    add_settings(&mut changes, &entries, &mut settings)?;
     let record = OwnershipRecord {
-        format_version: 1,
+        format_version: if settings.records.is_empty() { 1 } else { 2 },
+        settings: (!settings.records.is_empty()).then_some(settings.records),
         acme_version: plan.acme_version.to_owned(),
         entries,
     };
@@ -330,7 +417,13 @@ fn synchronize_with_inventory(
         updates: Vec::new(),
         removals: Vec::new(),
         metadata_changed: old_bytes.as_ref() != Some(&new_bytes),
-        notes: Vec::new(),
+        notes: settings
+            .checks
+            .into_iter()
+            .filter(|(clean, _)| check || !clean)
+            .map(|(_, note)| note)
+            .collect(),
+        verify_mismatch: settings.mismatch,
     };
     for (path, change) in &changes {
         match (&change.before, &change.after) {
@@ -349,7 +442,14 @@ fn synchronize_with_inventory(
         old_bytes.as_deref(),
         report.metadata_changed.then_some(new_bytes.as_slice()),
     )?;
+    if report.verify_mismatch {
+        return Err(SyncError(report.to_string()));
+    }
     Ok(report)
+}
+
+fn desired_path_collision(entries: &[OwnedFile], path: &str) -> bool {
+    entries.iter().any(|e| e.path.eq_ignore_ascii_case(path))
 }
 
 fn reject_existing_ci_handoff(
@@ -363,6 +463,7 @@ fn reject_existing_ci_handoff(
     let record_path = root.join(RECORD);
     let old = inventory.read_record(read_regular(&record_path)?.as_deref())?;
     let owned_ci: Vec<&str> = old
+        .entries
         .iter()
         .filter(|entry| entry.module == "ci")
         .map(|entry| entry.path.as_str())
@@ -388,7 +489,11 @@ fn reject_existing_release_dist_handoff(
     }
     let record_path = root.join(RECORD);
     let old = inventory.read_record(read_regular(&record_path)?.as_deref())?;
-    if old.iter().any(|entry| entry.path == "dist-workspace.toml") {
+    if old
+        .entries
+        .iter()
+        .any(|entry| entry.path == "dist-workspace.toml")
+    {
         return Err(SyncError(format!(
             "ownership handoff required: {RECORD} owns project-owned dist-workspace.toml; preserve its bytes and remove its ownership manually after owner review before running acme sync"
         )));
@@ -417,36 +522,44 @@ fn prepare_init(
     root: &Path,
     bytes: &[u8],
     changes: &mut BTreeMap<String, Change>,
+    settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Option<LibraryInputs>, SyncError> {
-    crate::release_intent::preflight(config, root).map_err(SyncError)?;
+    crate::release_intent::preflight_with_settings(config, root, settings).map_err(SyncError)?;
     let library_inputs = if config.modules.ci.enabled {
         match preset {
             Preset::RustCli => {
                 if config.modules.ci.management == CiManagement::Existing {
-                    presets::preflight_existing_cli(root)?;
+                    presets::preflight_existing_cli_with_settings(root, settings)?;
                 } else {
-                    init::preflight(config, root)?;
+                    init::preflight(config, root, settings)?;
                 }
                 None
             }
-            Preset::RustLibrary => Some(presets::preflight_library(root)?),
+            Preset::RustLibrary => Some(presets::preflight_library_with_settings(root, settings)?),
             Preset::GleamLibrary => {
                 if config.modules.ci.management == CiManagement::Generated {
-                    presets::preflight_gleam_generated(
+                    presets::preflight_gleam_generated_with_settings(
                         root,
                         config.modules.ci.effective_implementation(),
+                        settings,
                     )?;
                 } else {
-                    presets::preflight_gleam(root)?;
+                    presets::preflight_gleam_with_settings(root, settings)?;
                 }
                 None
             }
             Preset::Mixed => {
-                presets::preflight_mixed(root, &config.languages, config.modules.ci.management)?;
+                presets::preflight_mixed_with_settings(
+                    root,
+                    &config.languages,
+                    config.modules.ci.management,
+                    settings,
+                )?;
                 if config.modules.ci.management == CiManagement::Generated {
-                    presets::preflight_gleam_generated(
+                    presets::preflight_gleam_generated_with_settings(
                         root,
                         config.modules.ci.effective_implementation(),
+                        settings,
                     )?;
                 }
                 None
@@ -561,13 +674,14 @@ impl OwnershipInventory {
         Self::new(current, retired)
     }
 
-    fn read_record(&self, bytes: Option<&[u8]>) -> Result<Vec<OwnedFile>, SyncError> {
+    fn read_record(&self, bytes: Option<&[u8]>) -> Result<OwnershipState, SyncError> {
         let Some(bytes) = bytes else {
-            return Ok(Vec::new());
+            return Ok(OwnershipState::default());
         };
         let record: OwnershipRecord = serde_json::from_slice(bytes)
             .map_err(|error| SyncError(format!("malformed ownership record: {error}")))?;
-        if record.format_version != 1 {
+        let settings = record.settings.unwrap_or_default();
+        if record.format_version != if settings.is_empty() { 1 } else { 2 } {
             return Err(SyncError(format!(
                 "unsupported ownership record format version: {}",
                 record.format_version
@@ -614,7 +728,19 @@ impl OwnershipInventory {
                 )));
             }
         }
-        Ok(record.entries)
+        settings::validate_claims(&settings)?;
+        for claim in &settings {
+            if desired_path_collision(&record.entries, &claim.path) {
+                return Err(SyncError(format!(
+                    "whole-file ownership and setting ownership overlap at {}",
+                    claim.path
+                )));
+            }
+        }
+        Ok(OwnershipState {
+            entries: record.entries,
+            settings,
+        })
     }
 }
 
@@ -628,6 +754,7 @@ pub fn verified_managed_files(
 ) -> Result<BTreeMap<String, Vec<u8>>, SyncError> {
     OwnershipInventory::builtin()?
         .read_record(Some(record))?
+        .entries
         .into_iter()
         .map(|entry| {
             let bytes = read_regular(&root.join(&entry.path))?

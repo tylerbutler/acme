@@ -1,6 +1,7 @@
 use super::library::{
     directory_entries, error, feature_names, literal, parse_toml, read_toml, require_source,
-    validate_cargo_config, validate_lockfile, validate_manifest_dependencies, version,
+    validate_cargo_config_with_settings, validate_lockfile, validate_manifest_dependencies,
+    version,
 };
 use crate::render::{SyncError, checked_root, read_regular};
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,12 +9,19 @@ use std::path::{Component, Path};
 use toml::Value;
 
 pub fn preflight_existing_cli(root: &Path) -> Result<(), SyncError> {
+    preflight_existing_cli_with_settings(root, &BTreeMap::new())
+}
+
+pub fn preflight_existing_cli_with_settings(
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), SyncError> {
     let root = checked_root(root, "CLI")?;
-    let manifest = read_toml(&root, "Cargo.toml")?;
+    let manifest = read_toml(&root, "Cargo.toml", settings)?;
     validate_manifest(&root, &manifest)?;
-    validate_lockfile(&read_toml(&root, "Cargo.lock")?)?;
-    validate_toolchain(&root)?;
-    validate_cargo_config(&root)?;
+    validate_lockfile(&read_toml(&root, "Cargo.lock", settings)?)?;
+    validate_toolchain(&root, settings)?;
+    validate_cargo_config_with_settings(&root, settings)?;
     validate_directory_targets(&root, &manifest)?;
     Ok(())
 }
@@ -200,9 +208,9 @@ fn validate_build_script(root: &Path, package: &toml::Table) -> Result<(), SyncE
     Ok(())
 }
 
-fn validate_toolchain(root: &Path) -> Result<(), SyncError> {
+fn validate_toolchain(root: &Path, settings: &BTreeMap<String, Vec<u8>>) -> Result<(), SyncError> {
     let legacy = read_regular(&root.join("rust-toolchain"))?;
-    let modern = read_regular(&root.join("rust-toolchain.toml"))?;
+    let modern = super::read_with_settings(root, "rust-toolchain.toml", settings)?;
     if legacy.is_some() && modern.is_some() {
         return Err(error("use only one Rust toolchain file"));
     }

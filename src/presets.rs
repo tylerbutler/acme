@@ -1,11 +1,32 @@
 use crate::FactoryConfig;
 use crate::config::{CiImplementation, CiManagement};
 use crate::render::RenderPlanError;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 mod existing_cli;
 mod library;
-pub use existing_cli::preflight_existing_cli;
-pub use library::{LibraryInputs, preflight_library, validate_cargo_config};
+pub use existing_cli::{preflight_existing_cli, preflight_existing_cli_with_settings};
+pub use library::{
+    LibraryInputs, preflight_library, preflight_library_with_settings,
+    validate_cargo_config_with_settings,
+};
+
+// The settings planner has already checked the target paths. Other prerequisites
+// (including lockfiles and workflows) must still come from the checkout.
+pub fn read_with_settings<'a>(
+    root: &Path,
+    path: &str,
+    settings: &'a BTreeMap<String, Vec<u8>>,
+) -> Result<Option<Cow<'a, [u8]>>, crate::render::SyncError> {
+    if Path::new(path).extension().is_some_and(|ext| ext == "toml")
+        && let Some(bytes) = settings.get(path)
+    {
+        return Ok(Some(Cow::Borrowed(bytes)));
+    }
+    Ok(crate::render::read_regular(&root.join(path))?.map(Cow::Owned))
+}
 
 pub const LIBRARY_COMMANDS: [&str; 4] = [
     "cargo fmt --all -- --check",
@@ -187,6 +208,15 @@ pub(crate) fn preflight_mixed(
     languages: &[String],
     ci_management: CiManagement,
 ) -> Result<(), crate::render::SyncError> {
+    preflight_mixed_with_settings(root, languages, ci_management, &BTreeMap::new())
+}
+
+pub fn preflight_mixed_with_settings(
+    root: &Path,
+    languages: &[String],
+    ci_management: CiManagement,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), crate::render::SyncError> {
     let root = crate::render::checked_root(root, "mixed")?;
     if ci_management == CiManagement::Existing {
         crate::render::read_regular(&root.join(".github/workflows/ci.yml"))?.ok_or_else(|| {
@@ -198,11 +228,11 @@ pub(crate) fn preflight_mixed(
     let has_gleam = languages.iter().any(|language| language == "gleam");
     let has_rust = languages.iter().any(|language| language == "rust");
     if has_gleam {
-        crate::render::read_regular(&root.join("gleam.toml"))?.ok_or_else(|| {
+        read_with_settings(&root, "gleam.toml", settings)?.ok_or_else(|| {
             crate::render::SyncError("missing gleam.toml; prepare the authored file".into())
         })?;
     } else if has_rust {
-        crate::render::read_regular(&root.join("Cargo.toml"))?.ok_or_else(|| {
+        read_with_settings(&root, "Cargo.toml", settings)?.ok_or_else(|| {
             crate::render::SyncError("missing Cargo.toml; prepare the authored file".into())
         })?;
     }
@@ -217,8 +247,16 @@ pub(crate) fn preflight_gleam_generated(
     root: &std::path::Path,
     implementation: CiImplementation,
 ) -> Result<(), crate::render::SyncError> {
+    preflight_gleam_generated_with_settings(root, implementation, &BTreeMap::new())
+}
+
+pub fn preflight_gleam_generated_with_settings(
+    root: &Path,
+    implementation: CiImplementation,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), crate::render::SyncError> {
     let root = crate::render::checked_root(root, "gleam")?;
-    let bytes = crate::render::read_regular(&root.join("gleam.toml"))?.ok_or_else(|| {
+    let bytes = read_with_settings(&root, "gleam.toml", settings)?.ok_or_else(|| {
         crate::render::SyncError("missing gleam.toml; prepare the authored file".into())
     })?;
     let text = std::str::from_utf8(&bytes)
@@ -251,7 +289,7 @@ pub(crate) fn preflight_gleam_generated(
             }
             let mut mise_count = 0usize;
             for path in [".mise.toml", "mise.toml"] {
-                if let Some(mise_bytes) = crate::render::read_regular(&root.join(path))? {
+                if let Some(mise_bytes) = read_with_settings(&root, path, settings)? {
                     let mise_text = std::str::from_utf8(&mise_bytes).map_err(|_| {
                         crate::render::SyncError(format!("{path} must be valid UTF-8"))
                     })?;
@@ -282,9 +320,16 @@ pub(crate) fn preflight_gleam_generated(
     reason = "preflight is an internal contract"
 )]
 pub(crate) fn preflight_gleam(root: &std::path::Path) -> Result<(), crate::render::SyncError> {
+    preflight_gleam_with_settings(root, &BTreeMap::new())
+}
+
+pub fn preflight_gleam_with_settings(
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), crate::render::SyncError> {
     let root = crate::render::checked_root(root, "library")?;
     for path in ["gleam.toml", ".github/workflows/ci.yml"] {
-        crate::render::read_regular(&root.join(path))?.ok_or_else(|| {
+        read_with_settings(&root, path, settings)?.ok_or_else(|| {
             crate::render::SyncError(format!("missing {path}; prepare the authored file"))
         })?;
     }
@@ -332,3 +377,59 @@ fn validate_existing_ci(config: &FactoryConfig) -> Result<(), RenderPlanError> {
 #[cfg(test)]
 #[path = "../tests/support/presets.rs"]
 mod tests;
+
+#[cfg(test)]
+mod candidate_tests {
+    use super::*;
+
+    #[test]
+    fn library_uses_planned_channel_without_changing_checkout_preflight() {
+        let root = Path::new("tests/fixtures/rust-library");
+        let settings = BTreeMap::from([(
+            String::from("rust-toolchain.toml"),
+            b"[toolchain]\nchannel = '1.90'\ncomponents = ['rustfmt', 'clippy']".to_vec(),
+        )]);
+        let planned = preflight_library_with_settings(root, &settings).unwrap();
+        assert_eq!(planned.channel, "1.90");
+        assert_eq!(preflight_library(root).unwrap().channel, "1.89");
+    }
+
+    #[test]
+    fn rust_preflights_reject_a_planned_workspace() {
+        let root = Path::new("tests/fixtures/rust-library");
+        let settings = BTreeMap::from([(
+            String::from("Cargo.toml"),
+            b"[package]\nname = 'example'\n[workspace]".to_vec(),
+        )]);
+        for error in [
+            preflight_library_with_settings(root, &settings).unwrap_err(),
+            preflight_existing_cli_with_settings(root, &settings).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("workspaces"), "{error}");
+        }
+    }
+
+    #[test]
+    fn trellis_checks_both_planned_tables() {
+        let root = Path::new("tests/fixtures/rust-library");
+        let mut settings = BTreeMap::from([
+            (String::from("gleam.toml"), b"[tools.trellis]".to_vec()),
+            (String::from(".mise.toml"), b"[tools]".to_vec()),
+        ]);
+        let check = |settings: &BTreeMap<String, Vec<u8>>| {
+            preflight_gleam_generated_with_settings(
+                root,
+                CiImplementation::TrellisWorkspace,
+                settings,
+            )
+        };
+        check(&settings).unwrap();
+        settings.insert(".mise.toml".into(), b"[other]".to_vec());
+        assert!(
+            check(&settings)
+                .unwrap_err()
+                .to_string()
+                .contains("[tools]")
+        );
+    }
+}

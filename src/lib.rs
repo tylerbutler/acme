@@ -17,6 +17,7 @@ mod presets;
 mod release;
 pub(crate) mod release_intent;
 pub mod render;
+mod settings;
 
 pub use catalog::{BuiltinModule, ConfigBinding, ModuleAsset, builtin_modules};
 pub use config::{ConfigError, CoordinatorConfig, FactoryConfig};

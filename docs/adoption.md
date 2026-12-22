@@ -287,6 +287,9 @@ In the complete baseline config, add **one** of these alternatives:
 enabled = true
 implementation = "changie"
 
+[acme.modules.release_intent.settings]
+changie = "1.27.0"
+
 [acme.modules.release_intent.changie]
 version_files = ["Cargo.toml:package.version"]
 update_cargo_lock = true
@@ -294,8 +297,8 @@ update_cargo_lock = true
 
 Use this for a supported Rust project with a project-owned `.changie.yaml`,
 changelog, change fragments, version file and pinned `rust-toolchain.toml`.
-Pin Changie to an exact version in the single root `mise.toml` or `.mise.toml`.
-For example, an existing tools table can contain `changie = "1.27.0"`.
+Set `settings.changie` to the exact version Acme should manage in the
+single root `mise.toml` or `.mise.toml`.
 
 If `.changie.yaml` is missing, **back up any existing `CHANGELOG.md` first**.
 Changie can overwrite it even without `--force`. Run `changie init` at the
@@ -313,18 +316,25 @@ For a supported Gleam library that already uses Trellis:
 enabled = true
 implementation = "trellis"
 
+[acme.modules.release_intent.settings]
+trellis = "1.8.2"
+
 [acme.modules.release_intent.trellis]
 release_mode = "git_only"
 ```
 
 Author `[tools.trellis]` and the native changelog settings in `gleam.toml`.
-Pin an exact Trellis version in the single root mise config under either
+Acme manages the exact `settings.trellis` pin in the single root mise config under either
 `tools.trellis` or `tools."github:tylerbutler/trellis"`, not both.
 Other supported modes are `hex` and `mixed`. These select the intent tool's
 release mode; preparation does not publish.
 
-Both alternatives own only `.github/workflows/changelog-check.yml` and
-`.github/workflows/release-intent.yml`. They leave tool configs, fragments,
+When upgrading, add the matching `settings` table above. First merge an exact
+pin in the trusted base branch if it still uses `latest`. A pin only in the
+PR head cannot satisfy the trusted-base check.
+
+Both alternatives own the selected pin, `.github/workflows/changelog-check.yml` and
+`.github/workflows/release-intent.yml`. They leave other tool settings, fragments,
 version files and release-execution workflows project-owned. Local preflight
 checks files and pins without running release tools, validating all changelog
 semantics or migrating one implementation's inputs.
@@ -343,6 +353,32 @@ include push/manual triggers and have no Acme staging flag: agree on activation
 The owner must approve live runs and check coexistence with the publisher.
 See the [release-intent contract](specs/0026-release-intent-module.md)
 for configuration and workflow permission details.
+
+## Manage individual TOML settings
+
+Use `[[acme.settings]]` for additional keys in existing project files:
+
+```toml
+[[acme.settings]]
+file = "mise.toml"
+key = "tools.just"
+mode = "managed"
+value = "1.43.0"
+
+[[acme.settings]]
+file = "Cargo.toml"
+key = "package.publish"
+mode = "verify"
+value = false
+```
+
+Preview with `acme sync --check`. `init` and `sync` replace local edits to
+managed values, add guidance comments and record the claims in format 2 of
+`factory/managed-files.json`. A table value owns the entire subtree. Do not
+overlap another claim or a managed file. Removing a claim leaves its value
+in place. Verify-only mismatches fail checks and commands but do not block
+other managed writes. `doctor` reports drift; `doctor --fix` never edits
+these files. `render` checks module prerequisites without copying the files.
 
 ## Publish GitHub Releases
 
@@ -365,10 +401,16 @@ automatic_handoff_enabled = false
 The project owns `dist-workspace.toml` or root `[package.metadata.dist]`.
 Targets, binaries, includes, installers, archives, checksums and publishing
 settings belong there, not in factory config. `init` can seed missing config
-once; it preserves compatible existing bytes and does not run Cargo or the
-generator. The starter stays outside Acme's managed inventory. Keep
+once and does not run Cargo or the generator. `init` and `sync` manage only
+`cargo-dist-version = "0.32.0"` and `dispatch-releases = true` and their
+guidance comments. They preserve unrelated settings and formatting. Keep
 `publish = false`; cargo-dist needs `dist = true` for that package. Supply an
 authored `[profile.dist]` with `inherits = "release"` when requested.
+
+Prefer `dist-workspace.toml`. Acme recognizes root `[package.metadata.dist]`,
+but cargo-dist 0.32.0 rejects metadata-only CI configuration during generation.
+If that check fails, move the CI settings to `dist-workspace.toml` and
+regenerate the publisher. Sync does not bypass the generator or migrate files.
 
 Run the pinned generator locally after setup or packaging changes:
 
@@ -436,10 +478,10 @@ snapshot paths in `.gitattributes` and convert existing files before sync.
 Avoid content-changing Git filters on these paths. Acme never rewrites line
 endings to make hashes match.
 
-Acme owns only `.github/workflows/acme-release.yml`,
+In addition to the two fixed settings, Acme owns `.github/workflows/acme-release.yml`,
 `.github/workflows/acme-release-check.yml`,
 `.github/workflows/acme-release-status.yml` and `.github/acme/release.py`.
-Render and sync do not generate or reconcile cargo-dist files. Disabling Acme
+Render and sync do not generate or reconcile cargo-dist's publisher. Disabling Acme
 does not disable cargo-dist's publisher. Use the same render/check/review/sync
 flow as above for Acme integration assets.
 

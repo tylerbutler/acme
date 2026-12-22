@@ -4,6 +4,105 @@ use serde_json::Value;
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 
 #[test]
+fn project_settings_validate_targets_and_preserve_value_types() {
+    let validator = jsonschema::validator_for(&factory_schema().to_value()).unwrap();
+    let legacy = FactoryConfig::from_toml(FACTORY).unwrap();
+    assert!(
+        serde_json::to_value(&legacy)
+            .unwrap()
+            .get("settings")
+            .is_none()
+    );
+    let claim = r#"[[acme.settings]]
+file = "mise.toml"
+key = 'tools."npm:@biomejs/biome"'
+mode = "managed"
+value = { versions = [1, 1.0, true, { label = "stable" }] }"#;
+    let input = format!("{FACTORY}\n{claim}");
+    let config = FactoryConfig::from_toml(&input).unwrap();
+    assert_ne!(legacy, config);
+    let serialized = serde_json::to_value(config).unwrap();
+    let versions = &serialized["settings"][0]["value"]["versions"];
+    assert!(versions[0].is_i64());
+    assert!(versions[1].is_f64());
+    assert_eq!(versions[3]["label"], "stable");
+    for mode in ["managed", "verify"] {
+        let input = input.replace("\"managed\"", &format!("\"{mode}\""));
+        FactoryConfig::from_toml(&input).unwrap();
+        assert!(validator.is_valid(&toml::from_str::<Value>(&input).unwrap()));
+    }
+    for invalid in [
+        claim.replace("managed", "unmanaged"),
+        claim.replace("mise.toml", "mise.json"),
+        claim.replace("mise.toml", "../mise.toml"),
+        claim.replace("mise.toml", "factory/factory.toml"),
+        claim.replace("mise.toml", "foo//bar.toml"),
+        claim.replace("mise.toml", "sub/.GIT/config.toml"),
+        claim.replace("mise.toml", ".git/config.toml"),
+        claim.replace("tools.", "tools.."),
+        format!("{claim}\nblock = 'extra'"),
+        format!("{claim}\nformat = 'toml'"),
+        claim.split("value =").next().unwrap().to_owned(),
+    ] {
+        let input = format!("{FACTORY}\n{invalid}");
+        assert!(FactoryConfig::from_toml(&input).is_err(), "{invalid}");
+        assert!(
+            !validator.is_valid(&toml::from_str::<Value>(&input).unwrap()),
+            "{invalid}"
+        );
+    }
+    for unsupported in ["nan", "inf", "-inf", "2026-01-01"] {
+        let input = input.replace("1.0, true", &format!("{unsupported}, true"));
+        assert!(FactoryConfig::from_toml(&input).is_err());
+        assert!(!validator.is_valid(&toml::from_str::<Value>(&input).unwrap()));
+    }
+}
+
+#[test]
+fn release_intent_settings_require_only_the_selected_enabled_pin() {
+    let validator = jsonschema::validator_for(&factory_schema().to_value()).unwrap();
+    for (tool, other, fields) in [
+        (
+            "changie",
+            "trellis",
+            "version_files = ['Cargo.toml:package.version']",
+        ),
+        ("trellis", "changie", "release_mode = 'hex'"),
+    ] {
+        let base = format!(
+            "{FACTORY}\n[acme.modules.release_intent]\nenabled = true\nimplementation = '{tool}'\n[acme.modules.release_intent.{tool}]\n{fields}"
+        );
+        let error = FactoryConfig::from_toml(&base).unwrap_err().to_string();
+        assert!(
+            error.contains("[acme.modules.release_intent.settings]") && error.contains(tool),
+            "{error}"
+        );
+        assert!(!validator.is_valid(&toml::from_str::<Value>(&base).unwrap()));
+        let disabled = base.replace(
+            "enabled = true\nimplementation = '",
+            "enabled = false\nimplementation = '",
+        );
+        FactoryConfig::from_toml(&disabled).unwrap();
+        assert!(validator.is_valid(&toml::from_str::<Value>(&disabled).unwrap()));
+        for (setting, valid) in [
+            (format!("{tool} = 'v1.2.3-rc.1+build'"), true),
+            (format!("{tool} = 'latest'"), false),
+            (format!("{tool} = 123"), false),
+            (format!("{tool} = '1.2.3'\n{other} = '1.2.3'"), false),
+            (format!("{tool} = '1.2.3'\nunknown = true"), false),
+        ] {
+            let input = format!("{base}\n[acme.modules.release_intent.settings]\n{setting}");
+            assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid, "{setting}");
+            assert_eq!(
+                validator.is_valid(&toml::from_str::<Value>(&input).unwrap()),
+                valid,
+                "{setting}"
+            );
+        }
+    }
+}
+
+#[test]
 fn bootstrap_metadata_is_optional_but_present_tables_remain_strict() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();

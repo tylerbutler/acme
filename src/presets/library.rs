@@ -13,12 +13,19 @@ pub struct LibraryInputs {
 }
 
 pub fn preflight_library(root: &Path) -> Result<LibraryInputs, SyncError> {
+    preflight_library_with_settings(root, &BTreeMap::new())
+}
+
+pub fn preflight_library_with_settings(
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<LibraryInputs, SyncError> {
     let root = checked_root(root, "library")?;
-    let manifest = read_toml(&root, "Cargo.toml")?;
+    let manifest = read_toml(&root, "Cargo.toml", settings)?;
     let msrv = validate_manifest(&root, &manifest)?;
-    let inputs = validate_toolchain(&root, msrv)?;
-    validate_lockfile(&read_toml(&root, "Cargo.lock")?)?;
-    validate_cargo_config(&root)?;
+    let inputs = validate_toolchain(&root, msrv, settings)?;
+    validate_lockfile(&read_toml(&root, "Cargo.lock", settings)?)?;
+    validate_cargo_config_with_settings(&root, settings)?;
     Ok(inputs)
 }
 
@@ -413,11 +420,15 @@ struct Toolchain {
     profile: Option<String>,
 }
 
-fn validate_toolchain(root: &Path, msrv: (u64, u64)) -> Result<LibraryInputs, SyncError> {
+fn validate_toolchain(
+    root: &Path,
+    msrv: (u64, u64),
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<LibraryInputs, SyncError> {
     if read_regular(&root.join("rust-toolchain"))?.is_some() {
         return Err(error("Rust library requires only rust-toolchain.toml"));
     }
-    let value = read_toml(root, "rust-toolchain.toml")?;
+    let value = read_toml(root, "rust-toolchain.toml", settings)?;
     let file: ToolchainFile = value
         .try_into()
         .map_err(|source| error(&format!("invalid rust-toolchain.toml: {source}")))?;
@@ -491,11 +502,14 @@ struct NetConfig {
     retry: Option<u64>,
 }
 
-pub fn validate_cargo_config(root: &Path) -> Result<(), SyncError> {
+pub fn validate_cargo_config_with_settings(
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), SyncError> {
     if read_regular(&root.join(".cargo/config"))?.is_some() {
         return Err(error("legacy .cargo/config is unsupported"));
     }
-    let Some(bytes) = read_regular(&root.join(".cargo/config.toml"))? else {
+    let Some(bytes) = super::read_with_settings(root, ".cargo/config.toml", settings)? else {
         return Ok(());
     };
     let config: CargoConfig = parse_toml(&bytes, ".cargo/config.toml")?
@@ -552,8 +566,14 @@ pub(super) fn require_source(root: &Path, path: &str) -> Result<(), SyncError> {
     Ok(())
 }
 
-pub(super) fn read_toml(root: &Path, path: &str) -> Result<Value, SyncError> {
-    parse_toml(&required(root, path)?, path)
+pub(super) fn read_toml(
+    root: &Path,
+    path: &str,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<Value, SyncError> {
+    let bytes = super::read_with_settings(root, path, settings)?
+        .ok_or_else(|| error(&format!("missing Cargo prerequisite {path}")))?;
+    parse_toml(&bytes, path)
 }
 
 pub(super) fn parse_toml(bytes: &[u8], path: &str) -> Result<Value, SyncError> {

@@ -550,6 +550,10 @@ fn slice_d_changie_prepare_command_renders_post_batch_and_rejects_unsafe() {
                 "implementation".to_owned(),
                 toml::Value::String("changie".to_owned()),
             ),
+            (
+                "settings".to_owned(),
+                toml::toml! { changie = "1.24.0" }.into(),
+            ),
             ("changie".to_owned(), changie),
         ]
         .into_iter()
@@ -629,6 +633,10 @@ fn slice_d_trellis_release_intent_works_for_workspace_and_mixed_native_repos() {
             (
                 "implementation".to_owned(),
                 toml::Value::String("trellis".to_owned()),
+            ),
+            (
+                "settings".to_owned(),
+                toml::toml! { trellis = "0.5.0" }.into(),
             ),
             ("trellis".to_owned(), trellis),
         ]

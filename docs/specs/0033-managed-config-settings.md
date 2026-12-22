@@ -1,6 +1,7 @@
 # Managed settings in project-owned config files
 
-**Status: proposed for owner review. Generalizes
+**Status: merged in #278. Phase 1 includes the owner-approved #301
+amendment to this spec and spec 0020 at `be8f32e`. Generalizes
 [spec 0030](0030-changie-pin-ownership.md). Merging this spec authorizes
 implementation of all three delivery phases below under the merged-spec rule
 in `AGENTS.md`, with no further owner approval. See
@@ -175,6 +176,27 @@ implementation. This is a breaking change for existing configs, including
 acme's own `factory/factory.toml`. After the upgrade, their validation fails
 with an error that names the table and key to add. If the value equals the
 current pin, the first sync adds only the marker and the record.
+
+### Fixed cargo-dist settings (#301)
+
+An enabled `release` module using `cargo-dist` declares two managed settings
+whose only supported values come from the integration, not factory config:
+`cargo-dist-version = "0.32.0"` and `dispatch-releases = true`.
+Claim the keys in `[dist]` of `dist-workspace.toml` when present; otherwise
+use `[package.metadata.dist]` in root `Cargo.toml`. Only the existing spec
+0020 `init` starter may supply a missing file. Keep override restrictions.
+The owner is `release` and the setting is the native key name. Use this
+marker instead of directing users to a nonexistent factory field:
+
+```toml
+# Managed by Acme. The cargo-dist integration requires <setting>.
+```
+
+Apply the same collision, preview, drift, record and relinquishment rules
+as for pins. Keep optional settings with valid defaults and multi-value
+constraints validation-only. Validate the proposed inputs with the pinned
+generator before sync writes and record the validated candidate hashes.
+Neither a claim nor its removal gives Acme ownership of a publisher.
 
 ## Values
 
@@ -418,6 +440,10 @@ Later implementation tests use local fixtures and compare whole checkout bytes:
    `block`, missing required module settings and settings that the selected
    implementation does not declare.
 10. `just check` passes.
+11. **Fixed release settings:** both cargo-dist locations support insertion,
+    repair and clean repeat sync. Preserve unrelated config bytes. Read-only
+    checks report drift. Invalid packaging prerequisites or generator failure
+    prevent writes. Disabling leaves the native values intact.
 
 ## Non-goals
 

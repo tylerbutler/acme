@@ -58,6 +58,9 @@ enabled = {enabled}
 implementation = \"changie\"
 runs_on = \"{runner}\"
 
+[acme.modules.release_intent.settings]
+changie = \"1.27.0\"
+
 [acme.modules.release_intent.changie]
 version_files = [\"Cargo.toml:package.version\"]
 update_cargo_lock = false
@@ -73,6 +76,9 @@ fn trellis_config() -> String {
 [acme.modules.release_intent]
 enabled = true
 implementation = \"trellis\"
+
+[acme.modules.release_intent.settings]
+trellis = \"1.8.2\"
 
 [acme.modules.release_intent.trellis]
 release_mode = \"hex\"
@@ -139,6 +145,230 @@ fn assert_workflow_pins(workflow: &str) {
             "action reference needs a ratchet comment"
         );
     }
+}
+
+#[test]
+fn managed_trellis_repairs_drift_and_relinquishes_only_the_marker() {
+    let project = TempProject::new();
+    project.write("gleam.toml", "[tools.trellis]\n");
+    let path = project.0.join("mise.toml");
+    let original = "[tools.\"github:tylerbutler/trellis\"]\nversion = 'latest' # keep\nother = 1\n";
+    project.write("mise.toml", original);
+    let config = trellis_config();
+    assert!(!sync(&config, &project.0, true).unwrap().is_clean());
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    sync(&config, &project.0, false).unwrap();
+    let managed = fs::read_to_string(&path).unwrap();
+    assert!(managed.contains("acme.modules.release_intent.settings.trellis"));
+    assert!(managed.contains("version = '1.8.2' # keep"));
+    assert!(sync(&config, &project.0, true).unwrap().is_clean());
+    project.write("mise.toml", managed.replace("1.8.2", "latest"));
+    let report = sync(&config, &project.0, false).unwrap();
+    assert!(report.to_string().contains("local drift"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), managed);
+    sync(&base_factory(), &project.0, false).unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        original.replace("latest", "1.8.2")
+    );
+    let record: Value =
+        serde_json::from_slice(&fs::read(project.0.join("factory/managed-files.json")).unwrap())
+            .unwrap();
+    assert_eq!(record["format_version"], 1);
+    assert!(record.get("settings").is_none());
+}
+
+#[test]
+fn project_verify_mismatch_does_not_block_managed_changes() {
+    let project = TempProject::new();
+    let config = format!(
+        "{}\n{}",
+        base_factory(),
+        r#"
+    [[acme.settings]]
+    file = "other.toml"
+    key = 'tools."npm:a.b"'
+    mode = "managed"
+    value = [1, 2.5, true]
+    [[acme.settings]]
+    file = "other.toml"
+    key = "tools.keep"
+    mode = "verify"
+    value = false
+    "#
+    );
+    project.write("other.toml", "[tools]\nkeep = true\n");
+    let result = sync(&config, &project.0, false);
+    assert!(result.unwrap_err().contains("verify mismatch"));
+    let text = fs::read_to_string(project.0.join("other.toml")).unwrap();
+    assert!(text.contains("keep = true"));
+    assert_eq!(text.matches("# Managed by Acme").count(), 1);
+    assert!(!sync(&config, &project.0, true).unwrap().is_clean());
+    project.write("other.toml", text.replace("keep = true", "keep = false"));
+    assert!(sync(&config, &project.0, true).unwrap().is_clean());
+}
+
+#[test]
+fn changie_pin_tracks_local_edits_and_approved_updates_independently() {
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\njust = 'latest'\n");
+    let path = project.0.join("mise.toml");
+    let config = changie_config(true, "ubuntu-24.04");
+    let github = ReleaseGitHub {
+        response: Ok(vec![]),
+        calls: RefCell::new(vec![]),
+    };
+    let doctor = || {
+        let config = FactoryConfig::from_toml(&config).unwrap();
+        run_doctor_with_compiled_inputs(&config, &project.0, &github, None)
+    };
+    assert!(!check_doctor(&doctor(), "local.settings").passed);
+    sync(&config, &project.0, false).unwrap();
+    assert!(check_doctor(&doctor(), "local.settings").passed);
+    let managed = fs::read_to_string(&path).unwrap();
+    let no_marker = managed
+        .lines()
+        .filter(|line| !line.starts_with("# Managed"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    project.write("mise.toml", &no_marker);
+    assert!(!check_doctor(&doctor(), "local.settings").passed);
+    assert!(
+        sync(&config, &project.0, true)
+            .unwrap()
+            .to_string()
+            .contains("marker_changed=true")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), no_marker);
+    sync(&config, &project.0, false).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), managed);
+    let next = config.replace("1.27.0", "1.28.0");
+    assert!(
+        sync(&next, &project.0, true)
+            .unwrap()
+            .to_string()
+            .contains("approved update")
+    );
+    project.write("mise.toml", managed.replace("1.27.0", "1.26.0"));
+    assert!(
+        sync(&next, &project.0, false)
+            .unwrap()
+            .to_string()
+            .contains("local drift and approved update")
+    );
+    project.write("mise.toml", &managed);
+    let only_record = sync(&config, &project.0, false).unwrap();
+    assert!(only_record.metadata_changed && only_record.updates.is_empty());
+    project.write("mise.toml", "[tools]\njust = '1.43.0'\n");
+    sync(&config, &project.0, false).unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        managed.replace("latest", "1.43.0")
+    );
+}
+
+#[test]
+fn managed_project_markers_follow_each_key_after_local_deletion() {
+    let project = TempProject::new();
+    let mut config = base_factory();
+    for key in ["first", "second"] {
+        writeln!(
+            config,
+            "\n[[acme.settings]]\nfile='extra.toml'\nkey='{key}'\nmode='managed'\nvalue=1"
+        )
+        .unwrap();
+    }
+    project.write("extra.toml", "first = 1\nunrelated = 2\nsecond = 1\n");
+    sync(&config, &project.0, false).unwrap();
+    let file = project.0.join("extra.toml");
+    let managed = fs::read_to_string(&file).unwrap();
+    project.write("extra.toml", managed.replace("first = 1\n", ""));
+    sync(&config, &project.0, false).unwrap();
+    let restored = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        restored.matches("# Managed by Acme").count(),
+        2,
+        "{restored}"
+    );
+    sync(&base_factory(), &project.0, false).unwrap();
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        "first = 1\nunrelated = 2\nsecond = 1\n"
+    );
+}
+
+#[test]
+fn conflicting_claims_fail_before_installing_any_outputs() {
+    for (file, key) in [
+        ("mise.toml", "tools"),
+        ("mise.toml", "tools.changie.version"),
+        ("approved.toml", "x"),
+    ] {
+        let project = TempProject::new();
+        let original = "[tools]\nchangie = 'latest'\n";
+        changie_project(&project, "mise.toml", original);
+        project.write("approved.toml", format!("{}\n[[acme.settings]]\nfile = '{file}'\nkey = '{key}'\nmode = 'verify'\nvalue = 'test'\n",changie_config(true, "ubuntu-24.04")));
+        let config = FactoryConfig::load(project.0.join("approved.toml")).unwrap();
+        for check in [true, false] {
+            let error = acme::render::sync_repository(&config, &project.0, check)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("setting"), "{error}");
+            assert!(!project.0.join("factory").exists());
+            assert!(!project.0.join(".github").exists());
+            assert_eq!(
+                fs::read_to_string(project.0.join("mise.toml")).unwrap(),
+                original
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn changelog_check_rejects_a_head_only_pin_when_the_trusted_base_is_latest() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    let output = project.0.join("rendered");
+    render(&changie_config(true, "ubuntu-24.04"), &project.0, &output).unwrap();
+    let workflow =
+        fs::read_to_string(output.join(".github/workflows/changelog-check.yml")).unwrap();
+    let step = workflow
+        .split("      - name: ")
+        .find(|step| step.starts_with("Validate trusted Changie pin before setup\n"))
+        .unwrap();
+    let script = literal_block_scalar(step, "run").unwrap();
+    let runner = TempProject::new();
+    runner.write("acme-trusted-mise.toml", "[tools]\nchangie = \"latest\"\n");
+    let python = Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()
+        .unwrap();
+    assert!(python.status.success());
+    let python = String::from_utf8(python.stdout).unwrap();
+    runner.write(
+        "mise",
+        format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", python.trim()),
+    );
+    fs::set_permissions(runner.0.join("mise"), fs::Permissions::from_mode(0o755)).unwrap();
+    let output = Command::new("/bin/bash")
+        .args(["-euo", "pipefail", "-c", &script])
+        .current_dir(&project.0)
+        .env("PATH", &runner.0)
+        .env("RUNNER_TEMP", &runner.0)
+        .env("GITHUB_WORKSPACE", &project.0)
+        .env("GITHUB_ENV", runner.0.join("github-env"))
+        .env("GITHUB_OUTPUT", runner.0.join("github-output"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("Trusted mise config must define one exact Changie version.")
+    );
 }
 
 fn literal_block_scalar(yaml: &str, key: &str) -> Option<String> {
@@ -890,7 +1120,8 @@ fn sync_swaps_definitions_and_disables_only_stable_owned_workflows() {
     );
     project.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
     let swapped = sync(&trellis_config(), &project.0, false).unwrap();
-    assert_eq!(swapped.updates.len(), 2);
+    assert_eq!(swapped.updates.len(), 3);
+    assert!(swapped.updates.iter().any(|path| path == ".mise.toml"));
     let record: serde_json::Value =
         serde_json::from_slice(&fs::read(project.0.join("factory/managed-files.json")).unwrap())
             .unwrap();
