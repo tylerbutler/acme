@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.0] - 2026-12-22
+
+### Breaking
+
+- Enabled release intent now requires an exact Changie or Trellis version in `acme.modules.release_intent.settings`. Cargo-dist requires `dist-workspace.toml`; keep only package overrides in `Cargo.toml`. Init and sync manage release intent pins, the cargo-dist pin in an existing root mise file, fixed workspace settings and approved TOML claims. Use `sync --check` to preview changes.
+- Use module-owned exact versions for cargo-dist, Changie and Trellis. Remove the retired release_intent.settings table; init and sync restore supported native pins, and generated checks reject mismatched trusted-base versions before tool use.
+
+### Fixed
+
+- Restore automatic release handoff on merged pull requests without requiring a pull_request_target Actions policy exception.
+
 ## [0.9.1] - 2026-12-22
 
 ### Fixed
