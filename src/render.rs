@@ -909,16 +909,24 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         },
         ".github/workflows/ci.yml" => TemplateInputs::Ci {
             required_check: modules.ci.required_checks[0].clone(),
-            steps: modules
-                .ci
-                .step_names
-                .iter()
-                .zip(&modules.ci.commands)
-                .map(|(name, command)| CiStep {
-                    name: name.clone(),
-                    command: command.clone(),
-                })
-                .collect(),
+            steps: {
+                let mut steps = Vec::new();
+                if modules.release.enabled
+                    && modules.release.implementation == Some(ReleaseImplementation::CargoDist)
+                {
+                    steps.push(CiStep {
+                        name: "Release snapshot freshness".to_owned(),
+                        command: "python3 .github/acme/release.py check-snapshot".to_owned(),
+                    });
+                }
+                steps.extend(modules.ci.step_names.iter().zip(&modules.ci.commands).map(
+                    |(name, command)| CiStep {
+                        name: name.clone(),
+                        command: command.clone(),
+                    },
+                ));
+                steps
+            },
             implementation: modules.ci.effective_implementation(),
             msrv: modules.ci.msrv.clone(),
             gleam: modules.ci.gleam.clone(),

@@ -819,6 +819,36 @@ class SetupTests(HandoffFixture):
         with self.assertRaisesRegex(release.ReleaseError, "Homebrew requires"):
             release.local_dist(self.root)
 
+    def test_snapshot_cli_checks_checkout_without_tools_or_refreshing(self):
+        baseline = self.root / "factory/external-files.json"
+        cargo = self.root / "Cargo.toml"
+        recorded, original = baseline.read_bytes(), cargo.read_bytes()
+        for case, expected in (("matching", 0), ("changed-input", 1), ("missing-baseline", 1)):
+            with self.subTest(case=case):
+                baseline.write_bytes(recorded)
+                cargo.write_bytes(original)
+                if case == "changed-input":
+                    cargo.write_bytes(original + b'\n[dependencies]\nserde = "1"\n')
+                elif case == "missing-baseline":
+                    baseline.unlink()
+                with patch.object(release, "run", side_effect=AssertionError("external command")), \
+                        patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": "", "GITHUB_OUTPUT": ""}), \
+                        patch("sys.stdout", new_callable=io.StringIO) as stdout, \
+                        patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    try:
+                        result = release.main(["check-snapshot", "--root", str(self.root)])
+                    except SystemExit as error:
+                        result = error.code
+                self.assertEqual(result, expected, stderr.getvalue())
+                if expected == 0:
+                    self.assertEqual(json.loads(stdout.getvalue())["snapshot"], "success")
+                else:
+                    self.assertIn("external-files.json", json.loads(stderr.getvalue())["error"])
+                if case == "missing-baseline":
+                    self.assertFalse(baseline.exists())
+                else:
+                    self.assertEqual(baseline.read_bytes(), recorded)
+
     @unittest.skipUnless(shutil.which("dist"), "qualified cargo-dist executable is unavailable")
     def test_real_pinned_generator_and_non_publishing_plan(self):
         before = (self.root / "dist-workspace.toml").read_bytes()

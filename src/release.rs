@@ -1,6 +1,6 @@
 //! Check local release inputs without running Cargo, Git or cargo-dist.
 use crate::FactoryConfig;
-use crate::config::{ReleaseDistConfig, ReleaseImplementation};
+use crate::config::{CiManagement, ReleaseDistConfig, ReleaseImplementation};
 use crate::render::{SyncError, check_directories, read_regular};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -555,6 +555,7 @@ pub fn ownership_handoff(config: &FactoryConfig, root: &Path) -> Result<(), Sync
     let coordinated =
         config.modules.release.implementation == Some(ReleaseImplementation::RustCoordinated);
     let mut owned_integration = BTreeSet::new();
+    let mut managed_ci = false;
     if let Some(bytes) = read_regular(&root.join("factory/managed-files.json"))? {
         let record: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|source| error(&format!("malformed ownership record: {source}")))?;
@@ -563,6 +564,12 @@ pub fn ownership_handoff(config: &FactoryConfig, root: &Path) -> Result<(), Sync
                 let path = entry["path"].as_str().unwrap_or_default();
                 if entry["module"] == "github-release-execution" {
                     owned_integration.insert(path.to_owned());
+                }
+                if entry["module"] == "ci"
+                    && path == ".github/workflows/ci.yml"
+                    && config.modules.ci.management == CiManagement::Generated
+                {
+                    managed_ci = true;
                 }
                 if (!coordinated && path == "dist-workspace.toml")
                     || matches!(
@@ -609,8 +616,59 @@ pub fn ownership_handoff(config: &FactoryConfig, root: &Path) -> Result<(), Sync
             }
         })
         .collect();
+    check_removed_release_references(
+        config,
+        root,
+        &owned_integration,
+        managed_ci,
+        &removed_references,
+    )
+}
+
+fn check_removed_release_references(
+    config: &FactoryConfig,
+    root: &Path,
+    owned_integration: &BTreeSet<String>,
+    managed_ci: bool,
+    removed_references: &[String],
+) -> Result<(), SyncError> {
     if removed_references.is_empty() {
         return Ok(());
+    }
+    // Check retained CI commands before sync removes the generated snapshot step.
+    if managed_ci
+        && config.modules.ci.enabled
+        && config
+            .modules
+            .ci
+            .commands
+            .iter()
+            .map(String::as_str)
+            .chain(
+                config
+                    .modules
+                    .ci
+                    .project_checks
+                    .iter()
+                    .map(|check| check.command.as_str()),
+            )
+            .chain(
+                config
+                    .modules
+                    .ci
+                    .workflows
+                    .iter()
+                    .map(|workflow| workflow.path.as_str()),
+            )
+            .any(|command| {
+                removed_references
+                    .iter()
+                    .any(|reference| command.contains(reference))
+            })
+    {
+        return Err(error(
+            "configured CI references an Acme release asset; owner-reviewed reference handoff required before removing that asset",
+        ));
     }
     let mut paths = vec![root.join("Cargo.toml"), root.join("dist-workspace.toml")];
     let workflows = root.join(".github/workflows");
@@ -625,7 +683,10 @@ pub fn ownership_handoff(config: &FactoryConfig, root: &Path) -> Result<(), Sync
                     .strip_prefix(root)
                     .ok()
                     .and_then(Path::to_str)
-                    .is_some_and(|relative| owned_integration.contains(relative))
+                    .is_some_and(|relative| {
+                        owned_integration.contains(relative)
+                            || (managed_ci && relative == ".github/workflows/ci.yml")
+                    })
             {
                 paths.push(path);
             }

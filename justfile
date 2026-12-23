@@ -34,6 +34,9 @@ generate-configs:
 check-configs:
     python3 scripts/check-configs-sync.py
 
+check-release-snapshot:
+    python3 scripts/check-release-snapshot.py
+
 update-action-pins *args:
     python3 scripts/update-action-pins.py {{args}}
 
@@ -47,7 +50,7 @@ check-schema:
 check-build-approval repository issue default_branch:
     python3 scripts/check-build-approval.py --repository {{quote(repository)}} --issue {{quote(issue)}} --default-branch {{quote(default_branch)}}
 
-check: fmt-check lint check-configs check-schema test
+check: check-release-snapshot fmt-check lint check-configs check-schema test
 
 ci: check
 
