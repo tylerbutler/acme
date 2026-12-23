@@ -83,9 +83,9 @@ runs already dispatched. The old repository variable does not control this path.
 ### Upgrading Acme's factory
 
 Adopt a release in a separate change. Use a clean checkout of the verified
-release tag, not a later `main` at the same package version. For `v0.10.2`,
-check that `git rev-parse 'v0.10.2^{commit}'` and `git rev-parse HEAD` both
-print `45be6b90a98f022743030328fc8b2525d7540b79`. Then run
+release tag, not a later `main` at the same package version. For `v0.10.3`,
+check that `git rev-parse 'v0.10.3^{commit}'` and `git rev-parse HEAD` both
+print `775ac7edb2cfbdcb62df35f3c22d66ef0c97bab8`. Then run
 `cargo build --locked --release --bin acme`.
 Set `ACME` to the absolute path of that binary and update
 `acme.toolchain.acme.target_version` in the adoption checkout. Keep
@@ -119,12 +119,32 @@ activation. Never edit generated workflows, the helper or ownership hashes
 by hand. Change project-owned cargo-dist inputs when needed, then regenerate
 and refresh the external snapshot through sync.
 
+### v0.10.3 factory upgrade
+
+The [handoff](https://github.com/tylerbutler/acme/actions/runs/51266914935)
+still used the v0.10.2 helper and failed the squash-only check. The owner
+authorized an annotated source tag at the [#328](https://github.com/tylerbutler/acme/pull/328)
+merge. This recovery did not dispatch cargo-dist or publish downloads.
+
+The [adoption](https://github.com/tylerbutler/acme/issues/329) used the
+locked build above with Rust 1.88.0. The local binary's SHA-256 was
+`1fcf8c15a3a7e7b2dcfeca340bd055ea21cc7f328a5e25e673e5493f394174c1`.
+Only two managed outputs changed: the release helper and the Acme version
+in `release-intent.yml`. Cargo-dist remains at 0.34.0.
+
+The public REST response omitted all three merge settings. The installed
+[helper](https://github.com/tylerbutler/acme/pull/327) used GraphQL with
+local `gh` authentication to verify the same repository and its squash-only
+policy. This does not prove that the hosted `GITHUB_TOKEN` can read those
+settings.
+
 ### v0.10.2 factory upgrade
 
 After the [handoff failed](https://github.com/tylerbutler/acme/actions/runs/51259251460)
 at the repository merge-policy check, the owner authorized a source tag at
-the [#323](https://github.com/tylerbutler/acme/pull/323) merge. The annotated
-tag does not establish publication of GitHub release downloads.
+the [#323](https://github.com/tylerbutler/acme/pull/323) merge,
+`45be6b90a98f022743030328fc8b2525d7540b79`. The annotated tag does not
+establish publication of GitHub release downloads.
 
 The [adoption](https://github.com/tylerbutler/acme/issues/324) used Rust 1.88.0
 and the locked build above. The local binary's SHA-256 was
