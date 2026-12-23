@@ -483,6 +483,17 @@ verifies the record at the approved release merge commit. The integration CI
 check still runs cargo-dist's own generation check and non-publishing plan.
 Disabling the module preserves the external files and snapshot.
 
+For generated CI with cargo-dist release execution enabled, the required CI
+job also runs `python3 .github/acme/release.py check-snapshot`. This fast check
+compares the current checkout with the baseline without invoking cargo-dist or
+refreshing hashes. It does not replace the full release integration check.
+Existing-CI projects retain ownership of their workflow; add the snapshot
+command to an appropriate required job if desired. Adopt a released Acme
+version that includes this command before adding it to authored CI.
+Before switching away from cargo-dist, remove calls to `.github/acme/release.py`
+from authored workflows and configured CI commands. The replacement helper
+uses the same path but does not support `check-snapshot`.
+
 Keep recorded text files LF-only. On CRLF checkouts, set `text eol=lf` for
 snapshot paths in `.gitattributes` and convert existing files before sync.
 Avoid content-changing Git filters on these paths. Acme never rewrites line

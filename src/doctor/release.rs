@@ -27,7 +27,8 @@ pub(super) fn check(
         ),
         "Review project-owned inputs and publisher handoff; doctor never repairs release inputs.",
     );
-    match render::build_render_plan(config) {
+    let plan = render::build_render_plan(config);
+    match &plan {
         Ok(plan) => {
             for output in plan
                 .outputs
@@ -87,7 +88,7 @@ pub(super) fn check(
         id: "release.assurance".into(),
         detail: "Static checks do not prove build success, committed lockfile state, effective token scopes, human identity beyond GitHub metadata, absence of other writers, or a published release. Required remote policy visibility blocks activation qualification when UNVERIFIED. Activation and publication remain owner operations.".into(),
     });
-    check_ownership(config, root, report);
+    check_ownership(config, root, plan.as_ref().ok(), report);
     check_config(config, root, github, report);
     report.unverified.push(UnverifiedCheck {
         id: "release.generation".into(),
@@ -114,8 +115,32 @@ pub(super) fn check(
     });
 }
 
-fn check_ownership(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
-    let ownership = crate::release::ownership_handoff(config, root);
+fn check_ownership(
+    config: &FactoryConfig,
+    root: &Path,
+    plan: Option<&render::RenderPlan>,
+    report: &mut DoctorReport,
+) {
+    let ownership = crate::release::ownership_handoff(config, root).and_then(|removed| {
+        if removed.is_empty() {
+            return Ok(());
+        }
+        let Some(ci) = plan.and_then(|plan| {
+            plan.outputs
+                .iter()
+                .find(|o| o.path == ".github/workflows/ci.yml")
+        }) else {
+            return Ok(());
+        };
+        let preset =
+            crate::presets::select(config).map_err(|e| render::SyncError(e.to_string()))?;
+        let inputs = (preset == Preset::RustLibrary)
+            .then(|| crate::presets::preflight_library(root))
+            .transpose()?;
+        let bytes = render::render_planned_output(ci, preset, inputs.as_ref())
+            .map_err(|e| render::SyncError(e.to_string()))?;
+        crate::release::check_references(Path::new(ci.path), &bytes, &removed)
+    });
     push(
         report,
         "local.release.ownership",

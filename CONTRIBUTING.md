@@ -22,9 +22,18 @@ cd acme
 just check
 ```
 
-`just check` runs formatting checks, Clippy, config consistency checks, and
-Rust and Python tests. These ordinary local checks do not require a PAT,
-repository secrets, or Copilot access.
+`just check` runs release-snapshot freshness, formatting, Clippy, config
+consistency, and Rust and Python tests. These ordinary local checks do not
+require a PAT, repository secrets, or Copilot access.
+
+`just check-release-snapshot` compares this checkout's cargo-dist inputs and
+outputs with `factory/external-files.json`, using the installed release
+helper's verifier. It needs no cargo-dist installation and never refreshes
+the record. A matching snapshot does not prove generator consistency; the
+separate release integration workflow checks generation and a non-publishing
+plan. After a dependency or packaging change, follow the
+[validated snapshot refresh](docs/adoption.md#publish-github-releases)
+before committing the reviewed record.
 
 The project uses Cargo's default build parallelism. Set `CARGO_BUILD_JOBS=-1`
 locally to limit parallel builds. Acme v0.9.0 also accepts the
