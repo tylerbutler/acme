@@ -219,22 +219,15 @@ fn generated_ci_rejects_stale_release_snapshots() {
     let project = Project::new();
     let mut config = config();
     sync_repository(&config, &project.0, false).unwrap();
-    let plan = build_render_plan(&config).unwrap();
-    let ci = plan
-        .outputs
-        .iter()
-        .find(|output| output.path == ".github/workflows/ci.yml")
-        .unwrap();
-    let acme::render::TemplateInputs::Ci { steps, .. } = &ci.inputs else {
-        panic!("missing CI inputs");
-    };
-    let step = steps
-        .iter()
-        .find(|step| step.name == "Release snapshot freshness")
+    let ci_path = project.0.join(".github/workflows/ci.yml");
+    let ci = fs::read_to_string(&ci_path).unwrap();
+    let snapshot_command = ci
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("run: "))
+        .find(|command| command.contains("check-snapshot"))
         .expect("generated CI must check the release snapshot");
-    let snapshot_command = step.command.clone();
     let run = || {
-        let mut words = step.command.split_whitespace();
+        let mut words = snapshot_command.split_whitespace();
         Command::new(words.next().unwrap())
             .args(words)
             .current_dir(&project.0)
@@ -259,16 +252,12 @@ fn generated_ci_rejects_stale_release_snapshots() {
     assert_eq!(fs::read(&record_path).unwrap(), baseline);
 
     config.modules.release.enabled = false;
-    let plan = build_render_plan(&config).unwrap();
-    let ci = plan
-        .outputs
-        .iter()
-        .find(|output| output.path == ".github/workflows/ci.yml")
-        .unwrap();
-    let acme::render::TemplateInputs::Ci { steps, .. } = &ci.inputs else {
-        panic!("missing CI inputs");
-    };
-    assert!(steps.iter().all(|step| step.command != snapshot_command));
+    sync_repository(&config, &project.0, false).unwrap();
+    assert!(
+        !fs::read_to_string(ci_path)
+            .unwrap()
+            .contains(snapshot_command)
+    );
 }
 
 #[test]
@@ -880,6 +869,62 @@ fn disable_rejects_retained_configured_ci_references() {
         for path in RELEASE_PATHS {
             assert!(project.0.join(path).exists());
         }
+    }
+}
+
+#[test]
+fn implementation_switch_requires_handoff_of_authored_snapshot_commands() {
+    for existing in [true, false] {
+        let project = Project::new();
+        let mut config = config();
+        let ci = ".github/workflows/ci.yml";
+        let command = "python3 .github/acme/release.py check-snapshot";
+        if existing {
+            config.modules.ci.management = acme::config::CiManagement::Existing;
+            config.modules.ci.commands.clear();
+            config.modules.ci.step_names.clear();
+            project.write(
+                ci,
+                "run: python3 '.github/acme/release.py' check-snapshot\n",
+            );
+        } else {
+            config.modules.ci.commands[0] = command.into();
+        }
+        sync_repository(&config, &project.0, false).unwrap();
+        let helper = project.0.join(".github/acme/release.py");
+        let before = fs::read(&helper).unwrap();
+        config.modules.release.implementation =
+            Some(acme::config::ReleaseImplementation::RustCoordinated);
+        config.modules.release.release_label = None;
+        config.modules.release.rust_coordinated =
+            Some(serde_json::from_value(serde_json::json!({})).unwrap());
+        assert!(
+            acme::run_doctor(&config, &project.0, &Unavailable)
+                .checks
+                .iter()
+                .any(|check| check.id == "local.release.ownership" && !check.passed)
+        );
+        assert!(
+            project
+                .render(&config)
+                .unwrap_err()
+                .contains("reference handoff")
+        );
+        let error = sync_repository(&config, &project.0, false).unwrap_err();
+        assert!(error.to_string().contains("reference handoff"), "{error}");
+        assert_eq!(fs::read(&helper).unwrap(), before);
+
+        if existing {
+            project.write(ci, "run: cargo test --locked\n");
+        } else {
+            config.modules.ci.commands[0] = "cargo test --locked".into();
+        }
+        sync_repository(&config, &project.0, false).unwrap();
+        assert!(
+            !fs::read_to_string(project.0.join(ci))
+                .unwrap()
+                .contains(command)
+        );
     }
 }
 

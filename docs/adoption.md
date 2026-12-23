@@ -490,6 +490,9 @@ refreshing hashes. It does not replace the full release integration check.
 Existing-CI projects retain ownership of their workflow; add the snapshot
 command to an appropriate required job if desired. Adopt a released Acme
 version that includes this command before adding it to authored CI.
+Before switching away from cargo-dist, remove calls to `.github/acme/release.py`
+from authored workflows and configured CI commands. The replacement helper
+uses the same path but does not support `check-snapshot`.
 
 Keep recorded text files LF-only. On CRLF checkouts, set `text eol=lf` for
 snapshot paths in `.gitattributes` and convert existing files before sync.

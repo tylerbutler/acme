@@ -11,6 +11,7 @@ import tomllib
 import unittest
 import uuid
 import zipfile
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
@@ -818,6 +819,16 @@ class SetupTests(HandoffFixture):
                                                 'installers=["homebrew"]\npublish-jobs=["homebrew"]'))
         with self.assertRaisesRegex(release.ReleaseError, "Homebrew requires"):
             release.local_dist(self.root)
+
+    def test_snapshot_cli_rejects_output_before_it_can_overwrite_the_baseline(self):
+        baseline = self.root / "factory/external-files.json"
+        recorded = baseline.read_bytes()
+        with chdir(self.root), patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                self.assertRaises(SystemExit) as error:
+            release.main(["check-snapshot", "--output", "factory/external-files.json"])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("--output", stderr.getvalue())
+        self.assertEqual(baseline.read_bytes(), recorded)
 
     def test_snapshot_cli_checks_checkout_without_tools_or_refreshing(self):
         baseline = self.root / "factory/external-files.json"

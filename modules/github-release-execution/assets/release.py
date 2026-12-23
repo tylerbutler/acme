@@ -1060,11 +1060,12 @@ def main(argv=None):
             command.add_argument("--config", default="factory/factory.toml")
         if name in ("status", "report"):
             command.add_argument("--run-id", required=True, type=int)
-        command.add_argument("--output")
+        if name != "check-snapshot":
+            command.add_argument("--output")
     args = parser.parse_args(argv)
     try:
         def record(value):
-            if args.output:
+            if getattr(args, "output", None):
                 path = Path(args.output)
                 safe_path(args.output)
                 require(not any(p.is_symlink() for p in (path, *path.parents)),

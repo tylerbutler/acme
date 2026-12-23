@@ -551,7 +551,11 @@ fn validate_dist(dist: &toml::Table) -> Result<(), SyncError> {
     Ok(())
 }
 
-pub fn ownership_handoff(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+/// Check project files and return the references to check in generated CI.
+pub fn ownership_handoff(
+    config: &FactoryConfig,
+    root: &Path,
+) -> Result<Vec<&'static str>, SyncError> {
     let coordinated =
         config.modules.release.implementation == Some(ReleaseImplementation::RustCoordinated);
     let mut owned_integration = BTreeSet::new();
@@ -584,91 +588,40 @@ pub fn ownership_handoff(config: &FactoryConfig, root: &Path) -> Result<(), Sync
             }
         }
     }
-    let removed_references: Vec<_> = owned_integration
-        .iter()
-        .filter_map(|path| {
-            let cargo_dist_only = matches!(
-                path.as_str(),
-                ".github/workflows/acme-release-check.yml"
-                    | ".github/workflows/acme-release-status.yml"
-            );
-            let shared = matches!(
-                path.as_str(),
-                ".github/acme/release.py" | ".github/workflows/acme-release.yml"
-            );
-            let retained = config.modules.release.enabled
-                && (shared
-                    || (cargo_dist_only
-                        && config.modules.release.implementation
-                            == Some(ReleaseImplementation::CargoDist)));
-            if retained || !(shared || cargo_dist_only) {
-                None
-            } else if path != ".github/acme/release.py" {
-                Some(
-                    Path::new(path)
-                        .file_stem()
-                        .expect("workflow stem")
-                        .to_string_lossy()
-                        .into_owned(),
-                )
-            } else {
-                Some(path.clone())
-            }
-        })
-        .collect();
-    check_removed_release_references(
-        config,
-        root,
-        &owned_integration,
-        managed_ci,
-        &removed_references,
-    )
+    let cargo_dist = config.modules.release.enabled
+        && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist);
+    let mut removed_references = Vec::new();
+    if !cargo_dist {
+        if owned_integration.contains(".github/workflows/acme-release-check.yml") {
+            removed_references.push("acme-release-check");
+        }
+        if owned_integration.contains(".github/workflows/acme-release-status.yml") {
+            removed_references.push("acme-release-status");
+        }
+    }
+    // The cargo-dist workflows identify a provider change. The new helper has a different command interface.
+    if (!config.modules.release.enabled || !removed_references.is_empty())
+        && owned_integration.contains(".github/acme/release.py")
+    {
+        removed_references.push(".github/acme/release.py");
+    }
+    if !config.modules.release.enabled
+        && owned_integration.contains(".github/workflows/acme-release.yml")
+    {
+        removed_references.push("acme-release");
+    }
+    check_removed_release_references(root, &owned_integration, managed_ci, &removed_references)?;
+    Ok(removed_references)
 }
 
 fn check_removed_release_references(
-    config: &FactoryConfig,
     root: &Path,
     owned_integration: &BTreeSet<String>,
     managed_ci: bool,
-    removed_references: &[String],
+    removed_references: &[&str],
 ) -> Result<(), SyncError> {
     if removed_references.is_empty() {
         return Ok(());
-    }
-    // Check retained CI commands before sync removes the generated snapshot step.
-    if managed_ci
-        && config.modules.ci.enabled
-        && config
-            .modules
-            .ci
-            .commands
-            .iter()
-            .map(String::as_str)
-            .chain(
-                config
-                    .modules
-                    .ci
-                    .project_checks
-                    .iter()
-                    .map(|check| check.command.as_str()),
-            )
-            .chain(
-                config
-                    .modules
-                    .ci
-                    .workflows
-                    .iter()
-                    .map(|workflow| workflow.path.as_str()),
-            )
-            .any(|command| {
-                removed_references
-                    .iter()
-                    .any(|reference| command.contains(reference))
-            })
-    {
-        return Err(error(
-            "configured CI references an Acme release asset; owner-reviewed reference handoff required before removing that asset",
-        ));
     }
     let mut paths = vec![root.join("Cargo.toml"), root.join("dist-workspace.toml")];
     let workflows = root.join(".github/workflows");
@@ -694,18 +647,23 @@ fn check_removed_release_references(
     }
     for path in paths {
         if let Some(bytes) = read_regular(&path)? {
-            let text = std::str::from_utf8(&bytes)
-                .map_err(|_| error("project-owned release references must be UTF-8"))?;
-            if removed_references
-                .iter()
-                .any(|reference| text.contains(reference))
-            {
-                return Err(error(&format!(
-                    "project-owned {} references an Acme release asset; owner-reviewed reference handoff required before removing that asset",
-                    path.display()
-                )));
-            }
+            check_references(&path, &bytes, removed_references)?;
         }
+    }
+    Ok(())
+}
+
+pub fn check_references(path: &Path, bytes: &[u8], removed: &[&str]) -> Result<(), SyncError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| error("release references must be UTF-8"))?;
+    if let Some(reference) = removed
+        .iter()
+        .copied()
+        .find(|reference| text.contains(reference))
+    {
+        return Err(error(&format!(
+            "{} references {reference}; owner-reviewed reference handoff required before changing release assets",
+            path.display()
+        )));
     }
     Ok(())
 }

@@ -134,7 +134,7 @@ pub(crate) fn m2_byte_plan(
 ) -> Result<BytePlan, RenderPlanError> {
     let preset = validate_config(config)?;
     let plan = build_render_plan_for_root(config, root)?;
-    crate::release::ownership_handoff(config, root)
+    let removed_references = crate::release::ownership_handoff(config, root)
         .map_err(|error| RenderPlanError(error.to_string()))?;
     if config.modules.release.enabled {
         crate::release::preflight_with_settings(config, root, settings)
@@ -190,7 +190,16 @@ pub(crate) fn m2_byte_plan(
     } else {
         None
     };
-    m2_byte_plan_with_inputs(&plan, preset, library_inputs.as_ref())
+    let bytes = m2_byte_plan_with_inputs(&plan, preset, library_inputs.as_ref())?;
+    if let Some(ci) = bytes
+        .outputs
+        .iter()
+        .find(|output| output.path == ".github/workflows/ci.yml")
+    {
+        crate::release::check_references(Path::new(ci.path), &ci.contents, &removed_references)
+            .map_err(|error| RenderPlanError(error.to_string()))?;
+    }
+    Ok(bytes)
 }
 
 fn final_byte_plan(
