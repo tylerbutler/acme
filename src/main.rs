@@ -8,6 +8,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
+mod help;
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -19,15 +21,32 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
-    let mut args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
     let Some(command) = args.next() else {
         return Err("acme requires a command.".to_owned());
     };
-    if command == "--version" || command == "-V" {
+    if matches!(command.as_str(), "--version" | "-V" | "--help" | "-h") {
         if args.next().is_some() {
             return Err(format!("{command} does not accept additional arguments."));
         }
-        println!("acme {}", env!("CARGO_PKG_VERSION"));
+        if matches!(command.as_str(), "--help" | "-h") {
+            print!("{}", help::OVERVIEW);
+        } else {
+            println!("acme {}", env!("CARGO_PKG_VERSION"));
+        }
+        return Ok(());
+    }
+    if let Some(text) = help::for_command(&command)
+        && args
+            .next_if(|argument| matches!(argument.as_str(), "--help" | "-h"))
+            .is_some()
+    {
+        if args.next().is_some() {
+            return Err(format!(
+                "acme {command} help does not accept additional arguments."
+            ));
+        }
+        print!("{text}");
         return Ok(());
     }
     if command == "render" {

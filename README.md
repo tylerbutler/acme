@@ -6,6 +6,10 @@ Start with the [adoption guide](docs/adoption.md) to configure a project, or rea
 
 ## Commands
 
+Run `acme --help` to list commands, or `acme sync --help` for a command's
+options and an example. Both forms also accept `-h`. Help accepts no other
+arguments, needs no repository, config or external tools, and writes no files.
+
 | Command | Purpose |
 | --- | --- |
 | `acme init [--config PATH]` | Prepare an unmanaged repository from an approved config (agent modules off) and write `factory/managed-files.json`. |
