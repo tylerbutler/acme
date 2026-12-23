@@ -1,6 +1,6 @@
 {
   "format_version": 2,
-  "acme_version": "0.10.2",
+  "acme_version": "0.10.3",
   "entries": [
     {
       "module": "issue-forms",
@@ -30,7 +30,7 @@
     {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
-      "sha256": "7e3132f3d174cf962d1dd8fe8382fea8b6b9e9912dafc1c5fa8626c866b49f64"
+      "sha256": "e77bb94b25c0a086a2e68e65400ee6154a5069fc79152ce47a4a7d5579ebf843"
     },
     {
       "module": "ci",
@@ -95,7 +95,7 @@
     {
       "module": "release_intent",
       "path": ".github/workflows/release-intent.yml",
-      "sha256": "42f0fb08b4a465077362f130e11758b7fd4a80f6f672125b4a4974b201253a9c"
+      "sha256": "96763b57edbbc453c5d3096a33e64c17544c0ebfb425b0793280bcfeba0aca7e"
     },
     {
       "module": "build_cloud",
