@@ -13,8 +13,8 @@
       "inputs": {
         ".cargo/config": null,
         ".cargo/config.toml": null,
-        "Cargo.lock": "1fa2d5403b74f6d1d94bdf9a0a2c3d806a6375089bcb551c5ae319c0dc4711aa",
-        "Cargo.toml": "83cff4c4f805a11a8d51275bfcaf7b2b16878fde8995a00a2875bbecc6f9c193",
+        "Cargo.lock": "956c0c2bdf9ddd839e8570ad3d9a4c1ec217925970da6414c8f6572110c0176e",
+        "Cargo.toml": "f1c1b7327ff428423a294322a52e48b131d2a42d4ecec75019e95cbbe1a77ea0",
         "dist-workspace.toml": "d25554662bca5a26713070abe4f363d8d7c8e56166f373d160d20c08634fbaf3",
         "rust-toolchain.toml": "76d8136bdb3fe6fcbb84adb7776de07b90e1063951f1a29592d44ef470707db8"
       },
