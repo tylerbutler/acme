@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.2] - 2026-12-23
+
+### Fixed
+
+- Use cargo-dist 0.34.0 so Apple Silicon releases run on macos-15 instead of the retired macos-14 image. Regenerate the release workflow and run `acme sync` when upgrading.
+
 ## [0.10.1] - 2026-12-23
 
 ### Fixed
