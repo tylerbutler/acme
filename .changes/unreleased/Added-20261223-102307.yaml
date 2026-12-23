@@ -1,0 +1,3 @@
+kind: Added
+body: Discover Acme commands and options with clap-generated --help or -h, without requiring a repository, configuration or external tools. Invalid command arguments produce usage diagnostics and exit with status 2.
+time: 2026-12-23T10:23:07.219311047-08:00

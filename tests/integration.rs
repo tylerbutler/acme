@@ -1,6 +1,141 @@
 use std::process::Command;
 
 #[test]
+fn help_works_without_repository_config_or_tools() {
+    let cases: &[(Option<&str>, &[&str])] = &[
+        (
+            None,
+            &[
+                "Commands:",
+                "init",
+                "render",
+                "sync",
+                "prepare-release",
+                "compile",
+                "doctor",
+                "--version",
+            ],
+        ),
+        (Some("init"), &["--config <PATH>", "Example:"]),
+        (
+            Some("render"),
+            &[
+                "--output <DIR>",
+                "--config <PATH>",
+                "--compiled-inputs <DIR>",
+                "Example:",
+            ],
+        ),
+        (
+            Some("sync"),
+            &[
+                "--check",
+                "--config <PATH>",
+                "--compiled-inputs <DIR>",
+                "Example:",
+            ],
+        ),
+        (
+            Some("prepare-release"),
+            &["--check", "--config <PATH>", "Example:"],
+        ),
+        (
+            Some("compile"),
+            &["--output <DIR>", "--config <PATH>", "Example:"],
+        ),
+        (
+            Some("doctor"),
+            &[
+                "--fix",
+                "--config <PATH>",
+                "--compiled-inputs <DIR>",
+                "Example:",
+            ],
+        ),
+    ];
+    for &(command, expected) in cases {
+        let root = std::env::temp_dir().join(format!(
+            "acme-help-{}-{}",
+            command.unwrap_or("top-level"),
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let git = Command::new("git")
+            .args(["rev-parse", "--show-toplevel"])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(
+            !git.status.success(),
+            "temporary directory must be outside git"
+        );
+        let outputs = ["--help", "-h"].map(|alias| {
+            let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+                .args(command)
+                .arg(alias)
+                .current_dir(&root)
+                .env("PATH", "")
+                .output()
+                .unwrap();
+            (alias, output)
+        });
+        let files = std::fs::read_dir(&root).unwrap().count();
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(files, 0, "{command:?} help must not write files");
+        for (alias, output) in outputs {
+            assert!(output.status.success(), "{command:?} {alias}: {output:?}");
+            assert!(output.stderr.is_empty(), "{command:?} {alias}: {output:?}");
+            let help = String::from_utf8(output.stdout).unwrap();
+            let usage = command.map_or_else(
+                || "Usage: acme".to_owned(),
+                |command| format!("Usage: acme {command}"),
+            );
+            for text in [usage.as_str(), "-h", "--help"]
+                .into_iter()
+                .chain(expected.iter().copied())
+            {
+                assert!(
+                    help.contains(text),
+                    "{command:?} {alias} missing {text:?}: {help}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn help_rejects_trailing_arguments_without_printing() {
+    for command in [
+        None,
+        Some("init"),
+        Some("render"),
+        Some("sync"),
+        Some("prepare-release"),
+        Some("compile"),
+        Some("doctor"),
+    ] {
+        for alias in ["--help", "-h"] {
+            for trailing in ["extra", "--unknown", "--help"] {
+                let output = Command::new(env!("CARGO_BIN_EXE_acme"))
+                    .args(command)
+                    .args([alias, trailing])
+                    .env("PATH", "")
+                    .output()
+                    .unwrap();
+                assert!(!output.status.success(), "{command:?} {alias} {trailing}");
+                assert!(output.stdout.is_empty(), "{command:?} {alias} {trailing}");
+                assert!(
+                    String::from_utf8_lossy(&output.stderr)
+                        .contains("does not accept additional arguments."),
+                    "{command:?} {alias} {trailing}: {output:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn long_version_works_without_repository_or_config() {
     assert_version_without_repository_or_config("--version");
 }
@@ -46,61 +181,54 @@ fn version_rejects_trailing_arguments_without_printing() {
             vec!["--config", "missing.toml"],
             vec!["--version"],
             vec!["-V"],
+            vec!["--help"],
+            vec!["-h"],
         ] {
             let output = Command::new(env!("CARGO_BIN_EXE_acme"))
                 .arg(alias)
                 .args(&trailing)
                 .output()
                 .unwrap();
-            assert!(!output.status.success(), "{alias} {trailing:?}");
+            assert_eq!(output.status.code(), Some(2), "{alias} {trailing:?}");
             assert!(output.stdout.is_empty(), "{alias} {trailing:?}");
-            assert_eq!(
-                String::from_utf8_lossy(&output.stderr),
-                format!("{alias} does not accept additional arguments.\n"),
-                "{alias} {trailing:?}"
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("does not accept additional arguments."),
+                "{alias} {trailing:?}: {output:?}"
             );
         }
     }
 }
 
 #[test]
-fn existing_command_parsing_errors_are_preserved() {
-    for (arguments, message) in [
-        (vec![], "acme requires a command."),
-        (vec!["unknown"], "acme unknown is not implemented."),
-        (vec!["version"], "acme version is not implemented."),
-        (
-            vec!["doctor", "--unknown"],
-            "unknown doctor argument: --unknown",
-        ),
-        (
-            vec!["render", "--unknown"],
-            "unknown render argument: --unknown",
-        ),
-        (
-            vec!["compile", "--unknown"],
-            "unknown compile argument: --unknown",
-        ),
-        (
-            vec!["sync", "--unknown"],
-            "unknown sync argument: --unknown",
-        ),
-        (
-            vec!["init", "--unknown"],
-            "unknown init argument: --unknown",
-        ),
+fn invalid_command_arguments_use_usage_errors_without_printing() {
+    for arguments in [
+        vec![],
+        vec!["unknown"],
+        vec!["unknown", "--help"],
+        vec!["version"],
+        vec!["doctor", "--unknown"],
+        vec!["doctor", "--unknown", "--help"],
+        vec!["doctor", "--fix", "--help"],
+        vec!["render", "--unknown"],
+        vec!["render", "--output", "--help"],
+        vec!["render", "--output", "rendered", "--help"],
+        vec!["compile", "--unknown"],
+        vec!["sync", "--unknown"],
+        vec!["sync", "--config", "--help"],
+        vec!["sync", "--help", "--check"],
+        vec!["init", "--unknown"],
+        vec!["prepare-release", "--unknown", "--help"],
+        vec!["--help", "doctor"],
+        vec!["--version", "doctor"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_acme"))
             .args(&arguments)
             .output()
             .unwrap();
-        assert!(!output.status.success(), "{arguments:?}");
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {output:?}");
         assert!(output.stdout.is_empty(), "{arguments:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
-            format!("{message}\n"),
-            "{arguments:?}"
-        );
+        assert!(!output.stderr.is_empty(), "{arguments:?}");
     }
 }
 
@@ -142,6 +270,7 @@ fn assert_config_rejected_before_effects(document: &str, expected: &str) {
             vec!["compile", "--output", "compiled"],
             vec!["doctor"],
             vec!["doctor", "--fix"],
+            vec!["doctor", "--fix", "--fix"],
             vec!["init"],
         ] {
             let mut command = Command::new(env!("CARGO_BIN_EXE_acme"));
@@ -151,7 +280,7 @@ fn assert_config_rejected_before_effects(document: &str, expected: &str) {
             }
             let output = command.output().unwrap();
             let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(!output.status.success(), "{arguments:?}");
+            assert_eq!(output.status.code(), Some(1), "{arguments:?}: {stderr}");
             assert!(stderr.contains(expected), "{arguments:?}: {stderr}");
             assert!(!root.join("rendered").exists());
             assert!(!root.join("compiled").exists());
@@ -167,17 +296,11 @@ fn assert_config_rejected_before_effects(document: &str, expected: &str) {
 #[test]
 fn doctor_compiled_inputs_rejects_missing_and_duplicate_values() {
     for (arguments, message) in [
-        (
-            vec!["--compiled-inputs"],
-            "--compiled-inputs requires a path.",
-        ),
-        (
-            vec!["--compiled-inputs", "--fix"],
-            "--compiled-inputs requires a path.",
-        ),
+        (vec!["--compiled-inputs"], "--compiled-inputs"),
+        (vec!["--compiled-inputs", "--fix"], "--compiled-inputs"),
         (
             vec!["--compiled-inputs", "one", "--compiled-inputs", "two"],
-            "--compiled-inputs must be specified once.",
+            "--compiled-inputs",
         ),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_acme"))
