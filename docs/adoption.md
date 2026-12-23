@@ -387,7 +387,7 @@ these files. `render` checks module prerequisites without copying the files.
 
 For a single-package Rust CLI (`profile = "cli"`, `languages = ["rust"]`), the
 optional `[acme.modules.release]` module hands a human squash-merged, labeled
-release PR to cargo-dist `0.32.0`. Cargo-dist builds and publishes the release.
+release PR to cargo-dist `0.34.0`. Cargo-dist builds and publishes the release.
 It requires empty `acme.github.ruleset.bypass_actors` and does not run
 `cargo publish` or require crates.io credentials.
 
@@ -405,16 +405,16 @@ The project owns the required `dist-workspace.toml`.
 Targets, binaries, includes, installers, archives, checksums and publishing
 settings belong there, not in factory config. `init` can seed missing config
 once and does not run Cargo or the generator. In that file `init` and `sync` manage only
-`cargo-dist-version = "0.32.0"` and `dispatch-releases = true` and their
+`cargo-dist-version = "0.34.0"` and `dispatch-releases = true` and their
 guidance comments. They preserve unrelated settings and formatting. Keep
 `publish = false`; cargo-dist needs `dist = true` for that package. Supply an
 authored `[profile.dist]` with `inherits = "release"` when requested.
 
 If the project has a root `mise.toml` or `.mise.toml`, `init` and `sync`
-also pin `tools.cargo-dist` to `0.32.0`. Keep only one of those files.
+also pin `tools.cargo-dist` to `0.34.0`. Keep only one of those files.
 Cargo-dist alone does not require mise, and Acme never creates a mise file
 or installs the executable. If a local upgrade prevents sync, run
-`mise exec cargo-dist@0.32.0 -- acme sync` to restore the pin.
+`mise exec cargo-dist@0.34.0 -- acme sync` to restore the pin.
 
 If you configure cargo-dist only in `Cargo.toml`, move workspace settings
 to `[dist]` in `dist-workspace.toml` and regenerate the publisher. Keep only
@@ -422,13 +422,18 @@ package overrides such as `features`, `include` and archive formats in
 `[package.metadata.dist]`. Acme does not migrate these settings. `init`
 seeds a starter only when neither configuration location exists.
 
-Run the pinned generator locally after setup or packaging changes:
+When upgrading from cargo-dist `0.32.0`, set `cargo-dist-version` to `0.34.0`
+in `dist-workspace.toml` before regenerating the publisher. The new default
+Apple Silicon runner is `macos-15`. Review any project runner overrides.
+Sync checks the publisher before it writes the updated pins and snapshot.
+
+Run the pinned generator locally after setup, upgrades or packaging changes:
 
 ```sh
-mise exec cargo-dist@0.32.0 -- dist generate --mode ci
-mise exec cargo-dist@0.32.0 -- acme sync
+mise exec cargo-dist@0.34.0 -- dist generate --mode ci
+mise exec cargo-dist@0.34.0 -- acme sync
 acme sync --check
-mise exec cargo-dist@0.32.0 -- dist plan --tag vYOUR_VERSION --output-format=json
+mise exec cargo-dist@0.34.0 -- dist plan --tag vYOUR_VERSION --output-format=json
 ```
 
 Review cargo-dist's generated `.github/workflows/release.yml` and any other
@@ -452,7 +457,7 @@ refresh and project `prepare_command`, but before the release PR is committed
 or updated. Normal generated version/lockfile bumps need no manual sync.
 
 The workflow provisions the exact approved Acme from its canonical version tag
-and cargo-dist `0.32.0` before it obtains the release App token. It does not need
+and cargo-dist `0.34.0` before it obtains the release App token. It does not need
 a crates.io package or GitHub release assets. Acme v0.9.0 predates this
 integration; adopt a supporting release before using the generated workflow.
 
@@ -482,6 +487,17 @@ Missing or stale snapshots fail; they never refresh hashes. Release handoff
 verifies the record at the approved release merge commit. The integration CI
 check still runs cargo-dist's own generation check and non-publishing plan.
 Disabling the module preserves the external files and snapshot.
+
+For generated CI with cargo-dist release execution enabled, the required CI
+job also runs `python3 .github/acme/release.py check-snapshot`. This fast check
+compares the current checkout with the baseline without invoking cargo-dist or
+refreshing hashes. It does not replace the full release integration check.
+Existing-CI projects retain ownership of their workflow; add the snapshot
+command to an appropriate required job if desired. Adopt a released Acme
+version that includes this command before adding it to authored CI.
+Before switching away from cargo-dist, remove calls to `.github/acme/release.py`
+from authored workflows and configured CI commands. The replacement helper
+uses the same path but does not support `check-snapshot`.
 
 Keep recorded text files LF-only. On CRLF checkouts, set `text eol=lf` for
 snapshot paths in `.gitattributes` and convert existing files before sync.

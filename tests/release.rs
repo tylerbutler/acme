@@ -5,6 +5,7 @@ use acme::render::{
 };
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
@@ -36,7 +37,7 @@ impl acme::external::ExternalToolRunner for CheckedTool {
     fn run(&self, _: &Path, executable: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
         assert_eq!(executable, "dist");
         match arguments {
-            ["--version"] => Ok(b"cargo-dist 0.32.0\n".to_vec()),
+            ["--version"] => Ok(b"cargo-dist 0.34.0\n".to_vec()),
             ["generate", "--mode", "ci", "--check"] => Ok(Vec::new()),
             _ => panic!("unexpected external command: {arguments:?}"),
         }
@@ -214,6 +215,52 @@ fn inventory_contains_only_acme_integration_and_disable_preserves_project_files(
 }
 
 #[test]
+fn generated_ci_rejects_stale_release_snapshots() {
+    let project = Project::new();
+    let mut config = config();
+    sync_repository(&config, &project.0, false).unwrap();
+    let ci_path = project.0.join(".github/workflows/ci.yml");
+    let ci = fs::read_to_string(&ci_path).unwrap();
+    let snapshot_command = ci
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("run: "))
+        .find(|command| command.contains("check-snapshot"))
+        .expect("generated CI must check the release snapshot");
+    let run = || {
+        let mut words = snapshot_command.split_whitespace();
+        Command::new(words.next().unwrap())
+            .args(words)
+            .current_dir(&project.0)
+            .output()
+            .unwrap()
+    };
+    let matching = run();
+    assert!(
+        matching.status.success(),
+        "{}",
+        String::from_utf8_lossy(&matching.stderr)
+    );
+    let record_path = project.0.join("factory/external-files.json");
+    let baseline = fs::read(&record_path).unwrap();
+    project.write(
+        "Cargo.toml",
+        &format!("{CARGO}\n[dependencies]\nserde = \"1\"\n"),
+    );
+    let stale = run();
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("external-files.json"));
+    assert_eq!(fs::read(&record_path).unwrap(), baseline);
+
+    config.modules.release.enabled = false;
+    sync_repository(&config, &project.0, false).unwrap();
+    assert!(
+        !fs::read_to_string(ci_path)
+            .unwrap()
+            .contains(snapshot_command)
+    );
+}
+
+#[test]
 fn init_seeds_only_absent_config_outside_recurring_ownership_and_explains_generator() {
     let project = Project::new();
     fs::remove_file(project.0.join("dist-workspace.toml")).unwrap();
@@ -324,11 +371,11 @@ fn sync_restores_fixed_settings_in_the_workspace() {
         let original = STARTER;
         let drift = if missing {
             original
-                .replace("cargo-dist-version = \"0.32.0\"\n", "")
+                .replace("cargo-dist-version = \"0.34.0\"\n", "")
                 .replace("dispatch-releases = true\n", "")
         } else {
             original
-                .replace("0.32.0", "0.34.0")
+                .replace("0.34.0", "0.32.0")
                 .replace("dispatch-releases = true", "dispatch-releases = false")
         };
         project.write(path, &drift);
@@ -359,13 +406,13 @@ fn cargo_dist_manages_an_existing_mise_pin_without_owning_the_file() {
     project.write(".mise.toml", original);
     sync_repository(&config, &project.0, false).unwrap();
     let pinned = fs::read_to_string(&path).unwrap();
-    assert!(pinned.contains("version = '0.32.0', locked = true } # keep"));
+    assert!(pinned.contains("version = '0.34.0', locked = true } # keep"));
     assert!(
         sync_repository(&config, &project.0, true)
             .unwrap()
             .is_clean()
     );
-    let drift = pinned.replace("0.32.0", "0.33.0");
+    let drift = pinned.replace("0.34.0", "0.33.0");
     project.write(".mise.toml", &drift);
     let preview = sync_repository(&config, &project.0, true).unwrap();
     assert!(preview.to_string().contains("local drift"));
@@ -382,7 +429,7 @@ fn cargo_dist_manages_an_existing_mise_pin_without_owning_the_file() {
     sync_repository(&config, &project.0, false).unwrap();
     assert_eq!(
         fs::read_to_string(path).unwrap(),
-        original.replace("latest", "0.32.0")
+        original.replace("latest", "0.34.0")
     );
 }
 
@@ -396,7 +443,7 @@ fn cargo_dist_init_inserts_a_pin_and_sync_rejects_ambiguous_mise_files() {
     let path = project.0.join("mise.toml");
     let pinned = fs::read_to_string(&path).unwrap();
     let doc: toml::Value = toml::from_str(&pinned).unwrap();
-    assert_eq!(doc["tools"]["cargo-dist"].as_str(), Some("0.32.0"));
+    assert_eq!(doc["tools"]["cargo-dist"].as_str(), Some("0.34.0"));
     assert!(pinned.contains("just = 'latest'"));
     project.write(".mise.toml", "");
     let failure = sync_repository(&config, &project.0, false).unwrap_err();
@@ -405,7 +452,7 @@ fn cargo_dist_init_inserts_a_pin_and_sync_rejects_ambiguous_mise_files() {
 }
 
 #[test]
-#[ignore = "requires cargo-dist 0.32.0, Git and Cargo on PATH"]
+#[ignore = "requires cargo-dist 0.34.0, Git and Cargo on PATH"]
 fn real_pinned_dist_checks_the_planned_settings() {
     let config = config();
     let project = Project::new();
@@ -530,7 +577,7 @@ fn candidate_check_is_isolated_and_rejects_mutations_before_writes() {
     }
     let project = Project::new();
     project.write("private.txt", "not a tool input");
-    let drift = STARTER.replace("0.32.0", "0.34.0");
+    let drift = STARTER.replace("0.34.0", "0.32.0");
     project.write("dist-workspace.toml", &drift);
     let lock = fs::read(project.0.join("Cargo.lock")).unwrap();
     let failure =
@@ -772,6 +819,116 @@ fn disable_requires_project_owned_reference_handoff_without_deleting_any_assets(
 }
 
 #[test]
+fn disable_rejects_retained_configured_ci_references() {
+    for kind in ["command", "project-check", "workflow"] {
+        let project = Project::new();
+        let mut config = config();
+        sync_repository(&config, &project.0, false).unwrap();
+        match kind {
+            "command" => {
+                config.modules.ci.step_names.push("Retained check".into());
+                config
+                    .modules
+                    .ci
+                    .commands
+                    .push("python3 .github/acme/release.py check".into());
+            }
+            "project-check" => {
+                config
+                    .modules
+                    .ci
+                    .project_checks
+                    .push(acme::config::CiProjectCheck {
+                        name: "Retained check".into(),
+                        command: "python3 .github/acme/release.py check".into(),
+                    });
+            }
+            "workflow" => {
+                config
+                    .modules
+                    .ci
+                    .workflows
+                    .push(acme::config::CiReusableWorkflowCall {
+                        name: "Retained check".into(),
+                        path: "./.github/workflows/acme-release-check.yml".into(),
+                        ref_input: None,
+                    });
+            }
+            _ => unreachable!(),
+        }
+        config.modules.release.enabled = false;
+        let baseline = fs::read(project.0.join("factory/managed-files.json")).unwrap();
+        let error = sync_repository(&config, &project.0, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("reference handoff"), "{error}");
+        assert_eq!(
+            fs::read(project.0.join("factory/managed-files.json")).unwrap(),
+            baseline
+        );
+        for path in RELEASE_PATHS {
+            assert!(project.0.join(path).exists());
+        }
+    }
+}
+
+#[test]
+fn implementation_switch_requires_handoff_of_authored_snapshot_commands() {
+    for existing in [true, false] {
+        let project = Project::new();
+        let mut config = config();
+        let ci = ".github/workflows/ci.yml";
+        let command = "python3 .github/acme/release.py check-snapshot";
+        if existing {
+            config.modules.ci.management = acme::config::CiManagement::Existing;
+            config.modules.ci.commands.clear();
+            config.modules.ci.step_names.clear();
+            project.write(
+                ci,
+                "run: python3 '.github/acme/release.py' check-snapshot\n",
+            );
+        } else {
+            config.modules.ci.commands[0] = command.into();
+        }
+        sync_repository(&config, &project.0, false).unwrap();
+        let helper = project.0.join(".github/acme/release.py");
+        let before = fs::read(&helper).unwrap();
+        config.modules.release.implementation =
+            Some(acme::config::ReleaseImplementation::RustCoordinated);
+        config.modules.release.release_label = None;
+        config.modules.release.rust_coordinated =
+            Some(serde_json::from_value(serde_json::json!({})).unwrap());
+        assert!(
+            acme::run_doctor(&config, &project.0, &Unavailable)
+                .checks
+                .iter()
+                .any(|check| check.id == "local.release.ownership" && !check.passed)
+        );
+        assert!(
+            project
+                .render(&config)
+                .unwrap_err()
+                .contains("reference handoff")
+        );
+        let error = sync_repository(&config, &project.0, false).unwrap_err();
+        assert!(error.to_string().contains("reference handoff"), "{error}");
+        assert_eq!(fs::read(&helper).unwrap(), before);
+
+        if existing {
+            project.write(ci, "run: cargo test --locked\n");
+        } else {
+            config.modules.ci.commands[0] = "cargo test --locked".into();
+        }
+        sync_repository(&config, &project.0, false).unwrap();
+        assert!(
+            !fs::read_to_string(project.0.join(ci))
+                .unwrap()
+                .contains(command)
+        );
+    }
+}
+
+#[test]
 fn implementation_switch_keeps_referenced_check_assets_until_manual_handoff() {
     let project = Project::new();
     let mut config = config();
@@ -806,25 +963,27 @@ fn implementation_switch_keeps_referenced_check_assets_until_manual_handoff() {
 }
 
 #[test]
-fn unowned_integration_named_workflow_cannot_keep_a_reference_to_removed_helper() {
-    let project = Project::new();
-    let mut config = config();
-    sync_repository(&config, &project.0, false).unwrap();
-    let mut record = project.record();
-    record["entries"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|entry| entry["path"] != ".github/workflows/acme-release.yml");
-    project.write("factory/managed-files.json", &record.to_string());
-    project.write(
+fn unowned_workflow_cannot_keep_a_reference_to_removed_helper() {
+    for path in [
         ".github/workflows/acme-release.yml",
-        "run: python3 .github/acme/release.py\n",
-    );
-    config.modules.release.enabled = false;
-    let error = sync_repository(&config, &project.0, false)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("reference handoff"), "{error}");
+        ".github/workflows/ci.yml",
+    ] {
+        let project = Project::new();
+        let mut config = config();
+        sync_repository(&config, &project.0, false).unwrap();
+        let mut record = project.record();
+        record["entries"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|entry| entry["path"] != path);
+        project.write("factory/managed-files.json", &record.to_string());
+        project.write(path, "run: python3 .github/acme/release.py\n");
+        config.modules.release.enabled = false;
+        let error = sync_repository(&config, &project.0, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("reference handoff"), "{error}");
+    }
 }
 
 #[test]
@@ -964,7 +1123,7 @@ fn external_input_output_and_record_drift_fail_read_only_checks() {
         let text = if path == "factory/external-files.json" {
             fs::read_to_string(project.0.join(path))
                 .unwrap()
-                .replace("0.32.0", "0.31.0")
+                .replace("0.34.0", "0.31.0")
         } else if path == ".cargo/config.toml" {
             "[net]\nretry = 2\n".into()
         } else {
@@ -997,10 +1156,10 @@ fn failed_or_wrong_version_external_checker_does_not_accept_new_bytes() {
     impl acme::external::ExternalToolRunner for FailedTool {
         fn run(&self, _: &Path, _: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
             if self.0 == "version" {
-                return Ok(b"cargo-dist 0.31.0".to_vec());
+                return Ok(b"cargo-dist 0.32.0".to_vec());
             }
             if arguments == ["--version"] {
-                return Ok(b"cargo-dist 0.32.0".to_vec());
+                return Ok(b"cargo-dist 0.34.0".to_vec());
             }
             Err("generated files are stale".into())
         }
@@ -1089,7 +1248,7 @@ fn external_symlinks_and_checker_mutations_fail_before_acme_writes() {
     impl acme::external::ExternalToolRunner for ChangingTool {
         fn run(&self, root: &Path, _: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
             if arguments == ["--version"] {
-                return Ok(b"cargo-dist 0.32.0".to_vec());
+                return Ok(b"cargo-dist 0.34.0".to_vec());
             }
             fs::write(
                 root.join(".github/workflows/release.yml"),
@@ -1139,7 +1298,7 @@ fn doctor_reports_static_effective_policy_and_unverified_remote_homebrew_access(
             assert!(
                 dist.passed
                     && dist.observed.contains("dist-workspace.toml")
-                    && dist.observed.contains("0.32.0")
+                    && dist.observed.contains("0.34.0")
             );
             let state = report
                 .checks

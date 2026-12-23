@@ -1050,21 +1050,22 @@ def summary(result):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("check", "validate", "handoff", "status", "report"):
+    for name in ("check", "check-snapshot", "validate", "handoff", "status", "report"):
         command = commands.add_parser(name)
         command.add_argument("--root", default=".")
-        if name != "check":
+        if name not in ("check", "check-snapshot"):
             command.add_argument("--repository", required=True)
         if name in ("validate", "handoff"):
             command.add_argument("--pr", required=True, type=int)
             command.add_argument("--config", default="factory/factory.toml")
         if name in ("status", "report"):
             command.add_argument("--run-id", required=True, type=int)
-        command.add_argument("--output")
+        if name != "check-snapshot":
+            command.add_argument("--output")
     args = parser.parse_args(argv)
     try:
         def record(value):
-            if args.output:
+            if getattr(args, "output", None):
                 path = Path(args.output)
                 safe_path(args.output)
                 require(not any(p.is_symlink() for p in (path, *path.parents)),
@@ -1073,6 +1074,10 @@ def main(argv=None):
 
         if args.command == "check":
             result = check(args.root)
+        elif args.command == "check-snapshot":
+            verify_external(args.root)
+            result = {"snapshot": "success",
+                      "scope": "read-only baseline consistency; not generator verification"}
         else:
             api = GitHub(args.repository, "handoff" if args.command == "handoff"
                          else "report" if args.command == "report" else "read")
