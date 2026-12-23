@@ -1,0 +1,18 @@
+---
+source: tests/render.rs
+expression: inventory
+---
+.github/ISSUE_TEMPLATE/bug.yml
+.github/ISSUE_TEMPLATE/config.yml
+.github/ISSUE_TEMPLATE/idea.yml
+.github/ISSUE_TEMPLATE/spec-request.yml
+.github/ISSUE_TEMPLATE/tracking.yml
+.github/actions/setup-rust/action.yml
+.github/labels.yml
+.github/rulesets/main.json
+.github/workflows/build-cloud.lock.yml
+.github/workflows/build-cloud.md
+.github/workflows/ci.yml
+.github/workflows/intake.lock.yml
+.github/workflows/intake.md
+scripts/check-build-approval.py

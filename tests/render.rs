@@ -167,16 +167,47 @@ fn golden_tree() -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-fn assert_changed_only(actual: &BTreeMap<String, Vec<u8>>, changes: &[(&str, String)]) {
-    let mut expected = golden_tree();
-    for (path, contents) in changes {
-        expected.insert((*path).to_owned(), contents.as_bytes().to_vec());
-    }
-    assert_eq!(*actual, expected);
+fn snapshot_file(case: &str, path: &str, bytes: &[u8]) {
+    // Insta splits at the first dot. Keep the full name to distinguish workflow sources from their locks.
+    let name = path
+        .trim_start_matches('.')
+        .replace('/', "__")
+        .replace('.', "_");
+    insta::assert_binary_snapshot!(&format!("{case}__{name}.txt"), bytes.to_vec());
 }
 
-fn golden(path: &str) -> String {
-    String::from_utf8(golden_tree().remove(path).unwrap()).unwrap()
+#[test]
+fn default_render_snapshots() {
+    let workspace = Workspace::new();
+    let destination = workspace.0.join("output");
+    succeeds(&workspace.render(&destination));
+    let files = tree(&destination);
+    let inventory = files
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    insta::assert_snapshot!("default_inventory", inventory);
+    for (path, bytes) in files {
+        snapshot_file("default", &path, &bytes);
+    }
+}
+
+fn assert_changed_only(case: &str, actual: &BTreeMap<String, Vec<u8>>, changed: &[&str]) {
+    let baseline = golden_tree();
+    assert_eq!(
+        actual.keys().collect::<Vec<_>>(),
+        baseline.keys().collect::<Vec<_>>()
+    );
+    let differences: Vec<_> = actual
+        .keys()
+        .filter(|&path| baseline[path] != actual[path])
+        .map(String::as_str)
+        .collect();
+    assert_eq!(differences, changed, "{case}");
+    for &path in changed {
+        snapshot_file(case, path, &actual[path]);
+    }
 }
 
 #[test]
@@ -226,52 +257,7 @@ fn configured_ruleset_render_is_escaped_ordered_and_deterministic() {
         );
     });
 
-    assert_eq!(
-        actual[RULESET],
-        br#"{
-  "name": "protected \"main\"",
-  "target": "branch",
-  "enforcement": "active",
-  "bypass_actors": [
-    {"actor_type": "Team", "actor_id": 1, "bypass_mode": "always"},
-    {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
-  ],
-  "conditions": {
-    "ref_name": {
-      "include": ["refs/heads/main"],
-      "exclude": []
-    }
-  },
-  "rules": [
-    {"type": "deletion"},
-    {"type": "non_fast_forward"},
-    {"type": "required_linear_history"},
-    {
-      "type": "pull_request",
-      "parameters": {
-        "required_approving_review_count": 0,
-        "dismiss_stale_reviews_on_push": true,
-        "require_code_owner_review": false,
-        "require_last_push_approval": false,
-        "require_extra_approval_for_unattributed_changes": false,
-        "required_review_thread_resolution": false,
-        "allowed_merge_methods": ["squash"]
-      }
-    },
-    {
-      "type": "required_status_checks",
-      "parameters": {
-        "strict_required_status_checks_policy": false,
-        "do_not_enforce_on_create": false,
-        "required_status_checks": [
-          {"context": "CI"}
-        ]
-      }
-    }
-  ]
-}
-"#
-    );
+    assert_changed_only("configured_ruleset", &actual, &[RULESET]);
 }
 
 #[test]
@@ -319,52 +305,7 @@ fn configured_existing_ci_library_ruleset_matches_spec_example() {
 
     let files = tree(&destination);
     assert_eq!(files.len(), 1);
-    assert_eq!(
-        files[RULESET],
-        br#"{
-  "name": "protected-main",
-  "target": "branch",
-  "enforcement": "active",
-  "bypass_actors": [
-    {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
-  ],
-  "conditions": {
-    "ref_name": {
-      "include": ["refs/heads/main"],
-      "exclude": []
-    }
-  },
-  "rules": [
-    {"type": "deletion"},
-    {"type": "non_fast_forward"},
-    {"type": "required_linear_history"},
-    {
-      "type": "pull_request",
-      "parameters": {
-        "required_approving_review_count": 0,
-        "dismiss_stale_reviews_on_push": true,
-        "require_code_owner_review": false,
-        "require_last_push_approval": false,
-        "require_extra_approval_for_unattributed_changes": false,
-        "required_review_thread_resolution": false,
-        "allowed_merge_methods": ["squash"]
-      }
-    },
-    {
-      "type": "required_status_checks",
-      "parameters": {
-        "strict_required_status_checks_policy": false,
-        "do_not_enforce_on_create": false,
-        "required_status_checks": [
-          {"context": "CI", "integration_id": 15368},
-          {"context": "external/check"}
-        ]
-      }
-    }
-  ]
-}
-"#
-    );
+    snapshot_file("configured_existing_library", RULESET, &files[RULESET]);
 }
 
 #[test]
@@ -412,40 +353,21 @@ fn an_added_command_adds_exactly_one_step_and_does_not_execute_it() {
             .unwrap()
             .push("Extra check".into());
     });
-    assert_changed_only(
-        &actual,
-        &[(
-            CI,
-            format!(
-                "{}      - name: Extra check\n        run: echo executed > renderer-must-not-execute\n",
-                golden(CI)
-            ),
-        )],
-    );
+    assert_changed_only("added_command", &actual, &[CI]);
     assert!(!workspace.0.join("renderer-must-not-execute").exists());
 }
 
 #[test]
 fn command_and_step_name_changes_affect_only_their_own_scalar() {
-    for (field, value, before, after) in [
-        (
-            "commands",
-            "cargo fmt --all",
-            "run: cargo fmt --all -- --check",
-            "run: cargo fmt --all",
-        ),
-        (
-            "step_names",
-            "Formatting",
-            "name: Check formatting",
-            "name: Formatting",
-        ),
+    for (field, value) in [
+        ("commands", "cargo fmt --all"),
+        ("step_names", "Formatting"),
     ] {
         let workspace = Workspace::new();
         let actual = workspace.changed(|config| {
             config["modules"]["ci"][field][0] = value.into();
         });
-        assert_changed_only(&actual, &[(CI, golden(CI).replace(before, after))]);
+        assert_changed_only(field, &actual, &[CI]);
     }
 }
 
@@ -455,40 +377,21 @@ fn required_check_changes_only_the_job_name_and_ruleset_context() {
     let actual = workspace.changed(|config| {
         config["modules"]["ci"]["required_checks"][0] = "Quality".into();
     });
-    assert_changed_only(
-        &actual,
-        &[
-            (CI, golden(CI).replace("    name: CI", "    name: Quality")),
-            (
-                RULESET,
-                golden(RULESET).replace("\"context\": \"CI\"", "\"context\": \"Quality\""),
-            ),
-        ],
-    );
+    assert_changed_only("required_check", &actual, &[RULESET, CI]);
 }
 
 #[test]
 fn approval_settings_change_only_their_ruleset_values() {
-    for (field, value, before, after) in [
-        (
-            "required_approvals",
-            toml::Value::Integer(2),
-            "\"required_approving_review_count\": 0",
-            "\"required_approving_review_count\": 2",
-        ),
+    for (field, value) in [
+        ("required_approvals", toml::Value::Integer(2)),
         (
             "require_extra_approval_for_unattributed_changes",
             toml::Value::Boolean(true),
-            "\"require_extra_approval_for_unattributed_changes\": false",
-            "\"require_extra_approval_for_unattributed_changes\": true",
         ),
     ] {
         let workspace = Workspace::new();
         let actual = workspace.changed(|config| config["modules"]["merge"][field] = value);
-        assert_changed_only(
-            &actual,
-            &[(RULESET, golden(RULESET).replace(before, after))],
-        );
+        assert_changed_only(field, &actual, &[RULESET]);
     }
 }
 
@@ -548,6 +451,7 @@ fn external_ci_supports_multiple_json_escaped_required_checks() {
         config["modules"]["ci"]["required_checks"] =
             toml::Value::Array(checks.iter().map(|value| (*value).into()).collect());
     });
+    snapshot_file("external_checks", RULESET, &actual[RULESET]);
     let ruleset: serde_json::Value = serde_json::from_slice(&actual[RULESET]).unwrap();
     assert_eq!(
         ruleset["rules"][3]["parameters"]["required_status_checks"],
@@ -821,23 +725,8 @@ fn library_generated_render_uses_authored_toolchain_and_preserves_component_orde
         actual[".github/actions/setup-rust/action.yml"],
         include_bytes!("../.github/actions/setup-rust/action.yml")
     );
-    let workflow = std::str::from_utf8(&actual[CI]).unwrap();
-    assert!(
-        workflow.contains("          toolchain: \"1.89\"\n"),
-        "{workflow}"
-    );
-    assert!(
-        workflow.contains("          components: clippy,rustfmt,llvm-tools-preview\n"),
-        "{workflow}"
-    );
-    for command in [
-        "cargo fmt --all -- --check",
-        "cargo clippy --locked --all-targets --all-features -- -D warnings",
-        "cargo test --locked --all-features",
-        "cargo doc --locked --no-deps --all-features",
-    ] {
-        assert!(workflow.contains(command), "missing {command}\n{workflow}");
-    }
+    assert_eq!(actual[RULESET], golden_tree()[RULESET]);
+    snapshot_file("generated_library", CI, &actual[CI]);
 }
 
 #[test]
@@ -861,6 +750,7 @@ fn library_existing_render_emits_only_selected_assets_with_multiple_ruleset_cont
     succeeds(&output);
     let actual = tree(&destination);
     assert_eq!(actual.keys().cloned().collect::<Vec<_>>(), vec![RULESET]);
+    snapshot_file("existing_library", RULESET, &actual[RULESET]);
     let ruleset: serde_json::Value = serde_json::from_slice(&actual[RULESET]).unwrap();
     assert_eq!(
         ruleset["rules"][3]["parameters"]["required_status_checks"],
@@ -1098,9 +988,7 @@ fn configured_ruleset_target_ref_and_dismiss_stale_reviews_render_deterministica
         .output()
         .unwrap();
     succeeds(&custom_output);
-    let custom_text = String::from_utf8(tree(&custom_dest)[RULESET].clone()).unwrap();
-    assert!(custom_text.contains("\"include\": [\"~DEFAULT_BRANCH\"],"));
-    assert!(custom_text.contains("\"dismiss_stale_reviews_on_push\": false,"));
+    snapshot_file("custom_target", RULESET, &tree(&custom_dest)[RULESET]);
 }
 
 #[cfg(target_os = "macos")]
