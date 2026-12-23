@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.0] - 2026-12-23
+
+### Added
+
+- Discover Acme commands and options with clap-generated --help or -h, without requiring a repository, configuration or external tools. Invalid command arguments produce usage diagnostics and exit with status 2.
+
 ## [0.10.3] - 2026-12-23
 
 ### Fixed
