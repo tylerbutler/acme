@@ -37,7 +37,7 @@ impl acme::external::ExternalToolRunner for CheckedTool {
     fn run(&self, _: &Path, executable: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
         assert_eq!(executable, "dist");
         match arguments {
-            ["--version"] => Ok(b"cargo-dist 0.32.0\n".to_vec()),
+            ["--version"] => Ok(b"cargo-dist 0.34.0\n".to_vec()),
             ["generate", "--mode", "ci", "--check"] => Ok(Vec::new()),
             _ => panic!("unexpected external command: {arguments:?}"),
         }
@@ -371,11 +371,11 @@ fn sync_restores_fixed_settings_in_the_workspace() {
         let original = STARTER;
         let drift = if missing {
             original
-                .replace("cargo-dist-version = \"0.32.0\"\n", "")
+                .replace("cargo-dist-version = \"0.34.0\"\n", "")
                 .replace("dispatch-releases = true\n", "")
         } else {
             original
-                .replace("0.32.0", "0.34.0")
+                .replace("0.34.0", "0.32.0")
                 .replace("dispatch-releases = true", "dispatch-releases = false")
         };
         project.write(path, &drift);
@@ -406,13 +406,13 @@ fn cargo_dist_manages_an_existing_mise_pin_without_owning_the_file() {
     project.write(".mise.toml", original);
     sync_repository(&config, &project.0, false).unwrap();
     let pinned = fs::read_to_string(&path).unwrap();
-    assert!(pinned.contains("version = '0.32.0', locked = true } # keep"));
+    assert!(pinned.contains("version = '0.34.0', locked = true } # keep"));
     assert!(
         sync_repository(&config, &project.0, true)
             .unwrap()
             .is_clean()
     );
-    let drift = pinned.replace("0.32.0", "0.33.0");
+    let drift = pinned.replace("0.34.0", "0.33.0");
     project.write(".mise.toml", &drift);
     let preview = sync_repository(&config, &project.0, true).unwrap();
     assert!(preview.to_string().contains("local drift"));
@@ -429,7 +429,7 @@ fn cargo_dist_manages_an_existing_mise_pin_without_owning_the_file() {
     sync_repository(&config, &project.0, false).unwrap();
     assert_eq!(
         fs::read_to_string(path).unwrap(),
-        original.replace("latest", "0.32.0")
+        original.replace("latest", "0.34.0")
     );
 }
 
@@ -443,7 +443,7 @@ fn cargo_dist_init_inserts_a_pin_and_sync_rejects_ambiguous_mise_files() {
     let path = project.0.join("mise.toml");
     let pinned = fs::read_to_string(&path).unwrap();
     let doc: toml::Value = toml::from_str(&pinned).unwrap();
-    assert_eq!(doc["tools"]["cargo-dist"].as_str(), Some("0.32.0"));
+    assert_eq!(doc["tools"]["cargo-dist"].as_str(), Some("0.34.0"));
     assert!(pinned.contains("just = 'latest'"));
     project.write(".mise.toml", "");
     let failure = sync_repository(&config, &project.0, false).unwrap_err();
@@ -452,7 +452,7 @@ fn cargo_dist_init_inserts_a_pin_and_sync_rejects_ambiguous_mise_files() {
 }
 
 #[test]
-#[ignore = "requires cargo-dist 0.32.0, Git and Cargo on PATH"]
+#[ignore = "requires cargo-dist 0.34.0, Git and Cargo on PATH"]
 fn real_pinned_dist_checks_the_planned_settings() {
     let config = config();
     let project = Project::new();
@@ -577,7 +577,7 @@ fn candidate_check_is_isolated_and_rejects_mutations_before_writes() {
     }
     let project = Project::new();
     project.write("private.txt", "not a tool input");
-    let drift = STARTER.replace("0.32.0", "0.34.0");
+    let drift = STARTER.replace("0.34.0", "0.32.0");
     project.write("dist-workspace.toml", &drift);
     let lock = fs::read(project.0.join("Cargo.lock")).unwrap();
     let failure =
@@ -1123,7 +1123,7 @@ fn external_input_output_and_record_drift_fail_read_only_checks() {
         let text = if path == "factory/external-files.json" {
             fs::read_to_string(project.0.join(path))
                 .unwrap()
-                .replace("0.32.0", "0.31.0")
+                .replace("0.34.0", "0.31.0")
         } else if path == ".cargo/config.toml" {
             "[net]\nretry = 2\n".into()
         } else {
@@ -1156,10 +1156,10 @@ fn failed_or_wrong_version_external_checker_does_not_accept_new_bytes() {
     impl acme::external::ExternalToolRunner for FailedTool {
         fn run(&self, _: &Path, _: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
             if self.0 == "version" {
-                return Ok(b"cargo-dist 0.31.0".to_vec());
+                return Ok(b"cargo-dist 0.32.0".to_vec());
             }
             if arguments == ["--version"] {
-                return Ok(b"cargo-dist 0.32.0".to_vec());
+                return Ok(b"cargo-dist 0.34.0".to_vec());
             }
             Err("generated files are stale".into())
         }
@@ -1248,7 +1248,7 @@ fn external_symlinks_and_checker_mutations_fail_before_acme_writes() {
     impl acme::external::ExternalToolRunner for ChangingTool {
         fn run(&self, root: &Path, _: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
             if arguments == ["--version"] {
-                return Ok(b"cargo-dist 0.32.0".to_vec());
+                return Ok(b"cargo-dist 0.34.0".to_vec());
             }
             fs::write(
                 root.join(".github/workflows/release.yml"),
@@ -1298,7 +1298,7 @@ fn doctor_reports_static_effective_policy_and_unverified_remote_homebrew_access(
             assert!(
                 dist.passed
                     && dist.observed.contains("dist-workspace.toml")
-                    && dist.observed.contains("0.32.0")
+                    && dist.observed.contains("0.34.0")
             );
             let state = report
                 .checks

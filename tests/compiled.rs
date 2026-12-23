@@ -252,6 +252,7 @@ fn full_reviewed_golden_render_adoption_and_check_never_invoke_compiler() {
     ] {
         let fixture = match path {
             ".github/labels.yml" => "tests/fixtures/labels.json",
+            ".github/workflows/ci.yml" => "modules/ci/assets/ci.yml",
             _ => path,
         };
         assert_eq!(

@@ -57,7 +57,7 @@ const GOLDENS: &[(&str, &[u8])] = &[
         include_bytes!("../scripts/check-build-approval.py"),
     ),
     (RULESET, include_bytes!("../.github/rulesets/main.json")),
-    (CI, include_bytes!("../.github/workflows/ci.yml")),
+    (CI, include_bytes!("../modules/ci/assets/ci.yml")),
 ];
 
 fn config() -> toml::Value {

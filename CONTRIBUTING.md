@@ -26,6 +26,14 @@ just check
 consistency, and Rust and Python tests. These ordinary local checks do not
 require a PAT, repository secrets, or Copilot access.
 
+The installed factory can pin an older cargo-dist than the bundled release
+module. To run the optional real-generator checks with the bundled version:
+
+```sh
+mise exec cargo-dist@0.34.0 -- cargo test --locked --test release -- --ignored
+mise exec cargo-dist@0.34.0 -- python3 -m unittest discover -s tests -p test_release_execution.py
+```
+
 `just check-release-snapshot` compares this checkout's cargo-dist inputs and
 outputs with `factory/external-files.json`, using the installed release
 helper's verifier. It needs no cargo-dist installation and never refreshes

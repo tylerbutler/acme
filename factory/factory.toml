@@ -12,7 +12,7 @@ blank_issues_enabled = false
 
 [acme.toolchain.acme]
 bootstrap = false
-target_version = "0.10.0"
+target_version = "0.10.2"
 
 [acme.toolchain.gh_aw]
 version = "v1.4.8"

@@ -106,7 +106,7 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 
 `acme sync` records owned files in `factory/managed-files.json` (format 1 for whole files, format 2 when managed settings exist). Run `acme sync --check` to preview file and setting changes without writing; it exits nonzero on output or metadata drift.
 
-`init` and `sync` restore [managed TOML settings](docs/adoption.md#manage-individual-toml-settings) without taking ownership of the whole file. Module manifests own the exact supported tool versions: Changie 1.27.0, Trellis 1.9.0 and cargo-dist 0.32.0. Select a release-intent implementation, not a version override. The cargo-dist integration requires `dist-workspace.toml` and fixes `cargo-dist-version` and `dispatch-releases` there. It also pins `tools.cargo-dist` in an existing root mise file. Other packaging choices stay with the project.
+`init` and `sync` restore [managed TOML settings](docs/adoption.md#manage-individual-toml-settings) without taking ownership of the whole file. Module manifests own the exact supported tool versions: Changie 1.27.0, Trellis 1.9.0 and cargo-dist 0.34.0. Select a release-intent implementation, not a version override. The cargo-dist integration requires `dist-workspace.toml` and fixes `cargo-dist-version` and `dispatch-releases` there. It also pins `tools.cargo-dist` in an existing root mise file. Other packaging choices stay with the project.
 
 - First sync adopts existing files on exact byte match.
 - Sync verifies each owned file's recorded hash before updating or removing it, recreates missing owned files, and removes unmodified recorded outputs when you disable a module.
@@ -117,7 +117,7 @@ See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rule
 
 ### External-tool outputs
 
-Modules can declare external tools and their input/output paths without taking ownership of those files. The cargo-dist release integration is the first supported case. Ordinary `acme sync` requires cargo-dist `0.32.0` on `PATH`, runs `dist --version` and `dist generate --mode ci --check`, and records the validated input/output SHA-256 hashes in `factory/external-files.json`. It does not install tools or regenerate their files. After changing external inputs, run the pinned generator, then sync and review both the external changes and the updated record.
+Modules can declare external tools and their input/output paths without taking ownership of those files. The cargo-dist release integration is the first supported case. Ordinary `acme sync` requires cargo-dist `0.34.0` on `PATH`, runs `dist --version` and `dist generate --mode ci --check`, and records the validated input/output SHA-256 hashes in `factory/external-files.json`. It does not install tools or regenerate their files. After changing external inputs, run the pinned generator, then sync and review both the external changes and the updated record.
 
 When Changie release intent and cargo-dist execution are both enabled, generated release preparation records the snapshot after version/lockfile updates and any project preparation command, before creating the release PR. Normal generated release PRs need no manual sync. The narrow `prepare-release` command checks the trusted Git HEAD baseline and permits only configured manifest version changes and lockfile updates; it rejects other protected drift. It requires a matching non-bootstrap Acme pin and an existing validated baseline, but no compiled agent inputs. See [release setup](docs/adoption.md#publish-github-releases).
 

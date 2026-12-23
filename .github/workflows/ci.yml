@@ -29,6 +29,8 @@ jobs:
         with:
           toolchain: "1.85"
           components: rustfmt,clippy
+      - name: Release snapshot freshness
+        run: python3 .github/acme/release.py check-snapshot
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy

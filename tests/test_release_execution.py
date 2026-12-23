@@ -152,7 +152,7 @@ class HandoffFixture(unittest.TestCase):
     @staticmethod
     def dist_config():
         return (
-            '[workspace]\nmembers=["cargo:."]\n[dist]\ncargo-dist-version="0.32.0"\n'
+            '[workspace]\nmembers=["cargo:."]\n[dist]\ncargo-dist-version="0.34.0"\n'
             'ci="github"\ndispatch-releases=true\ngithub-release="host"\ncache-builds=false\n'
             f'targets={json.dumps(list(release.TARGETS))}\n'
             'include=["LICENSE"]\ninstallers=[]\nsource-tarball=false\n'
@@ -173,7 +173,7 @@ class HandoffFixture(unittest.TestCase):
             path = self.root / name
             inputs[name] = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
         record = {"format_version": 1, "tools": [{
-            "module": "github-release-execution", "tool": "cargo-dist", "version": "0.32.0",
+            "module": "github-release-execution", "tool": "cargo-dist", "version": "0.34.0",
             "generation_options": ["generate", "--mode", "ci"], "inputs": inputs,
             "outputs": {".github/workflows/release.yml": hashlib.sha256(
                 (self.root / ".github/workflows/release.yml").read_bytes()).hexdigest()},
@@ -261,7 +261,7 @@ class HandoffFixture(unittest.TestCase):
             "html_url": "https://github.com/owner/project/releases/tag/v1.1.0"}])
         self.payload = b"release binary bytes, never execute"
         self.plan = {
-            "dist_version": "0.32.0", "announcement_tag": "v1.1.0",
+            "dist_version": "0.34.0", "announcement_tag": "v1.1.0",
             "announcement_is_prerelease": False,
             "releases": [{"app_name": "package-name", "app_version": "1.1.0",
                           "artifacts": ["tool.tar.xz", "tool.tar.xz.sha256"],
@@ -418,10 +418,64 @@ class EligibilityTests(HandoffFixture):
 
 class DispatchTests(HandoffFixture):
     def test_non_release_pr_skips_handoff_without_writes(self):
+        self.api.get("", {"id": 7, "full_name": REPOSITORY, "default_branch": "main"})
         self.api.get("/pulls/42", {**self.pr, "labels": []})
         result = self.handoff()
         self.assertFalse(result["release"])
         self.assertEqual(self.api.writes, [])
+
+    def test_omitted_rest_merge_settings_require_fresh_repository_evidence(self):
+        self.api.get("", {"id": 7, "full_name": REPOSITORY, "default_branch": "main"})
+        self.write_endpoints()
+        self.api.merge_policy = lambda: self.repo
+        self.assertEqual(self.handoff()["merge_sha"], self.revision)
+        self.assertEqual(len(self.api.writes), 2)
+
+        self.api.writes.clear()
+        policies = iter([self.repo, self.repo, {**self.repo, "allow_rebase_merge": True}])
+        self.api.merge_policy = lambda: next(policies)
+        with self.assertRaisesRegex(release.ReleaseError, "squash-only"):
+            self.handoff()
+        self.assertEqual([endpoint for _, endpoint, _ in self.api.writes], [PREFIX + "/git/refs"])
+
+    def test_partial_rest_merge_policy_cannot_be_overruled(self):
+        for value in (True, None, 0):
+            with self.subTest(value=value):
+                partial = {**self.repo, "allow_merge_commit": value}
+                del partial["allow_rebase_merge"]
+                self.api.get("", partial)
+                with self.assertRaisesRegex(release.ReleaseError, "repository merge policy"):
+                    self.handoff()
+                self.assertEqual(self.api.writes, [])
+
+    def test_graphql_merge_policy_must_be_complete_and_match_the_repository(self):
+        partial = self.repo.copy()
+        del partial["allow_merge_commit"]
+        self.api.get("", partial)
+        self.api.merge_policy = release.GitHub(REPOSITORY).merge_policy
+        for policy, reason in (
+                (partial, "unavailable"),
+                ({**self.repo, "id": 8}, "identity"),
+                ({**self.repo, "full_name": "other/project"}, "identity"),
+                ({**self.repo, "allow_squash_merge": 1}, "unavailable"),
+                ({**self.repo, "allow_merge_commit": True}, "squash-only"),
+                ({**self.repo, "allow_squash_merge": False}, "squash-only")):
+            with self.subTest(policy=policy), patch.object(
+                    release, "run", return_value=json.dumps({"data": {"repository": policy}})):
+                with self.assertRaisesRegex(release.ReleaseError, reason):
+                    self.handoff()
+                self.assertEqual(self.api.writes, [])
+
+    def test_failed_or_partial_graphql_query_blocks_handoff(self):
+        self.api.get("", {"id": 7, "full_name": REPOSITORY, "default_branch": "main"})
+        self.api.merge_policy = release.GitHub(REPOSITORY).merge_policy
+        partial = {"errors": [{"message": "denied"}], "data": {"repository": self.repo}}
+        for result in (release.ReleaseError("denied"), "not json", json.dumps(partial),
+                       '{"data":{"repository":null}}'):
+            with self.subTest(result=result), patch.object(release, "run", side_effect=[result]):
+                with self.assertRaisesRegex(release.ReleaseError, "repository merge policy unavailable"):
+                    self.handoff()
+                self.assertEqual(self.api.writes, [])
 
     def test_unrelated_origin_events_or_identity_block_handoff_before_writes(self):
         self.write_endpoints()
@@ -862,6 +916,9 @@ class SetupTests(HandoffFixture):
 
     @unittest.skipUnless(shutil.which("dist"), "qualified cargo-dist executable is unavailable")
     def test_real_pinned_generator_and_non_publishing_plan(self):
+        expected = f"cargo-dist {release.DIST_VERSION}"
+        if release.run(["dist", "--version"], self.root) != expected:
+            self.skipTest(f"requires {expected} on PATH")
         before = (self.root / "dist-workspace.toml").read_bytes()
         release.run(["dist", "generate", "--mode", "ci"], self.root)
         self.record_external()
@@ -883,22 +940,22 @@ class SetupTests(HandoffFixture):
 
         def command(args, root):
             calls.append(args)
-            return "cargo-dist 0.32.0" if "--version" in args else (
-                json.dumps({"dist_version": "0.32.0"}) if "plan" in args else "")
+            return "cargo-dist 0.34.0" if "--version" in args else (
+                json.dumps({"dist_version": "0.34.0"}) if "plan" in args else "")
 
         self.assertEqual(release.check(self.root, command)["generation"], "success")
         self.assertEqual(calls[1], ["dist", "generate", "--mode", "ci", "--check"])
         self.assertIn("plan", calls[2])
         self.assertFalse(any("host" in args or "publish" in args for args in calls))
         with self.assertRaisesRegex(release.ReleaseError, "generate --mode ci.*review and commit"):
-            release.check(self.root, lambda args, root: "cargo-dist 0.32.0" if "--version" in args
+            release.check(self.root, lambda args, root: "cargo-dist 0.34.0" if "--version" in args
                           else release.require(False, "stale"))
 
     def test_selected_generated_actions_need_complete_sha_pin_coverage(self):
         (self.root / release.DIST_WORKFLOW).write_text("- uses: selected/custom-action@v1\n")
         self.record_external()
         with self.assertRaisesRegex(release.ReleaseError, "complete SHA"):
-            release.check(self.root, lambda args, root: "cargo-dist 0.32.0")
+            release.check(self.root, lambda args, root: "cargo-dist 0.34.0")
 
     def test_read_only_api_rejects_all_writes_and_roles_do_not_publish(self):
         for role in ("read", "handoff", "report"):

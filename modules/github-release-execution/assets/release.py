@@ -117,6 +117,31 @@ class GitHub:
         self.repository, self.role = repository, role
         self.prefix = "repos/" + repository
 
+    def merge_policy(self):
+        owner, name = self.repository.split("/")
+        query = """
+        query($owner: String!, $name: String!) {
+          repository(owner: $owner, name: $name) {
+            id: databaseId
+            full_name: nameWithOwner
+            allow_squash_merge: squashMergeAllowed
+            allow_merge_commit: mergeCommitAllowed
+            allow_rebase_merge: rebaseMergeAllowed
+          }
+        }
+        """
+        try:
+            result = json.loads(run(["gh", "api", "--hostname", "github.com", "graphql",
+                                     "-f", "query=" + query, "-f", "owner=" + owner,
+                                     "-f", "name=" + name]))
+        except (ReleaseError, ValueError, OSError) as error:
+            raise APIError(f"repository merge policy unavailable via GraphQL: {error}") from error
+        require(isinstance(result, dict) and not result.get("errors")
+                and isinstance(result.get("data"), dict)
+                and isinstance(result["data"].get("repository"), dict),
+                "repository merge policy unavailable via GraphQL")
+        return result["data"]["repository"]
+
     def request(self, method, endpoint, data=None, raw=False):
         require(endpoint == self.prefix or endpoint.startswith(self.prefix + "/"),
                 "API endpoint is outside the configured repository")
@@ -429,6 +454,26 @@ def check(root, command=run):
             "scope": "read-only consistency and non-publishing plan; not hosted publication"}
 
 
+def verify_merge_policy(api, repo):
+    expected = {"allow_squash_merge": True, "allow_merge_commit": False, "allow_rebase_merge": False}
+
+    def check(settings, *, allow_missing=False):
+        for field, value in expected.items():
+            if allow_missing and field not in settings:
+                continue
+            require(type(settings.get(field)) is bool, f"repository merge policy unavailable: {field}")
+            require(settings[field] is value, "repository merge policy must be squash-only")
+
+    # GitHub can omit merge settings from read-only REST responses.
+    check(repo, allow_missing=True)
+    if expected.keys() - repo.keys():
+        policy = api.merge_policy()
+        require(type(policy.get("id")) is int and policy["id"] == repo["id"]
+                and policy.get("full_name") == repo["full_name"],
+                "repository merge policy identity mismatch")
+        check(policy)
+
+
 def verify_policy(api, repository, branch, head):
     prefix = "repos/" + repository
     required, protected, no_force_push, no_delete = {}, False, False, False
@@ -543,8 +588,7 @@ def validate(api, root, repository, pr_number, config_path, run_id, historical=F
     require(pr.get("merged_by", {}).get("type") == "User"
             and type(pr["merged_by"].get("id")) is int,
             "release PR must be merged by a GitHub human account")
-    require(repo.get("allow_squash_merge") is True and repo.get("allow_merge_commit") is False
-            and repo.get("allow_rebase_merge") is False, "repository merge policy must be squash-only")
+    verify_merge_policy(api, repo)
     revision, head = pr.get("merge_commit_sha", ""), pr.get("head", {}).get("sha", "")
     require(SHA.fullmatch(revision) and SHA.fullmatch(head), "invalid authenticated release revision")
     commit = api.request("GET", prefix + "/commits/" + revision)

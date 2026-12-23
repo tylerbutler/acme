@@ -460,7 +460,7 @@ mod tool_dependency_tests {
             module.manifest_toml = Box::leak(
                 module
                     .manifest_toml
-                    .replace("=0.32.0", "=0.33.1-rc.2+reviewed")
+                    .replace("=0.34.0", "=0.33.1-rc.2+reviewed")
                     .replace("=1.27.0", "=1.28.1-rc.2+reviewed")
                     .into_boxed_str(),
             );
