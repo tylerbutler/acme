@@ -215,6 +215,7 @@ fn render_specialized_output(
         TemplateInputs::Ci {
             required_check,
             steps,
+            preparation_config_path,
             implementation,
             msrv,
             gleam,
@@ -225,9 +226,10 @@ fn render_specialized_output(
             || !project_checks.is_empty()
             || !workflows.is_empty() =>
         {
+            let steps = preparation_steps(steps, preparation_config_path.as_deref());
             Ok(Some(render_ci_workflow(
                 required_check,
-                steps,
+                &steps,
                 *implementation,
                 msrv.as_deref(),
                 gleam.as_ref(),
@@ -941,8 +943,12 @@ fn output_substitutions(
         TemplateInputs::Ci {
             required_check,
             steps,
+            preparation_config_path,
             ..
-        } => ci_substitutions(required_check, steps, preset, library_inputs),
+        } => {
+            let steps = preparation_steps(steps, preparation_config_path.as_deref());
+            ci_substitutions(required_check, &steps, preset, library_inputs)
+        }
         TemplateInputs::Ruleset {
             name,
             target_ref,
@@ -1017,7 +1023,7 @@ fn preparation_setup(
     acme_version: Option<&str>,
     config_argument: &str,
 ) -> Result<String, RenderError> {
-    let Some(version) = acme_version else {
+    let Some(_) = acme_version else {
         return Ok(String::new());
     };
     let dist_version = output
@@ -1026,13 +1032,27 @@ fn preparation_setup(
         .ok_or_else(|| RenderError("missing resolved cargo-dist dependency".into()))?;
     Ok(
         include_str!("../../modules/release-intent/assets/prepare-release-tools.yml.tmpl")
-            .replace("@@ACME_PREPARATION_VERSION@@", &yaml_scalar(version))
             .replace(
                 "@@ACME_PREPARATION_DIST_VERSION@@",
                 &yaml_scalar(&dist_version.to_string()),
             )
             .replace("@@ACME_PREPARATION_CONFIG_ARGUMENT@@", config_argument),
     )
+}
+
+fn preparation_steps(steps: &[CiStep], config_path: Option<&str>) -> Vec<CiStep> {
+    let mut result = Vec::new();
+    if let Some(path) = config_path {
+        result.push(CiStep {
+            name: "Installed release compatibility".to_owned(),
+            command: format!(
+                "python3 .github/acme/prepare-release.py --config {}",
+                shell_argument(path)
+            ),
+        });
+    }
+    result.extend_from_slice(steps);
+    result
 }
 
 fn ci_substitutions(

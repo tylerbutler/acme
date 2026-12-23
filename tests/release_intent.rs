@@ -624,7 +624,9 @@ fn run_post_batch(
         ),
         (
             "acme",
-            "#!/bin/sh\n[ \"$1\" = prepare-release ] || exit 98\nshift\n\
+            "#!/bin/sh\n\
+             if [ \"$1\" = --version ]; then printf 'acme %s\\n' \"$EXPECTED_ACME_VERSION\"; exit; fi\n\
+             [ \"$1\" = prepare-release ] || exit 98\nshift\n\
              if [ \"$1\" = --check ]; then shift; fi\n\
              if [ -n \"$EXPECTED_CONFIG_PATH\" ]; then\n\
                [ \"$#\" = 2 ] && [ \"$1\" = --config ] && [ \"$2\" = \"$EXPECTED_CONFIG_PATH\" ] || exit 98\n\
@@ -728,9 +730,53 @@ fn cargo_dist_post_batch_stops_before_snapshot_when_native_preparation_fails() {
 }
 
 #[cfg(unix)]
+fn isolated_python_tools(project: &TempProject, runner: &TempProject) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt;
+
+    let python = Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()
+        .unwrap();
+    assert!(python.status.success());
+    let python = String::from_utf8(python.stdout).unwrap();
+    project.write("tools/python3", "#!/bin/sh\nexit 87\n");
+    project.write(
+        "tools/mise",
+        format!(
+            "#!{}\nimport os, sys\n\
+             assert sys.argv[1:] == ['-C', os.environ['RUNNER_TEMP'], 'which', 'python3']\n\
+             expected = os.path.join(os.environ['RUNNER_TEMP'], '.tool-versions')\n\
+             assert os.environ['MISE_CONFIG_FILE'] == expected\n\
+             assert os.environ['MISE_GLOBAL_CONFIG_FILE'] == expected\n\
+             assert os.environ['MISE_CEILING_PATHS'] == os.environ['RUNNER_TEMP']\n\
+             assert os.environ['MISE_IGNORED_CONFIG_PATHS'] == os.getcwd()\n\
+             print(sys.executable)\n",
+            python.trim(),
+        ),
+    );
+    for name in ["python3", "mise"] {
+        fs::set_permissions(
+            project.0.join(format!("tools/{name}")),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    runner.write(".tool-versions", "python 3.11.13\n");
+    let original = std::env::var_os("PATH").unwrap();
+    std::env::join_paths(
+        std::iter::once(project.0.join("tools")).chain(std::env::split_paths(&original)),
+    )
+    .unwrap()
+}
+
+#[cfg(unix)]
 #[test]
 fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
     let (project, document) = cargo_dist_changie_project();
+    project.write(
+        "mise.toml",
+        "[tools]\nchangie = \"1.27.0\"\npython = \"3.10.18\"\n",
+    );
     let config_path = "config/owner's approved.toml";
     project.write(config_path, document);
     let out = project.0.join("out");
@@ -755,20 +801,66 @@ fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
     let (_, preflight) = workflow
         .split_once("      - name: Validate release preparation baseline\n")
         .unwrap();
-    let script = literal_block_scalar(preflight, "run").unwrap();
-    let result = Command::new("bash")
-        .args(["-c", &script])
-        .env("ACME_PREPARATION_BIN", project.0.join("tools/acme"))
-        .env("ORDER", project.0.join("order"))
-        .env("EXPECTED_CONFIG_PATH", config_path)
-        .current_dir(&project.0)
-        .output()
+    let release_script = literal_block_scalar(preflight, "run").unwrap();
+    let ci = fs::read_to_string(out.join(".github/workflows/ci.yml")).unwrap();
+    let (_, check) = ci
+        .split_once("name: Installed release compatibility\n")
+        .expect("generated CI must check installed release compatibility");
+    let command = check
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("run: "))
         .unwrap();
-    assert!(
-        result.status.success(),
-        "baseline preflight ignored the selected config: {}",
-        String::from_utf8_lossy(&result.stderr)
+    let ci_script = if command.starts_with('"') {
+        serde_json::from_str::<String>(command).unwrap()
+    } else {
+        command.to_owned()
+    };
+    project.write(
+        ".github/acme/prepare-release.py",
+        fs::read(out.join(".github/acme/prepare-release.py")).unwrap(),
     );
+    let cache = TempProject::new();
+    for path in [
+        "acme-release-preparation/bin/acme".to_owned(),
+        format!(
+            "acme/release-preparation/{}/1.85/bin/acme",
+            env!("CARGO_PKG_VERSION")
+        ),
+    ] {
+        cache.write(&path, fs::read(project.0.join("tools/acme")).unwrap());
+        fs::set_permissions(
+            cache.0.join(path),
+            fs::metadata(project.0.join("tools/acme"))
+                .unwrap()
+                .permissions(),
+        )
+        .unwrap();
+    }
+    for (script, path) in [
+        (release_script, isolated_python_tools(&project, &cache)),
+        (ci_script, std::env::var_os("PATH").unwrap()),
+    ] {
+        let result = Command::new("bash")
+            .args(["-c", &script])
+            .env("PATH", path)
+            .env("GITHUB_WORKSPACE", &project.0)
+            .env("RUNNER_TEMP", &cache.0)
+            .env("XDG_CACHE_HOME", &cache.0)
+            .env("GITHUB_ENV", cache.0.join("github-env"))
+            .env("GITHUB_PATH", cache.0.join("github-path"))
+            .env("ORDER", project.0.join("order"))
+            .env("EXPECTED_CONFIG_PATH", config_path)
+            .env("EXPECTED_ACME_VERSION", env!("CARGO_PKG_VERSION"))
+            .current_dir(&project.0)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "release compatibility preflight failed with {}: {}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
 }
 
 #[test]

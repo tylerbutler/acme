@@ -141,6 +141,10 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
             include_bytes!("../modules/release-intent/assets/release-intent-changie.yml.tmpl")
                 .as_slice(),
         ),
+        (
+            ".github/acme/prepare-release.py",
+            include_bytes!("../scripts/check-installed-factory.py").as_slice(),
+        ),
     ];
     let modules = builtin_modules();
     let assets: Vec<_> = modules

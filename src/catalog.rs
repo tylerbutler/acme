@@ -157,6 +157,10 @@ const MODULES: [BuiltinModule; 6] = [
                     "../modules/release-intent/assets/release-intent-changie.yml.tmpl"
                 ),
             },
+            ModuleAsset {
+                output_path: ".github/acme/prepare-release.py",
+                contents: include_bytes!("../scripts/check-installed-factory.py"),
+            },
         ],
     },
     BuiltinModule {
