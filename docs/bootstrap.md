@@ -39,7 +39,7 @@ access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-The factory pins Acme v0.10.0, built from release tag `v0.10.0`, and delegates
+The factory pins Acme v0.10.2, built from release tag `v0.10.2`, and delegates
 packaging and publication to project-owned `dist-workspace.toml` and
 cargo-dist-generated `.github/workflows/release.yml`. The approved ownership
 handoff removes only `dist-workspace.toml` from Acme's managed inventory;
@@ -83,9 +83,9 @@ runs already dispatched. The old repository variable does not control this path.
 ### Upgrading Acme's factory
 
 Adopt a release in a separate change. Use a clean checkout of the verified
-release tag, not a later `main` at the same package version. For `v0.10.0`,
-check that `git rev-parse 'v0.10.0^{commit}'` and `git rev-parse HEAD` both
-print `9cc39672389a0d71a76c32c1f2f6b913deb8a170`. Then run
+release tag, not a later `main` at the same package version. For `v0.10.2`,
+check that `git rev-parse 'v0.10.2^{commit}'` and `git rev-parse HEAD` both
+print `45be6b90a98f022743030328fc8b2525d7540b79`. Then run
 `cargo build --locked --release --bin acme`.
 Set `ACME` to the absolute path of that binary and update
 `acme.toolchain.acme.target_version` in the adoption checkout. Keep
@@ -119,12 +119,32 @@ activation. Never edit generated workflows, the helper or ownership hashes
 by hand. Change project-owned cargo-dist inputs when needed, then regenerate
 and refresh the external snapshot through sync.
 
+### v0.10.2 factory upgrade
+
+After the [handoff failed](https://github.com/tylerbutler/acme/actions/runs/51259251460)
+at the repository merge-policy check, the owner authorized a source tag at
+the [#323](https://github.com/tylerbutler/acme/pull/323) merge. The annotated
+tag does not establish publication of GitHub release downloads.
+
+The [adoption](https://github.com/tylerbutler/acme/issues/324) used Rust 1.88.0
+and the locked build above. The local binary's SHA-256 was
+`24f2a979b43d69fe519106d26a637640eb04e38767cfbb70cb049630c47b99cb`.
+The gh-aw v1.4.8 and actionlint 1.7.12 review retained the installed agent
+sources and locks. The new CI workflow checks release snapshot freshness.
+
+Cargo-dist 0.34.0 regenerated the publisher with only the installer URL
+changed. Its non-publishing plan selects `macos-15` for Apple Silicon and
+keeps the other four runners. Sync updated both native pins and the external
+snapshot. The [handoff policy fix](https://github.com/tylerbutler/acme/issues/325)
+is separate from this adoption.
+
 ### v0.10.0 factory upgrade
 
 The owner authorized source-tag recovery after the
 [v0.10.0 handoff startup failure](https://github.com/tylerbutler/acme/actions/runs/51195826099).
 The annotated `v0.10.0` tag points to the exact human-merged
-[#312](https://github.com/tylerbutler/acme/pull/312) revision above. The tag was
+[#312](https://github.com/tylerbutler/acme/pull/312) revision
+`9cc39672389a0d71a76c32c1f2f6b913deb8a170`. The tag was
 pushed before building. This recovery did not dispatch cargo-dist publication
 or create GitHub release downloads.
 

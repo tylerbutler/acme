@@ -4,7 +4,7 @@
     {
       "module": "github-release-execution",
       "tool": "cargo-dist",
-      "version": "0.32.0",
+      "version": "0.34.0",
       "generation_options": [
         "generate",
         "--mode",
@@ -13,13 +13,13 @@
       "inputs": {
         ".cargo/config": null,
         ".cargo/config.toml": null,
-        "Cargo.lock": "a1a38d9075d1ce5fcbeab763e45fa0d826241e22f0c826b867ebe8967c0d5119",
-        "Cargo.toml": "2e43e1a9e6c8bb778d4507e57b1c1e4b6d267c90c61f73c9880dfe505c477799",
-        "dist-workspace.toml": "d25554662bca5a26713070abe4f363d8d7c8e56166f373d160d20c08634fbaf3",
+        "Cargo.lock": "ea7c006c13fa96805f5d6245edad542eca6a4d15e8e0161a8cd661f9eeb36302",
+        "Cargo.toml": "03f043c3ae8ad008c60002f36b8aa856f2bbcf46d65a51a99b4a996074e2d0ce",
+        "dist-workspace.toml": "0b162869e9d29d4fe4a00b0b3e0167cb33576e01bfd32ec51bd81f34f77919a4",
         "rust-toolchain.toml": "76d8136bdb3fe6fcbb84adb7776de07b90e1063951f1a29592d44ef470707db8"
       },
       "outputs": {
-        ".github/workflows/release.yml": "18bd1661be530c2a6bdcad7902c3ea2fbf19765a3fbad18e4cdbacee08c20139"
+        ".github/workflows/release.yml": "98592c4bd95228e1d7babc0080de6762b7be96502076f36f5f7562f9f163f0f0"
       }
     }
   ]

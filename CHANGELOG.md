@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.3] - 2026-12-23
+
+### Fixed
+
+- Release handoff now checks the GitHub GraphQL API when the REST response omits merge settings. It still requires verified squash-only merges.
+
 ## [0.10.2] - 2026-12-23
 
 ### Fixed
