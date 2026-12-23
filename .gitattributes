@@ -22,6 +22,8 @@ modules/**/assets/** text eol=lf
 .github/rulesets/main.json text eol=lf
 .github/labels.yml text eol=lf
 .github/ISSUE_TEMPLATE/*.yml text eol=lf
+tests/snapshots/*.snap text eol=lf
+tests/snapshots/*.snap.txt -text
 
 .agents/skills/** linguist-vendored=true
 .claude/** linguist-vendored=true

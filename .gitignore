@@ -2,6 +2,10 @@
 /target/
 /scripts/claim-attestation/node_modules/
 
+# Pending Insta snapshots and their payloads
+/tests/snapshots/*.snap.new
+/tests/snapshots/*.snap.new.*
+
 # Coverage output
 /coverage/
 lcov.info

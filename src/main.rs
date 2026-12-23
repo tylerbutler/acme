@@ -2,14 +2,17 @@ use acme::{
     FactoryConfig, GitHubError, GitHubMethod, GitHubTransport, checkout_repository,
     run_doctor_fix_with_compiled_inputs, run_doctor_with_compiled_inputs, supports_doctor_fix,
 };
+use cli::CliCommand;
 use serde_json::Value;
 use std::env;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
+mod cli;
+
 fn main() -> ExitCode {
-    match run() {
+    match run(&cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
@@ -18,64 +21,29 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
-    let mut args = env::args().skip(1);
-    let Some(command) = args.next() else {
-        return Err("acme requires a command.".to_owned());
-    };
-    if command == "--version" || command == "-V" {
-        if args.next().is_some() {
-            return Err(format!("{command} does not accept additional arguments."));
+fn run(command: &CliCommand) -> Result<(), String> {
+    match command {
+        CliCommand::Init(config) => init(&config.path),
+        CliCommand::Render { inputs, output } => render(
+            &inputs.config.path,
+            output,
+            inputs.compiled_inputs.as_deref(),
+        ),
+        CliCommand::Sync { inputs, check } => sync(
+            &inputs.config.path,
+            inputs.compiled_inputs.as_deref(),
+            *check,
+        ),
+        CliCommand::PrepareRelease { config, check } => prepare_release(&config.path, *check),
+        CliCommand::Compile { config, output } => compile(&config.path, output),
+        CliCommand::Doctor { inputs, fix } => {
+            doctor(&inputs.config.path, inputs.compiled_inputs.as_deref(), *fix)
         }
-        println!("acme {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
     }
-    if command == "render" {
-        return render(args);
-    }
-    if command == "compile" {
-        return compile(args);
-    }
-    if command == "sync" {
-        return sync(args);
-    }
-    if command == "prepare-release" {
-        return prepare_release(args);
-    }
-    if command == "init" {
-        return init(args);
-    }
-    if command != "doctor" {
-        return Err(format!("acme {command} is not implemented."));
-    }
+}
 
-    let mut config_path = None;
-    let mut compiled_inputs = None;
-    let mut fix = false;
-    while let Some(argument) = args.next() {
-        if argument == "--fix" {
-            fix = true;
-            continue;
-        }
-        if argument != "--config" && argument != "--compiled-inputs" {
-            return Err(format!("unknown doctor argument: {argument}"));
-        }
-        let path = args
-            .next()
-            .filter(|path| !path.starts_with("--") && !path.is_empty())
-            .ok_or_else(|| format!("{argument} requires a path."))?;
-        let target = if argument == "--config" {
-            &mut config_path
-        } else {
-            &mut compiled_inputs
-        };
-        if target.replace(PathBuf::from(path)).is_some() {
-            return Err(format!("{argument} must be specified once."));
-        }
-    }
-
-    let config_path = config_path.unwrap_or_else(|| PathBuf::from("factory/factory.toml"));
-    let config = FactoryConfig::load(&config_path).map_err(|error| error.to_string())?;
+fn doctor(config_path: &Path, compiled_inputs: Option<&Path>, fix: bool) -> Result<(), String> {
+    let config = FactoryConfig::load(config_path).map_err(|error| error.to_string())?;
     let root =
         env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
     let report = if fix {
@@ -89,10 +57,10 @@ fn run() -> Result<(), String> {
             &root,
             &GhTransport,
             checkout.as_deref(),
-            compiled_inputs.as_deref(),
+            compiled_inputs,
         )
     } else {
-        run_doctor_with_compiled_inputs(&config, &root, &GhTransport, compiled_inputs.as_deref())
+        run_doctor_with_compiled_inputs(&config, &root, &GhTransport, compiled_inputs)
     };
     println!("{report}");
     if report.is_success() {
@@ -102,25 +70,11 @@ fn run() -> Result<(), String> {
     }
 }
 
-fn init(mut args: impl Iterator<Item = String>) -> Result<(), String> {
-    let mut config_path = None;
-    while let Some(argument) = args.next() {
-        if argument != "--config" {
-            return Err(format!("unknown init argument: {argument}"));
-        }
-        let path = args
-            .next()
-            .filter(|path| !path.starts_with("--") && !path.is_empty())
-            .ok_or("--config requires a path.")?;
-        if config_path.replace(PathBuf::from(path)).is_some() {
-            return Err("--config must be specified once.".to_owned());
-        }
-    }
-    let config_path = config_path.unwrap_or_else(|| PathBuf::from("factory/factory.toml"));
+fn init(config_path: &Path) -> Result<(), String> {
     let root =
         env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
     let report =
-        acme::render::init_repository(&root, &config_path).map_err(|error| error.to_string())?;
+        acme::render::init_repository(&root, config_path).map_err(|error| error.to_string())?;
     print!("{report}");
     let mut paths: Vec<_> = report
         .outputs
@@ -158,29 +112,10 @@ fn init(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     Ok(())
 }
 
-fn prepare_release(mut args: impl Iterator<Item = String>) -> Result<(), String> {
-    let mut config_path = None;
-    let mut check = false;
-    while let Some(argument) = args.next() {
-        match argument.as_str() {
-            "--check" if !check => check = true,
-            "--check" => return Err("--check must be specified once.".to_owned()),
-            "--config" => {
-                let path = args
-                    .next()
-                    .filter(|path| !path.starts_with("--") && !path.is_empty())
-                    .ok_or("--config requires a path.")?;
-                if config_path.replace(PathBuf::from(path)).is_some() {
-                    return Err("--config must be specified once.".to_owned());
-                }
-            }
-            _ => return Err(format!("unknown prepare-release argument: {argument}")),
-        }
-    }
-    let config_path = config_path.unwrap_or_else(|| PathBuf::from("factory/factory.toml"));
+fn prepare_release(config_path: &Path, check: bool) -> Result<(), String> {
     let root =
         env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
-    acme::preparation::prepare_release(&root, &config_path, check)
+    acme::preparation::prepare_release(&root, config_path, check)
         .map_err(|error| error.to_string())?;
     println!(
         "{}",
@@ -193,42 +128,13 @@ fn prepare_release(mut args: impl Iterator<Item = String>) -> Result<(), String>
     Ok(())
 }
 
-fn sync(mut args: impl Iterator<Item = String>) -> Result<(), String> {
-    let mut config_path = None;
-    let mut compiled_inputs = None;
-    let mut check = false;
-    while let Some(argument) = args.next() {
-        match argument.as_str() {
-            "--check" if !check => check = true,
-            "--check" => return Err("--check must be specified once.".to_owned()),
-            "--config" | "--compiled-inputs" => {
-                let path = args
-                    .next()
-                    .filter(|path| !path.starts_with("--") && !path.is_empty())
-                    .ok_or_else(|| format!("{argument} requires a path."))?;
-                let target = if argument == "--config" {
-                    &mut config_path
-                } else {
-                    &mut compiled_inputs
-                };
-                if target.replace(PathBuf::from(path)).is_some() {
-                    return Err(format!("{argument} must be specified once."));
-                }
-            }
-            _ => return Err(format!("unknown sync argument: {argument}")),
-        }
-    }
-    let config_path = config_path.unwrap_or_else(|| PathBuf::from("factory/factory.toml"));
-    let config = FactoryConfig::load(&config_path).map_err(|error| error.to_string())?;
+fn sync(config_path: &Path, compiled_inputs: Option<&Path>, check: bool) -> Result<(), String> {
+    let config = FactoryConfig::load(config_path).map_err(|error| error.to_string())?;
     let root =
         env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
-    let report = acme::render::sync_repository_with_compiled_inputs(
-        &config,
-        &root,
-        check,
-        compiled_inputs.as_deref(),
-    )
-    .map_err(|error| error.to_string())?;
+    let report =
+        acme::render::sync_repository_with_compiled_inputs(&config, &root, check, compiled_inputs)
+            .map_err(|error| error.to_string())?;
     print!("{report}");
     if check && !report.is_clean() {
         return Err("sync drift detected; run acme sync after review.".to_owned());
@@ -239,29 +145,11 @@ fn sync(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     Ok(())
 }
 
-fn compile(mut args: impl Iterator<Item = String>) -> Result<(), String> {
-    let mut config_path = None;
-    let mut destination = None;
-    while let Some(argument) = args.next() {
-        let target = match argument.as_str() {
-            "--config" => &mut config_path,
-            "--output" => &mut destination,
-            _ => return Err(format!("unknown compile argument: {argument}")),
-        };
-        let path = args
-            .next()
-            .filter(|path| !path.starts_with("--") && !path.is_empty())
-            .ok_or_else(|| format!("{argument} requires a path."))?;
-        if target.replace(PathBuf::from(path)).is_some() {
-            return Err(format!("{argument} must be specified once."));
-        }
-    }
-    let destination = destination.ok_or("compile requires --output DIR.")?;
-    let config_path = config_path.unwrap_or_else(|| PathBuf::from("factory/factory.toml"));
-    let config = FactoryConfig::load(&config_path).map_err(|error| error.to_string())?;
+fn compile(config_path: &Path, destination: &Path) -> Result<(), String> {
+    let config = FactoryConfig::load(config_path).map_err(|error| error.to_string())?;
     let repository =
         env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
-    acme::render::compile_agent_workflows(&config, &repository, &destination)
+    acme::render::compile_agent_workflows(&config, &repository, destination)
         .map_err(|error| error.to_string())?;
     println!(
         "Compiled approved agent workflows to {}. No checkout synchronization or activation performed.",
@@ -270,35 +158,19 @@ fn compile(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     Ok(())
 }
 
-fn render(mut args: impl Iterator<Item = String>) -> Result<(), String> {
-    let mut config_path = None;
-    let mut destination = None;
-    let mut compiled_inputs = None;
-    while let Some(argument) = args.next() {
-        let target = match argument.as_str() {
-            "--config" => &mut config_path,
-            "--output" => &mut destination,
-            "--compiled-inputs" => &mut compiled_inputs,
-            _ => return Err(format!("unknown render argument: {argument}")),
-        };
-        let path = args
-            .next()
-            .filter(|path| !path.starts_with("--") && !path.is_empty())
-            .ok_or_else(|| format!("{argument} requires a path."))?;
-        if target.replace(PathBuf::from(path)).is_some() {
-            return Err(format!("{argument} must be specified once."));
-        }
-    }
-    let destination = destination.ok_or("render requires --output DIR.")?;
-    let config_path = config_path.unwrap_or_else(|| PathBuf::from("factory/factory.toml"));
-    let config = FactoryConfig::load(&config_path).map_err(|error| error.to_string())?;
+fn render(
+    config_path: &Path,
+    destination: &Path,
+    compiled_inputs: Option<&Path>,
+) -> Result<(), String> {
+    let config = FactoryConfig::load(config_path).map_err(|error| error.to_string())?;
     let repository =
         env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
     acme::render::render_to_directory_with_compiled_inputs(
         &config,
         &repository,
-        &destination,
-        compiled_inputs.as_deref(),
+        destination,
+        compiled_inputs,
     )
     .map_err(|error| error.to_string())?;
     println!("Rendered approved config to {}.", destination.display());

@@ -83,7 +83,7 @@ jobs:
       - name: Provision pinned release preparation tools
         shell: bash
         env:
-          EXPECTED_ACME_VERSION: "0.10.2"
+          EXPECTED_ACME_VERSION: "0.10.3"
           EXPECTED_DIST_VERSION: "0.34.0"
         run: |
           set -euo pipefail
