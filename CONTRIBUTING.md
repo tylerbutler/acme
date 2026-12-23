@@ -36,6 +36,28 @@ needed only to recompile agent workflows with `just workflows`, not for
 `just check`. See [Recompile workflow fixtures](docs/bootstrap.md#recompile-workflow-fixtures)
 for the existing setup commands.
 
+## Reviewing render snapshots
+
+`cargo test --locked --test render` checks the sorted inventory and the exact
+bytes of every default output. Configuration variants snapshot only the files
+they change. The independent fixture and repeat-render checks still apply.
+
+To review intentional changes, install the optional `cargo-insta` CLI and
+run the render tests in review mode:
+
+```sh
+cargo install cargo-insta --locked
+cargo insta test --test render --review
+```
+
+In `tests/snapshots/`, the inventory is a text snapshot. Each rendered file
+has `.snap` metadata and a `.snap.txt` payload. Insta treats the payload as
+binary to preserve line endings and trailing whitespace. Compare pending
+`.snap.new.txt` files with their `.snap.txt` counterparts before accepting
+them. Commit the reviewed changes, not pending files. For removed outputs,
+also remove the obsolete snapshot pair. CI checks snapshots without updating
+them. Never update installed assets to make a snapshot pass.
+
 ## Making changes
 
 Use Conventional Commits. `commit-types.json` defines the supported types.
