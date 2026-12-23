@@ -23,7 +23,7 @@ impl ExternalToolRunner for CheckedTool {
     fn run(&self, _: &Path, executable: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
         assert_eq!(executable, "dist");
         match arguments {
-            ["--version"] => Ok(b"cargo-dist 0.32.0\n".to_vec()),
+            ["--version"] => Ok(b"cargo-dist 0.34.0\n".to_vec()),
             ["generate", "--mode", "ci", "--check"] => Ok(Vec::new()),
             _ => panic!("unexpected initial baseline command: {arguments:?}"),
         }
@@ -81,7 +81,7 @@ impl Project {
             ".tools/dist",
             "#!/bin/sh\n\
              case \"$*\" in\n\
-             '--version') printf 'cargo-dist 0.32.0\\n' ;;\n\
+             '--version') printf 'cargo-dist 0.34.0\\n' ;;\n\
              'generate --mode ci --check') test \"$ACME_TEST_DIST_FAILURE\" != generation ;;\n\
              'plan --tag v1.2.4 --output-format=json')\n\
                test \"$ACME_TEST_DIST_FAILURE\" != plan || exit 1\n\
@@ -365,12 +365,12 @@ fn wrong_tool_version_does_not_advance_the_snapshot() {
     let tool = String::from_utf8(project.bytes(".tools/dist")).unwrap();
     project.write(
         ".tools/dist",
-        &tool.replace("cargo-dist 0.32.0", "cargo-dist 0.31.0"),
+        &tool.replace("cargo-dist 0.34.0", "cargo-dist 0.32.0"),
     );
     let result = project.prepare(&[], "");
     assert!(!result.status.success());
     assert!(
-        String::from_utf8_lossy(&result.stderr).contains("requires cargo-dist 0.32.0"),
+        String::from_utf8_lossy(&result.stderr).contains("requires cargo-dist 0.34.0"),
         "{}",
         String::from_utf8_lossy(&result.stderr),
     );

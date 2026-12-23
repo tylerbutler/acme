@@ -152,7 +152,7 @@ class HandoffFixture(unittest.TestCase):
     @staticmethod
     def dist_config():
         return (
-            '[workspace]\nmembers=["cargo:."]\n[dist]\ncargo-dist-version="0.32.0"\n'
+            '[workspace]\nmembers=["cargo:."]\n[dist]\ncargo-dist-version="0.34.0"\n'
             'ci="github"\ndispatch-releases=true\ngithub-release="host"\ncache-builds=false\n'
             f'targets={json.dumps(list(release.TARGETS))}\n'
             'include=["LICENSE"]\ninstallers=[]\nsource-tarball=false\n'
@@ -173,7 +173,7 @@ class HandoffFixture(unittest.TestCase):
             path = self.root / name
             inputs[name] = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
         record = {"format_version": 1, "tools": [{
-            "module": "github-release-execution", "tool": "cargo-dist", "version": "0.32.0",
+            "module": "github-release-execution", "tool": "cargo-dist", "version": "0.34.0",
             "generation_options": ["generate", "--mode", "ci"], "inputs": inputs,
             "outputs": {".github/workflows/release.yml": hashlib.sha256(
                 (self.root / ".github/workflows/release.yml").read_bytes()).hexdigest()},
@@ -261,7 +261,7 @@ class HandoffFixture(unittest.TestCase):
             "html_url": "https://github.com/owner/project/releases/tag/v1.1.0"}])
         self.payload = b"release binary bytes, never execute"
         self.plan = {
-            "dist_version": "0.32.0", "announcement_tag": "v1.1.0",
+            "dist_version": "0.34.0", "announcement_tag": "v1.1.0",
             "announcement_is_prerelease": False,
             "releases": [{"app_name": "package-name", "app_version": "1.1.0",
                           "artifacts": ["tool.tar.xz", "tool.tar.xz.sha256"],
@@ -862,6 +862,9 @@ class SetupTests(HandoffFixture):
 
     @unittest.skipUnless(shutil.which("dist"), "qualified cargo-dist executable is unavailable")
     def test_real_pinned_generator_and_non_publishing_plan(self):
+        expected = f"cargo-dist {release.DIST_VERSION}"
+        if release.run(["dist", "--version"], self.root) != expected:
+            self.skipTest(f"requires {expected} on PATH")
         before = (self.root / "dist-workspace.toml").read_bytes()
         release.run(["dist", "generate", "--mode", "ci"], self.root)
         self.record_external()
@@ -883,22 +886,22 @@ class SetupTests(HandoffFixture):
 
         def command(args, root):
             calls.append(args)
-            return "cargo-dist 0.32.0" if "--version" in args else (
-                json.dumps({"dist_version": "0.32.0"}) if "plan" in args else "")
+            return "cargo-dist 0.34.0" if "--version" in args else (
+                json.dumps({"dist_version": "0.34.0"}) if "plan" in args else "")
 
         self.assertEqual(release.check(self.root, command)["generation"], "success")
         self.assertEqual(calls[1], ["dist", "generate", "--mode", "ci", "--check"])
         self.assertIn("plan", calls[2])
         self.assertFalse(any("host" in args or "publish" in args for args in calls))
         with self.assertRaisesRegex(release.ReleaseError, "generate --mode ci.*review and commit"):
-            release.check(self.root, lambda args, root: "cargo-dist 0.32.0" if "--version" in args
+            release.check(self.root, lambda args, root: "cargo-dist 0.34.0" if "--version" in args
                           else release.require(False, "stale"))
 
     def test_selected_generated_actions_need_complete_sha_pin_coverage(self):
         (self.root / release.DIST_WORKFLOW).write_text("- uses: selected/custom-action@v1\n")
         self.record_external()
         with self.assertRaisesRegex(release.ReleaseError, "complete SHA"):
-            release.check(self.root, lambda args, root: "cargo-dist 0.32.0")
+            release.check(self.root, lambda args, root: "cargo-dist 0.34.0")
 
     def test_read_only_api_rejects_all_writes_and_roles_do_not_publish(self):
         for role in ("read", "handoff", "report"):
