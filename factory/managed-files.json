@@ -1,6 +1,6 @@
 {
   "format_version": 2,
-  "acme_version": "0.10.0",
+  "acme_version": "0.10.2",
   "entries": [
     {
       "module": "issue-forms",
@@ -30,7 +30,7 @@
     {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
-      "sha256": "d5c91d11047e96922e056dac14c1953dc88ed3131e7ef4fc00ede8c444826568"
+      "sha256": "7e3132f3d174cf962d1dd8fe8382fea8b6b9e9912dafc1c5fa8626c866b49f64"
     },
     {
       "module": "ci",
@@ -50,7 +50,7 @@
     {
       "module": "github-release-execution",
       "path": ".github/workflows/acme-release-check.yml",
-      "sha256": "18ab5476c464a2a1a93aad3876cad48a460c0614dab2a34e4010164352125096"
+      "sha256": "da7956b2d5b3e9556f157ba873c87253fdfca21eebcd06178994399fd1485ca0"
     },
     {
       "module": "github-release-execution",
@@ -80,7 +80,7 @@
     {
       "module": "ci",
       "path": ".github/workflows/ci.yml",
-      "sha256": "f07812b9de51042dd1ef0c0346f8ee2b5eb1cfa3daf0d90df79f68129eb06d70"
+      "sha256": "83751f2a59eb7961f90c4bd4719be489fee1dbf00d6f8f17d4780aae723a0ac8"
     },
     {
       "module": "intake",
@@ -95,7 +95,7 @@
     {
       "module": "release_intent",
       "path": ".github/workflows/release-intent.yml",
-      "sha256": "098e03bc2e39ac61e1f15a616e72a6f4258f63a88cd37b438d359a31242338ee"
+      "sha256": "42f0fb08b4a465077362f130e11758b7fd4a80f6f672125b4a4974b201253a9c"
     },
     {
       "module": "build_cloud",
@@ -112,7 +112,7 @@
         "dist",
         "cargo-dist-version"
       ],
-      "last_value": "0.32.0"
+      "last_value": "0.34.0"
     },
     {
       "owner": "release",
@@ -132,7 +132,7 @@
         "tools",
         "cargo-dist"
       ],
-      "last_value": "0.32.0"
+      "last_value": "0.34.0"
     },
     {
       "owner": "release_intent",

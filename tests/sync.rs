@@ -178,7 +178,7 @@ fn sync_creates_sorted_hashed_inventory_and_second_sync_is_a_noop() {
     }
     assert_eq!(
         fs::read(workspace.0.join(CI)).unwrap(),
-        include_bytes!("../.github/workflows/ci.yml")
+        include_bytes!("../modules/ci/assets/ci.yml")
     );
     let before = tree(&workspace.0);
     succeeds(&workspace.run(&["sync", "--check"]));
@@ -319,7 +319,7 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
         workspace.sync();
         assert_eq!(
             fs::read(workspace.0.join(CI)).unwrap(),
-            include_bytes!("../.github/workflows/ci.yml")
+            include_bytes!("../modules/ci/assets/ci.yml")
         );
         assert_eq!(
             workspace.record()["acme_version"],

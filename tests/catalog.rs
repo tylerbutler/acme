@@ -83,7 +83,7 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
     let expected = [
         (
             ".github/workflows/ci.yml",
-            include_bytes!("../.github/workflows/ci.yml").as_slice(),
+            include_bytes!("../modules/ci/assets/ci.yml").as_slice(),
         ),
         (
             ".github/actions/setup-rust/action.yml",
