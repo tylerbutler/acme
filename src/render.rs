@@ -151,7 +151,7 @@ pub(crate) fn m2_byte_plan(
 ) -> Result<BytePlan, RenderPlanError> {
     let preset = validate_config(config)?;
     let plan = build_render_plan_for_root(config, root)?;
-    crate::release::ownership_handoff(config, root)
+    let removed_references = crate::release::ownership_handoff(config, root)
         .map_err(|error| RenderPlanError(error.to_string()))?;
     if config.modules.release.enabled {
         crate::release::preflight_with_settings(config, root, settings)
@@ -207,7 +207,16 @@ pub(crate) fn m2_byte_plan(
     } else {
         None
     };
-    m2_byte_plan_with_inputs(&plan, preset, library_inputs.as_ref())
+    let bytes = m2_byte_plan_with_inputs(&plan, preset, library_inputs.as_ref())?;
+    if let Some(ci) = bytes
+        .outputs
+        .iter()
+        .find(|output| output.path == ".github/workflows/ci.yml")
+    {
+        crate::release::check_references(Path::new(ci.path), &ci.contents, &removed_references)
+            .map_err(|error| RenderPlanError(error.to_string()))?;
+    }
+    Ok(bytes)
 }
 
 fn final_byte_plan(
@@ -944,16 +953,24 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         },
         ".github/workflows/ci.yml" => TemplateInputs::Ci {
             required_check: modules.ci.required_checks[0].clone(),
-            steps: modules
-                .ci
-                .step_names
-                .iter()
-                .zip(&modules.ci.commands)
-                .map(|(name, command)| CiStep {
-                    name: name.clone(),
-                    command: command.clone(),
-                })
-                .collect(),
+            steps: {
+                let mut steps = Vec::new();
+                if modules.release.enabled
+                    && modules.release.implementation == Some(ReleaseImplementation::CargoDist)
+                {
+                    steps.push(CiStep {
+                        name: "Release snapshot freshness".to_owned(),
+                        command: "python3 .github/acme/release.py check-snapshot".to_owned(),
+                    });
+                }
+                steps.extend(modules.ci.step_names.iter().zip(&modules.ci.commands).map(
+                    |(name, command)| CiStep {
+                        name: name.clone(),
+                        command: command.clone(),
+                    },
+                ));
+                steps
+            },
             implementation: modules.ci.effective_implementation(),
             msrv: modules.ci.msrv.clone(),
             gleam: modules.ci.gleam.clone(),

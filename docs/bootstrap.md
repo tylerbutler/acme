@@ -39,7 +39,7 @@ access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-The factory uses Acme v0.9.1, built from release tag `v0.9.1`, and delegates
+The factory pins Acme v0.10.0, built from release tag `v0.10.0`, and delegates
 packaging and publication to project-owned `dist-workspace.toml` and
 cargo-dist-generated `.github/workflows/release.yml`. The approved ownership
 handoff removes only `dist-workspace.toml` from Acme's managed inventory;
@@ -83,9 +83,9 @@ runs already dispatched. The old repository variable does not control this path.
 ### Upgrading Acme's factory
 
 Adopt a release in a separate change. Use a clean checkout of the verified
-release tag, not a later `main` at the same package version. For `v0.9.1`,
-check that `git rev-parse 'v0.9.1^{commit}'` and `git rev-parse HEAD` both
-print `9080dcb5743e8a3046e5b1b5b0f411fcc0a5c382`. Then run
+release tag, not a later `main` at the same package version. For `v0.10.0`,
+check that `git rev-parse 'v0.10.0^{commit}'` and `git rev-parse HEAD` both
+print `9cc39672389a0d71a76c32c1f2f6b913deb8a170`. Then run
 `cargo build --locked --release --bin acme`.
 Set `ACME` to the absolute path of that binary and update
 `acme.toolchain.acme.target_version` in the adoption checkout. Keep
@@ -118,6 +118,36 @@ Expect a no-op second sync and a clean check. Resolve doctor failures before
 activation. Never edit generated workflows, the helper or ownership hashes
 by hand. Change project-owned cargo-dist inputs when needed, then regenerate
 and refresh the external snapshot through sync.
+
+### v0.10.0 factory upgrade
+
+The owner authorized source-tag recovery after the
+[v0.10.0 handoff startup failure](https://github.com/tylerbutler/acme/actions/runs/51195826099).
+The annotated `v0.10.0` tag points to the exact human-merged
+[#312](https://github.com/tylerbutler/acme/pull/312) revision above. The tag was
+pushed before building. This recovery did not dispatch cargo-dist publication
+or create GitHub release downloads.
+
+The separate adoption in [#313](https://github.com/tylerbutler/acme/issues/313)
+uses an optimized binary built from that clean tag with Rust 1.88.0 and
+`cargo build --locked --release --bin acme`. Its local SHA-256 is
+`c47d8e2213b1f30e2e92b0093f74d90f72f45c65415c11b7374d5a2121af2fd8`.
+Agent sources were compiled with gh-aw v1.4.8 and actionlint 1.7.12; their
+installed source and lock bytes did not change.
+
+Ordinary sync applies the released handoff fix and exact Changie checks,
+updates the managed record to format 2, and claims four existing native
+settings. Cargo-dist remains 0.32.0, Changie remains 1.27.0, and
+`dispatch-releases` remains true. Sync adds ownership comments and refreshes
+the external snapshot for the changed cargo-dist config bytes. It does not
+change the generated publisher, stage enablement, budgets or repository
+settings. A second sync and `sync --check` are clean.
+
+Read-only doctor passes 112 checks while retaining seven `UNVERIFIED` and
+three `DEFERRED` reports. Those reports do not establish hosted handoff,
+publication, token permissions, authored release-intent semantics or absence
+of other writers. The adoption PR records the remaining validation evidence;
+local checks and a source tag do not prove GitHub artifact publication.
 
 ### Build authorization and installed routes
 

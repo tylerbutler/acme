@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.1] - 2026-12-23
+
+### Fixed
+
+- Catch stale cargo-dist snapshots in generated required CI without installing cargo-dist or refreshing metadata.
+
 ## [0.10.0] - 2026-12-22
 
 ### Breaking
