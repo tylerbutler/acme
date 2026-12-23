@@ -418,10 +418,64 @@ class EligibilityTests(HandoffFixture):
 
 class DispatchTests(HandoffFixture):
     def test_non_release_pr_skips_handoff_without_writes(self):
+        self.api.get("", {"id": 7, "full_name": REPOSITORY, "default_branch": "main"})
         self.api.get("/pulls/42", {**self.pr, "labels": []})
         result = self.handoff()
         self.assertFalse(result["release"])
         self.assertEqual(self.api.writes, [])
+
+    def test_omitted_rest_merge_settings_require_fresh_repository_evidence(self):
+        self.api.get("", {"id": 7, "full_name": REPOSITORY, "default_branch": "main"})
+        self.write_endpoints()
+        self.api.merge_policy = lambda: self.repo
+        self.assertEqual(self.handoff()["merge_sha"], self.revision)
+        self.assertEqual(len(self.api.writes), 2)
+
+        self.api.writes.clear()
+        policies = iter([self.repo, self.repo, {**self.repo, "allow_rebase_merge": True}])
+        self.api.merge_policy = lambda: next(policies)
+        with self.assertRaisesRegex(release.ReleaseError, "squash-only"):
+            self.handoff()
+        self.assertEqual([endpoint for _, endpoint, _ in self.api.writes], [PREFIX + "/git/refs"])
+
+    def test_partial_rest_merge_policy_cannot_be_overruled(self):
+        for value in (True, None, 0):
+            with self.subTest(value=value):
+                partial = {**self.repo, "allow_merge_commit": value}
+                del partial["allow_rebase_merge"]
+                self.api.get("", partial)
+                with self.assertRaisesRegex(release.ReleaseError, "repository merge policy"):
+                    self.handoff()
+                self.assertEqual(self.api.writes, [])
+
+    def test_graphql_merge_policy_must_be_complete_and_match_the_repository(self):
+        partial = self.repo.copy()
+        del partial["allow_merge_commit"]
+        self.api.get("", partial)
+        self.api.merge_policy = release.GitHub(REPOSITORY).merge_policy
+        for policy, reason in (
+                (partial, "unavailable"),
+                ({**self.repo, "id": 8}, "identity"),
+                ({**self.repo, "full_name": "other/project"}, "identity"),
+                ({**self.repo, "allow_squash_merge": 1}, "unavailable"),
+                ({**self.repo, "allow_merge_commit": True}, "squash-only"),
+                ({**self.repo, "allow_squash_merge": False}, "squash-only")):
+            with self.subTest(policy=policy), patch.object(
+                    release, "run", return_value=json.dumps({"data": {"repository": policy}})):
+                with self.assertRaisesRegex(release.ReleaseError, reason):
+                    self.handoff()
+                self.assertEqual(self.api.writes, [])
+
+    def test_failed_or_partial_graphql_query_blocks_handoff(self):
+        self.api.get("", {"id": 7, "full_name": REPOSITORY, "default_branch": "main"})
+        self.api.merge_policy = release.GitHub(REPOSITORY).merge_policy
+        partial = {"errors": [{"message": "denied"}], "data": {"repository": self.repo}}
+        for result in (release.ReleaseError("denied"), "not json", json.dumps(partial),
+                       '{"data":{"repository":null}}'):
+            with self.subTest(result=result), patch.object(release, "run", side_effect=[result]):
+                with self.assertRaisesRegex(release.ReleaseError, "repository merge policy unavailable"):
+                    self.handoff()
+                self.assertEqual(self.api.writes, [])
 
     def test_unrelated_origin_events_or_identity_block_handoff_before_writes(self):
         self.write_endpoints()

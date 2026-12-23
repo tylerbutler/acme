@@ -582,9 +582,17 @@ validation.
 These settings require a supporting Acme binary and reviewed adoption of its
 integration assets and cargo-dist-generated publisher. Do not mix the new
 contract with older installed assets. Selecting or syncing
-assets neither provisions credentials nor publishes releases. Live publication
-still requires squash-only repository merge settings and
-verified empty `bypass_actors` on active default-branch rulesets (checked via
+assets neither provisions credentials nor publishes releases.
+
+Release handoff requires squash-only merges at both the repository and branch
+levels. If GitHub omits repository merge settings from the REST response,
+Acme queries GraphQL with the same token. The repository ID and name must
+match, and all three merge settings must confirm squash-only merges.
+Unavailable or conflicting evidence blocks handoff. A squash-only branch
+ruleset does not replace the repository check.
+
+Live publication also requires verified empty `bypass_actors` on active
+default-branch rulesets (checked via
 read-only `acme doctor` with repository-administration `gh` access; `doctor --fix`
 is rejected when release execution is enabled). Keep project-owned publishers
 or manual releases for libraries and Gleam projects. See
