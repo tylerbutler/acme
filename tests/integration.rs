@@ -16,13 +16,13 @@ fn help_works_without_repository_config_or_tools() {
                 "--version",
             ],
         ),
-        (Some("init"), &["--config PATH", "Example:"]),
+        (Some("init"), &["--config <PATH>", "Example:"]),
         (
             Some("render"),
             &[
-                "--output DIR",
-                "--config PATH",
-                "--compiled-inputs DIR",
+                "--output <DIR>",
+                "--config <PATH>",
+                "--compiled-inputs <DIR>",
                 "Example:",
             ],
         ),
@@ -30,25 +30,25 @@ fn help_works_without_repository_config_or_tools() {
             Some("sync"),
             &[
                 "--check",
-                "--config PATH",
-                "--compiled-inputs DIR",
+                "--config <PATH>",
+                "--compiled-inputs <DIR>",
                 "Example:",
             ],
         ),
         (
             Some("prepare-release"),
-            &["--check", "--config PATH", "Example:"],
+            &["--check", "--config <PATH>", "Example:"],
         ),
         (
             Some("compile"),
-            &["--output DIR", "--config PATH", "Example:"],
+            &["--output <DIR>", "--config <PATH>", "Example:"],
         ),
         (
             Some("doctor"),
             &[
                 "--fix",
-                "--config PATH",
-                "--compiled-inputs DIR",
+                "--config <PATH>",
+                "--compiled-inputs <DIR>",
                 "Example:",
             ],
         ),
@@ -189,75 +189,46 @@ fn version_rejects_trailing_arguments_without_printing() {
                 .args(&trailing)
                 .output()
                 .unwrap();
-            assert!(!output.status.success(), "{alias} {trailing:?}");
+            assert_eq!(output.status.code(), Some(2), "{alias} {trailing:?}");
             assert!(output.stdout.is_empty(), "{alias} {trailing:?}");
-            assert_eq!(
-                String::from_utf8_lossy(&output.stderr),
-                format!("{alias} does not accept additional arguments.\n"),
-                "{alias} {trailing:?}"
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("does not accept additional arguments."),
+                "{alias} {trailing:?}: {output:?}"
             );
         }
     }
 }
 
 #[test]
-fn existing_command_parsing_errors_are_preserved() {
-    for (arguments, message) in [
-        (vec![], "acme requires a command."),
-        (vec!["unknown"], "acme unknown is not implemented."),
-        (
-            vec!["unknown", "--help"],
-            "acme unknown is not implemented.",
-        ),
-        (vec!["version"], "acme version is not implemented."),
-        (
-            vec!["doctor", "--unknown"],
-            "unknown doctor argument: --unknown",
-        ),
-        (
-            vec!["doctor", "--unknown", "--help"],
-            "unknown doctor argument: --unknown",
-        ),
-        (
-            vec!["render", "--unknown"],
-            "unknown render argument: --unknown",
-        ),
-        (
-            vec!["render", "--output", "--help"],
-            "--output requires a path.",
-        ),
-        (
-            vec!["compile", "--unknown"],
-            "unknown compile argument: --unknown",
-        ),
-        (
-            vec!["sync", "--unknown"],
-            "unknown sync argument: --unknown",
-        ),
-        (
-            vec!["sync", "--config", "--help"],
-            "--config requires a path.",
-        ),
-        (
-            vec!["init", "--unknown"],
-            "unknown init argument: --unknown",
-        ),
-        (
-            vec!["prepare-release", "--unknown", "--help"],
-            "unknown prepare-release argument: --unknown",
-        ),
+fn invalid_command_arguments_use_usage_errors_without_printing() {
+    for arguments in [
+        vec![],
+        vec!["unknown"],
+        vec!["unknown", "--help"],
+        vec!["version"],
+        vec!["doctor", "--unknown"],
+        vec!["doctor", "--unknown", "--help"],
+        vec!["doctor", "--fix", "--help"],
+        vec!["render", "--unknown"],
+        vec!["render", "--output", "--help"],
+        vec!["render", "--output", "rendered", "--help"],
+        vec!["compile", "--unknown"],
+        vec!["sync", "--unknown"],
+        vec!["sync", "--config", "--help"],
+        vec!["sync", "--help", "--check"],
+        vec!["init", "--unknown"],
+        vec!["prepare-release", "--unknown", "--help"],
+        vec!["--help", "doctor"],
+        vec!["--version", "doctor"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_acme"))
             .args(&arguments)
             .output()
             .unwrap();
-        assert!(!output.status.success(), "{arguments:?}");
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {output:?}");
         assert!(output.stdout.is_empty(), "{arguments:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
-            format!("{message}\n"),
-            "{arguments:?}"
-        );
+        assert!(!output.stderr.is_empty(), "{arguments:?}");
     }
 }
 
@@ -299,6 +270,7 @@ fn assert_config_rejected_before_effects(document: &str, expected: &str) {
             vec!["compile", "--output", "compiled"],
             vec!["doctor"],
             vec!["doctor", "--fix"],
+            vec!["doctor", "--fix", "--fix"],
             vec!["init"],
         ] {
             let mut command = Command::new(env!("CARGO_BIN_EXE_acme"));
@@ -308,7 +280,7 @@ fn assert_config_rejected_before_effects(document: &str, expected: &str) {
             }
             let output = command.output().unwrap();
             let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(!output.status.success(), "{arguments:?}");
+            assert_eq!(output.status.code(), Some(1), "{arguments:?}: {stderr}");
             assert!(stderr.contains(expected), "{arguments:?}: {stderr}");
             assert!(!root.join("rendered").exists());
             assert!(!root.join("compiled").exists());
@@ -324,17 +296,11 @@ fn assert_config_rejected_before_effects(document: &str, expected: &str) {
 #[test]
 fn doctor_compiled_inputs_rejects_missing_and_duplicate_values() {
     for (arguments, message) in [
-        (
-            vec!["--compiled-inputs"],
-            "--compiled-inputs requires a path.",
-        ),
-        (
-            vec!["--compiled-inputs", "--fix"],
-            "--compiled-inputs requires a path.",
-        ),
+        (vec!["--compiled-inputs"], "--compiled-inputs"),
+        (vec!["--compiled-inputs", "--fix"], "--compiled-inputs"),
         (
             vec!["--compiled-inputs", "one", "--compiled-inputs", "two"],
-            "--compiled-inputs must be specified once.",
+            "--compiled-inputs",
         ),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_acme"))

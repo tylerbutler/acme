@@ -12,6 +12,7 @@ categories = ["command-line-utilities"]
 publish = false
 
 [dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
 hex = "0.4.3"
 schemars = "1.2.3"
 semver = "1.0"

@@ -324,25 +324,13 @@ fn full_reviewed_golden_render_adoption_and_check_never_invoke_compiler() {
 fn compiled_inputs_cli_parser_rejects_missing_empty_duplicate_and_unknown_arguments() {
     let workspace = Workspace::new();
     for command in ["render", "sync"] {
-        for (extra, message) in [
-            (
-                vec!["--compiled-inputs"],
-                "--compiled-inputs requires a path",
-            ),
-            (
-                vec!["--compiled-inputs", ""],
-                "--compiled-inputs requires a path",
-            ),
-            (
-                vec!["--compiled-inputs", "--check"],
-                "--compiled-inputs requires a path",
-            ),
-            (
-                vec!["--compiled-inputs", "review", "--compiled-inputs", "other"],
-                "--compiled-inputs must be specified once",
-            ),
-            (vec!["--compilation", "review"], "unknown"),
-            (vec!["--config", "other"], "--config must be specified once"),
+        for extra in [
+            vec!["--compiled-inputs"],
+            vec!["--compiled-inputs", ""],
+            vec!["--compiled-inputs", "--check"],
+            vec!["--compiled-inputs", "review", "--compiled-inputs", "other"],
+            vec!["--compilation", "review"],
+            vec!["--config", "other"],
         ] {
             let before = snapshot(&workspace.0);
             let mut arguments = vec![command, "--config", "factory.toml"];
@@ -351,12 +339,9 @@ fn compiled_inputs_cli_parser_rejects_missing_empty_duplicate_and_unknown_argume
             }
             arguments.extend(extra);
             let result = handoff_cli(&workspace, &arguments);
-            assert!(!result.status.success());
-            assert!(
-                String::from_utf8_lossy(&result.stderr).contains(message),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
+            assert_eq!(result.status.code(), Some(2), "{arguments:?}: {result:?}");
+            assert!(result.stdout.is_empty(), "{arguments:?}: {result:?}");
+            assert!(!result.stderr.is_empty(), "{arguments:?}: {result:?}");
             assert_eq!(snapshot(&workspace.0), before);
         }
     }
