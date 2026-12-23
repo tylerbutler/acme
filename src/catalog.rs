@@ -57,7 +57,7 @@ macro_rules! issue_tool {
     };
 }
 
-const MODULES: [BuiltinModule; 7] = [
+const MODULES: [BuiltinModule; 6] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/ci/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.ci"),
@@ -74,15 +74,6 @@ const MODULES: [BuiltinModule; 7] = [
         ],
     },
     BuiltinModule {
-        manifest_toml: include_str!("../modules/labels/module.toml"),
-        binding: ConfigBinding::EnabledDependency("modules.intake"),
-        retired_paths: &[],
-        assets: &[ModuleAsset {
-            output_path: ".github/labels.yml",
-            contents: include_bytes!("../modules/labels/assets/labels.yml"),
-        }],
-    },
-    BuiltinModule {
         manifest_toml: include_str!("../modules/ruleset/module.toml"),
         binding: ConfigBinding::HumanMerge,
         retired_paths: &[],
@@ -93,7 +84,7 @@ const MODULES: [BuiltinModule; 7] = [
     },
     BuiltinModule {
         manifest_toml: include_str!("../modules/issue-forms/module.toml"),
-        binding: ConfigBinding::EnabledDependency("modules.intake"),
+        binding: ConfigBinding::ModuleSection("modules.issue_forms"),
         retired_paths: &[],
         assets: &[
             ModuleAsset {
@@ -111,10 +102,6 @@ const MODULES: [BuiltinModule; 7] = [
             ModuleAsset {
                 output_path: ".github/ISSUE_TEMPLATE/tracking.yml",
                 contents: include_bytes!("../modules/issue-forms/assets/tracking.yml"),
-            },
-            ModuleAsset {
-                output_path: ".github/ISSUE_TEMPLATE/config.yml",
-                contents: include_bytes!("../modules/issue-forms/assets/config.yml"),
             },
         ],
     },

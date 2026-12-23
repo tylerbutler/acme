@@ -158,26 +158,19 @@ fn render_specialized_output(
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Option<Vec<u8>>, RenderError> {
     match &output.inputs {
-        TemplateInputs::ReleaseLabels { label } => {
-            let mut labels: Vec<serde_json::Value> = serde_json::from_slice(output.template)
-                .map_err(|error| RenderError(format!("invalid label template: {error}")))?;
-            if labels.iter().any(|entry| {
-                entry["name"]
-                    .as_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(label.as_str()))
-            }) {
-                return Ok(Some(output.template.to_vec()));
-            }
-            labels.push(serde_json::json!({
-                "name": label.as_str(),
-                "color": "0E8A16",
-                "description": "Reviewed release pull request"
-            }));
-            let mut bytes = serde_json::to_vec_pretty(&labels)
+        TemplateInputs::Labels { labels } => {
+            let value = serde_json::to_value(labels)
+                .map_err(|error| RenderError(format!("cannot render labels: {error}")))?;
+            let mut bytes = serde_json::to_vec_pretty(&value)
                 .map_err(|error| RenderError(format!("cannot render labels: {error}")))?;
             bytes.push(b'\n');
             Ok(Some(bytes))
         }
+        TemplateInputs::IssueFormPolicy {
+            blank_issues_enabled,
+        } => Ok(Some(
+            format!("blank_issues_enabled: {blank_issues_enabled}\n").into_bytes(),
+        )),
         TemplateInputs::Release { repository, label } => Ok(Some(render_release(
             output.template,
             repository,
@@ -916,7 +909,8 @@ fn output_substitutions(
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
     match &output.inputs {
         TemplateInputs::Static
-        | TemplateInputs::ReleaseLabels { .. }
+        | TemplateInputs::Labels { .. }
+        | TemplateInputs::IssueFormPolicy { .. }
         | TemplateInputs::Release { .. }
         | TemplateInputs::ReleaseCoordinated { .. }
         | TemplateInputs::ReleaseTrellisHex { .. }

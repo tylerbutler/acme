@@ -162,7 +162,7 @@ fn unsupported_fix_reason(config: &FactoryConfig) -> Option<&'static str> {
             "doctor --fix does not support enabled release_intent; run read-only acme doctor and apply reviewed changes manually.",
         );
     }
-    if config.github.is_some() {
+    if super::uses_configurable_github_settings(config) {
         return Some(
             "doctor --fix does not support configurable repository or ruleset settings; run read-only acme doctor and apply reviewed settings changes manually.",
         );
@@ -214,7 +214,7 @@ fn build_plan(
         return Err("Authenticated repository-administration access is required.".to_owned());
     }
     let mut repairs = Vec::new();
-    plan_labels(snapshot, &prefix, &mut repairs)?;
+    plan_labels(config, snapshot, &prefix, &mut repairs)?;
     plan_ruleset(snapshot, &prefix, report, &mut repairs)?;
     plan_settings(
         &prefix,
@@ -245,15 +245,18 @@ fn build_plan(
 }
 
 fn plan_labels(
+    config: &FactoryConfig,
     github: &impl GitHubTransport,
     prefix: &str,
     repairs: &mut Vec<Repair>,
 ) -> Result<(), String> {
-    let expected =
-        asset_json(".github/labels.yml").map_err(|()| "Invalid bundled label data.".to_owned())?;
-    let expected = expected.as_array().ok_or("Invalid bundled label list.")?;
+    let expected = crate::render::expected_labels(config).map_err(|error| error.to_string())?;
+    if expected.is_empty() {
+        return Ok(());
+    }
     let observed = list(github, &format!("{prefix}/labels?per_page=100"))?;
-    for label in expected {
+    for definition in expected {
+        let label = &serde_json::to_value(definition).map_err(|error| error.to_string())?;
         let name = label["name"]
             .as_str()
             .ok_or("Invalid bundled label name.")?;

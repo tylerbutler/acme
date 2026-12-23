@@ -11,6 +11,7 @@ pub mod dispatch;
 pub mod doctor;
 pub mod external;
 pub mod github_state;
+pub mod labels;
 pub mod manifest;
 pub mod preparation;
 mod presets;
@@ -35,4 +36,4 @@ pub use doctor::{
     checkout_repository, run_doctor, run_doctor_fix, run_doctor_fix_with_compiled_inputs,
     run_doctor_with_compiled_inputs, supports_doctor_fix,
 };
-pub use manifest::{ManifestError, ModuleManifest};
+pub use manifest::{LabelDefinition, ManifestError, ModuleManifest};

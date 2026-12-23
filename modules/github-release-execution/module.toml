@@ -5,3 +5,8 @@ gate = "human-merged-release-pr"
 
 [dependencies]
 cargo-dist = "=0.34.0"
+
+[[labels]]
+name = "release"
+color = "0E8A16"
+description = "Reviewed release pull request"

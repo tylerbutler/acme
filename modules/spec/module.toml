@@ -1,0 +1,19 @@
+name = "spec"
+needs = []
+provides = ["approved-spec"]
+gate = "owner-ready-for-agent"
+
+[[labels]]
+name = "needs-spec"
+color = "D4C5F9"
+description = "Needs an explicit spec and acceptance scenarios"
+
+[[labels]]
+name = "ready-for-agent"
+color = "0E8A16"
+description = "Owner-approved scope; only the owner may apply"
+
+[[labels]]
+name = "blocked"
+color = "B60205"
+description = "A human decision or prerequisite is missing"

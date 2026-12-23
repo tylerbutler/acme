@@ -3,6 +3,13 @@
 **Status: proposed for human review. Specification only; implementation requires
 explicit owner authorization.**
 
+**Resource amendment:** The owner approved the bounded amendment below and its
+implementation together for [task #309](https://github.com/tylerbutler/acme/issues/309)
+in an authenticated CLI conversation on 2026-12-22. Its base is
+`b445ab6945f9a0dd557957340dbec7f978745e94`; this spec last changed at
+`dc7d96a7b30e165fe4a47b656c809e6ee37148c9`. Human review and merge remain required.
+This approval does not authorize the broader six-target rollout.
+
 ## Goal and boundary
 
 Decouple per-module implementation selection and prerequisite preflight from
@@ -10,7 +17,7 @@ whole-project presets so Acme's implemented modules work across six target
 repositories (`tylerbutler/trellis`, `tylerbutler/tiny-update-check`,
 `tylerbutler/shelf`, `tylerbutler/tty`, `tylerbutler/lattice`, and
 `tylerbutler/slate`) while preserving exact backward compatibility for existing
-valid configurations. Follow [ADR 0002](../adr/0002-modular-factory-composition.md),
+valid configurations except for the explicit resource migration below. Follow [ADR 0002](../adr/0002-modular-factory-composition.md),
 [spec 0002](0002-m1-config-contract.md), [spec 0004](0004-m3-render-sync-contract.md),
 and [spec 0019](0019-namespaced-factory-config.md).
 
@@ -35,22 +42,80 @@ Keep `schema_version = 0`, strict `#[serde(deny_unknown_fields)]` under `[acme]`
 generated JSON Schema agreement (`schema/factory.schema.json`), and foreign root
 preservation under [spec 0019](0019-namespaced-factory-config.md).
 
-### Independent `labels` and `issue_forms` selection
+### Module-owned labels and independent forms (approved resource amendment)
 
-Add optional tables `[acme.modules.labels]` and `[acme.modules.issue_forms]`,
-each containing a single field `enabled: bool`.
+This section replaces the former independent-labels selection contract. It
+supersedes only conflicting label/form packaging provisions in specs 0002,
+0003, 0004, 0016 and 0023. No new automation, tool-dependency framework, dispatch
+route, operational permission or target onboarding is included.
 
-- When omitted (`None`): the module is enabled if and only if
-  `acme.modules.intake.enabled == true` (preserving exact legacy
-  `ConfigBinding::EnabledDependency("modules.intake")` semantics and normalized
-  config serialization).
-- When explicitly present: `enabled = true` selects the module independently of
-  `intake`; `enabled = false` disables it.
-- Conflict rule: if `acme.modules.intake.enabled == true`, explicitly setting
-  `labels.enabled = false` or `issue_forms.enabled = false` fails validation
-  before any write because Intake depends on both modules.
-- Preserve existing ownership identities `labels` (`.github/labels.yml`) and
-  `issue-forms` (`.github/ISSUE_TEMPLATE/*.yml`) in `factory/managed-files.json`.
+Module manifests can declare self-contained definitions:
+
+```toml
+[[labels]]
+name = "needs-spec"
+color = "D4C5F9"
+description = "Needs an explicit spec and acceptance scenarios"
+```
+
+Definitions have exactly these fields. Names contain 1 to 50 characters, no
+leading/trailing whitespace and no control characters. Colors contain six
+hexadecimal digits. Descriptions are nonblank, at most 100 characters, and
+contain no control characters. Parse and validate built-in declarations even
+when their modules are disabled. Combine only selected modules' effective
+requirements:
+
+| Consumer | Declared labels |
+| --- | --- |
+| Intake | `needs-spec`, `bug`, `idea` |
+| Issue forms | `tracking`, `task`, `needs-spec`, `bug`, `idea` |
+| Human Spec | `needs-spec`, `ready-for-agent`, `blocked` |
+| Build-cloud | `ready-for-agent`, `needs-spec`, `task`, `tracking`, `in-progress` |
+| Human merge | `needs-human-review` |
+| Issue management | `tracking`, `task`, `needs-spec`, `bug`, `idea`, `blocked` |
+| Cargo-dist release integration | Configured `release_label`, with the module's release-label metadata |
+
+Human-stage declarations express existing lifecycle requirements. They do not
+add selectable modules or authorize actors to apply labels. The release
+integration instantiates its configured label before generic composition;
+the compositor has no release-specific output branch.
+
+Identical definitions coalesce. Conflicting metadata or case-insensitive name
+collisions with different spelling fail before writes and identify both
+contributing modules. Sort modules and label names deterministically, independent
+of catalog order. Removing one consumer retains shared labels until the last
+consumer leaves.
+
+There is no selectable `labels` module or `labels` capability.
+`[acme.modules.labels]` fails with migration guidance. Approved configs must
+remove that table and remove label/form resource dependencies from Intake's
+`needs`. Intake has no mandatory form dependency. Issue management retains its
+`approved-spec` dependency but no `labels` dependency. These changes do not
+change workflow triggers, actor controls, permissions, safe outputs or paid-run
+gates.
+
+`[acme.modules.issue_forms]` has one required boolean, `enabled`. Explicit
+`true` selects the four existing forms independently of Intake; omission or
+`false` disables them. Their contents and single `issue-forms` ownership remain
+unchanged. Validate each static form-label reference against the composed label
+inventory before writes.
+
+Optional `[acme.github.issue_forms]` has one required boolean,
+`blank_issues_enabled`. It controls `.github/ISSUE_TEMPLATE/config.yml`
+independently of form selection and Intake. Omission emits no chooser file.
+Both boolean values are supported; there is no implicit policy.
+
+One nonselectable `factory` owner emits `.github/labels.yml` when the aggregate
+is nonempty and emits the chooser when its policy is configured. The label
+fixture uses deterministic JSON-compatible YAML. Local and remote doctor checks
+and supported repair planning use the same effective inventory as rendering.
+An empty inventory makes no label API request. Policy-only `acme.github`
+configuration does not opt into configurable repository/ruleset checks or
+expand remote repair scope. No command automatically deletes live GitHub labels.
+
+The approved Acme config explicitly enables forms and disables blank issues,
+preserving its existing form experience. Form bodies and label meanings stay
+unchanged; label ordering/formatting and ownership metadata intentionally change.
 
 ### Project metadata and language combinations
 
@@ -98,11 +163,11 @@ engine = "copilot"
 enabled = false
 model_policy = "different-from-builder"
 
-[acme.modules.labels]
-enabled = true
-
 [acme.modules.issue_forms]
 enabled = true
+
+[acme.github.issue_forms]
+blank_issues_enabled = false
 
 [acme.modules.intake]
 enabled = false
@@ -195,7 +260,7 @@ live_loop_verified = false
 
 ### Implementation-specific preflight (only when selected and enabled)
 
-- `labels`, `issue-forms`, `ruleset`, `intake`, `build_cloud`: require no
+- Factory label/chooser resources, `issue-forms`, `ruleset`, `intake`, `build_cloud`: require no
   `Cargo.toml` or `gleam.toml`.
 - `ci` (`generated`, `rust`): Rust library preflight (`Cargo.toml` and
   `rust-toolchain.toml`) when `profile == "library"`; legacy Rust CLI behavior
@@ -216,6 +281,14 @@ write or ownership-record update.
 ## Ownership and safe transitions
 
 - One owner per managed path in `factory/managed-files.json`.
+- Accept only these former owner/path pairs for factory-resource upgrades:
+  `labels` with `.github/labels.yml`, and `issue-forms` with
+  `.github/ISSUE_TEMPLATE/config.yml`. Do not permit arbitrary owner transfers.
+  Existing recorded hashes remain mandatory before updates/removals, including
+  migration. Check mode reports metadata drift without writing. Preserve
+  format-1/format-2 records, symlink/regular-file checks and record-last behavior.
+  Do not rewrite the live record as part of this implementation or bypass
+  exact-byte adoption. Live adoption still requires separate owner approval.
 - Different implementations of a module may own different path sets (for
   example, Rust generated CI owns `.github/workflows/ci.yml` and
   `.github/actions/setup-rust/action.yml`, whereas Gleam generated CI owns only
@@ -234,12 +307,13 @@ write or ownership-record update.
 
 ## Acceptance criteria
 
-1. Existing valid configs (Rust CLI, Rust library, Gleam library with existing
-   CI, and `factory/factory.toml`) parse, validate, and render byte-for-byte
-   identically.
-2. Selecting `labels` and `issue_forms` with `intake.enabled = false` and
+1. Migrated configs (Rust CLI, Rust library, Gleam library with existing CI,
+   and `factory/factory.toml`) preserve all unrelated rendered bytes. Reject
+   retired label selection with guidance; omitted forms are disabled.
+2. Selecting `issue_forms` with `intake.enabled = false` and
    `ci.enabled = false` succeeds in a directory with no `Cargo.toml` or
-   `gleam.toml` (Review Focus 1).
+   `gleam.toml`. Intake source planning succeeds without forms. Chooser policy
+   works without either, and form-label references resolve.
 3. Selecting `ci` (`generated`, `rust` library) or `ci` (`generated`, `gleam`)
    with missing `Cargo.toml` or `gleam.toml` fails preflight before any write
    (Review Focus 1).
@@ -248,3 +322,15 @@ write or ownership-record update.
    files (Review Focus 5).
 5. `schema/factory.schema.json` matches `FactoryConfig::from_toml` on valid and
    invalid cases.
+6. Matching label definitions coalesce in deterministic order; malformed,
+   conflicting and case-colliding definitions fail before writes. Configured
+   release labels cannot overwrite another module's metadata. Shared labels
+   survive removal of one consumer.
+7. Both legacy resource-owner upgrades require matching hashes; edited files
+   and invalid owners block writes. Repeated sync is clean, check mode writes
+   nothing, and chooser removal preserves forms and unrelated files.
+8. Local/remote doctor and repair tests use the rendered inventory with fake
+   GitHub only. Run focused manifest, config/schema, portability, render,
+   agent-source, sync and doctor tests plus `just check`. Recompile with pinned
+   gh-aw only if authored workflow bytes change. Do not perform live adoption,
+   repairs, activation, remote label deletion or paid acceptance tests.

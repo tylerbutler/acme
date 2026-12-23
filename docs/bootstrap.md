@@ -52,7 +52,7 @@ and their helper. These changes take effect after human merge. See
 [setup and migration](adoption.md#publish-github-releases).
 
 **Before publishing**, the owner must provide the `release` label in GitHub.
-The selected labels module now includes it in the rendered fixture, but sync
+The selected cargo-dist integration contributes it to the combined label fixture, but sync
 does not provision remote labels. Verify squash-only merges, required `CI`, no
 ruleset bypasses and no competing publisher. The owner approved
 `acme.modules.release.automatic_handoff_enabled = true` for this adoption.

@@ -34,8 +34,6 @@ def install(test, repository, report, known=None):
                                 f"[acme.modules.{module}]\nenabled = false")
     source = source.replace("tylerbutler/acme", repository).replace('needs = ["triaged-issue"]', "needs = []")
     source += f"""
-[acme.modules.labels]
-enabled = true
 [acme.modules.issue_management]
 enabled = true
 report_issue = {report}

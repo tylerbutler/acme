@@ -642,7 +642,10 @@ impl OwnershipInventory {
         modules: &[crate::BuiltinModule],
         agents: &[crate::agent_catalog::AgentModuleDefinition],
     ) -> Result<Self, SyncError> {
-        let mut current = Vec::new();
+        let mut current = super::resources::PATHS
+            .into_iter()
+            .map(|path| (path.to_owned(), super::resources::OWNER.to_owned()))
+            .collect::<Vec<_>>();
         let mut retired = Vec::new();
         for module in modules {
             let manifest = module
@@ -691,11 +694,21 @@ impl OwnershipInventory {
         }
         let mut paths = BTreeSet::new();
         for entry in &record.entries {
-            if self
+            let legacy_factory_owner = self
                 .current
                 .get(&entry.path)
-                .or_else(|| self.retired.get(&entry.path))
-                != Some(&entry.module)
+                .is_some_and(|owner| owner == super::resources::OWNER)
+                && matches!(
+                    (entry.module.as_str(), entry.path.as_str()),
+                    ("labels", super::resources::LABELS)
+                        | ("issue-forms", super::resources::CHOOSER)
+                );
+            if !legacy_factory_owner
+                && self
+                    .current
+                    .get(&entry.path)
+                    .or_else(|| self.retired.get(&entry.path))
+                    != Some(&entry.module)
             {
                 return Err(SyncError(format!(
                     "ownership record path {:?} is outside module {:?}'s built-in inventory",

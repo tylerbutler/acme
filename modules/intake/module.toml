@@ -1,4 +1,19 @@
 name = "intake"
-needs = ["labels", "issue-forms"]
+needs = []
 provides = ["triaged-issue"]
 gate = "issue-form"
+
+[[labels]]
+name = "needs-spec"
+color = "D4C5F9"
+description = "Needs an explicit spec and acceptance scenarios"
+
+[[labels]]
+name = "bug"
+color = "D73A4A"
+description = "An existing behavior is incorrect"
+
+[[labels]]
+name = "idea"
+color = "A2EEEF"
+description = "A proposed change that needs a spec"

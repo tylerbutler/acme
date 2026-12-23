@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
@@ -12,7 +12,40 @@ pub struct ModuleManifest {
     pub needs: Vec<String>,
     pub provides: Vec<String>,
     pub gate: String,
+    pub labels: Vec<LabelDefinition>,
     pub dependencies: BTreeMap<String, semver::Version>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LabelDefinition {
+    pub name: String,
+    pub color: String,
+    pub description: String,
+}
+
+impl LabelDefinition {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        if self.name.is_empty()
+            || self.name.chars().count() > 50
+            || self.name.trim() != self.name
+            || self.name.chars().any(char::is_control)
+        {
+            return Err(
+                "name must contain 1..50 characters without edge whitespace or control characters",
+            );
+        }
+        if self.color.len() != 6 || !self.color.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("color must contain exactly six hexadecimal digits");
+        }
+        if self.description.trim().is_empty()
+            || self.description.chars().count() > 100
+            || self.description.chars().any(char::is_control)
+        {
+            return Err("description must contain 1..100 characters without control characters");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -22,6 +55,8 @@ struct RawModuleManifest {
     needs: Vec<String>,
     provides: Vec<String>,
     gate: String,
+    #[serde(default)]
+    labels: Vec<LabelDefinition>,
     #[serde(default)]
     dependencies: BTreeMap<String, toml::Value>,
 }
@@ -148,6 +183,7 @@ impl ModuleManifest {
             needs: parsed.needs,
             provides: parsed.provides,
             gate: parsed.gate,
+            labels: parsed.labels,
             dependencies,
         };
         manifest.validate()?;
@@ -166,6 +202,15 @@ impl ModuleManifest {
                 return Err(ManifestError::EmptyValue(field));
             }
         }
+        for label in &self.labels {
+            label
+                .validate()
+                .map_err(|reason| ManifestError::InvalidLabel {
+                    module: self.name.clone(),
+                    label: label.name.clone(),
+                    reason,
+                })?;
+        }
 
         Ok(())
     }
@@ -179,6 +224,11 @@ pub enum ManifestError {
     },
     Parse(toml::de::Error),
     EmptyValue(&'static str),
+    InvalidLabel {
+        module: String,
+        label: String,
+        reason: &'static str,
+    },
     Dependency {
         module: String,
         tool: String,
@@ -200,6 +250,13 @@ impl fmt::Display for ManifestError {
             Self::EmptyValue(field) => {
                 write!(f, "module manifest field {field} must not be empty")
             }
+            Self::InvalidLabel {
+                module,
+                label,
+                reason,
+            } => {
+                write!(f, "module {module} label {label:?}: {reason}")
+            }
             Self::Dependency {
                 module,
                 tool,
@@ -217,7 +274,7 @@ impl Error for ManifestError {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Parse(source) => Some(source),
-            Self::EmptyValue(_) | Self::Dependency { .. } => None,
+            Self::EmptyValue(_) | Self::InvalidLabel { .. } | Self::Dependency { .. } => None,
         }
     }
 }

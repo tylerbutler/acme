@@ -173,6 +173,8 @@ fn library_generated_mode_plans_ci_and_ruleset_without_filesystem_access() {
         "Build docs".to_owned(),
     ];
     input.modules.intake.enabled = false;
+    input.modules.issue_forms = None;
+    input.github = None;
     input.modules.spec.enabled = false;
     input.modules.build_cloud.enabled = false;
 
@@ -182,6 +184,7 @@ fn library_generated_mode_plans_ci_and_ruleset_without_filesystem_access() {
         paths,
         vec![
             ".github/actions/setup-rust/action.yml",
+            ".github/labels.yml",
             ".github/rulesets/main.json",
             ".github/workflows/ci.yml",
         ]
@@ -199,6 +202,8 @@ fn library_existing_mode_selects_ci_with_empty_output_inventory_and_multiple_che
     input.modules.ci.commands.clear();
     input.modules.ci.step_names.clear();
     input.modules.intake.enabled = false;
+    input.modules.issue_forms = None;
+    input.github = None;
     input.modules.spec.enabled = false;
     input.modules.build_cloud.enabled = false;
 
@@ -209,9 +214,16 @@ fn library_existing_mode_selects_ci_with_empty_output_inventory_and_multiple_che
             .any(|module| module.name == "ci" && module.provides.iter().any(|cap| cap == "ci"))
     );
     let paths: Vec<_> = plan.outputs.iter().map(|output| output.path).collect();
-    assert_eq!(paths, vec![".github/rulesets/main.json"]);
     assert_eq!(
-        plan.outputs[0].inputs,
+        paths,
+        vec![".github/labels.yml", ".github/rulesets/main.json"]
+    );
+    assert_eq!(
+        plan.outputs
+            .iter()
+            .find(|output| output.module == "ruleset")
+            .unwrap()
+            .inputs,
         TemplateInputs::Ruleset {
             name: "main".to_owned(),
             target_ref: acme::config::RulesetTargetRef::RefsHeadsMain,
@@ -247,7 +259,7 @@ fn plan_is_stable_and_orders_modules_paths_and_template_inputs() {
             .iter()
             .map(|module| module.name.as_str())
             .collect::<Vec<_>>(),
-        ["ci", "issue-forms", "labels", "ruleset"]
+        ["ci", "issue-forms", "ruleset"]
     );
     assert_eq!(
         plan.outputs
@@ -363,8 +375,14 @@ fn mapped_fields_reach_only_their_template_inputs() {
             require_extra_approval_for_unattributed_changes: true,
         }
     );
-    assert!(plan.outputs.iter().filter(|output| output.module != "ruleset" && output.path != ".github/workflows/ci.yml")
-        .all(|output| output.inputs == TemplateInputs::Static));
+    assert!(
+        plan.outputs
+            .iter()
+            .filter(|output| output.module != "ruleset"
+                && output.module != "factory"
+                && output.path != ".github/workflows/ci.yml")
+            .all(|output| output.inputs == TemplateInputs::Static)
+    );
 }
 
 #[test]
@@ -379,12 +397,14 @@ fn disabled_stages_have_no_outputs_or_capabilities() {
     );
     config.modules.spec.enabled = false;
     config.modules.build_cloud.enabled = false;
+    config.modules.issue_forms = None;
+    config.github = None;
     let plan = build_render_plan(&config).unwrap();
-    assert_eq!(plan.outputs.len(), 3);
+    assert_eq!(plan.outputs.len(), 4);
     assert!(
         plan.outputs
             .iter()
-            .all(|output| output.module == "ci" || output.module == "ruleset")
+            .all(|output| matches!(output.module.as_str(), "ci" | "ruleset" | "factory"))
     );
     config.modules.merge.enabled = false;
     config.modules.ci.enabled = false;
@@ -601,14 +621,14 @@ fn supplied_catalog_must_include_all_assets_of_each_enabled_module() {
 fn dependency_order_places_a_provider_before_its_consumer() {
     let mut catalog = builtin_modules().to_vec();
     catalog[0].manifest_toml =
-        "name = 'ci'\nneeds = ['labels']\nprovides = ['ci']\ngate = 'required-status-check'";
+        "name = 'ci'\nneeds = ['issue-forms']\nprovides = ['ci']\ngate = 'required-status-check'";
     let plan = build_render_plan_with_catalog(&config(), &catalog).unwrap();
     assert_eq!(
         plan.modules
             .iter()
             .map(|module| module.name.as_str())
             .collect::<Vec<_>>(),
-        ["issue-forms", "labels", "ci", "ruleset"]
+        ["issue-forms", "ci", "ruleset"]
     );
 }
 

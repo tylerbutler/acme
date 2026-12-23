@@ -92,7 +92,10 @@ fn library_generated_init_prepares_change_set_and_passes_sync_check() {
             .is_file()
     );
     assert!(workspace.0.join(".github/rulesets/main.json").is_file());
-    assert!(!workspace.0.join(".github/labels.yml").exists());
+    let labels: serde_json::Value =
+        serde_json::from_slice(&fs::read(workspace.0.join(".github/labels.yml")).unwrap()).unwrap();
+    assert_eq!(labels.as_array().unwrap().len(), 1);
+    assert_eq!(labels[0]["name"], "needs-human-review");
     succeeds(&workspace.run(&["sync", "--check"]));
 
     // Configured library projects direct to acme sync even if prerequisites later drift.
@@ -139,7 +142,10 @@ fn library_existing_init_leaves_authored_ci_untouched_and_passes_sync_check() {
         .iter()
         .map(|entry| entry["path"].as_str().unwrap())
         .collect();
-    assert_eq!(paths, vec![".github/rulesets/main.json"]);
+    assert_eq!(
+        paths,
+        vec![".github/labels.yml", ".github/rulesets/main.json"]
+    );
     succeeds(&workspace.run(&["sync", "--check"]));
 }
 
@@ -407,7 +413,7 @@ fn existing_cli_init_preserves_authored_ci_and_adopts_only_selected_assets() {
             .iter()
             .map(|entry| entry["path"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        vec![".github/rulesets/main.json"]
+        vec![".github/labels.yml", ".github/rulesets/main.json"]
     );
     succeeds(&workspace.run(&["sync", "--check"]));
     succeeds(&workspace.run(&["sync"]));
@@ -626,6 +632,8 @@ impl Workspace {
         for module in ["intake", "spec", "build_cloud"] {
             config["modules"][module]["enabled"] = false.into();
         }
+        config["modules"]["issue_forms"]["enabled"] = false.into();
+        config.as_table_mut().unwrap().remove("github");
         config["modules"]["intake"]["workflow_enabled"] = false.into();
         config["modules"]["build_cloud"]["workflow_enabled"] = false.into();
         config["modules"]["build_cloud"]["assignment_enabled"] = false.into();
@@ -773,7 +781,7 @@ fn init_matches_render_and_sync_and_preserves_authored_inputs_without_programs()
     succeeds(&other.run(&["render", "--output", "rendered"]));
     let record: serde_json::Value =
         serde_json::from_slice(&fs::read(workspace.0.join(RECORD)).unwrap()).unwrap();
-    assert_eq!(record["entries"].as_array().unwrap().len(), 3);
+    assert_eq!(record["entries"].as_array().unwrap().len(), 4);
     for entry in record["entries"].as_array().unwrap() {
         let path = entry["path"].as_str().unwrap();
         assert_eq!(
@@ -863,7 +871,7 @@ fn next_steps_stage_exact_paths_not_unrelated_authored_files() {
         .unwrap();
     assert_eq!(
         staging,
-        "git add -- .github/actions/setup-rust/action.yml .github/rulesets/main.json .github/workflows/ci.yml factory/factory.toml factory/managed-files.json"
+        "git add -- .github/actions/setup-rust/action.yml .github/labels.yml .github/rulesets/main.json .github/workflows/ci.yml factory/factory.toml factory/managed-files.json"
     );
     assert_eq!(
         fs::read_to_string(workspace.0.join(".github/workflows/human.yml")).unwrap(),

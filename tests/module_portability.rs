@@ -29,6 +29,11 @@ impl Drop for TempDir {
 
 fn base_document() -> toml::Value {
     let mut doc: toml::Value = toml::from_str(FACTORY).unwrap();
+    doc["acme"].as_table_mut().unwrap().remove("github");
+    doc["acme"]["modules"]
+        .as_table_mut()
+        .unwrap()
+        .remove("issue_forms");
     doc["acme"]["toolchain"]["acme"]["bootstrap"] = false.into();
     doc["acme"]["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
     doc["acme"]["modules"]["intake"]["enabled"] = false.into();
@@ -46,17 +51,133 @@ fn insert_key(table: &mut toml::Value, key: &str, value: impl Into<toml::Value>)
 }
 
 #[test]
+fn retired_labels_selection_requires_explicit_migration() {
+    let mut doc = base_document();
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "labels",
+        toml::from_str::<toml::Value>("enabled = true").unwrap(),
+    );
+    let error = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("labels") && error.contains("remove"),
+        "{error}"
+    );
+}
+
+#[test]
+fn forms_render_without_intake_or_implicit_chooser_policy() {
+    let mut doc = base_document();
+    for module in ["ci", "merge", "spec"] {
+        doc["acme"]["modules"][module]["enabled"] = false.into();
+    }
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "issue_forms",
+        toml::from_str::<toml::Value>("enabled = true").unwrap(),
+    );
+    let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+    let root = TempDir::new("forms-only-root");
+    let dest = TempDir::new("forms-only-output");
+    render_to_directory_with_compiled_inputs(&config, &root.0, &dest.0, None).unwrap();
+    assert!(dest.0.join(".github/ISSUE_TEMPLATE/tracking.yml").is_file());
+    assert!(!dest.0.join(".github/ISSUE_TEMPLATE/config.yml").exists());
+    let labels: serde_json::Value =
+        serde_json::from_slice(&fs::read(dest.0.join(".github/labels.yml")).unwrap()).unwrap();
+    assert_eq!(
+        labels
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|label| label["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["bug", "idea", "needs-spec", "task", "tracking"]
+    );
+}
+
+#[test]
+fn chooser_policy_can_exist_without_any_form_or_agent() {
+    for blank_issues_enabled in [false, true] {
+        let mut doc = base_document();
+        for module in ["ci", "merge", "spec"] {
+            doc["acme"]["modules"][module]["enabled"] = false.into();
+        }
+        insert_key(
+            &mut doc["acme"],
+            "github",
+            toml::from_str::<toml::Value>(&format!(
+                "[issue_forms]\nblank_issues_enabled = {blank_issues_enabled}"
+            ))
+            .unwrap(),
+        );
+        let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+        let root = TempDir::new("chooser-only-root");
+        let dest = TempDir::new("chooser-only-output");
+        render_to_directory_with_compiled_inputs(&config, &root.0, &dest.0, None).unwrap();
+        assert_eq!(
+            fs::read_to_string(dest.0.join(".github/ISSUE_TEMPLATE/config.yml")).unwrap(),
+            format!("blank_issues_enabled: {blank_issues_enabled}\n")
+        );
+        assert!(!dest.0.join(".github/ISSUE_TEMPLATE/bug.yml").exists());
+        assert!(!dest.0.join(".github/labels.yml").exists());
+    }
+}
+
+#[test]
+fn intake_sources_do_not_require_forms() {
+    let mut doc = base_document();
+    for module in ["ci", "merge", "spec"] {
+        doc["acme"]["modules"][module]["enabled"] = false.into();
+    }
+    doc["acme"]["modules"]["intake"]["enabled"] = true.into();
+    doc["acme"]["modules"]["intake"]["needs"] = Vec::<String>::new().into();
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "issue_forms",
+        toml::from_str::<toml::Value>("enabled = false").unwrap(),
+    );
+    let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+    let root = TempDir::new("intake-without-forms");
+    fs::write(root.0.join("AGENTS.md"), "Human-authored instructions.\n").unwrap();
+    let plan = acme::render::build_agent_source_plan(&config, &root.0).unwrap();
+    assert!(
+        plan.outputs
+            .iter()
+            .any(|output| output.path == ".github/workflows/intake.md")
+    );
+    let rendered = build_render_plan(&config).unwrap();
+    assert!(
+        rendered
+            .outputs
+            .iter()
+            .all(|output| !output.path.starts_with(".github/ISSUE_TEMPLATE/"))
+    );
+}
+
+#[test]
+fn configured_release_label_cannot_override_a_form_label() {
+    let mut config = FactoryConfig::from_toml(include_str!("../factory/factory.toml")).unwrap();
+    config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
+    config.modules.release.release_label = Some("bug".to_owned().try_into().unwrap());
+    let error = build_render_plan(&config)
+        .map(|_| ())
+        .expect_err("a conflicting release label must fail")
+        .to_string();
+    assert!(
+        error.contains("bug") && error.contains("conflict"),
+        "{error}"
+    );
+}
+
+#[test]
 fn issue_management_is_opt_in_and_scoped_to_each_repository() {
     use acme::render::sync_repository;
 
     let mut doc = base_document();
     doc["acme"]["modules"]["ci"]["enabled"] = false.into();
     doc["acme"]["modules"]["merge"]["enabled"] = false.into();
-    insert_key(
-        &mut doc["acme"]["modules"],
-        "labels",
-        toml::from_str::<toml::Value>("enabled = true").unwrap(),
-    );
     let parse =
         |doc: &toml::Value| FactoryConfig::from_toml(&toml::to_string(doc).unwrap()).unwrap();
     let omitted = parse(&doc);
@@ -123,11 +244,6 @@ fn issue_management_is_opt_in_and_scoped_to_each_repository() {
 fn issue_management_rejects_unsafe_bindings_and_missing_providers() {
     let mut doc = base_document();
     let parse = |doc: &toml::Value| FactoryConfig::from_toml(&toml::to_string(doc).unwrap());
-    insert_key(
-        &mut doc["acme"]["modules"],
-        "labels",
-        toml::from_str::<toml::Value>("enabled = true").unwrap(),
-    );
     for fields in [
         "",
         "report_issue = 0",
@@ -146,15 +262,13 @@ fn issue_management_rejects_unsafe_bindings_and_missing_providers() {
     let mut config = parse(&doc).unwrap();
     config.repository = "../other".into();
     assert!(build_render_plan(&config).is_err());
-    for provider in ["labels", "spec"] {
-        let mut invalid = doc.clone();
-        invalid["acme"]["modules"][provider]["enabled"] = false.into();
-        assert!(build_render_plan(&parse(&invalid).unwrap()).is_err());
-    }
+    let mut invalid = doc.clone();
+    invalid["acme"]["modules"]["spec"]["enabled"] = false.into();
+    assert!(build_render_plan(&parse(&invalid).unwrap()).is_err());
 }
 
 #[test]
-fn slice_a_independent_labels_and_issue_forms_without_intake_or_cargo_inputs() {
+fn independent_issue_forms_without_intake_or_cargo_inputs() {
     let mut doc = base_document();
     doc["acme"]["profile"] = "library".into();
     doc["acme"]["languages"] = vec!["gleam"].into();
@@ -165,13 +279,6 @@ fn slice_a_independent_labels_and_issue_forms_without_intake_or_cargo_inputs() {
     doc["acme"]["modules"]["merge"]["enabled"] = false.into();
     insert_key(
         &mut doc["acme"]["modules"],
-        "labels",
-        toml::Value::Table(
-            std::iter::once(("enabled".to_owned(), toml::Value::Boolean(true))).collect(),
-        ),
-    );
-    insert_key(
-        &mut doc["acme"]["modules"],
         "issue_forms",
         toml::Value::Table(
             std::iter::once(("enabled".to_owned(), toml::Value::Boolean(true))).collect(),
@@ -179,7 +286,6 @@ fn slice_a_independent_labels_and_issue_forms_without_intake_or_cargo_inputs() {
     );
 
     let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
-    assert!(config.modules.labels_enabled());
     assert!(config.modules.issue_forms_enabled());
 
     let plan = build_render_plan(&config).unwrap();
@@ -200,25 +306,46 @@ fn slice_a_independent_labels_and_issue_forms_without_intake_or_cargo_inputs() {
 }
 
 #[test]
-fn slice_a_rejects_disabling_labels_or_issue_forms_when_intake_enabled() {
-    for module in ["labels", "issue_forms"] {
+fn omitted_forms_do_not_follow_intake_enablement() {
+    for enabled in [false, true] {
         let mut doc = base_document();
-        doc["acme"]["modules"]["intake"]["enabled"] = true.into();
-        insert_key(
-            &mut doc["acme"]["modules"],
-            module,
-            toml::Value::Table(
-                std::iter::once(("enabled".to_owned(), toml::Value::Boolean(false))).collect(),
-            ),
-        );
-        let error = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap())
-            .expect_err("intake requires labels and issue_forms")
-            .to_string();
+        doc["acme"]["modules"]["intake"]["enabled"] = enabled.into();
+        let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+        let plan = build_render_plan(&config).unwrap();
         assert!(
-            error.contains(module) || error.contains("intake"),
-            "{error}"
+            plan.outputs
+                .iter()
+                .all(|output| !output.path.starts_with(".github/ISSUE_TEMPLATE/"))
         );
     }
+}
+
+#[test]
+fn form_references_must_have_label_declarations() {
+    let mut doc = base_document();
+    for module in ["ci", "merge", "spec"] {
+        doc["acme"]["modules"][module]["enabled"] = false.into();
+    }
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "issue_forms",
+        toml::from_str::<toml::Value>("enabled = true").unwrap(),
+    );
+    let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+    let mut modules = acme::builtin_modules().to_vec();
+    modules
+        .iter_mut()
+        .find(|module| module.manifest().unwrap().name == "issue-forms")
+        .unwrap()
+        .manifest_toml = "name = 'issue-forms'\nneeds = []\nprovides = ['issue-forms']\ngate = 'enabled-issue-forms'";
+    let error = acme::render::build_render_plan_with_catalog(&config, &modules)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("form") && error.contains("undeclared label"),
+        "{error}"
+    );
 }
 
 #[test]

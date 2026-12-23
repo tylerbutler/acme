@@ -35,10 +35,7 @@ const GOLDENS: &[(&str, &[u8])] = &[
         ".github/actions/setup-rust/action.yml",
         include_bytes!("../.github/actions/setup-rust/action.yml"),
     ),
-    (
-        ".github/labels.yml",
-        include_bytes!("../modules/labels/assets/labels.yml"),
-    ),
+    (".github/labels.yml", include_bytes!("fixtures/labels.json")),
     (
         ".github/workflows/intake.md",
         include_bytes!("../.github/workflows/intake.md"),
@@ -239,19 +236,17 @@ fn matching_pin_and_bootstrap_bypass_render_the_golden_inventory() {
 fn configured_ruleset_render_is_escaped_ordered_and_deterministic() {
     let workspace = Workspace::new();
     let actual = workspace.changed(|config| {
-        config.as_table_mut().unwrap().insert(
-            "github".into(),
+        config["github"].as_table_mut().unwrap().insert(
+            "ruleset".into(),
             toml::Value::try_from(serde_json::json!({
-                "ruleset": {
-                    "name": "protected \"main\"",
-                    "required_linear_history": true,
-                    "required_review_thread_resolution": false,
-                    "required_status_checks": [{"context": "CI"}],
-                    "bypass_actors": [
-                        {"actor_type": "Team", "actor_id": 1, "bypass_mode": "always"},
-                        {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
-                    ]
-                }
+                "name": "protected \"main\"",
+                "required_linear_history": true,
+                "required_review_thread_resolution": false,
+                "required_status_checks": [{"context": "CI"}],
+                "bypass_actors": [
+                    {"actor_type": "Team", "actor_id": 1, "bypass_mode": "always"},
+                    {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
+                ]
             }))
             .unwrap(),
         );
@@ -304,7 +299,7 @@ fn configured_existing_ci_library_ruleset_matches_spec_example() {
     succeeds(&output);
 
     let files = tree(&destination);
-    assert_eq!(files.len(), 1);
+    assert_eq!(files.len(), 2);
     snapshot_file("configured_existing_library", RULESET, &files[RULESET]);
 }
 
@@ -403,12 +398,6 @@ fn disabled_modules_remove_only_their_inventory() {
         (
             "intake",
             vec![
-                ".github/labels.yml",
-                ".github/ISSUE_TEMPLATE/bug.yml",
-                ".github/ISSUE_TEMPLATE/config.yml",
-                ".github/ISSUE_TEMPLATE/idea.yml",
-                ".github/ISSUE_TEMPLATE/spec-request.yml",
-                ".github/ISSUE_TEMPLATE/tracking.yml",
                 ".github/workflows/intake.md",
                 ".github/workflows/intake.lock.yml",
                 ".github/workflows/build-cloud.md",
@@ -433,6 +422,26 @@ fn disabled_modules_remove_only_their_inventory() {
         let mut expected = golden_tree();
         for path in removed {
             expected.remove(path);
+        }
+        if disabled == "merge" {
+            let mut labels: Vec<serde_json::Value> =
+                serde_json::from_slice(&expected[".github/labels.yml"]).unwrap();
+            labels.retain(|label| label["name"] != "needs-human-review");
+            let mut bytes = serde_json::to_vec_pretty(&labels).unwrap();
+            bytes.push(b'\n');
+            expected.insert(".github/labels.yml".into(), bytes);
+        } else if disabled == "intake" {
+            let mut labels: Vec<serde_json::Value> =
+                serde_json::from_slice(&expected[".github/labels.yml"]).unwrap();
+            labels.retain(|label| {
+                !matches!(
+                    label["name"].as_str(),
+                    Some("ready-for-agent" | "in-progress" | "blocked")
+                )
+            });
+            let mut bytes = serde_json::to_vec_pretty(&labels).unwrap();
+            bytes.push(b'\n');
+            expected.insert(".github/labels.yml".into(), bytes);
         }
         assert_eq!(actual, expected);
     }
@@ -661,6 +670,8 @@ fn library_config(mode: &str) -> toml::Value {
     config["profile"] = "library".into();
     config["toolchain"]["acme"]["bootstrap"] = false.into();
     config["modules"]["intake"]["enabled"] = false.into();
+    config["modules"]["issue_forms"]["enabled"] = false.into();
+    config.as_table_mut().unwrap().remove("github");
     config["modules"]["spec"]["enabled"] = false.into();
     config["modules"]["build_cloud"]["enabled"] = false.into();
     config["modules"]["ci"]
@@ -719,7 +730,12 @@ fn library_generated_render_uses_authored_toolchain_and_preserves_component_orde
     let actual = tree(&destination);
     assert_eq!(
         actual.keys().cloned().collect::<Vec<_>>(),
-        vec![".github/actions/setup-rust/action.yml", RULESET, CI,]
+        vec![
+            ".github/actions/setup-rust/action.yml",
+            ".github/labels.yml",
+            RULESET,
+            CI,
+        ]
     );
     assert_eq!(
         actual[".github/actions/setup-rust/action.yml"],
@@ -749,7 +765,10 @@ fn library_existing_render_emits_only_selected_assets_with_multiple_ruleset_cont
         .unwrap();
     succeeds(&output);
     let actual = tree(&destination);
-    assert_eq!(actual.keys().cloned().collect::<Vec<_>>(), vec![RULESET]);
+    assert_eq!(
+        actual.keys().cloned().collect::<Vec<_>>(),
+        vec![".github/labels.yml", RULESET]
+    );
     snapshot_file("existing_library", RULESET, &actual[RULESET]);
     let ruleset: serde_json::Value = serde_json::from_slice(&actual[RULESET]).unwrap();
     assert_eq!(

@@ -251,7 +251,7 @@ fn full_reviewed_golden_render_adoption_and_check_never_invoke_compiler() {
         ".github/workflows/ci.yml",
     ] {
         let fixture = match path {
-            ".github/labels.yml" => "modules/labels/assets/labels.yml",
+            ".github/labels.yml" => "tests/fixtures/labels.json",
             ".github/workflows/ci.yml" => "modules/ci/assets/ci.yml",
             _ => path,
         };
@@ -586,16 +586,18 @@ fn module_removal_uses_only_remaining_compilation_and_preserves_authored_files()
         &workspace,
         &["sync", "--config", "factory.toml"],
     ));
+    let workflows = workspace.0.join(".github/workflows");
+    assert!(!workflows.join("intake.md").exists());
+    assert!(!workflows.join("intake.lock.yml").exists());
     for path in [
-        ".github/workflows/intake.md",
-        ".github/workflows/intake.lock.yml",
         ".github/labels.yml",
         ".github/ISSUE_TEMPLATE/bug.yml",
         ".github/ISSUE_TEMPLATE/config.yml",
         ".github/ISSUE_TEMPLATE/idea.yml",
         ".github/ISSUE_TEMPLATE/spec-request.yml",
+        ".github/ISSUE_TEMPLATE/tracking.yml",
     ] {
-        assert!(!workspace.0.join(path).exists());
+        assert!(workspace.0.join(path).is_file());
     }
     for (path, contents) in authored {
         assert_eq!(fs::read(workspace.0.join(path)).unwrap(), contents);
