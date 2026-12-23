@@ -293,12 +293,12 @@ fn plan_is_stable_and_orders_modules_paths_and_template_inputs() {
         steps[3].command,
         "cargo run --quiet --locked --bin generate-schema -- --check"
     );
-    let live_workflow = include_str!("../.github/workflows/ci.yml");
-    let live_commands: Vec<_> = live_workflow
+    let fixture = include_str!("../modules/ci/assets/ci.yml");
+    let fixture_commands: Vec<_> = fixture
         .lines()
         .filter_map(|line| line.strip_prefix("        run: "))
         .collect();
-    let live_names: Vec<_> = live_workflow
+    let fixture_names: Vec<_> = fixture
         .lines()
         .filter_map(|line| line.strip_prefix("      - name: "))
         .collect();
@@ -307,14 +307,14 @@ fn plan_is_stable_and_orders_modules_paths_and_template_inputs() {
             .iter()
             .map(|step| step.command.as_str())
             .collect::<Vec<_>>(),
-        live_commands
+        fixture_commands
     );
     assert_eq!(
         steps
             .iter()
             .map(|step| step.name.as_str())
             .collect::<Vec<_>>(),
-        live_names
+        fixture_names
     );
 }
 

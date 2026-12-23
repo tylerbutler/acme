@@ -21,6 +21,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Install qualified cargo-dist
-        run: cargo +stable install cargo-dist --version 0.32.0 --locked
+        run: cargo +stable install cargo-dist --version 0.34.0 --locked
       - name: Check generated CI and non-publishing release plan
         run: python3 .github/acme/release.py check
