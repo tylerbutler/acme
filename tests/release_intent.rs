@@ -605,6 +605,7 @@ fn run_post_batch(
     workflow: &str,
     fail_lock: bool,
     expected_config: Option<&str>,
+    environment: &[(&str, &str)],
 ) -> std::process::Output {
     use std::os::unix::fs::PermissionsExt;
 
@@ -620,7 +621,11 @@ fn run_post_batch(
     for (name, script) in [
         (
             "cargo",
-            "#!/bin/sh\n[ \"$*\" = 'update --workspace' ] || exit 97\n[ \"$FAIL_LOCK\" != true ] || exit 19\nprintf 'lock\\n' >> \"$ORDER\"\n",
+            "#!/bin/sh\n[ \"$*\" = 'update --workspace' ] || exit 97\n\
+             if [ -n \"$EXPECTED_RUSTUP_TOOLCHAIN\" ]; then\n\
+               [ \"$RUSTUP_TOOLCHAIN\" = \"$EXPECTED_RUSTUP_TOOLCHAIN\" ] || exit 96\n\
+             fi\n\
+             [ \"$FAIL_LOCK\" != true ] || exit 19\nprintf 'lock\\n' >> \"$ORDER\"\n",
         ),
         (
             "acme",
@@ -650,6 +655,9 @@ fn run_post_batch(
         .env("ORDER", project.0.join("order"))
         .env("FAIL_LOCK", if fail_lock { "true" } else { "false" })
         .env("EXPECTED_CONFIG_PATH", expected_config.unwrap_or(""))
+        .env("EXPECTED_RUSTUP_TOOLCHAIN", "")
+        .env("RUSTUP_TOOLCHAIN", "nightly")
+        .envs(environment.iter().copied())
         .current_dir(&project.0)
         .output()
         .unwrap()
@@ -677,7 +685,7 @@ fn cargo_dist_post_batch_records_snapshot_after_lock_and_project_preparation() {
             render(&document, &project.0, &out).unwrap();
             let workflow =
                 fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
-            let result = run_post_batch(&project, &workflow, false, None);
+            let result = run_post_batch(&project, &workflow, false, None, &[]);
             assert!(
                 result.status.success(),
                 "{}",
@@ -719,7 +727,7 @@ fn cargo_dist_post_batch_stops_before_snapshot_when_native_preparation_fails() {
         render(&document, &project.0, &out).unwrap();
         let workflow =
             fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
-        let result = run_post_batch(&project, &workflow, fail_lock, None);
+        let result = run_post_batch(&project, &workflow, fail_lock, None, &[]);
         assert!(!result.status.success());
         let order = fs::read_to_string(project.0.join("order")).unwrap_or_default();
         assert!(!order.contains("snapshot"));
@@ -773,6 +781,7 @@ fn isolated_python_tools(project: &TempProject, runner: &TempProject) -> std::ff
 #[test]
 fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
     let (project, document) = cargo_dist_changie_project();
+    let document = document.replace("update_cargo_lock = false", "update_cargo_lock = true");
     project.write(
         "mise.toml",
         "[tools]\nchangie = \"1.27.0\"\npython = \"3.10.18\"\n",
@@ -792,12 +801,8 @@ fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
         String::from_utf8_lossy(&result.stderr)
     );
     let workflow = fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
-    let result = run_post_batch(&project, &workflow, false, Some(config_path));
-    assert!(
-        result.status.success(),
-        "post-batch ignored the selected config: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    let result = run_post_batch(&project, &workflow, false, Some(config_path), &[]);
+    assert!(result.status.success(), "{result:?}");
     let (_, preflight) = workflow
         .split_once("      - name: Validate release preparation baseline\n")
         .unwrap();
@@ -861,6 +866,19 @@ fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
             String::from_utf8_lossy(&result.stderr)
         );
     }
+    let exported = fs::read_to_string(cache.0.join("github-env")).unwrap();
+    let mut environment: Vec<_> = exported
+        .lines()
+        .map(|line| line.split_once('=').unwrap())
+        .collect();
+    environment.push(("EXPECTED_RUSTUP_TOOLCHAIN", "1.85"));
+    let result = run_post_batch(&project, &workflow, false, Some(config_path), &environment);
+    assert!(
+        result.status.success(),
+        "post-batch lost the provisioned Rust channel: {}: {}",
+        result.status,
+        String::from_utf8_lossy(&result.stderr)
+    );
 }
 
 #[test]
