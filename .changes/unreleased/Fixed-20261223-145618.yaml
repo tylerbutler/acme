@@ -1,0 +1,3 @@
+kind: Fixed
+body: Check supported cargo-dist release preparation with the pinned released Acme before merge, and share tool provisioning with release intent.
+time: 2026-12-23T14:56:18.522301907-08:00

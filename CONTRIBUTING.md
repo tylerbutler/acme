@@ -22,9 +22,20 @@ cd acme
 just check
 ```
 
-`just check` runs release-snapshot freshness, formatting, Clippy, config
-consistency, and Rust and Python tests. These ordinary local checks do not
-require a PAT, repository secrets, or Copilot access.
+`just check` runs release-snapshot freshness, installed-release compatibility,
+formatting, Clippy, config consistency, and Rust and Python tests. These
+checks do not require a PAT, repository secrets, or Copilot access.
+
+`just check-installed-factory` runs `prepare-release --check` with the exact
+released Acme pinned in `factory/factory.toml`, not the binary built from this
+checkout. It reads the unchanged checkout and does not run cargo-dist or update
+records. The first run needs network access to install the pinned Rust channel
+and Acme tag. Tools are cached outside the checkout under
+`$XDG_CACHE_HOME/acme/release-preparation/` (or `~/.cache/acme/release-preparation/`).
+A failed installation or incompatible config fails the check; there is no
+source-build fallback. The bundled generated CI and release-intent integration
+use the same helper for supported cargo-dist/Changie configurations. Installed
+workflows gain this check only through a later released-version factory upgrade.
 
 The installed factory can pin an older cargo-dist than the bundled release
 module. To run the optional real-generator checks with the bundled version:

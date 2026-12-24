@@ -305,6 +305,7 @@ pub enum TemplateInputs {
     Ci {
         required_check: String,
         steps: Vec<CiStep>,
+        preparation_config_path: Option<String>,
         implementation: CiImplementation,
         msrv: Option<String>,
         gleam: Option<GleamCiConfig>,
@@ -337,12 +338,19 @@ pub(crate) fn build_render_plan_for_root(
     let mut plan = build_render_plan(config)?;
     if let Some(source) = &config.source_path {
         for output in &mut plan.outputs {
-            if let TemplateInputs::ReleaseIntent {
-                preparation_acme_version: Some(_),
-                preparation_config_path,
-                ..
-            } = &mut output.inputs
-            {
+            let preparation_config_path = match &mut output.inputs {
+                TemplateInputs::ReleaseIntent {
+                    preparation_acme_version: Some(_),
+                    preparation_config_path,
+                    ..
+                }
+                | TemplateInputs::Ci {
+                    preparation_config_path: Some(preparation_config_path),
+                    ..
+                } => Some(preparation_config_path),
+                _ => None,
+            };
+            if let Some(preparation_config_path) = preparation_config_path {
                 let root = std::path::absolute(root)
                     .map_err(|error| RenderPlanError(error.to_string()))?;
                 let root = resolve_os_root_alias(&root);
@@ -361,7 +369,7 @@ pub(crate) fn build_render_plan_for_root(
     Ok(plan)
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CiStep {
     pub name: String,
     pub command: String,
@@ -657,6 +665,7 @@ pub fn build_render_plan_with_catalog(
             .as_ref()
             .and_then(|cfg| cfg.cargo_dist),
         config.modules.release.implementation,
+        release_preparation_enabled(config),
     )?;
     resources::validate_forms(&plan.outputs)?;
     Ok(plan)
@@ -670,8 +679,24 @@ fn module_asset_selected(config: &FactoryConfig, module: &str, path: &str) -> bo
                     || config.modules.ci.effective_implementation() == CiImplementation::Rust)
         }
         "github-release-execution" => release_asset_selected(config, path),
+        "release_intent" if path == ".github/acme/prepare-release.py" => {
+            release_preparation_enabled(config)
+        }
         _ => true,
     }
+}
+
+fn release_preparation_enabled(config: &FactoryConfig) -> bool {
+    config.modules.release.enabled
+        && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist)
+        && config
+            .modules
+            .release_intent
+            .as_ref()
+            .is_some_and(|intent| {
+                intent.enabled
+                    && intent.implementation == crate::config::ReleaseIntentImplementation::Changie
+            })
 }
 
 fn release_asset_selected(config: &FactoryConfig, path: &str) -> bool {
@@ -953,6 +978,8 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         },
         ".github/workflows/ci.yml" => TemplateInputs::Ci {
             required_check: modules.ci.required_checks[0].clone(),
+            preparation_config_path: release_preparation_enabled(config)
+                .then(|| "factory/factory.toml".to_owned()),
             steps: {
                 let mut steps = Vec::new();
                 if modules.release.enabled
@@ -1088,6 +1115,7 @@ fn validate_paths(
     ci_implementation: CiImplementation,
     release_dist_config: Option<crate::config::ReleaseDistConfig>,
     release_implementation: Option<ReleaseImplementation>,
+    release_preparation: bool,
 ) -> Result<(), RenderPlanError> {
     validate_output_paths(outputs.iter().map(|output| output.path))?;
     let mut inventory = BTreeMap::new();
@@ -1111,6 +1139,9 @@ fn validate_paths(
         }
     }
     for (path, owner) in inventory {
+        if path == ".github/acme/prepare-release.py" && !release_preparation {
+            continue;
+        }
         if owner == "ci" && ci_management == CiManagement::Existing {
             if outputs.iter().any(|output| output.path == path) {
                 return Err(RenderPlanError(format!(
