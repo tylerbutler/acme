@@ -109,7 +109,7 @@ fn rust_coordinated_keeps_generated_binary_and_include_settings() {
 }
 
 #[test]
-fn installed_factory_matches_parser_and_schema_after_migration() {
-    let installed = include_str!("../factory/factory.toml");
-    assert_parser_and_schema(installed, true);
+fn cargo_dist_fixture_matches_parser_and_schema_after_migration() {
+    let document = include_str!("fixtures/factory-cargo-dist.toml");
+    assert_parser_and_schema(document, true);
 }

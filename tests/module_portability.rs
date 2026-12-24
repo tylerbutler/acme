@@ -158,7 +158,8 @@ fn intake_sources_do_not_require_forms() {
 
 #[test]
 fn configured_release_label_cannot_override_a_form_label() {
-    let mut config = FactoryConfig::from_toml(include_str!("../factory/factory.toml")).unwrap();
+    let mut config =
+        FactoryConfig::from_toml(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
     config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
     config.modules.release.release_label = Some("bug".to_owned().try_into().unwrap());
     let error = build_render_plan(&config)
