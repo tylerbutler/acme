@@ -23,15 +23,16 @@ class InstalledFactoryTests(unittest.TestCase):
         self.config.write_text(CONFIG)
         (self.root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.88"\n')
 
-    def binary(self, version="0.10.3", status=0):
+    def binary(self, version="0.10.3", status=0, run_cargo=False):
         binary = self.tools / "bin/acme"
         binary.write_text(
             f"#!{sys.executable}\n"
-            "import json, pathlib, sys\n"
+            "import json, pathlib, subprocess, sys\n"
             f"if sys.argv[1:] == ['--version']: print('acme {version}')\n"
             "else:\n"
             "    pathlib.Path('invocation.json').write_text(json.dumps(sys.argv[1:]))\n"
-            f"    sys.exit({status})\n"
+            + ("    subprocess.run(['cargo', '--version'], check=True)\n" if run_cargo else "")
+            + f"    sys.exit({status})\n"
         )
         binary.chmod(0o755)
         return binary
@@ -83,6 +84,29 @@ class InstalledFactoryTests(unittest.TestCase):
                          ["prepare-release", "--check", "--config", self.config.name])
         self.assertEqual(self.config.read_bytes(), before)
 
+    def test_preflight_pins_child_cargo_to_the_approved_rust_channel(self):
+        self.binary(run_cargo=True)
+        cargo = self.tools / "bin/cargo"
+        cargo.write_text(
+            f"#!{sys.executable}\nimport os, pathlib, sys\n"
+            "channel = os.environ.get('RUSTUP_TOOLCHAIN')\n"
+            "if channel != os.environ['APPROVED_RUST_CHANNEL']: sys.exit(41)\n"
+            "pathlib.Path('cargo-channel').write_text(channel)\n"
+        )
+        cargo.chmod(0o755)
+        for channel in ["1.88", "1.89.0"]:
+            with self.subTest(channel=channel):
+                (self.root / "rust-toolchain.toml").write_text(
+                    f'[toolchain]\nchannel = "{channel}"\ncomponents = ["clippy"]\n'
+                )
+                environment = dict(
+                    os.environ, PATH=str(self.tools / "bin") + os.pathsep + os.environ["PATH"],
+                    RUSTUP_TOOLCHAIN="nightly", APPROVED_RUST_CHANNEL=channel,
+                )
+                result = self.run_helper(env=environment)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((self.root / "cargo-channel").read_text(), channel)
+
     def test_preflight_failure_is_not_replaced_by_a_source_build(self):
         self.binary(status=23)
         result = self.run_helper()
@@ -126,8 +150,12 @@ class InstalledFactoryTests(unittest.TestCase):
         failed = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True)
         self.assertNotEqual(failed.returncode, 0)
         self.assertFalse(environment.exists())
+        self.assertFalse(path_file.exists())
         self.binary()
         passed = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual(passed.returncode, 0, passed.stderr)
-        self.assertEqual(environment.read_text(), f"ACME_PREPARATION_BIN={self.tools}/bin/acme\n")
+        self.assertEqual(
+            environment.read_text(),
+            f"ACME_PREPARATION_BIN={self.tools}/bin/acme\nRUSTUP_TOOLCHAIN=1.88\n",
+        )
         self.assertEqual(path_file.read_text(), f"{self.tools}/bin\n")

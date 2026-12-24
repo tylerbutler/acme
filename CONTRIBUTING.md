@@ -37,6 +37,12 @@ source-build fallback. The bundled generated CI and release-intent integration
 use the same helper for supported cargo-dist/Changie configurations. Installed
 workflows gain this check only through a later released-version factory upgrade.
 
+Release preparation sets `RUSTUP_TOOLCHAIN` to the validated Rust channel for
+the preflight and exports it to later GitHub steps after the preflight succeeds.
+This keeps Cargo, including child commands, on the provisioned toolchain without
+implicitly installing development components from `rust-toolchain.toml`. Local
+checks do not change the calling shell's toolchain selection.
+
 The installed factory can pin an older cargo-dist than the bundled release
 module. To run the optional real-generator checks with the bundled version:
 

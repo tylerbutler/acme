@@ -93,14 +93,16 @@ def main(argv=None):
         cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
         tool_root = args.tool_root or cache / "acme" / "release-preparation" / version / channel
         binary = provision(root, tool_root, version, channel)
+        # Use the provisioned channel without installing project-only Rust components.
         result = subprocess.run(
             [str(binary), "prepare-release", "--check", "--config", args.config], cwd=root,
+            env=dict(os.environ, RUSTUP_TOOLCHAIN=channel),
         )
         if result.returncode:
             raise CheckError(f"release preparation failed (exit {result.returncode})")
         if args.export_github_env:
             for name, value in [
-                ("GITHUB_ENV", f"ACME_PREPARATION_BIN={binary}\n"),
+                ("GITHUB_ENV", f"ACME_PREPARATION_BIN={binary}\nRUSTUP_TOOLCHAIN={channel}\n"),
                 ("GITHUB_PATH", f"{binary.parent}\n"),
             ]:
                 with Path(os.environ[name]).open("a") as output:
