@@ -39,7 +39,7 @@ access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-The factory pins Acme v0.10.2, built from release tag `v0.10.2`, and delegates
+The factory pins Acme v0.12.0, published from release tag `v0.12.0`, and delegates
 packaging and publication to project-owned `dist-workspace.toml` and
 cargo-dist-generated `.github/workflows/release.yml`. The approved ownership
 handoff removes only `dist-workspace.toml` from Acme's managed inventory;
@@ -82,12 +82,21 @@ runs already dispatched. The old repository variable does not control this path.
 
 ### Upgrading Acme's factory
 
-Adopt a release in a separate change. Use a clean checkout of the verified
-release tag, not a later `main` at the same package version. For `v0.10.3`,
-check that `git rev-parse 'v0.10.3^{commit}'` and `git rev-parse HEAD` both
-print `775ac7edb2cfbdcb62df35f3c22d66ef0c97bab8`. Then run
-`cargo build --locked --release --bin acme`.
-Set `ACME` to the absolute path of that binary and update
+Adopt a release in a separate change. Install the published binary with mise's
+GitHub backend:
+
+```sh
+mise install github:tylerbutler/acme@0.12.0
+ACME="$(mise which acme --tool github:tylerbutler/acme@0.12.0)"
+"$ACME" --version
+```
+
+If building from source instead, use a clean checkout of the verified release
+tag, not a later `main` at the same package version. For `v0.12.0`, check that
+`git rev-parse 'v0.12.0^{commit}'` and `git rev-parse HEAD` both print
+`8b7641857a4f42713bf954ab53d86d403698f179`. Run
+`cargo build --locked --release --bin acme` and set `ACME` to that binary's
+absolute path. Update
 `acme.toolchain.acme.target_version` in the adoption checkout. Keep
 `bootstrap = false`.
 
@@ -118,6 +127,31 @@ Expect a no-op second sync and a clean check. Resolve doctor failures before
 activation. Never edit generated workflows, the helper or ownership hashes
 by hand. Change project-owned cargo-dist inputs when needed, then regenerate
 and refresh the external snapshot through sync.
+
+### v0.12.0 factory upgrade
+
+The owner approved the separate [adoption task](https://github.com/tylerbutler/acme/issues/350)
+after [#349](https://github.com/tylerbutler/acme/pull/349) merged and
+[v0.12.0](https://github.com/tylerbutler/acme/releases/tag/v0.12.0) was published.
+The upgrade was prepared from the release commit above with the published
+Linux binary installed through mise's GitHub backend. Its SHA-256 was
+`e60693c85c832cf932575b6fcdf60fd65bf0ac042355300b33ee2366810d389d`;
+it matched the binary in the checksum-verified release archive.
+
+The approved config explicitly preserves issue forms and disabled blank issues
+under the released resource contract. Compilation used gh-aw v1.4.8 and
+actionlint 1.7.12. Agent sources, compiled workflows, forms and chooser bytes
+were unchanged. The preview added `.github/acme/prepare-release.py`, updated CI
+and release intent to use it, and reordered labels without changing definitions.
+Normal sync updated ownership, including the `factory` owner for labels and the
+chooser. The second sync was a no-op and `sync --check` was clean. Cargo-dist
+inputs, outputs and the external snapshot were unchanged.
+
+Read-only doctor reported 112 passing checks, seven `UNVERIFIED` checks and
+three deferred checks, with no failures. It did not prove hosted release-intent
+execution, authored Changie behavior, token scopes or publication assurance.
+No workflow rerun, remote repair or activation change was performed. Human
+merge is required to install this prepared upgrade on the default branch.
 
 ### v0.10.3 factory upgrade
 

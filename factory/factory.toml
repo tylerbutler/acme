@@ -7,9 +7,12 @@ languages = ["rust"]
 autonomy = "L3"
 solo = true
 
+[acme.github.issue_forms]
+blank_issues_enabled = false
+
 [acme.toolchain.acme]
 bootstrap = false
-target_version = "0.10.3"
+target_version = "0.12.0"
 
 [acme.toolchain.gh_aw]
 version = "v1.4.8"
@@ -35,13 +38,16 @@ engine = "copilot"
 enabled = false
 model_policy = "different-from-builder"
 
+[acme.modules.issue_forms]
+enabled = true
+
 [acme.modules.intake]
 enabled = true
 gate = "issue-form"
 staged = false
 workflow_enabled = true
 roles = ["admin"]
-needs = ["labels", "issue-forms"]
+needs = []
 provides = ["triaged-issue"]
 
 [acme.modules.spec]

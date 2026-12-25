@@ -1,6 +1,6 @@
 {
   "format_version": 2,
-  "acme_version": "0.10.3",
+  "acme_version": "0.12.0",
   "entries": [
     {
       "module": "issue-forms",
@@ -8,7 +8,7 @@
       "sha256": "a50476b279261180b84f47fa19d8c8235f269cefd416586a54de70ada7d9f579"
     },
     {
-      "module": "issue-forms",
+      "module": "factory",
       "path": ".github/ISSUE_TEMPLATE/config.yml",
       "sha256": "1f103c6a9dd07cd13a9a6f17ace6b813f47747eb9cb7e00488cb2073caaf91bb"
     },
@@ -28,6 +28,11 @@
       "sha256": "7a813c03383f578bd8cf212d497de7bf24236657a55a732043101a1f7c30ab2a"
     },
     {
+      "module": "release_intent",
+      "path": ".github/acme/prepare-release.py",
+      "sha256": "9ccaaa46f33eb89ea74cee88bafa879016495bfd00830176d91206bba000b625"
+    },
+    {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
       "sha256": "e77bb94b25c0a086a2e68e65400ee6154a5069fc79152ce47a4a7d5579ebf843"
@@ -38,9 +43,9 @@
       "sha256": "d66fab8a629f6f59bb1133392d4abeaaa1d97ed1ad8e6398f76c1ee5e808d826"
     },
     {
-      "module": "labels",
+      "module": "factory",
       "path": ".github/labels.yml",
-      "sha256": "167bcd9a2d7003b829135ed72535d00268b8dac6d0e2c57fe6ae5ea744dd8afa"
+      "sha256": "0a90987009431303dac4fde00aa8e3e4b8aced7d5f4599adc64a5873403df3db"
     },
     {
       "module": "ruleset",
@@ -80,7 +85,7 @@
     {
       "module": "ci",
       "path": ".github/workflows/ci.yml",
-      "sha256": "83751f2a59eb7961f90c4bd4719be489fee1dbf00d6f8f17d4780aae723a0ac8"
+      "sha256": "563dafe91e36dda4a92a31df5aacfd50c50e1c6983c4b48f921ba255b34793ac"
     },
     {
       "module": "intake",
@@ -95,7 +100,7 @@
     {
       "module": "release_intent",
       "path": ".github/workflows/release-intent.yml",
-      "sha256": "96763b57edbbc453c5d3096a33e64c17544c0ebfb425b0793280bcfeba0aca7e"
+      "sha256": "9f6f7855fc11bd30b9fdbccf587a970a8609ee89df5f2145a3d06224a0805593"
     },
     {
       "module": "build_cloud",
