@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.12.0] - 2026-12-24
+
+### Breaking
+
+- Compose required labels from module declarations, retire modules.labels, and make issue forms and blank-issue policy explicit and independent of Intake. Preserve hash-checked upgrades for existing label and chooser ownership.
+
+### Fixed
+
+- Check supported cargo-dist release preparation with the pinned released Acme before merge, and share tool provisioning with release intent.
+- Keep release preparation on the provisioned Rust toolchain so Cargo does not implicitly install conflicting development components.
+
 ## [0.11.0] - 2026-12-23
 
 ### Added
