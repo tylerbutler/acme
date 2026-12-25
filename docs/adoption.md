@@ -12,6 +12,9 @@ Read the [onboarding evidence and release boundaries](onboarding-research.md)
 for the December 2026 rehearsal's conclusions and limits. Track follow-up work
 in [#233](https://github.com/tylerbutler/acme/issues/233).
 
+The [proposed schema 1 migration](#proposed-migration-from-schema-0-to-1)
+is for upgrade planning only. Keep using schema 0 with the current reader.
+
 ## Start with a supported binary and project
 
 These examples describe current `main`. The `v0.6.0` source tag predates the
@@ -633,3 +636,96 @@ is rejected when release execution is enabled). Keep project-owned publishers
 or manual releases for libraries and Gleam projects. See
 [Spec 0020](specs/0020-github-release-execution.md) for full inputs,
 permissions, activation handoff and assurance limits.
+
+## Proposed migration from schema 0 to 1
+
+**Planning only.** [Spec 0035](specs/0035-factory-config-v1.md) describes a
+breaking change, not a feature of today's binary. Wait for a supporting
+release. Schema version 1 is a document format, not an Acme release number.
+There is no conversion command, compatibility reader or automatic rewrite.
+
+### Compare requirements before editing
+
+Use the old pinned binary and its reviewed inputs to establish a clean
+`sync --check` baseline. Keep the previous approved revision, binary and
+review directory available. Record selected modules, check contexts and
+integration IDs, secret **names**, credit limits and activation flags.
+Do not copy another project's credentials, permissions or activation choices.
+
+Compare every old `gate`, `needs` and `provides` with the
+[built-in graph](specs/0035-factory-config-v1.md#manifest-resolution).
+Remove redundant declarations, not requirements. A custom capability, gate
+or ordering constraint has no project override in v1. **Stop the upgrade**
+if the project depends on one; get a reviewed resolution before deleting it.
+For example, Acme's schema 0 `modules.spec.needs = ["triaged-issue"]` orders
+Spec after Intake. V1 permits human Spec without Intake. Keeping Intake
+enabled does not restore that ordering guarantee. Review this difference
+even if the generated files look identical.
+
+### Edit the approved document by hand
+
+Only change the `acme` namespace. Preserve foreign tables, keys, comments
+and formatting. Paths in this table are relative to `acme`. Replace old
+keys; never keep both spellings. The v1 reader rejects mixed layouts.
+
+| Schema 0 | Schema 1 |
+| --- | --- |
+| `schema_version = 0`, `toolchain.acme.target_version` | Set `schema_version = 1` and `toolchain.acme.version` to the supporting binary version without `v`. Keep `bootstrap` unchanged. |
+| `toolchain.gh_aw.version` | Remove the whole gh-aw table. For selected agents, verify the installed compiler against their manifest requirement. |
+| Required disabled stubs | Omit an off module or retain just `enabled = false`. To keep other settings, migrate a complete configuration. Every present module needs explicit `enabled`, including `release`. |
+| `modules.*.gate`, `.needs`, `.provides` | Remove after the comparison above. Remove `implementation = "human"` from Spec and Merge. Keep approval settings and `auto_merge = false`. |
+| `engines.intake` and `engines.build_cloud` | Move to `modules.intake.engine` and `modules.build_cloud.engine`. Rename `engine` to `provider`, `token_secret` to `inference_token_secret`, and Build-cloud `model` to `builder_model`. Keep optional `controller_model` and `detection_model` distinct. |
+| `modules.build_cloud.token_secret` | Rename to `modules.build_cloud.assignment_token_secret`. Preserve both names even if they originally matched. Keep staging, workflow, assignment, token status and limit fields on the module. |
+| `engines.review.enabled` and `modules.review.enabled` | Review stays off. Resolve conflicts explicitly. Retain only `modules.review.enabled = false` and, if needed, `.engine.provider` and `.engine.model_policy`. Remove `engines` entirely. |
+| `budget`, `risk` | Keep the approved budget if either agent is enabled, even if staged. Otherwise it can be omitted. Keep the risk policy for every project. |
+| `modules.ci.required_checks` and `github.ruleset.required_status_checks` | If the latter exists, confirm identical ordered contexts and replace the CI strings with those objects verbatim. Otherwise keep the strings. Remove the ruleset list. An object without an ID accepts any integration; a string means `15368`. |
+| Generated CI with implicit Rust, `modules.ci.msrv` | Set `implementation = "rust"` explicitly and move `msrv` to `modules.ci.rust.msrv`. Keep common steps, checks and workflow calls on CI. |
+| `modules.ci.gleam` | Keep for `gleam`; move the matrix to `.trellis_workspace` for that implementation. Existing CI has neither a selector nor generated options; retain empty `commands` and `step_names`. |
+| `modules.release.implementation = "cargo-dist"` | Use `"cargo_dist"` and move `release_label` and `automatic_handoff_enabled` into `modules.release.cargo_dist`. Preserve the reviewed flag; omission means false. Do not rename the external tool or move project packaging into Acme. |
+| Coordinated release `modules.release.binary` and `.include` | Move both under `.rust_coordinated` only for `cargo_dist = "generated"`. Do not add `targets` or `dist_config`. Keep `.trellis_hex` separate. |
+| `modules.release_intent` | Retain the common fields and only the selected `.changie` or `.trellis` table. Keep release App names and native tool settings; do not add a `.settings` table. |
+
+For example, these **partial** Build-cloud tables show two different roles.
+The other required fields are in [example C](specs/0035-factory-config-v1.md#example-c-build-cloud-without-intake).
+
+```toml
+# Before: schema 0
+[acme.engines.build_cloud]
+engine = "copilot"
+model = "gpt-6.1-sol"
+token_secret = "BUILD_INFERENCE"
+
+[acme.modules.build_cloud]
+token_secret = "BUILDER_ASSIGNMENT"
+```
+
+```toml
+# After: schema 1
+[acme.modules.build_cloud]
+assignment_token_secret = "BUILDER_ASSIGNMENT"
+
+[acme.modules.build_cloud.engine]
+provider = "copilot"
+builder_model = "gpt-6.1-sol"
+inference_token_secret = "BUILD_INFERENCE"
+```
+
+### Review and apply the upgrade
+
+1. Use the matching new binary in an isolated checkout. If agents remain,
+   run `acme compile --config PATH --output NEW_DIR` and review the new
+   sources, locks, helpers and record. Pass `--compiled-inputs NEW_DIR`
+   to the following commands. Without agents, skip compilation and that flag.
+2. Run `acme render --config PATH --output EMPTY_DIR` and
+   `acme sync --check --config PATH`. Expect drift for changed helpers and
+   inventory. Review every difference against the previous revision.
+   Resolve validation or ownership errors before applying anything.
+3. After review, run `acme sync --config PATH`, repeat the check and require
+   a clean result. Review the config, generated files and ownership changes
+   together. Never edit lock files or ownership hashes to make a check pass.
+   Disabling a module permits removal only of its recorded, unmodified files.
+   Plan any remote deactivation separately.
+4. If the upgrade cannot proceed, return to the previous approved revision,
+   matching binary and reviewed inputs together. Inspect any partial local
+   writes first. Sync does not promise rollback. Do not feed v1 to the old
+   binary or restore old review records alongside new settings.
