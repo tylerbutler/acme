@@ -1,38 +1,8 @@
 [
   {
-    "color": "5319E7",
-    "description": "Coordinates work; not an agent build task",
-    "name": "tracking"
-  },
-  {
-    "color": "C5DEF5",
-    "description": "One work item; not build approval",
-    "name": "task"
-  },
-  {
-    "color": "D4C5F9",
-    "description": "Needs an explicit spec and acceptance scenarios",
-    "name": "needs-spec"
-  },
-  {
-    "color": "0E8A16",
-    "description": "Owner-approved scope; only the owner may apply",
-    "name": "ready-for-agent"
-  },
-  {
-    "color": "1D76DB",
-    "description": "An approved task is being built",
-    "name": "in-progress"
-  },
-  {
     "color": "B60205",
     "description": "A human decision or prerequisite is missing",
     "name": "blocked"
-  },
-  {
-    "color": "FBCA04",
-    "description": "Needs human review and merge",
-    "name": "needs-human-review"
   },
   {
     "color": "D73A4A",
@@ -45,8 +15,38 @@
     "name": "idea"
   },
   {
+    "color": "1D76DB",
+    "description": "An approved task is being built",
+    "name": "in-progress"
+  },
+  {
+    "color": "FBCA04",
+    "description": "Needs human review and merge",
+    "name": "needs-human-review"
+  },
+  {
+    "color": "D4C5F9",
+    "description": "Needs an explicit spec and acceptance scenarios",
+    "name": "needs-spec"
+  },
+  {
+    "color": "0E8A16",
+    "description": "Owner-approved scope; only the owner may apply",
+    "name": "ready-for-agent"
+  },
+  {
     "color": "0E8A16",
     "description": "Reviewed release pull request",
     "name": "release"
+  },
+  {
+    "color": "C5DEF5",
+    "description": "One work item; not build approval",
+    "name": "task"
+  },
+  {
+    "color": "5319E7",
+    "description": "Coordinates work; not an agent build task",
+    "name": "tracking"
   }
 ]
