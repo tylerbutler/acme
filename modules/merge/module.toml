@@ -1,5 +1,5 @@
 name = "merge"
-needs = []
+needs = ["ci", "ruleset"]
 provides = ["merged-pr"]
 gate = "required-ci-and-resolved-threads"
 

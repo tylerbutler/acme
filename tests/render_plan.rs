@@ -5,7 +5,7 @@ const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 
 fn config() -> FactoryConfig {
     let mut config = FactoryConfig::from_toml(FACTORY).unwrap();
-    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
     config
 }
 
@@ -40,7 +40,7 @@ fn active_dependency_conflicts_fail_planning_in_any_catalog_order() {
 fn non_bootstrap_pin_must_match_the_running_version_in_both_planners() {
     let mut config = config();
     config.toolchain.acme.bootstrap = false;
-    config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").to_owned();
+    config.toolchain.acme.version = env!("CARGO_PKG_VERSION").to_owned();
     let plan = build_render_plan(&config).unwrap();
     assert_eq!(plan.acme_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(
@@ -70,16 +70,13 @@ fn non_bootstrap_pin_must_match_the_running_version_in_both_planners() {
         "0.1.0-rc.1",
         "0.1.0+build",
     ] {
-        config.toolchain.acme.target_version = pin.to_owned();
+        config.toolchain.acme.version = pin.to_owned();
         for result in [
             build_render_plan(&config),
             build_render_plan_with_catalog(&config, builtin_modules()),
         ] {
             let error = result.unwrap_err().to_string();
-            assert!(
-                error.contains("acme.toolchain.acme.target_version"),
-                "{error}"
-            );
+            assert!(error.contains("acme.toolchain.acme.version"), "{error}");
             assert!(error.contains(env!("CARGO_PKG_VERSION")), "{error}");
         }
     }
@@ -90,7 +87,7 @@ fn bootstrap_keeps_treating_the_pin_as_a_build_target() {
     let mut config = config();
     config.toolchain.acme.bootstrap = true;
     for pin in ["HEAD", "latest", "", "99.0.0"] {
-        config.toolchain.acme.target_version = pin.to_owned();
+        config.toolchain.acme.version = pin.to_owned();
         assert_eq!(
             build_render_plan(&config).unwrap().acme_version,
             env!("CARGO_PKG_VERSION")
@@ -106,7 +103,7 @@ fn explicit_generated_management_preserves_the_cli_plan() {
         "[acme.modules.ci]\nmanagement = \"generated\"",
     );
     let mut explicit = FactoryConfig::from_toml(&explicit).unwrap();
-    explicit.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
+    explicit.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
     assert_eq!(
         build_render_plan(&omitted).unwrap(),
         build_render_plan(&explicit).unwrap()
@@ -117,10 +114,11 @@ fn explicit_generated_management_preserves_the_cli_plan() {
 fn cli_existing_ci_uses_empty_inventory_and_literal_required_check_contexts() {
     let mut input = config();
     input.profile = "cli".into();
-    input.modules.ci.management = acme::config::CiManagement::Existing;
-    input.modules.ci.required_checks = vec!["test".to_owned(), "MSRV / Linux".to_owned()];
-    input.modules.ci.commands.clear();
-    input.modules.ci.step_names.clear();
+    input.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
+    input.modules.ci.as_mut().unwrap().implementation = None;
+    input.modules.ci.as_mut().unwrap().required_checks = vec!["test".into(), "MSRV / Linux".into()];
+    input.modules.ci.as_mut().unwrap().commands.clear();
+    input.modules.ci.as_mut().unwrap().step_names.clear();
     let plan = build_render_plan(&input).unwrap();
     assert!(plan.modules.iter().any(|module| module.name == "ci"));
     assert!(plan.outputs.iter().all(|output| !matches!(
@@ -141,7 +139,7 @@ fn cli_existing_ci_uses_empty_inventory_and_literal_required_check_contexts() {
                 .into_iter()
                 .map(|context| acme::config::RequiredStatusCheckConfig {
                     context: context.to_owned(),
-                    integration_id: Some(15368),
+                    integration_id: (context == "CI").then_some(15368),
                 })
                 .collect(),
             bypass_actors: Vec::new(),
@@ -158,25 +156,25 @@ fn cli_existing_ci_uses_empty_inventory_and_literal_required_check_contexts() {
 fn library_generated_mode_plans_ci_and_ruleset_without_filesystem_access() {
     let mut input = config();
     input.profile = "library".into();
-    input.modules.ci.management = acme::config::CiManagement::Generated;
-    input.modules.ci.required_checks = vec!["CI".to_owned()];
-    input.modules.ci.commands = vec![
+    input.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Generated;
+    input.modules.ci.as_mut().unwrap().required_checks = vec!["CI".into()];
+    input.modules.ci.as_mut().unwrap().commands = vec![
         "cargo fmt --all -- --check".to_owned(),
         "cargo clippy --locked --all-targets --all-features -- -D warnings".to_owned(),
         "cargo test --locked --all-features".to_owned(),
         "cargo doc --locked --no-deps --all-features".to_owned(),
     ];
-    input.modules.ci.step_names = vec![
+    input.modules.ci.as_mut().unwrap().step_names = vec![
         "Check formatting".to_owned(),
         "Run clippy".to_owned(),
         "Run tests".to_owned(),
         "Build docs".to_owned(),
     ];
-    input.modules.intake.enabled = false;
-    input.modules.issue_forms = None;
+    input.modules.intake.disable();
+    input.modules.issue_forms = acme::config::Module::Absent;
     input.github = None;
-    input.modules.spec.enabled = false;
-    input.modules.build_cloud.enabled = false;
+    input.modules.spec.disable();
+    input.modules.build_cloud.disable();
 
     let plan = build_render_plan(&input).unwrap();
     let paths: Vec<_> = plan.outputs.iter().map(|output| output.path).collect();
@@ -197,15 +195,17 @@ fn library_generated_mode_plans_ci_and_ruleset_without_filesystem_access() {
 fn library_existing_mode_selects_ci_with_empty_output_inventory_and_multiple_checks() {
     let mut input = config();
     input.profile = "library".into();
-    input.modules.ci.management = acme::config::CiManagement::Existing;
-    input.modules.ci.required_checks = vec!["CI".to_owned(), "MSRV".to_owned(), "Docs".to_owned()];
-    input.modules.ci.commands.clear();
-    input.modules.ci.step_names.clear();
-    input.modules.intake.enabled = false;
-    input.modules.issue_forms = None;
+    input.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
+    input.modules.ci.as_mut().unwrap().implementation = None;
+    input.modules.ci.as_mut().unwrap().required_checks =
+        vec!["CI".into(), "MSRV".into(), "Docs".into()];
+    input.modules.ci.as_mut().unwrap().commands.clear();
+    input.modules.ci.as_mut().unwrap().step_names.clear();
+    input.modules.intake.disable();
+    input.modules.issue_forms = acme::config::Module::Absent;
     input.github = None;
-    input.modules.spec.enabled = false;
-    input.modules.build_cloud.enabled = false;
+    input.modules.spec.disable();
+    input.modules.build_cloud.disable();
 
     let plan = build_render_plan(&input).unwrap();
     assert!(
@@ -231,7 +231,7 @@ fn library_existing_mode_selects_ci_with_empty_output_inventory_and_multiple_che
                 .into_iter()
                 .map(|context| acme::config::RequiredStatusCheckConfig {
                     context: context.to_owned(),
-                    integration_id: Some(15368),
+                    integration_id: (context == "CI").then_some(15368),
                 })
                 .collect(),
             bypass_actors: Vec::new(),
@@ -333,13 +333,27 @@ fn plan_is_stable_and_orders_modules_paths_and_template_inputs() {
 #[test]
 fn mapped_fields_reach_only_their_template_inputs() {
     let mut config = config();
-    config.modules.ci.required_checks = vec!["Quality".to_owned()];
-    config.modules.ci.commands.push("echo extra".to_owned());
-    config.modules.ci.step_names.push("Extra check".to_owned());
-    config.modules.merge.required_approvals = 2;
+    config.modules.ci.as_mut().unwrap().required_checks = vec!["Quality".into()];
+    config
+        .modules
+        .ci
+        .as_mut()
+        .unwrap()
+        .commands
+        .push("echo extra".to_owned());
+    config
+        .modules
+        .ci
+        .as_mut()
+        .unwrap()
+        .step_names
+        .push("Extra check".to_owned());
+    config.modules.merge.as_mut().unwrap().required_approvals = 2;
     config
         .modules
         .merge
+        .as_mut()
+        .unwrap()
         .require_extra_approval_for_unattributed_changes = true;
     let plan = build_render_plan(&config).unwrap();
     let TemplateInputs::Ci {
@@ -365,7 +379,7 @@ fn mapped_fields_reach_only_their_template_inputs() {
             target_ref: acme::config::RulesetTargetRef::RefsHeadsMain,
             required_checks: vec![acme::config::RequiredStatusCheckConfig {
                 context: "Quality".to_owned(),
-                integration_id: Some(15368),
+                integration_id: None,
             }],
             bypass_actors: Vec::new(),
             required_linear_history: false,
@@ -388,16 +402,11 @@ fn mapped_fields_reach_only_their_template_inputs() {
 #[test]
 fn disabled_stages_have_no_outputs_or_capabilities() {
     let mut config = config();
-    config.modules.intake.enabled = false;
-    assert!(
-        build_render_plan(&config)
-            .unwrap_err()
-            .to_string()
-            .contains("triaged-issue")
-    );
-    config.modules.spec.enabled = false;
-    config.modules.build_cloud.enabled = false;
-    config.modules.issue_forms = None;
+    config.modules.intake.disable();
+    assert!(build_render_plan(&config).is_ok());
+    config.modules.spec.disable();
+    config.modules.build_cloud.disable();
+    config.modules.issue_forms = acme::config::Module::Absent;
     config.github = None;
     let plan = build_render_plan(&config).unwrap();
     assert_eq!(plan.outputs.len(), 4);
@@ -406,48 +415,48 @@ fn disabled_stages_have_no_outputs_or_capabilities() {
             .iter()
             .all(|output| matches!(output.module.as_str(), "ci" | "ruleset" | "factory"))
     );
-    config.modules.merge.enabled = false;
-    config.modules.ci.enabled = false;
+    config.modules.merge.disable();
+    config.modules.ci.disable();
     assert!(build_render_plan(&config).unwrap().outputs.is_empty());
 }
 
 #[test]
 fn missing_ambiguous_and_cyclic_stage_capabilities_fail() {
-    let mut missing = config();
-    missing.modules.build_cloud.needs.push("missing".to_owned());
+    let mut missing = builtin_modules().to_vec();
+    missing[0].manifest_toml =
+        "name='ci'\nneeds=['missing']\nprovides=['ci']\ngate='required-status-check'";
     assert!(
-        build_render_plan(&missing)
+        build_render_plan_with_catalog(&config(), &missing)
             .unwrap_err()
             .to_string()
             .contains("missing")
     );
 
-    let mut ambiguous = config();
-    ambiguous.modules.spec.provides.push("ci".to_owned());
+    let mut ambiguous = builtin_modules().to_vec();
+    ambiguous[0].manifest_toml =
+        "name='ci'\nneeds=[]\nprovides=['ci','approved-spec']\ngate='required-status-check'";
     assert!(
-        build_render_plan(&ambiguous)
+        build_render_plan_with_catalog(&config(), &ambiguous)
             .unwrap_err()
             .to_string()
             .contains("ambiguous")
     );
 
-    let mut cycle = config();
-    cycle.modules.intake.needs.push("draft-pr".to_owned());
+    let mut cycle = builtin_modules().to_vec();
+    cycle[0].manifest_toml =
+        "name='ci'\nneeds=['draft-pr']\nprovides=['ci']\ngate='required-status-check'";
     assert!(
-        build_render_plan(&cycle)
+        build_render_plan_with_catalog(&config(), &cycle)
             .unwrap_err()
             .to_string()
             .contains("cycle")
     );
 
-    let mut self_cycle = config();
-    self_cycle
-        .modules
-        .spec
-        .needs
-        .push("approved-spec".to_owned());
+    let mut self_cycle = builtin_modules().to_vec();
+    self_cycle[0].manifest_toml =
+        "name='ci'\nneeds=['ci']\nprovides=['ci']\ngate='required-status-check'";
     assert!(
-        build_render_plan(&self_cycle)
+        build_render_plan_with_catalog(&config(), &self_cycle)
             .unwrap_err()
             .to_string()
             .contains("cycle")
@@ -481,21 +490,13 @@ fn manifest_dependencies_are_resolved_in_both_directions() {
 #[test]
 fn unsupported_gates_and_bindings_fail() {
     let mut configured = config();
-    configured.modules.ci.gate = "unimplemented".to_owned();
-    assert!(
-        build_render_plan(&configured)
-            .unwrap_err()
-            .to_string()
-            .contains("gate")
-    );
     let mut catalog = builtin_modules().to_vec();
     catalog[0].manifest_toml = "name = 'ci'\nneeds = []\nprovides = ['ci']\ngate = 'unimplemented'";
     assert!(build_render_plan_with_catalog(&config(), &catalog).is_err());
     catalog = builtin_modules().to_vec();
     catalog[0].binding = ConfigBinding::HumanMerge;
     assert!(build_render_plan_with_catalog(&config(), &catalog).is_err());
-    configured.modules.ci.gate = "required-status-check".to_owned();
-    configured.modules.merge.auto_merge = true;
+    configured.modules.merge.as_mut().unwrap().auto_merge = true;
     assert!(build_render_plan(&configured).is_err());
 }
 
@@ -507,14 +508,15 @@ fn invalid_ci_inputs_fail_before_a_plan_is_returned() {
         vec![String::new()],
     ] {
         let mut config = config();
-        config.modules.ci.required_checks = checks;
+        config.modules.ci.as_mut().unwrap().required_checks =
+            checks.into_iter().map(Into::into).collect();
         assert!(build_render_plan(&config).is_err());
     }
     let mut config = config();
-    config.modules.ci.step_names.pop();
+    config.modules.ci.as_mut().unwrap().step_names.pop();
     assert!(build_render_plan(&config).is_err());
-    config.modules.ci.commands.clear();
-    config.modules.ci.step_names.clear();
+    config.modules.ci.as_mut().unwrap().commands.clear();
+    config.modules.ci.as_mut().unwrap().step_names.clear();
     assert!(build_render_plan(&config).is_err());
 }
 
@@ -560,9 +562,8 @@ fn duplicate_missing_or_malformed_catalog_modules_fail() {
 #[test]
 fn required_ci_gate_cannot_be_bypassed_by_removing_declared_needs() {
     let mut config = config();
-    config.modules.ci.enabled = false;
-    config.modules.build_cloud.enabled = false;
-    config.modules.merge.needs.clear();
+    config.modules.ci.disable();
+    config.modules.build_cloud.disable();
     assert!(
         build_render_plan(&config)
             .unwrap_err()
@@ -580,18 +581,19 @@ fn unsupported_presets_and_enabled_stubs_fail() {
     configured.languages = vec!["python".to_owned()];
     assert!(build_render_plan(&configured).is_err());
     configured = config();
-    configured.modules.review.enabled = true;
+    configured.modules.review = acme::config::ReviewModuleConfig {
+        enabled: true,
+        engine: None,
+    }
+    .into();
     assert!(build_render_plan(&configured).is_err());
 }
 
 #[test]
 fn external_gate_declarations_are_not_claimed_as_verified() {
-    let mut config = config();
-    config.modules.intake.gate = "external-intake-gate".to_owned();
-    config.modules.build_cloud.gate = "external-build-gate".to_owned();
-    let plan = build_render_plan(&config).unwrap();
-    assert_eq!(plan.external_stages[0].gate, "external-build-gate");
-    assert_eq!(plan.external_stages[1].gate, "external-intake-gate");
+    let plan = build_render_plan(&config()).unwrap();
+    assert_eq!(plan.external_stages[0].gate, "owner-ready-for-agent");
+    assert_eq!(plan.external_stages[1].gate, "issue-form");
     assert!(
         !plan
             .outputs
@@ -635,10 +637,13 @@ fn dependency_order_places_a_provider_before_its_consumer() {
 #[test]
 fn external_ci_provider_preserves_required_checks_in_ruleset_inputs() {
     let mut config = config();
-    config.modules.ci.enabled = false;
-    config.modules.spec.provides.push("ci".to_owned());
+    config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
+    config.modules.ci.as_mut().unwrap().implementation = None;
+    config.modules.ci.as_mut().unwrap().implementation = None;
+    config.modules.ci.as_mut().unwrap().commands.clear();
+    config.modules.ci.as_mut().unwrap().step_names.clear();
     let plan = build_render_plan(&config).unwrap();
-    assert!(!plan.modules.iter().any(|module| module.name == "ci"));
+    assert!(!plan.outputs.iter().any(|output| output.module == "ci"));
     let ruleset = plan
         .outputs
         .iter()
@@ -658,6 +663,6 @@ fn external_ci_provider_preserves_required_checks_in_ruleset_inputs() {
         ["CI"]
     );
 
-    config.modules.ci.required_checks.clear();
+    config.modules.ci.as_mut().unwrap().required_checks.clear();
     assert!(build_render_plan(&config).is_err());
 }

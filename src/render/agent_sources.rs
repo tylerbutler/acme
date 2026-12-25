@@ -1,6 +1,5 @@
-use super::{RenderPlanError, build_render_plan, dependency_order, normalize};
+use super::{RenderPlanError, build_render_plan, dependency_order};
 use crate::agent_catalog::{AgentModule, AgentOwnedPath, AgentPathKind, agent_modules};
-use crate::config::ModelId;
 use crate::presets::{self, Preset};
 use crate::{FactoryConfig, ModuleManifest};
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,7 +53,7 @@ pub fn build_agent_source_plan(
         .collect();
     let mut plan = AgentSourcePlan {
         acme_version: m2.acme_version,
-        gh_aw_version: config.toolchain.gh_aw.version.clone(),
+        gh_aw_version: compiler_version(config, manifests.values())?,
         modules: Vec::new(),
         outputs: Vec::new(),
         ownership: Vec::new(),
@@ -75,13 +74,11 @@ pub fn build_agent_source_plan(
                 manifest.name, declared.gate
             )));
         }
-        manifest.needs.extend(declared.needs);
-        manifest.provides.extend(declared.provides);
-        normalize(manifest)?;
         prerequisites.extend(module.authored_prerequisites.iter().copied());
         runtime_tools.extend(module.runtime_tools.iter().copied());
         plan.ownership.extend_from_slice(module.ownership);
     }
+
     let nodes = manifests
         .iter()
         .map(|(name, manifest)| (name.clone(), manifest))
@@ -126,8 +123,34 @@ pub fn build_agent_source_plan(
     Ok(plan)
 }
 
+fn compiler_version<'a>(
+    config: &FactoryConfig,
+    manifests: impl IntoIterator<Item = &'a ModuleManifest>,
+) -> Result<String, RenderPlanError> {
+    let mut pins =
+        crate::manifest::resolve_dependencies(config, manifests).map_err(RenderPlanError)?;
+    if !pins.contains_key("gh-aw") {
+        let bundled = agent_modules()
+            .iter()
+            .map(|module| module.manifest().map_err(|e| error(e.to_string())))
+            .collect::<Result<Vec<_>, _>>()?;
+        pins = crate::manifest::resolve_dependencies(config, &bundled).map_err(RenderPlanError)?;
+    }
+    let tag = format!(
+        "v{}",
+        pins.get("gh-aw")
+            .ok_or_else(|| error("missing gh-aw compiler dependency"))?
+    );
+    if tag != COMPILER_VERSION {
+        return Err(error(format!(
+            "unqualified gh-aw compiler {tag}; use the bundled reviewed {COMPILER_VERSION} requirement"
+        )));
+    }
+    Ok(tag)
+}
+
 fn preflight_agent_ci(config: &FactoryConfig, repository: &Path) -> Result<(), RenderPlanError> {
-    if !config.modules.ci.enabled {
+    if !config.modules.ci.enabled() {
         return Ok(());
     }
     match presets::select(config)? {
@@ -136,7 +159,7 @@ fn preflight_agent_ci(config: &FactoryConfig, repository: &Path) -> Result<(), R
                 .map_err(|source| RenderPlanError(source.to_string()))?;
         }
         Preset::GleamLibrary => {
-            if config.modules.ci.management == crate::config::CiManagement::Generated {
+            if config.modules.ci.management() == crate::config::CiManagement::Generated {
                 presets::preflight_gleam_generated(
                     repository,
                     config.modules.ci.effective_implementation(),
@@ -148,9 +171,13 @@ fn preflight_agent_ci(config: &FactoryConfig, repository: &Path) -> Result<(), R
             }
         }
         Preset::Mixed => {
-            presets::preflight_mixed(repository, &config.languages, config.modules.ci.management)
-                .map_err(|source| RenderPlanError(source.to_string()))?;
-            if config.modules.ci.management == crate::config::CiManagement::Generated {
+            presets::preflight_mixed(
+                repository,
+                &config.languages,
+                config.modules.ci.management(),
+            )
+            .map_err(|source| RenderPlanError(source.to_string()))?;
+            if config.modules.ci.management() == crate::config::CiManagement::Generated {
                 presets::preflight_gleam_generated(
                     repository,
                     config.modules.ci.effective_implementation(),
@@ -159,7 +186,7 @@ fn preflight_agent_ci(config: &FactoryConfig, repository: &Path) -> Result<(), R
             }
         }
         Preset::RustCli
-            if config.modules.ci.management == crate::config::CiManagement::Existing =>
+            if config.modules.ci.management() == crate::config::CiManagement::Existing =>
         {
             presets::preflight_existing_cli(repository)
                 .map_err(|source| RenderPlanError(source.to_string()))?;
@@ -170,105 +197,14 @@ fn preflight_agent_ci(config: &FactoryConfig, repository: &Path) -> Result<(), R
 }
 
 fn validate_agent_config(config: &FactoryConfig) -> Result<(), RenderPlanError> {
-    let intake = &config.modules.intake;
-    let build = &config.modules.build_cloud;
-    if !intake.enabled && !build.enabled {
+    config.validate_agent_settings().map_err(RenderPlanError)?;
+    if !config.modules.intake.enabled() && !config.modules.build_cloud.enabled() {
         return Ok(());
     }
-    if config.toolchain.gh_aw.version != COMPILER_VERSION {
-        return Err(error(format!(
-            "agent sources require acme.toolchain.gh_aw.version = {COMPILER_VERSION}"
-        )));
-    }
-    if config.autonomy != "L3" || config.engines.review.enabled {
+    if config.autonomy != "L3" || config.modules.review.enabled() {
         return Err(error(
             "agent sources require L3 autonomy and disabled review",
         ));
-    }
-    if build.enabled
-        && (!config.modules.spec.enabled
-            || !config
-                .modules
-                .spec
-                .provides
-                .iter()
-                .any(|capability| capability == "approved-spec"))
-        || config.modules.spec.enabled
-            && (config.modules.spec.implementation != "human"
-                || config.modules.spec.gate != "owner-ready-for-agent")
-    {
-        return Err(error(
-            "agent sources require the human spec implementation and owner-ready-for-agent gate; Build-cloud needs the enabled approved-spec provider",
-        ));
-    }
-    if config.budget.enforce_monthly
-        || !config.budget.enforce_ai_credits
-        || config.budget.max_ai_credits_per_run == 0
-    {
-        return Err(error(
-            "agent sources require a positive per-run AI-credit limit and no monthly enforcement",
-        ));
-    }
-    if intake.enabled {
-        validate_engine(
-            "acme.engines.intake",
-            &config.engines.intake.engine,
-            &config.engines.intake.token_secret,
-        )?;
-        if intake.roles.is_empty()
-            || intake.roles.len() > 50
-            || intake.roles.iter().any(|role| {
-                !matches!(
-                    role.as_str(),
-                    "admin" | "maintainer" | "maintain" | "write" | "triage" | "read"
-                )
-            })
-        {
-            return Err(error(
-                "acme.modules.intake.roles must contain 1..50 repository roles: admin, maintainer, maintain, write, triage or read",
-            ));
-        }
-    }
-    if build.enabled {
-        validate_engine(
-            "acme.engines.build_cloud",
-            &config.engines.build_cloud.engine,
-            &config.engines.build_cloud.token_secret,
-        )?;
-        validate_secret("acme.modules.build_cloud.token_secret", &build.token_secret)?;
-        ModelId::validate(&config.engines.build_cloud.model)
-            .map_err(|message| error(format!("acme.engines.build_cloud.model: {message}")))?;
-        if build.max_repositories != 1
-            || build.max_pull_requests != 1
-            || !(1..=59).contains(&build.target_minutes)
-        {
-            return Err(error(
-                "Build-cloud requires one repository, one draft PR and a target of 1..59 minutes; the target is instructional, not an enforced runtime limit",
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn validate_engine(field: &str, engine: &str, secret: &str) -> Result<(), RenderPlanError> {
-    if engine != "copilot" {
-        return Err(error(format!("{field}.engine supports only copilot")));
-    }
-    validate_secret(&format!("{field}.token_secret"), secret)
-}
-
-fn validate_secret(field: &str, value: &str) -> Result<(), RenderPlanError> {
-    if value.is_empty()
-        || value.len() > 255
-        || value.starts_with(|character: char| character.is_ascii_digit())
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        || value.to_ascii_uppercase().starts_with("GITHUB_")
-    {
-        return Err(error(format!(
-            "{field} must be a GitHub secret name: ASCII letters, digits or underscores, not starting with a digit or GITHUB_"
-        )));
     }
     Ok(())
 }
@@ -343,30 +279,31 @@ fn render_workflow(
         .to_owned();
     let (controller, detection, token, staged, enabled) = match module {
         AgentModule::Intake => {
-            if config.modules.intake.roles != ["admin"] {
+            let intake = config.modules.intake.as_ref().unwrap();
+            if intake.roles != ["admin"] {
                 replace(
                     &mut source,
                     "  roles: [admin]\n",
-                    &format!("  roles: {}\n", json(&config.modules.intake.roles)?),
+                    &format!("  roles: {}\n", json(&intake.roles)?),
                 )?;
             }
             (
-                &config.engines.intake.controller_model,
-                &config.engines.intake.detection_model,
-                &config.engines.intake.token_secret,
-                config.modules.intake.staged,
-                config.modules.intake.workflow_enabled,
+                &intake.engine.controller_model,
+                &intake.engine.detection_model,
+                &intake.engine.inference_token_secret,
+                intake.staged,
+                intake.workflow_enabled,
             )
         }
         AgentModule::BuildCloud => {
             render_build_inputs(config, &mut source, example_type)?;
+            let build = config.modules.build_cloud.as_ref().unwrap();
             (
-                &config.engines.build_cloud.controller_model,
-                &config.engines.build_cloud.detection_model,
-                &config.engines.build_cloud.token_secret,
-                config.modules.build_cloud.staged,
-                config.modules.build_cloud.workflow_enabled
-                    && config.modules.build_cloud.assignment_enabled,
+                &build.engine.controller_model,
+                &build.engine.detection_model,
+                &build.engine.inference_token_secret,
+                build.staged,
+                build.workflow_enabled && build.assignment_enabled,
             )
         }
     };
@@ -378,7 +315,10 @@ fn render_workflow(
     replace(
         &mut source,
         "max-ai-credits: 5000\n",
-        &format!("max-ai-credits: {}\n", config.budget.max_ai_credits_per_run),
+        &format!(
+            "max-ai-credits: {}\n",
+            config.budget.as_ref().unwrap().max_ai_credits_per_run
+        ),
     )?;
     replace(
         &mut source,
@@ -430,7 +370,14 @@ fn render_build_inputs(
     source: &mut String,
     example_type: &str,
 ) -> Result<(), RenderPlanError> {
-    let builder = &config.engines.build_cloud.model;
+    let builder = config
+        .modules
+        .build_cloud
+        .as_ref()
+        .unwrap()
+        .engine
+        .builder_model
+        .as_str();
     if builder != "gpt-6.1-sol" {
         replace(
             source,
@@ -443,7 +390,12 @@ fn render_build_inputs(
         "    github-token: ${{ secrets.GH_PAT }}\n",
         &format!(
             "    github-token: ${{{{ secrets.{} }}}}\n",
-            config.modules.build_cloud.token_secret
+            config
+                .modules
+                .build_cloud
+                .as_ref()
+                .unwrap()
+                .assignment_token_secret
         ),
     )?;
     replace(
@@ -451,7 +403,7 @@ fn render_build_inputs(
         "under 59 minutes",
         &format!(
             "under {} minutes",
-            config.modules.build_cloud.target_minutes
+            config.modules.build_cloud.as_ref().unwrap().target_minutes
         ),
     )?;
     replace(

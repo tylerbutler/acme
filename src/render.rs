@@ -153,20 +153,20 @@ pub(crate) fn m2_byte_plan(
     let plan = build_render_plan_for_root(config, root)?;
     let removed_references = crate::release::ownership_handoff(config, root)
         .map_err(|error| RenderPlanError(error.to_string()))?;
-    if config.modules.release.enabled {
+    if config.modules.release.enabled() {
         crate::release::preflight_with_settings(config, root, settings)
             .map_err(|error| RenderPlanError(error.to_string()))?;
     }
     crate::release_intent::preflight_with_settings(config, root, settings)
         .map_err(RenderPlanError)?;
-    let library_inputs = if config.modules.ci.enabled {
+    let library_inputs = if config.modules.ci.enabled() {
         match preset {
             Preset::RustLibrary => Some(
                 crate::presets::preflight_library_with_settings(root, settings)
                     .map_err(|error| RenderPlanError(error.to_string()))?,
             ),
             Preset::GleamLibrary => {
-                if config.modules.ci.management == CiManagement::Generated {
+                if config.modules.ci.management() == CiManagement::Generated {
                     crate::presets::preflight_gleam_generated_with_settings(
                         root,
                         config.modules.ci.effective_implementation(),
@@ -183,11 +183,11 @@ pub(crate) fn m2_byte_plan(
                 crate::presets::preflight_mixed_with_settings(
                     root,
                     &config.languages,
-                    config.modules.ci.management,
+                    config.modules.ci.management(),
                     settings,
                 )
                 .map_err(|error| RenderPlanError(error.to_string()))?;
-                if config.modules.ci.management == CiManagement::Generated {
+                if config.modules.ci.management() == CiManagement::Generated {
                     crate::presets::preflight_gleam_generated_with_settings(
                         root,
                         config.modules.ci.effective_implementation(),
@@ -197,7 +197,7 @@ pub(crate) fn m2_byte_plan(
                 }
                 None
             }
-            Preset::RustCli if config.modules.ci.management == CiManagement::Existing => {
+            Preset::RustCli if config.modules.ci.management() == CiManagement::Existing => {
                 crate::presets::preflight_existing_cli_with_settings(root, settings)
                     .map_err(|error| RenderPlanError(error.to_string()))?;
                 None
@@ -226,7 +226,7 @@ fn final_byte_plan(
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<BytePlan, RenderPlanError> {
     let mut plan = m2_byte_plan(config, repository, settings)?;
-    if (config.modules.intake.enabled || config.modules.build_cloud.enabled)
+    if (config.modules.intake.enabled() || config.modules.build_cloud.enabled())
         && compiled_inputs.is_none()
     {
         return Err(RenderPlanError(
@@ -394,8 +394,8 @@ mod tool_dependency_tests {
         let mut config =
             FactoryConfig::from_toml(include_str!("../tests/fixtures/factory-cargo-dist.toml"))
                 .unwrap();
-        config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
-        config.modules.release.enabled = false;
+        config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
+        config.modules.release.disable();
         let mut catalog = builtin_modules().to_vec();
         let ci = catalog
             .iter_mut()
@@ -462,7 +462,7 @@ mod tool_dependency_tests {
             FactoryConfig::from_toml(include_str!("../tests/fixtures/factory-cargo-dist.toml"))
                 .unwrap();
         config.toolchain.acme.bootstrap = false;
-        config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
+        config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
         let mut catalog = builtin_modules().to_vec();
         for module in &mut catalog {
             module.manifest_toml = Box::leak(
@@ -603,9 +603,6 @@ pub fn build_render_plan_with_catalog(
     let mut nodes = BTreeMap::new();
     for (_, manifest, enabled) in modules.values_mut() {
         if *enabled {
-            if manifest.name == "ci" {
-                manifest.provides.extend(config.modules.ci.provides.clone());
-            }
             normalize(manifest)?;
             nodes.insert(manifest.name.clone(), &*manifest);
         }
@@ -656,15 +653,14 @@ pub fn build_render_plan_with_catalog(
     validate_paths(
         &plan.outputs,
         &plan.modules,
-        config.modules.ci.management,
+        config.modules.ci.management(),
         config.modules.ci.effective_implementation(),
         config
             .modules
             .release
-            .rust_coordinated
-            .as_ref()
+            .rust_coordinated()
             .and_then(|cfg| cfg.cargo_dist),
-        config.modules.release.implementation,
+        config.modules.release.implementation(),
         release_preparation_enabled(config),
     )?;
     resources::validate_forms(&plan.outputs)?;
@@ -674,7 +670,7 @@ pub fn build_render_plan_with_catalog(
 fn module_asset_selected(config: &FactoryConfig, module: &str, path: &str) -> bool {
     match module {
         "ci" => {
-            config.modules.ci.management != CiManagement::Existing
+            config.modules.ci.management() != CiManagement::Existing
                 && (path != ".github/actions/setup-rust/action.yml"
                     || config.modules.ci.effective_implementation() == CiImplementation::Rust)
         }
@@ -687,8 +683,8 @@ fn module_asset_selected(config: &FactoryConfig, module: &str, path: &str) -> bo
 }
 
 fn release_preparation_enabled(config: &FactoryConfig) -> bool {
-    config.modules.release.enabled
-        && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist)
+    config.modules.release.enabled()
+        && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
         && config
             .modules
             .release_intent
@@ -705,14 +701,13 @@ fn release_asset_selected(config: &FactoryConfig, path: &str) -> bool {
             config
                 .modules
                 .release
-                .rust_coordinated
-                .as_ref()
+                .rust_coordinated()
                 .and_then(|cfg| cfg.cargo_dist)
                 == Some(crate::config::ReleaseDistConfig::Generated)
         }
         ".github/workflows/acme-release-check.yml"
         | ".github/workflows/acme-release-status.yml" => {
-            config.modules.release.implementation == Some(ReleaseImplementation::CargoDist)
+            config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
         }
         _ => true,
     }
@@ -727,7 +722,7 @@ fn module_enabled(
         "ci" => (
             ConfigBinding::ModuleSection("modules.ci"),
             "required-status-check",
-            config.modules.ci.enabled,
+            config.modules.ci.enabled(),
         ),
         "issue-forms" => (
             ConfigBinding::ModuleSection("modules.issue_forms"),
@@ -742,12 +737,12 @@ fn module_enabled(
         "ruleset" => (
             ConfigBinding::HumanMerge,
             "human-merge",
-            config.modules.merge.enabled,
+            config.modules.merge.enabled(),
         ),
         "github-release-execution" => (
             ConfigBinding::ModuleSection("modules.release"),
             "human-merged-release-pr",
-            config.modules.release.enabled,
+            config.modules.release.enabled(),
         ),
         "release_intent" => (
             ConfigBinding::ModuleSection("modules.release_intent"),
@@ -770,7 +765,9 @@ fn module_enabled(
 }
 
 pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
-    config.validate_github_settings().map_err(RenderPlanError)?;
+    config
+        .validate_local()
+        .map_err(|error| RenderPlanError(error.to_string()))?;
     if let Some(module) = config
         .modules
         .issue_management
@@ -779,7 +776,7 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
     {
         module.validate().map_err(RenderPlanError)?;
     }
-    if config.modules.release.enabled || config.modules.issue_management_enabled() {
+    if config.modules.release.enabled() || config.modules.issue_management_enabled() {
         let valid_segment = |segment: &str| {
             !segment.is_empty()
                 && !matches!(segment, "." | "..")
@@ -797,8 +794,8 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
     }
     let acme = &config.toolchain.acme;
     if acme.bootstrap
-        && config.modules.release.enabled
-        && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist)
+        && config.modules.release.enabled()
+        && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
         && config
             .modules
             .release_intent
@@ -812,10 +809,10 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
             "cargo-dist release preparation requires a concrete non-bootstrap Acme pin".into(),
         ));
     }
-    if !acme.bootstrap && acme.target_version != env!("CARGO_PKG_VERSION") {
+    if !acme.bootstrap && acme.version != env!("CARGO_PKG_VERSION") {
         return Err(RenderPlanError(format!(
-            "acme.toolchain.acme.target_version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
-            acme.target_version,
+            "acme.toolchain.acme.version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
+            acme.version,
             env!("CARGO_PKG_VERSION"),
             env!("CARGO_PKG_VERSION"),
             env!("CARGO_PKG_VERSION"),
@@ -827,37 +824,13 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
 fn external_stages(config: &FactoryConfig) -> Result<Vec<ModuleManifest>, RenderPlanError> {
     let modules = &config.modules;
     [
-        (
-            "build_cloud",
-            modules.build_cloud.enabled,
-            &modules.build_cloud.gate,
-            &modules.build_cloud.needs,
-            &modules.build_cloud.provides,
-        ),
-        (
-            "intake",
-            modules.intake.enabled,
-            &modules.intake.gate,
-            &modules.intake.needs,
-            &modules.intake.provides,
-        ),
-        (
-            "merge",
-            modules.merge.enabled,
-            &modules.merge.gate,
-            &modules.merge.needs,
-            &modules.merge.provides,
-        ),
-        (
-            "spec",
-            modules.spec.enabled,
-            &modules.spec.gate,
-            &modules.spec.needs,
-            &modules.spec.provides,
-        ),
+        ("build_cloud", modules.build_cloud.enabled()),
+        ("intake", modules.intake.enabled()),
+        ("merge", modules.merge.enabled()),
+        ("spec", modules.spec.enabled()),
     ]
     .into_iter()
-    .map(|(name, enabled, gate, needs, provides)| {
+    .map(|(name, enabled)| {
         let source = match name {
             "intake" => include_str!("../modules/intake/module.toml"),
             "build_cloud" => include_str!("../modules/build-cloud/module.toml"),
@@ -870,19 +843,7 @@ fn external_stages(config: &FactoryConfig) -> Result<Vec<ModuleManifest>, Render
         if !enabled {
             return Ok(None);
         }
-        let mut needs = needs.clone();
-        if name == "merge" {
-            needs.push("ruleset".to_owned());
-            needs.push("ci".to_owned());
-        }
-        Ok(Some(ModuleManifest {
-            name: name.to_owned(),
-            gate: gate.clone(),
-            needs,
-            provides: provides.clone(),
-            labels: manifest.labels,
-            dependencies: manifest.dependencies,
-        }))
+        Ok(Some(manifest))
     })
     .collect::<Result<Vec<_>, _>>()
     .map(|stages| stages.into_iter().flatten().collect())
@@ -953,57 +914,38 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     let modules = &config.modules;
     let release_label = modules
         .release
-        .enabled
-        .then_some(&modules.release)
-        .filter(|release| release.implementation == Some(ReleaseImplementation::CargoDist))
-        .and_then(|release| release.release_label.clone());
+        .enabled()
+        .then(|| modules.release.release_label().cloned())
+        .flatten();
     match path {
         ".github/workflows/issue-management.yml"
         | ".github/acme/issue_management/settings.json" => TemplateInputs::IssueManagement {
             repository: config.repository.clone(),
-            config: modules.issue_management.clone().expect("selected module"),
+            config: modules
+                .issue_management
+                .as_ref()
+                .expect("selected module")
+                .clone(),
         },
         ".github/workflows/acme-release.yml"
         | ".github/workflows/acme-release-status.yml"
         | ".github/acme/release.py" => release_template_inputs(config, path),
         ".github/workflows/acme-release-check.yml" => TemplateInputs::ReleaseCheck,
-        "dist-workspace.toml" => TemplateInputs::ReleaseDist {
-            binary: modules
+        "dist-workspace.toml" => {
+            let coordinated = modules
                 .release
-                .binary
-                .clone()
-                .expect("validated generated release binary"),
-            include: modules.release.include.clone(),
-            targets: modules.release.effective_targets(),
-        },
-        ".github/workflows/ci.yml" => TemplateInputs::Ci {
-            required_check: modules.ci.required_checks[0].clone(),
-            preparation_config_path: release_preparation_enabled(config)
-                .then(|| "factory/factory.toml".to_owned()),
-            steps: {
-                let mut steps = Vec::new();
-                if modules.release.enabled
-                    && modules.release.implementation == Some(ReleaseImplementation::CargoDist)
-                {
-                    steps.push(CiStep {
-                        name: "Release snapshot freshness".to_owned(),
-                        command: "python3 .github/acme/release.py check-snapshot".to_owned(),
-                    });
-                }
-                steps.extend(modules.ci.step_names.iter().zip(&modules.ci.commands).map(
-                    |(name, command)| CiStep {
-                        name: name.clone(),
-                        command: command.clone(),
-                    },
-                ));
-                steps
-            },
-            implementation: modules.ci.effective_implementation(),
-            msrv: modules.ci.msrv.clone(),
-            gleam: modules.ci.gleam.clone(),
-            project_checks: modules.ci.project_checks.clone(),
-            workflows: modules.ci.workflows.clone(),
-        },
+                .rust_coordinated()
+                .expect("selected generated release");
+            TemplateInputs::ReleaseDist {
+                binary: coordinated
+                    .binary
+                    .clone()
+                    .expect("validated generated release binary"),
+                include: coordinated.include.clone(),
+                targets: modules.release.as_ref().unwrap().effective_targets(),
+            }
+        }
+        ".github/workflows/ci.yml" => ci_template_inputs(config),
         ".github/rulesets/main.json" => {
             let settings = config.effective_ruleset_settings();
             TemplateInputs::Ruleset {
@@ -1014,10 +956,14 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 required_linear_history: settings.required_linear_history,
                 dismiss_stale_reviews_on_push: settings.dismiss_stale_reviews_on_push,
                 required_review_thread_resolution: settings.required_review_thread_resolution,
-                required_approvals: modules.merge.required_approvals,
+                required_approvals: modules
+                    .merge
+                    .as_ref()
+                    .map_or(0, |merge| merge.required_approvals),
                 require_extra_approval_for_unattributed_changes: modules
                     .merge
-                    .require_extra_approval_for_unattributed_changes,
+                    .as_ref()
+                    .is_some_and(|merge| merge.require_extra_approval_for_unattributed_changes),
             }
         }
         ".github/workflows/changelog-check.yml" | ".github/workflows/release-intent.yml" => modules
@@ -1031,7 +977,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                     preparation_acme_version: (release_label.is_some()
                         && intent.implementation
                             == crate::config::ReleaseIntentImplementation::Changie)
-                        .then(|| config.toolchain.acme.target_version.clone()),
+                        .then(|| config.toolchain.acme.version.clone()),
                     config: intent,
                     release_label,
                 }
@@ -1040,21 +986,55 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     }
 }
 
+fn ci_template_inputs(config: &FactoryConfig) -> TemplateInputs {
+    let modules = &config.modules;
+    let ci = modules.ci.as_ref().unwrap();
+    let mut steps = Vec::new();
+    if modules.release.enabled()
+        && modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
+    {
+        steps.push(CiStep {
+            name: "Release snapshot freshness".to_owned(),
+            command: "python3 .github/acme/release.py check-snapshot".to_owned(),
+        });
+    }
+    steps.extend(
+        ci.step_names
+            .iter()
+            .zip(&ci.commands)
+            .map(|(name, command)| CiStep {
+                name: name.clone(),
+                command: command.clone(),
+            }),
+    );
+    TemplateInputs::Ci {
+        required_check: ci.required_checks[0].to_string(),
+        preparation_config_path: release_preparation_enabled(config)
+            .then(|| "factory/factory.toml".to_owned()),
+        steps,
+        implementation: ci.effective_implementation(),
+        msrv: ci.rust.as_ref().and_then(|rust| rust.msrv.clone()),
+        gleam: ci.gleam.clone().or_else(|| ci.trellis_workspace.clone()),
+        project_checks: ci.project_checks.clone(),
+        workflows: ci.workflows.clone(),
+    }
+}
+
 fn release_template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     let release = &config.modules.release;
-    match release.implementation {
+    match release.implementation() {
         Some(ReleaseImplementation::RustCoordinated) => TemplateInputs::ReleaseCoordinated {
             repository: config.repository.clone(),
             config: release
-                .rust_coordinated
-                .clone()
+                .rust_coordinated()
+                .cloned()
                 .expect("validated rust_coordinated config"),
         },
         Some(ReleaseImplementation::TrellisHex) => TemplateInputs::ReleaseTrellisHex {
             repository: config.repository.clone(),
             config: release
-                .trellis_hex
-                .clone()
+                .trellis_hex()
+                .cloned()
                 .expect("validated trellis_hex config"),
         },
         Some(ReleaseImplementation::CargoDist) | None => {
@@ -1067,8 +1047,8 @@ fn release_template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs
                 TemplateInputs::Release {
                     repository: config.repository.clone(),
                     label: release
-                        .release_label
-                        .clone()
+                        .release_label()
+                        .cloned()
                         .expect("validated enabled release label"),
                 }
             } else {

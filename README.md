@@ -33,11 +33,11 @@ This catalog describes current `main` (see [version prerequisites](docs/adoption
 | Issue intake | `intake`: bundled Copilot `gh-aw` workflow | `.github/workflows/intake.{md,lock.yml}`. Declares its labels; does not require forms. |
 | Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`. Declares its static labels. |
 | Issue management | Optional `issue_management`, requires `approved-spec` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
-| Spec and build auth | `spec`: `implementation = "human"` | No generated files. A human defines scope under [build routes](AGENTS.md#build-routes). |
+| Spec and build auth | `spec`: `enabled = true`, fixed human stage | No generated files. A human defines scope under [build routes](AGENTS.md#build-routes). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
-| Review and merge | `merge`: `implementation = "human"` | `.github/rulesets/main.json`. Human review and merge at L3 autonomy. |
+| Review and merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`. Human review and merge at L3 autonomy. |
 | Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). |
-| Release execution | Optional `release` (Rust CLI): `implementation = "cargo-dist"` | Acme handoff, check and status workflows plus `.github/acme/release.py`. Project-owned cargo-dist config selects packaging; cargo-dist generates its publisher. `automatic_handoff_enabled` defaults off and does not disable manual cargo-dist releases ([setup and migration](docs/adoption.md#publish-github-releases)). |
+| Release execution | Optional `release` (Rust CLI): `implementation = "cargo_dist"` with `.cargo_dist` options | Acme handoff, check and status workflows plus `.github/acme/release.py`. Project-owned cargo-dist config selects packaging; cargo-dist generates its publisher. `automatic_handoff_enabled` defaults off and does not disable manual cargo-dist releases ([setup and migration](docs/adoption.md#publish-github-releases)). |
 | Deferred modules | `review`, `holdout`, `build_local`, `ops` | Unimplemented stubs; keep them disabled. Automatic dispatch remains paused. |
 
 Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) and the [SDLC module proposal](docs/sdlc-factory-module-proposal.md) for module contracts.
@@ -51,8 +51,9 @@ independently selects the factory-owned chooser policy. See the
 ### Issue management
 
 Choose an open `tracking` issue in `acme.repository` for reports. Enable the
-human spec provider. Labels come from the selected modules. Without Intake, set `needs = []`
-on the spec provider if it has no other prerequisites. Build-cloud is optional.
+human spec provider. Labels come from the selected modules. Spec needs no Intake.
+Built-in manifests own dependency edges; project `needs`, `provides` and `gate`
+overrides are forbidden. Build-cloud is optional.
 For example, in the approved factory config:
 
 ```toml
@@ -80,7 +81,21 @@ before use. The Rust CLI never runs Copilot.
 
 Acme reads the case-sensitive `[acme]` table in `factory/factory.toml` (or `--config PATH`) and validates the document against [`schema/factory.schema.json`](schema/factory.schema.json). Other root keys belong to other tools; Acme preserves them and does not rewrite or migrate the file.
 
-To migrate a pre-[spec 0019](docs/specs/0019-namespaced-factory-config.md) root-level config, move Acme keys into `[acme]` and prefix Acme table paths with `acme.` (for example, `[modules.ci]` becomes `[acme.modules.ci]`). Keep `acme.schema_version = 0`. See [`factory/factory.toml`](factory/factory.toml) for a complete example.
+The current source requires integer `acme.schema_version = 1` before decoding
+owned settings. Schema 0 and mixed layouts fail with manual migration guidance;
+there is no compatibility reader or automatic rewrite. See the
+[manual migration guide](docs/adoption.md#proposed-migration-from-schema-0-to-1)
+and the [no-agent v1 fixture](tests/fixtures/factory-v1-no-agents.toml).
+This repository's installed `factory/factory.toml` remains schema 0 on its
+approved released binary until a separate released-version factory upgrade.
+
+Omit an off module or declare only `enabled = false`. Other disabled settings
+must form a complete, locally valid retained configuration. They supply no
+capabilities, compiler requirements, secret checks or outputs. Enabled Intake
+and Build-cloud each require a module-local `.engine` with `provider = "copilot"`
+and `inference_token_secret`, plus an explicit approved AI budget. Build-cloud
+also requires `engine.builder_model` and `assignment_token_secret`; these secret
+names may differ. No global engines or compiler pin belong in project config.
 
 Optional `[acme.github.repository]` and `[acme.github.ruleset]` tables declare repository and branch-ruleset expectations for read-only `doctor` checks ([spec 0025](docs/specs/0025-configurable-repo-and-ruleset-settings.md)). Acme writes the managed ruleset fixture to `.github/rulesets/main.json` even if the configured ruleset name differs.
 
@@ -95,8 +110,13 @@ Acme supports single-package Rust 2024 projects across `init`, `render`, `sync`,
 
 Select CI ownership through `acme.modules.ci.management`:
 
-- **`"generated"` (default)**: renders `.github/workflows/ci.yml` and `.github/actions/setup-rust/action.yml`. CLI configs accept bounded `cargo fmt`, `check`, `build`, `test`, and `clippy` commands. Library configs require a pinned `rust-toolchain.toml` channel with `rustfmt` and `clippy`, `required_checks = ["CI"]`, and the four standard checks (`cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked --all-features`, `cargo doc --locked --no-deps --all-features`).
-- **`"existing"`**: requires one or more distinct `required_checks` and empty `commands` and `step_names`. Acme writes those check contexts into `.github/rulesets/main.json` and leaves authored CI files untouched.
+- **`"generated"` (default)**: requires an explicit `implementation = "rust"` for these presets and renders `.github/workflows/ci.yml` and `.github/actions/setup-rust/action.yml`. Optional Rust inputs belong in `.rust`, such as `.rust.msrv`. CLI configs accept bounded `cargo fmt`, `check`, `build`, `test`, and `clippy` commands. Library configs require a pinned `rust-toolchain.toml` channel with `rustfmt` and `clippy`, `required_checks = ["CI"]`, and the four standard checks (`cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked --all-features`, `cargo doc --locked --no-deps --all-features`).
+- **`"existing"`**: requires one or more distinct `required_checks`, empty `commands` and `step_names`, and no generated implementation or options. Acme writes those check contexts into `.github/rulesets/main.json` and leaves authored CI files untouched.
+
+CI `required_checks` is the only ordered status identity list. Bare `"CI"`
+binds App ID `15368`; other bare contexts accept any integration. A detailed
+entry such as `{ context = "CI", integration_id = 15368 }` binds a positive
+App ID; omitting its ID accepts any integration. Duplicate contexts are invalid.
 
 Switching a synced project from `generated` to `existing` CI requires a manual ownership handoff; `sync` rejects recorded generated CI files before writing. Switching from `existing` to `generated` adopts existing CI files on exact byte match.
 
@@ -116,7 +136,7 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 
 - First sync adopts existing files on exact byte match.
 - Sync verifies each owned file's recorded hash before updating or removing it, recreates missing owned files, and removes unmodified recorded outputs when you disable a module.
-- Outside bootstrap mode, `render` and `sync` require `acme.toolchain.acme.target_version` (without a `v` prefix) to match the running binary.
+- Outside bootstrap mode, `render` and `sync` require `acme.toolchain.acme.version` (without a `v` prefix) to match the running binary.
 - Sync rejects symlinks, non-regular targets, and malformed records before writing. It stages replacements in sibling files, renames them into place, and writes `factory/managed-files.json` last. It provides no rollback on I/O failure and no concurrent-writer protection; resolve partial changes by hand before retrying.
 
 See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rules and [spec 0005](docs/specs/0005-m4-init-template-contract.md) for `acme init`.
@@ -146,6 +166,12 @@ acme sync --compiled-inputs /tmp/acme-agent-review
 
 Compilation requires local `gh-aw` `v1.4.8`, `actionlint` >= `1.7.12`, and Git >= `2.28`. Acme compiles in an isolated temporary workspace with fixed compiler flags and bundled action pins, then writes `compiled-workflows.json` last. `render`, `sync`, and `doctor` validate the record, versions, inventory, and file hashes before using the captured bytes, rejecting missing, stale, or modified inputs. Plain hashes detect drift; they do not authenticate an untrusted review directory. Recompile into a fresh directory after config, asset, or binary changes.
 
+Selected agent manifests own the exact `gh-aw = "=1.4.8"` requirement.
+Commands with no selected agents need no compiler. Explicit empty compilation
+uses the two bundled agent manifests' common requirement. Format-2 compilation
+records bind typed v1 settings and cannot reuse schema-0 review records;
+foreign data, comments and source paths do not affect that binding.
+
 ## Development
 
 `rust-toolchain.toml` pins the Rust toolchain, and Python 3 runs the config-sync and bootstrap scripts.
@@ -153,8 +179,8 @@ Compilation requires local `gh-aw` `v1.4.8`, `actionlint` >= `1.7.12`, and Git >
 ```sh
 just build
 just check
-cargo run -- doctor
-cargo run -- doctor --compiled-inputs /tmp/acme-agent-review
+cargo run -- doctor --config /path/to/approved-v1.toml
+cargo run -- doctor --config /path/to/approved-v1.toml --compiled-inputs /tmp/acme-agent-review
 ```
 
 `just check` runs `rustfmt`, Clippy, config and schema sync checks, and Rust and Python tests. Two optional proof targets run additional local verification:

@@ -38,7 +38,7 @@ impl Workspace {
         .unwrap();
         fs::create_dir(path.join("factory")).unwrap();
         let mut config: toml::Value = toml::from_str(FACTORY).unwrap();
-        config["acme"]["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
+        config["acme"]["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
         fs::write(
             path.join("factory/factory.toml"),
             toml::to_string(&config).unwrap(),
@@ -344,12 +344,12 @@ fn rejected_version_pins_block_sync_and_check_without_writes() {
         ] {
             workspace.change(|config| {
                 config["toolchain"]["acme"]["bootstrap"] = false.into();
-                config["toolchain"]["acme"]["target_version"] = pin.into();
+                config["toolchain"]["acme"]["version"] = pin.into();
                 config["modules"]["ci"]["step_names"][0] = "Changed step".into();
             });
             let before = tree(&workspace.0);
             for args in [&["sync"][..], &["sync", "--check"][..]] {
-                fails(&workspace.run(args), "acme.toolchain.acme.target_version");
+                fails(&workspace.run(args), "acme.toolchain.acme.version");
                 assert_eq!(tree(&workspace.0), before);
                 assert_eq!(workspace.0.join(".github").exists(), owned);
             }
@@ -362,7 +362,7 @@ fn bootstrap_sync_keeps_bypassing_version_enforcement() {
     let workspace = Workspace::new();
     workspace.change(|config| {
         config["toolchain"]["acme"]["bootstrap"] = true.into();
-        config["toolchain"]["acme"]["target_version"] = "HEAD".into();
+        config["toolchain"]["acme"]["version"] = "HEAD".into();
     });
     workspace.sync();
     let before = tree(&workspace.0);
@@ -402,20 +402,17 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
         fs::write(workspace.0.join(RECORD), &old_bytes).unwrap();
         workspace.change(|config| {
             config["toolchain"]["acme"]["bootstrap"] = false.into();
-            config["toolchain"]["acme"]["target_version"] = "0.0.1".into();
+            config["toolchain"]["acme"]["version"] = "0.0.1".into();
             if output_changed {
                 config["modules"]["ci"]["step_names"][0] = "Legacy formatting".into();
             }
         });
         let old_tree = tree(&workspace.0);
-        fails(
-            &workspace.run(&["sync"]),
-            "acme.toolchain.acme.target_version",
-        );
+        fails(&workspace.run(&["sync"]), "acme.toolchain.acme.version");
         assert_eq!(tree(&workspace.0), old_tree);
 
         workspace.change(|config| {
-            config["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
+            config["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
             config["modules"]["ci"]["step_names"][0] = "Check formatting".into();
         });
         let before = tree(&workspace.0);
@@ -1115,7 +1112,11 @@ fn configure_library(config: &mut toml::Value, management: &str) {
     config["modules"]["build_cloud"]["assignment_enabled"] = false.into();
     let ci = config["modules"]["ci"].as_table_mut().unwrap();
     ci.insert("management".into(), management.into());
+    if management == "existing" {
+        ci.remove("implementation");
+    }
     if management == "generated" {
+        ci.insert("implementation".into(), "rust".into());
         ci.insert(
             "required_checks".into(),
             toml::Value::Array(vec!["CI".into()]),
@@ -1450,7 +1451,7 @@ fn macos_sync_accepts_tmp_alias_and_rejects_user_symlinks_under_tmp() {
         &repo,
     );
     let mut document: toml::Value = toml::from_str(FACTORY).unwrap();
-    document["acme"]["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
+    document["acme"]["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
     configure_library(&mut document["acme"], "existing");
     fs::create_dir(repo.join("factory")).unwrap();
     fs::write(

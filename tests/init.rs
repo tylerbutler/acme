@@ -39,6 +39,9 @@ fn library_workspace(management: &str) -> Workspace {
         config["profile"] = "library".into();
         let ci = config["modules"]["ci"].as_table_mut().unwrap();
         ci.insert("management".into(), management.into());
+        if management == "existing" {
+            ci.remove("implementation");
+        }
         if management == "generated" {
             ci.insert(
                 "commands".into(),
@@ -436,6 +439,7 @@ fn generated_to_existing_cli_rejects_recorded_ci_ownership_before_writes() {
     workspace.change(|config| {
         let ci = config["modules"]["ci"].as_table_mut().unwrap();
         ci.insert("management".into(), "existing".into());
+        ci.remove("implementation");
         ci.insert(
             "required_checks".into(),
             toml::Value::Array(
@@ -455,6 +459,7 @@ fn generated_to_existing_cli_rejects_recorded_ci_ownership_before_writes() {
         config["profile"] = "cli".into();
         let ci = config["modules"]["ci"].as_table_mut().unwrap();
         ci.insert("management".into(), "existing".into());
+        ci.remove("implementation");
         ci.insert(
             "required_checks".into(),
             toml::Value::Array(["Authored CI / test"].map(Into::into).into()),
@@ -492,6 +497,7 @@ fn existing_to_generated_cli_adopts_only_exact_rendered_ci_bytes() {
     existing.change(|config| {
         let ci = config["modules"]["ci"].as_table_mut().unwrap();
         ci.insert("management".into(), "generated".into());
+        ci.insert("implementation".into(), "rust".into());
         ci.insert(
             "required_checks".into(),
             toml::Value::Array(["Authored CI / test"].map(Into::into).into()),
@@ -502,6 +508,8 @@ fn existing_to_generated_cli_adopts_only_exact_rendered_ci_bytes() {
                 generated_config
                     .modules
                     .ci
+                    .as_ref()
+                    .unwrap()
                     .commands
                     .iter()
                     .cloned()
@@ -515,6 +523,8 @@ fn existing_to_generated_cli_adopts_only_exact_rendered_ci_bytes() {
                 generated_config
                     .modules
                     .ci
+                    .as_ref()
+                    .unwrap()
                     .step_names
                     .iter()
                     .cloned()
@@ -581,6 +591,7 @@ fn existing_cli_workspace() -> Workspace {
         config["profile"] = "cli".into();
         let ci = config["modules"]["ci"].as_table_mut().unwrap();
         ci.insert("management".into(), "existing".into());
+        ci.remove("implementation");
         ci.insert(
             "required_checks".into(),
             toml::Value::Array(
@@ -628,7 +639,7 @@ impl Workspace {
             toml::from_str(include_str!("fixtures/factory-no-release.toml")).unwrap();
         let document = &mut config;
         let config = &mut document["acme"];
-        config["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
+        config["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
         for module in ["intake", "spec", "build_cloud"] {
             config["modules"][module]["enabled"] = false.into();
         }
@@ -891,17 +902,14 @@ fn configured_engines_and_budget_are_preserved_with_a_supported_human_spec_stage
     let workspace = Workspace::new();
     workspace.change(|config| {
         config["modules"]["spec"]["enabled"] = true.into();
-        config["modules"]["spec"]["needs"] = Vec::<String>::new().into();
     });
     let approved = fs::read(workspace.0.join(CONFIG)).unwrap();
     let config = acme::FactoryConfig::from_toml(std::str::from_utf8(&approved).unwrap()).unwrap();
-    assert_eq!(config.modules.spec.implementation, "human");
     for engine in [
-        &config.engines.intake.engine,
-        &config.engines.build_cloud.engine,
-        &config.engines.review.engine,
+        &config.modules.intake.as_ref().unwrap().engine.provider,
+        &config.modules.build_cloud.as_ref().unwrap().engine.provider,
     ] {
-        assert_eq!(engine, "copilot");
+        assert_eq!(engine, &acme::config::EngineProvider::Copilot);
     }
     succeeds(&workspace.run(&["init"]));
     assert_eq!(fs::read(workspace.0.join(CONFIG)).unwrap(), approved);
@@ -914,10 +922,12 @@ fn enabled_spec_requires_a_human_implementation_before_writes() {
         let workspace = Workspace::new();
         workspace.change(|config| {
             config["modules"]["spec"]["enabled"] = true.into();
-            config["modules"]["spec"]["implementation"] = implementation.into();
-            config["modules"]["spec"]["needs"] = Vec::<String>::new().into();
+            config["modules"]["spec"]
+                .as_table_mut()
+                .unwrap()
+                .insert("implementation".into(), implementation.into());
         });
-        workspace.rejects(&["init"], "human");
+        workspace.rejects(&["init"], "unknown field");
     }
 }
 
@@ -978,23 +988,13 @@ fn existing_records_including_malformed_records_direct_to_sync() {
 #[test]
 fn invalid_config_contracts_fail_without_writes() {
     let cases: &[(&str, &str, toml::Value, &str)] = &[
-        ("schema_version", "", 99.into(), "schema version"),
+        ("schema_version", "", 99.into(), "acme.schema_version"),
         ("autonomy", "", "L4".into(), "L3"),
         ("profile", "", "web".into(), "preset"),
         ("languages", "", vec!["python"].into(), "preset"),
         ("toolchain.acme", "bootstrap", true.into(), "bootstrap"),
-        (
-            "toolchain.acme",
-            "target_version",
-            "0.1.0".into(),
-            "target_version",
-        ),
-        (
-            "toolchain.acme",
-            "target_version",
-            "HEAD".into(),
-            "target_version",
-        ),
+        ("toolchain.acme", "version", "0.1.0".into(), "version"),
+        ("toolchain.acme", "version", "HEAD".into(), "version"),
         ("modules.intake", "enabled", true.into(), "agent"),
         ("modules.build_cloud", "enabled", true.into(), "agent"),
         ("modules.intake", "workflow_enabled", true.into(), "agent"),
@@ -1004,7 +1004,7 @@ fn invalid_config_contracts_fail_without_writes() {
             true.into(),
             "agent",
         ),
-        ("engines.review", "enabled", true.into(), "agent"),
+        ("engines.review", "enabled", true.into(), "engines"),
         (
             "coordinator",
             "automatic_dispatch",
@@ -1015,7 +1015,7 @@ fn invalid_config_contracts_fail_without_writes() {
             "modules.merge",
             "needs",
             vec!["missing"].into(),
-            "missing capability",
+            "unknown field",
         ),
         ("modules.release", "enabled", true.into(), "release"),
     ];

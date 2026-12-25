@@ -12,8 +12,10 @@ Read the [onboarding evidence and release boundaries](onboarding-research.md)
 for the December 2026 rehearsal's conclusions and limits. Track follow-up work
 in [#233](https://github.com/tylerbutler/acme/issues/233).
 
-The [proposed schema 1 migration](#proposed-migration-from-schema-0-to-1)
-is for upgrade planning only. Keep using schema 0 with the current reader.
+The current source reads schema 1 only. Follow the
+[manual migration](#proposed-migration-from-schema-0-to-1) when upgrading a
+schema-0 project. This repository's installed factory stays on schema 0 and its
+approved released binary until a separate released-version upgrade.
 
 ## Start with a supported binary and project
 
@@ -34,8 +36,8 @@ APPROVED=/absolute/path/to/approved-factory.toml
 
 Run the later commands in the target checkout root, not in the Acme source
 checkout. `--config` selects a document; it does not select a project root.
-Set `acme.toolchain.acme.target_version` to the built checkout's `Cargo.toml`
-package version, without `v` (`0.6.0` in the current source). Matching version
+Set `acme.toolchain.acme.version` to the built checkout's `Cargo.toml`
+package version, without `v` (`0.12.0` in this source example). Matching version
 strings do not prove that an older tag contains these features. Do not use
 bootstrap mode to bypass a missing supporting release.
 
@@ -59,61 +61,53 @@ See [Gleam support](../README.md#gleam-library-with-existing-ci).
 
 ## Preserve existing CI
 
-Use a complete, reviewed config based on the
-[canonical document](../factory/factory.toml), not a bare snippet. That document
-describes Acme's live factory; do not copy its activation flags or repository
-identity unchanged.
-
-These blocks are **key changes within the matching tables of that complete
-document**, not a standalone config. Retain other required keys; do not append
-duplicate tables. Keep `review`, `holdout`, `build_local` and `ops` disabled,
-and leave `release` disabled in the initial baseline until you adopt
-[GitHub Release execution](#publish-github-releases).
+Start with this complete no-agent schema-1 config and review each project
+choice. Omitted modules are off; no agent engines, budget or compiler pin are
+needed. Do not copy the installed schema-0 factory into the new reader. Leave
+release execution off until you adopt [GitHub Releases](#publish-github-releases).
 
 ```toml
 [acme]
+schema_version = 1
 repository = "YOUR_OWNER/YOUR_REPO"
 profile = "cli"
 languages = ["rust"]
 autonomy = "L3"
+solo = true
 
 [acme.toolchain.acme]
 bootstrap = false
-target_version = "0.6.0"
+version = "0.12.0"
 
-[acme.engines.review]
-enabled = false
-
-[acme.modules.intake]
-enabled = false
-staged = true
-workflow_enabled = false
-
-[acme.modules.spec]
-enabled = false
-
-[acme.modules.build_cloud]
-enabled = false
-staged = true
-workflow_enabled = false
-assignment_enabled = false
-token_configured = false
-token_verified = false
+[acme.risk]
+default = "human-merge"
+auto_merge = []
+human_merge = ["**"]
+never_agent = ["**/.env", "secrets/**", "credentials/**", "scenarios/private/**"]
+path_gate_enforced = false
 
 [acme.modules.ci]
 enabled = true
 management = "existing"
-gate = "required-status-check"
 required_checks = ["CI"]
 commands = []
 step_names = []
-provides = ["ci"]
+
+[acme.modules.merge]
+enabled = true
+required_approvals = 0
+require_extra_approval_for_unattributed_changes = false
+auto_merge = false
 ```
 
 Use the profile/language pair from the support table. Replace `["CI"]` with the
 distinct literal required status-check contexts your existing CI reports.
-Keep `merge` enabled with the canonical human implementation, required-CI gate
-and `auto_merge = false`. Leave automatic dispatch off; omission of the optional
+Only bare `"CI"` binds App ID `15368`; other bare contexts accept any
+integration. Use detailed `{ context = "NAME", integration_id = ID }` entries
+for explicit positive IDs, or omit the ID for any integration. CI owns this
+ordered list; do not duplicate it in GitHub ruleset settings.
+Keep `merge` enabled with its fixed human stage and `auto_merge = false`.
+Leave automatic dispatch off; omission of the optional
 coordinator table uses that default. If you have that table, keep
 `acme.coordinator.automatic_dispatch = false`.
 
@@ -126,7 +120,7 @@ Unknown fields are rejected. `init` preserves your config bytes, including
 omitted metadata and any existing metadata.
 
 The separate `acme.toolchain.acme.bootstrap` flag controls bootstrap mode.
-Keep it `false` for adoption; a concrete `target_version` matching the binary
+Keep it `false` for adoption; a concrete `version` matching the binary
 is still required, and `init` still rejects bootstrap mode. Removing metadata
 alone does not change managed assets or cause ownership drift. If agent modules
 are enabled, it does change the normalized `config_sha256` binding, so recompile
@@ -268,10 +262,14 @@ normal separate approval.
 ### Prepare bundled agent workflows
 
 Author nonempty `AGENTS.md` and valid `commit-types.json` before planning.
-Keep `version = "v1.4.8"` under `[acme.toolchain.gh_aw]`, Copilot engines
-and their secret **names** under `[acme.engines]`, L3 autonomy, review disabled
-and the approved per-run AI-credit limit. `acme.engines.build_cloud.model`
-selects the assigned builder, not the workflow controller.
+Selected agent manifests require `gh-aw = "=1.4.8"`; do not put a compiler
+version in project config or native mise claims. Each enabled agent needs its
+complete module-local `.engine`, `provider = "copilot"` and an
+`inference_token_secret` name. Build-cloud additionally requires
+`assignment_token_secret` and `engine.builder_model`; the two credential names
+may differ. Keep L3 autonomy, review off and the explicit approved AI-credit
+budget, even when workflow flags are off. See the complete
+[Intake and Build-cloud examples](specs/0035-factory-config-v1.md#agent-inputs).
 
 Install gh-aw `v1.4.8`, native actionlint `1.7.12` or later and Git `2.28` or
 later before compilation. Compile into a fresh directory, review the source,
@@ -298,7 +296,9 @@ Review collisions at those paths before adoption. Acme leaves authored
 instructions, specs and commit configuration outside its ownership.
 
 Compilation runs local tools, not workflow jobs. Recompile into a fresh directory
-after config, asset or binary changes; consumers reject stale inputs. See the
+after config, asset or binary changes; consumers reject stale inputs and
+schema-0 compilation records. No-agent render, sync, init and doctor need no
+compiler or inference credentials. See the
 [compilation contract](../README.md#agent-workflow-compilation).
 
 Activation needs a later approved config change to staging/workflow flags and
@@ -433,7 +433,9 @@ Add this section to your complete config:
 ```toml
 [acme.modules.release]
 enabled = true
-implementation = "cargo-dist"
+implementation = "cargo_dist"
+
+[acme.modules.release.cargo_dist]
 release_label = "release"
 automatic_handoff_enabled = false
 ```
@@ -637,10 +639,12 @@ or manual releases for libraries and Gleam projects. See
 [Spec 0020](specs/0020-github-release-execution.md) for full inputs,
 permissions, activation handoff and assurance limits.
 
-## Proposed migration from schema 0 to 1
+<a id="proposed-migration-from-schema-0-to-1"></a>
 
-**Planning only.** [Spec 0035](specs/0035-factory-config-v1.md) describes a
-breaking change, not a feature of today's binary. Wait for a supporting
+## Manual migration from schema 0 to 1
+
+[Spec 0035](specs/0035-factory-config-v1.md) defines the breaking input contract
+in current source. Normal adoption still requires an owner-published supporting
 release. Schema version 1 is a document format, not an Acme release number.
 There is no conversion command, compatibility reader or automatic rewrite.
 
@@ -678,7 +682,7 @@ keys; never keep both spellings. The v1 reader rejects mixed layouts.
 | `modules.build_cloud.token_secret` | Rename to `modules.build_cloud.assignment_token_secret`. Preserve both names even if they originally matched. Keep staging, workflow, assignment, token status and limit fields on the module. |
 | `engines.review.enabled` and `modules.review.enabled` | Review stays off. Resolve conflicts explicitly. Retain only `modules.review.enabled = false` and, if needed, `.engine.provider` and `.engine.model_policy`. Remove `engines` entirely. |
 | `budget`, `risk` | Keep the approved budget if either agent is enabled, even if staged. Otherwise it can be omitted. Keep the risk policy for every project. |
-| `modules.ci.required_checks` and `github.ruleset.required_status_checks` | If the latter exists, confirm identical ordered contexts and replace the CI strings with those objects verbatim. Otherwise keep the strings. Remove the ruleset list. An object without an ID accepts any integration; a string means `15368`. |
+| `modules.ci.required_checks` and `github.ruleset.required_status_checks` | If the latter exists, confirm identical ordered contexts and replace the CI strings with those objects verbatim. Otherwise keep the strings. Remove the ruleset list. An object without an ID accepts any integration; only the bare string `"CI"` means `15368`. |
 | Generated CI with implicit Rust, `modules.ci.msrv` | Set `implementation = "rust"` explicitly and move `msrv` to `modules.ci.rust.msrv`. Keep common steps, checks and workflow calls on CI. |
 | `modules.ci.gleam` | Keep for `gleam`; move the matrix to `.trellis_workspace` for that implementation. Existing CI has neither a selector nor generated options; retain empty `commands` and `step_names`. |
 | `modules.release.implementation = "cargo-dist"` | Use `"cargo_dist"` and move `release_label` and `automatic_handoff_enabled` into `modules.release.cargo_dist`. Preserve the reviewed flag; omission means false. Do not rename the external tool or move project packaging into Acme. |

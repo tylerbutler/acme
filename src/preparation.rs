@@ -322,16 +322,15 @@ fn prepare_release_with_tools(
     let loaded = FactoryConfig::from_toml(std::str::from_utf8(&config_bytes).map_err(error)?)
         .map_err(error)?;
     let config = &loaded;
-    if config.toolchain.acme.bootstrap
-        || config.toolchain.acme.target_version != env!("CARGO_PKG_VERSION")
+    if config.toolchain.acme.bootstrap || config.toolchain.acme.version != env!("CARGO_PKG_VERSION")
     {
         return Err(error(format!(
             "requires a concrete Acme pin matching {}",
             env!("CARGO_PKG_VERSION")
         )));
     }
-    if !config.modules.release.enabled
-        || config.modules.release.implementation != Some(ReleaseImplementation::CargoDist)
+    if !config.modules.release.enabled()
+        || config.modules.release.implementation() != Some(ReleaseImplementation::CargoDist)
     {
         return Err(error("requires enabled cargo-dist execution"));
     }

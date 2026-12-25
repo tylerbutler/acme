@@ -14,7 +14,7 @@ pub(super) fn instantiate_labels(
     if manifest.name != "github-release-execution" {
         return Ok(());
     }
-    if config.modules.release.implementation
+    if config.modules.release.implementation()
         != Some(crate::config::ReleaseImplementation::CargoDist)
     {
         manifest.labels.clear();
@@ -28,8 +28,7 @@ pub(super) fn instantiate_labels(
     let name = config
         .modules
         .release
-        .release_label
-        .as_ref()
+        .release_label()
         .ok_or_else(|| RenderPlanError("cargo-dist requires release_label".into()))?;
     name.as_str().clone_into(&mut label.name);
     Ok(())

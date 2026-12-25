@@ -437,7 +437,12 @@ impl<C: GitHubClient> GitHubStateReader<C> {
             }
         };
         let secrets = self.list(&format!("{prefix}/actions/secrets"), Some("secrets"))?;
-        let secret = &config.modules.build_cloud.token_secret;
+        let build = config
+            .modules
+            .build_cloud
+            .active()
+            .ok_or("enabled Build-cloud configuration is required for paused dispatch")?;
+        let secret = &build.assignment_token_secret;
         let workflow = self.get(&format!("{prefix}/actions/workflows/build-cloud.lock.yml"))?;
         let workflow_active = match text(&workflow, "/state")? {
             "active" => true,
@@ -445,19 +450,41 @@ impl<C: GitHubClient> GitHubStateReader<C> {
             _ => return Err("unknown assignment workflow state".to_owned()),
         };
         let configured = !secret.is_empty()
-            && secret == &config.engines.build_cloud.token_secret
+            && secret == &build.engine.inference_token_secret
             && secrets.iter().filter(|row| row["name"] == *secret).count() == 1;
-        let assignment = if config.modules.build_cloud.enabled
-            && config.modules.build_cloud.workflow_enabled
-            && config.modules.build_cloud.assignment_enabled
+        let assignment = if config.modules.build_cloud.enabled()
+            && config
+                .modules
+                .build_cloud
+                .as_ref()
+                .unwrap()
+                .workflow_enabled
+            && config
+                .modules
+                .build_cloud
+                .as_ref()
+                .unwrap()
+                .assignment_enabled
             && workflow_active
-            && config.modules.build_cloud.max_repositories == 1
-            && config.modules.build_cloud.max_pull_requests > 0
-            && config.modules.build_cloud.target_minutes > 0
-            && !config.modules.build_cloud.staged
-            && config.engines.build_cloud.engine == "copilot"
-            && config.budget.enforce_ai_credits
-            && config.budget.max_ai_credits_per_run > 0
+            && config
+                .modules
+                .build_cloud
+                .as_ref()
+                .unwrap()
+                .max_repositories
+                == 1
+            && config
+                .modules
+                .build_cloud
+                .as_ref()
+                .unwrap()
+                .max_pull_requests
+                > 0
+            && config.modules.build_cloud.as_ref().unwrap().target_minutes > 0
+            && !config.modules.build_cloud.as_ref().unwrap().staged
+            && config.budget.as_ref().is_some_and(|budget| {
+                budget.enforce_ai_credits && budget.max_ai_credits_per_run > 0
+            })
             && configured
         {
             enabled("ACME_CLOUD_ASSIGNMENT_ENABLED")

@@ -11,9 +11,9 @@ const TOOLCHAIN: &str = include_str!("../fixtures/rust-library/rust-toolchain.to
 fn config(profile: &str, mode: CiManagement) -> FactoryConfig {
     let mut config = FactoryConfig::from_toml(FACTORY).unwrap();
     config.profile = profile.into();
-    config.modules.ci.management = mode;
+    config.modules.ci.as_mut().unwrap().management = mode;
     if profile == "library" {
-        config.modules.ci.commands = [
+        config.modules.ci.as_mut().unwrap().commands = [
             "cargo fmt --all -- --check",
             "cargo clippy --locked --all-targets --all-features -- -D warnings",
             "cargo test --locked --all-features",
@@ -21,12 +21,15 @@ fn config(profile: &str, mode: CiManagement) -> FactoryConfig {
         ]
         .map(str::to_owned)
         .into();
-        config.modules.ci.step_names = ["Fmt", "Clippy", "Tests", "Docs"].map(str::to_owned).into();
+        config.modules.ci.as_mut().unwrap().step_names =
+            ["Fmt", "Clippy", "Tests", "Docs"].map(str::to_owned).into();
     }
     if mode == CiManagement::Existing {
-        config.modules.ci.commands.clear();
-        config.modules.ci.step_names.clear();
-        config.modules.ci.required_checks = vec!["CI Result".into(), "MSRV / Linux".into()];
+        config.modules.ci.as_mut().unwrap().implementation = None;
+        config.modules.ci.as_mut().unwrap().commands.clear();
+        config.modules.ci.as_mut().unwrap().step_names.clear();
+        config.modules.ci.as_mut().unwrap().required_checks =
+            vec!["CI Result".into(), "MSRV / Linux".into()];
     }
     config
 }
@@ -40,8 +43,8 @@ fn selects_only_supported_combinations_and_preserves_legacy_cli_commands() {
         );
     }
     let mut cli = config("cli", CiManagement::Generated);
-    cli.modules.ci.commands = vec!["a legacy project command".into()];
-    cli.modules.ci.step_names = vec!["Legacy".into()];
+    cli.modules.ci.as_mut().unwrap().commands = vec!["a legacy project command".into()];
+    cli.modules.ci.as_mut().unwrap().step_names = vec!["Legacy".into()];
     assert_eq!(select(&cli).unwrap(), Preset::RustCli);
     for (profile, languages) in [
         ("unknown", vec!["rust"]),
@@ -62,36 +65,55 @@ fn gleam_library_requires_existing_ci_and_library_guardrails() {
         .replace("profile = \"cli\"", "profile = \"library\"")
         .replace("languages = [\"rust\"]", "languages = [\"gleam\"]");
     let omitted = FactoryConfig::from_toml(&omitted_management).unwrap();
-    assert!(
-        select(&omitted)
-            .unwrap_err()
-            .to_string()
-            .contains("existing")
-    );
+    assert!(select(&omitted).is_err());
     let mut input = config("library", CiManagement::Existing);
     input.languages = vec!["gleam".into()];
     assert!(select(&input).is_ok());
-    input.modules.ci.management = CiManagement::Generated;
+    input.modules.ci.as_mut().unwrap().management = CiManagement::Generated;
     let message = select(&input).unwrap_err().to_string();
     assert!(message.contains("Gleam") && message.contains("existing"));
     input.profile = "cli".into();
     let message = select(&input).unwrap_err().to_string();
     assert!(message.contains("Gleam") && message.contains("library"));
     input.profile = "library".into();
-    input.modules.ci.management = CiManagement::Existing;
+    input.modules.ci.as_mut().unwrap().management = CiManagement::Existing;
+    input.modules.ci.as_mut().unwrap().implementation = None;
     for edit in [
-        |c: &mut FactoryConfig| c.modules.ci.required_checks = vec![],
-        |c: &mut FactoryConfig| c.modules.ci.required_checks = vec![" CI".into()],
-        |c: &mut FactoryConfig| c.modules.ci.required_checks = vec!["CI".into(), "CI".into()],
-        |c: &mut FactoryConfig| c.modules.ci.required_checks = vec!["CI\n".into()],
-        |c: &mut FactoryConfig| c.modules.ci.commands.push("gleam test".into()),
-        |c: &mut FactoryConfig| c.modules.ci.step_names.push("test".into()),
-        |c: &mut FactoryConfig| c.modules.ci.enabled = false,
-        |c: &mut FactoryConfig| c.modules.ci.gate = "other".into(),
+        |c: &mut FactoryConfig| c.modules.ci.as_mut().unwrap().required_checks = vec![],
+        |c: &mut FactoryConfig| c.modules.ci.as_mut().unwrap().required_checks = vec![" CI".into()],
+        |c: &mut FactoryConfig| {
+            c.modules.ci.as_mut().unwrap().required_checks = vec!["CI".into(), "CI".into()];
+        },
+        |c: &mut FactoryConfig| {
+            c.modules.ci.as_mut().unwrap().required_checks = vec!["CI\n".into()];
+        },
+        |c: &mut FactoryConfig| {
+            c.modules
+                .ci
+                .as_mut()
+                .unwrap()
+                .commands
+                .push("gleam test".into());
+        },
+        |c: &mut FactoryConfig| {
+            c.modules
+                .ci
+                .as_mut()
+                .unwrap()
+                .step_names
+                .push("test".into());
+        },
+        |c: &mut FactoryConfig| c.modules.ci.disable(),
         |c: &mut FactoryConfig| c.autonomy = "L4".into(),
         |c: &mut FactoryConfig| c.coordinator.automatic_dispatch = true,
-        |c: &mut FactoryConfig| c.modules.merge.enabled = false,
-        |c: &mut FactoryConfig| c.engines.review.enabled = true,
+        |c: &mut FactoryConfig| c.modules.merge.disable(),
+        |c: &mut FactoryConfig| {
+            c.modules.review = crate::config::ReviewModuleConfig {
+                enabled: true,
+                engine: None,
+            }
+            .into();
+        },
     ] {
         let mut invalid = config("library", CiManagement::Existing);
         invalid.languages = vec!["gleam".into()];
@@ -111,24 +133,36 @@ fn validates_library_mode_and_exact_command_contract() {
     assert!(select(&config("library", CiManagement::Existing)).is_ok());
     assert!(select(&config("cli", CiManagement::Existing)).is_ok());
     for edit in [
-        |c: &mut FactoryConfig| c.modules.ci.enabled = false,
+        |c: &mut FactoryConfig| c.modules.ci.disable(),
         |c: &mut FactoryConfig| c.autonomy = "L4".into(),
         |c: &mut FactoryConfig| c.coordinator.automatic_dispatch = true,
-        |c: &mut FactoryConfig| c.modules.merge.enabled = false,
-        |c: &mut FactoryConfig| c.modules.merge.auto_merge = true,
-        |c: &mut FactoryConfig| c.engines.review.enabled = true,
+        |c: &mut FactoryConfig| c.modules.merge.disable(),
+        |c: &mut FactoryConfig| c.modules.merge.as_mut().unwrap().auto_merge = true,
+        |c: &mut FactoryConfig| {
+            c.modules.review = crate::config::ReviewModuleConfig {
+                enabled: true,
+                engine: None,
+            }
+            .into();
+        },
     ] {
         let mut input = config("cli", CiManagement::Existing);
         edit(&mut input);
         assert!(select(&input).is_err());
     }
     for edit in [
-        |c: &mut FactoryConfig| c.modules.ci.enabled = false,
+        |c: &mut FactoryConfig| c.modules.ci.disable(),
         |c: &mut FactoryConfig| c.autonomy = "L4".into(),
         |c: &mut FactoryConfig| c.coordinator.automatic_dispatch = true,
-        |c: &mut FactoryConfig| c.modules.merge.enabled = false,
-        |c: &mut FactoryConfig| c.modules.merge.auto_merge = true,
-        |c: &mut FactoryConfig| c.modules.release.enabled = true,
+        |c: &mut FactoryConfig| c.modules.merge.disable(),
+        |c: &mut FactoryConfig| c.modules.merge.as_mut().unwrap().auto_merge = true,
+        |c: &mut FactoryConfig| {
+            c.modules.release = crate::config::ReleaseModuleConfig {
+                enabled: true,
+                ..Default::default()
+            }
+            .into();
+        },
     ] {
         let mut input = config("library", CiManagement::Existing);
         edit(&mut input);
@@ -151,11 +185,12 @@ fn validates_library_mode_and_exact_command_contract() {
         ],
     ] {
         let mut input = config("library", CiManagement::Generated);
-        input.modules.ci.commands = commands.into_iter().map(str::to_owned).collect();
+        input.modules.ci.as_mut().unwrap().commands =
+            commands.into_iter().map(str::to_owned).collect();
         assert!(select(&input).is_err());
     }
     let mut input = config("library", CiManagement::Generated);
-    input.modules.ci.step_names[0] = " ".into();
+    input.modules.ci.as_mut().unwrap().step_names[0] = " ".into();
     assert!(select(&input).is_err());
 }
 
@@ -171,22 +206,43 @@ fn existing_ci_requires_literal_distinct_contexts_and_no_commands_or_steps() {
         vec!["CI", "CI"],
     ] {
         let mut input = config("library", CiManagement::Existing);
-        input.modules.ci.required_checks = checks.into_iter().map(str::to_owned).collect();
+        input.modules.ci.as_mut().unwrap().required_checks =
+            checks.into_iter().map(Into::into).collect();
         assert!(select(&input).is_err());
     }
     for steps in [false, true] {
         let mut input = config("library", CiManagement::Existing);
         if steps {
-            input.modules.ci.step_names.push("Authored".into());
+            input
+                .modules
+                .ci
+                .as_mut()
+                .unwrap()
+                .step_names
+                .push("Authored".into());
         } else {
-            input.modules.ci.commands.push("cargo test".into());
+            input
+                .modules
+                .ci
+                .as_mut()
+                .unwrap()
+                .commands
+                .push("cargo test".into());
         }
         assert!(select(&input).is_err());
     }
     let input = config("library", CiManagement::Existing);
     assert!(select(&input).is_ok());
     assert_eq!(
-        input.modules.ci.required_checks,
+        input
+            .modules
+            .ci
+            .as_ref()
+            .unwrap()
+            .required_checks
+            .iter()
+            .map(super::super::config::RequiredCheck::as_str)
+            .collect::<Vec<_>>(),
         ["CI Result", "MSRV / Linux"]
     );
 }

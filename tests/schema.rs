@@ -1,3 +1,6 @@
+#[path = "support/shared_config.rs"]
+mod shared_config;
+
 use acme::{ConfigError, FactoryConfig, config::factory_schema};
 use serde_json::Value;
 
@@ -218,20 +221,20 @@ fn release_fields_are_optional_typed_and_deny_unknown_in_rust_and_schema() {
         "",
         "enabled = false",
         "enabled = true",
-        "enabled = true\nimplementation = \"cargo-dist\"",
+        "enabled = true\nimplementation = \"cargo_dist\"",
         "enabled = true\nrelease_label = \"release\"",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"existing\"",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"existing\"\nbinary = \"demo\"",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"existing\"\ninclude = [\"LICENSE\"]",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = []",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\"]",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\", \"LICENSE\"]",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"../outside\"]",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\".hidden\"]",
-        "enabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"bad name\"\ninclude = [\"LICENSE\"]",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"\ndist_config = \"existing\"",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"\ndist_config = \"existing\"\nbinary = \"demo\"",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"\ndist_config = \"existing\"\ninclude = [\"LICENSE\"]",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = []",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\"]",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\", \"LICENSE\"]",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"../outside\"]",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\".hidden\"]",
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"\ndist_config = \"generated\"\nbinary = \"bad name\"\ninclude = [\"LICENSE\"]",
         "enabled = false\ndist_config = \"generated\"\nbinary = \"demo\"\ninclude = [\"LICENSE\"]",
         "enabled = false\nimplementation = \"unknown\"",
         "enabled = false\nrelease_label = \"${{ github.token }}\"",
@@ -249,7 +252,7 @@ fn release_fields_are_optional_typed_and_deny_unknown_in_rust_and_schema() {
     }
     let selected = FACTORY.replace(
         "[acme.modules.release]\nenabled = false",
-        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"",
+        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release\"",
     );
     for (profile, languages) in [
         ("cli", vec!["rust"]),
@@ -307,11 +310,11 @@ fn generated_schema_declares_a_dialect_and_validates_raw_factory_toml() {
     assert!(validator.is_valid(&json_value));
 
     assert!(
-        schema["definitions"]["RawFactoryConfig"]["properties"]["coordinator"].is_object(),
+        schema["properties"]["acme"]["properties"]["coordinator"].is_object(),
         "schema should support optional coordinator settings"
     );
     assert!(
-        !schema["definitions"]["RawFactoryConfig"]["required"]
+        !schema["properties"]["acme"]["required"]
             .as_array()
             .expect("required fields should be an array")
             .iter()
@@ -382,7 +385,7 @@ fn schema_and_rust_reject_the_same_parsed_toml_contract_errors() {
     );
     assert_schema_and_rust_agree(&schema, &coordinator);
 
-    let unsupported_version = FACTORY.replace("schema_version = 0", "schema_version = 1");
+    let unsupported_version = FACTORY.replace("schema_version = 1", "schema_version = 0");
     assert_schema_and_rust_agree(&schema, &unsupported_version);
     assert!(FactoryConfig::from_toml(&unsupported_version).is_err());
 
@@ -413,10 +416,7 @@ dismiss_stale_reviews_on_push = true"#,
 target_ref = "~DEFAULT_BRANCH"
 dismiss_stale_reviews_on_push = false"#,
     ] {
-        let input = FACTORY.replace(
-            "[acme.bootstrap]",
-            &format!("{settings}\n\n[acme.bootstrap]"),
-        );
+        let input = shared_config::with_settings(FACTORY, settings);
         assert_schema_and_rust_agree(&schema, &input);
         assert!(FactoryConfig::from_toml(&input).is_ok(), "{settings}");
     }
@@ -432,40 +432,38 @@ target_ref = "~ALL""#,
 target_ref = " refs/heads/main""#,
         r#"[acme.github.ruleset]
 dismiss_stale_reviews_on_push = "false""#,
-        r#"[acme.github.ruleset]
-required_status_checks = [{ context = "CI " }]"#,
-        r"[acme.github.ruleset]
-required_status_checks = []",
-        r#"[acme.github.ruleset]
-required_status_checks = [{ context = "CI", integration_id = 0 }]"#,
+        r#"[acme.modules.ci]
+required_checks = [{ context = "CI " }]
+
+[acme.github.ruleset]
+"#,
+        r"[acme.modules.ci]
+required_checks = []
+
+[acme.github.ruleset]
+",
+        r#"[acme.modules.ci]
+required_checks = [{ context = "CI", integration_id = 0 }]
+
+[acme.github.ruleset]
+"#,
         r#"[acme.github.ruleset]
 bypass_actors = [{ actor_type = "User", actor_id = 1, bypass_mode = "always" }]"#,
         r#"[acme.github.ruleset]
 bypass_actors = [{ actor_type = "Team", actor_id = 1, bypass_mode = "on_merge" }]"#,
     ] {
-        let input = FACTORY.replace(
-            "[acme.bootstrap]",
-            &format!("{settings}\n\n[acme.bootstrap]"),
-        );
+        let input = shared_config::with_settings(FACTORY, settings);
         assert_schema_and_rust_agree(&schema, &input);
         assert!(FactoryConfig::from_toml(&input).is_err(), "{settings}");
     }
 
-    for settings in [
-        r#"[acme.github.ruleset]
-required_status_checks = [{ context = "CI" }, { context = "CI", integration_id = 1 }]"#,
-        r#"[acme.github.ruleset]
-required_status_checks = [{ context = "not-CI" }]"#,
-        r#"[acme.github.ruleset]
+    {
+        let settings = r#"[acme.github.ruleset]
 bypass_actors = [
   { actor_type = "Team", actor_id = 1, bypass_mode = "always" },
   { actor_type = "Team", actor_id = 1, bypass_mode = "pull_request" }
-]"#,
-    ] {
-        let input = FACTORY.replace(
-            "[acme.bootstrap]",
-            &format!("{settings}\n\n[acme.bootstrap]"),
-        );
+]"#;
+        let input = shared_config::with_settings(FACTORY, settings);
         let raw: toml::Value = toml::from_str(&input).expect("relationship case is valid TOML");
         let json = serde_json::to_value(raw).unwrap();
         let validator = jsonschema::validator_for(&schema).unwrap();
@@ -501,10 +499,10 @@ fn github_string_schema_matches_rust_unicode_edges_and_limits_integer_ids() {
         assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid, "{name}");
     }
 
-    let maximum = FACTORY.replace(
-        "[acme.bootstrap]",
+    let maximum = shared_config::with_settings(
+        FACTORY,
         &format!(
-            "[acme.github.ruleset]\nrequired_status_checks = [{{ context = \"CI\", integration_id = {} }}]\nbypass_actors = [{{ actor_type = \"Integration\", actor_id = {}, bypass_mode = \"pull_request\" }}]\n\n[acme.bootstrap]",
+            "[acme.modules.ci]\nrequired_checks = [{{ context = \"CI\", integration_id = {} }}]\n[acme.github.ruleset]\nbypass_actors = [{{ actor_type = \"Integration\", actor_id = {}, bypass_mode = \"pull_request\" }}]",
             i64::MAX,
             i64::MAX
         ),
@@ -522,7 +520,7 @@ fn github_string_schema_matches_rust_unicode_edges_and_limits_integer_ids() {
     let validator = jsonschema::validator_for(&schema).unwrap();
     let mut overflow_integration_id =
         serde_json::to_value(toml::from_str::<toml::Value>(FACTORY).unwrap()).unwrap();
-    overflow_integration_id["acme"]["github"]["ruleset"]["required_status_checks"] = serde_json::json!([
+    overflow_integration_id["acme"]["modules"]["ci"]["required_checks"] = serde_json::json!([
         {
             "context": "CI",
             "integration_id": 9_223_372_036_854_775_808u64
@@ -633,6 +631,12 @@ fn ci_management_is_optional_and_typed_in_rust_and_schema() {
         (toml::Value::Boolean(false), false),
     ] {
         let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
+        if mode.as_str() == Some("existing") {
+            let ci = raw["acme"]["modules"]["ci"].as_table_mut().unwrap();
+            ci.remove("implementation");
+            ci.insert("commands".into(), Vec::<String>::new().into());
+            ci.insert("step_names".into(), Vec::<String>::new().into());
+        }
         raw["acme"]["modules"]["ci"]
             .as_table_mut()
             .unwrap()
@@ -657,6 +661,10 @@ fn schema_accepts_open_gleam_profile_strings_and_strict_nested_fields() {
     let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
     raw["acme"]["profile"] = "library".into();
     raw["acme"]["languages"] = toml::Value::Array(vec!["gleam".into()]);
+    let ci = raw["acme"]["modules"]["ci"].as_table_mut().unwrap();
+    ci.remove("implementation");
+    ci.insert("commands".into(), Vec::<String>::new().into());
+    ci.insert("step_names".into(), Vec::<String>::new().into());
     raw["acme"]["modules"]["ci"]
         .as_table_mut()
         .unwrap()
@@ -696,7 +704,7 @@ fn optional_agent_models_are_safe_identifiers_in_rust_and_schema() {
                 ("model\u{7f}", false),
             ] {
                 let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
-                raw["acme"]["engines"][engine]
+                raw["acme"]["modules"][engine]["engine"]
                     .as_table_mut()
                     .unwrap()
                     .insert(field.to_owned(), toml::Value::String(model.to_owned()));
@@ -716,11 +724,57 @@ fn optional_agent_models_are_safe_identifiers_in_rust_and_schema() {
 fn optional_models_preserve_omission_types_and_length_limits() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     let config = FactoryConfig::from_toml(FACTORY).unwrap();
-    assert!(config.engines.intake.controller_model.is_none());
-    assert!(config.engines.intake.detection_model.is_none());
-    assert!(config.engines.build_cloud.controller_model.is_none());
-    assert!(config.engines.build_cloud.detection_model.is_none());
-    assert_eq!(config.engines.build_cloud.model, "gpt-6.1-sol");
+    assert!(
+        config
+            .modules
+            .intake
+            .as_ref()
+            .unwrap()
+            .engine
+            .controller_model
+            .is_none()
+    );
+    assert!(
+        config
+            .modules
+            .intake
+            .as_ref()
+            .unwrap()
+            .engine
+            .detection_model
+            .is_none()
+    );
+    assert!(
+        config
+            .modules
+            .build_cloud
+            .as_ref()
+            .unwrap()
+            .engine
+            .controller_model
+            .is_none()
+    );
+    assert!(
+        config
+            .modules
+            .build_cloud
+            .as_ref()
+            .unwrap()
+            .engine
+            .detection_model
+            .is_none()
+    );
+    assert_eq!(
+        config
+            .modules
+            .build_cloud
+            .as_ref()
+            .unwrap()
+            .engine
+            .builder_model
+            .as_str(),
+        "gpt-6.1-sol"
+    );
     for engine in ["intake", "build_cloud"] {
         for field in ["controller_model", "detection_model"] {
             for value in [
@@ -730,7 +784,7 @@ fn optional_models_preserve_omission_types_and_length_limits() {
                 toml::Value::String("a".repeat(129)),
             ] {
                 let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
-                raw["acme"]["engines"][engine]
+                raw["acme"]["modules"][engine]["engine"]
                     .as_table_mut()
                     .unwrap()
                     .insert(field.to_owned(), value);
@@ -739,7 +793,7 @@ fn optional_models_preserve_omission_types_and_length_limits() {
                 assert!(FactoryConfig::from_toml(&input).is_err());
             }
             let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
-            raw["acme"]["engines"][engine]
+            raw["acme"]["modules"][engine]["engine"]
                 .as_table_mut()
                 .unwrap()
                 .insert(field.to_owned(), toml::Value::String("a".repeat(128)));
@@ -780,10 +834,10 @@ fn whole_document_schema_requires_acme_and_allows_any_foreign_values() {
 #[test]
 fn schema_and_rust_reject_acme_version_and_nested_contract_errors() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
-    for version in ["-1", "'0'", "1", "false"] {
+    for version in ["-1", "'0'", "0", "false"] {
         let input = format!(
-            "schema_version = 0\n{}",
-            FACTORY.replace("schema_version = 0", &format!("schema_version = {version}"))
+            "schema_version = 1\n{}",
+            FACTORY.replace("schema_version = 1", &format!("schema_version = {version}"))
         );
         assert_schema_and_rust_agree(&schema, &input);
         assert!(FactoryConfig::from_toml(&input).is_err());
@@ -791,15 +845,15 @@ fn schema_and_rust_reject_acme_version_and_nested_contract_errors() {
 
     for input in [
         format!(
-            "schema_version = 0\n{}",
-            FACTORY.replace("schema_version = 0\n", "")
+            "schema_version = 1\n{}",
+            FACTORY.replace("schema_version = 1\n", "")
         ),
         FACTORY.replace("[acme]", "[acme]\nunknown = true"),
         FACTORY.replace("[acme.modules.ci]", "[acme.modules.ci]\nenabeld = true"),
         format!("{FACTORY}\n[acme.modules.unknown]\nenabled = false"),
         format!("{FACTORY}\n[acme.modules.ops.extra]\nvalue = true"),
         format!(
-            "{legacy}\n[acme]\nschema_version = 0",
+            "{legacy}\n[acme]\nschema_version = 1",
             legacy = FACTORY.replace("[acme]\n", "").replace("[acme.", "[")
         ),
     ] {

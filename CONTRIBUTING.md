@@ -33,9 +33,11 @@ records. The first run needs network access to install the pinned Rust channel
 and Acme tag. Tools are cached outside the checkout under
 `$XDG_CACHE_HOME/acme/release-preparation/` (or `~/.cache/acme/release-preparation/`).
 A failed installation or incompatible config fails the check; there is no
-source-build fallback. The bundled generated CI and release-intent integration
-use the same helper for supported cargo-dist/Changie configurations. Installed
-workflows gain this check only through a later released-version factory upgrade.
+source-build fallback. This checker remains compatible with the installed
+schema-0 factory. The bundled generated CI and release-intent integration use
+a separate schema-1 helper for supported cargo-dist/Changie configurations.
+Installed workflows gain changes only through a later released-version factory
+upgrade; never migrate installed config or ownership hashes in a source fix.
 
 Release preparation sets `RUSTUP_TOOLCHAIN` to the validated Rust channel for
 the preflight and exports it to later GitHub steps after the preflight succeeds.

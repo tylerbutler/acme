@@ -6,6 +6,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "support/shared_config.rs"]
+mod shared_config;
+
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const INTAKE: &str = ".github/workflows/intake.md";
 const BUILD: &str = ".github/workflows/build-cloud.md";
@@ -13,7 +16,7 @@ const HELPER: &str = "scripts/check-build-approval.py";
 
 fn config() -> FactoryConfig {
     let mut config = FactoryConfig::from_toml(FACTORY).unwrap();
-    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
     config
 }
 
@@ -136,9 +139,19 @@ fn omitted_models_reproduce_reviewed_sources_and_only_declare_compiler_ownership
 fn disabling_build_cloud_removes_only_its_sources_and_requirements() {
     let workspace = Workspace::new();
     let mut config = config();
-    config.modules.build_cloud.enabled = false;
-    config.modules.build_cloud.workflow_enabled = false;
-    config.modules.build_cloud.assignment_enabled = false;
+    config.modules.build_cloud.disable();
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .assignment_enabled = false;
     fs::remove_file(workspace.0.join("commit-types.json")).unwrap();
     let plan = workspace.plan(&config).unwrap();
     assert_eq!(plan.outputs.len(), 1);
@@ -161,7 +174,13 @@ fn builder_model_only_changes_assignment_not_controller_or_detection() {
     let workspace = Workspace::new();
     let mut config = config();
     let before = workspace.plan(&config).unwrap();
-    "builder-2".clone_into(&mut config.engines.build_cloud.model);
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .engine
+        .builder_model = "builder-2".to_owned().try_into().unwrap();
     let after = workspace.plan(&config).unwrap();
     assert_eq!(text(&before, INTAKE), text(&after, INTAKE));
     assert_eq!(text(&before, HELPER), text(&after, HELPER));
@@ -179,26 +198,11 @@ fn agent_catalog_preserves_static_dependencies_and_human_spec() {
     assert!(plan.modules.iter().any(|module| {
         module.name == "spec" && module.provides.contains(&"approved-spec".to_owned())
     }));
-    for change in [
-        "missing",
-        "ambiguous",
-        "cycle",
-        "removed-static",
-        "nonhuman-spec-provider",
-    ] {
+    for change in ["missing-spec", "missing-ci"] {
         config = self::config();
         match change {
-            "missing" => config.modules.spec.enabled = false,
-            "ambiguous" => config.modules.spec.provides.push("ci".to_owned()),
-            "cycle" => config.modules.intake.needs.push("draft-pr".to_owned()),
-            "removed-static" => {
-                config.modules.spec.enabled = false;
-                config.modules.build_cloud.needs.clear();
-            }
-            "nonhuman-spec-provider" => {
-                config.modules.spec.enabled = false;
-                config.modules.ci.provides.push("approved-spec".to_owned());
-            }
+            "missing-spec" => config.modules.spec.disable(),
+            "missing-ci" => config.modules.ci.disable(),
             _ => unreachable!(),
         }
         assert!(workspace.plan(&config).is_err(), "{change}");
@@ -213,14 +217,38 @@ fn model_overrides_only_change_the_requested_roles() {
             for detection in [false, true] {
                 let mut config = config();
                 if intake {
-                    config.engines.intake.controller_model =
+                    config
+                        .modules
+                        .intake
+                        .as_mut()
+                        .unwrap()
+                        .engine
+                        .controller_model =
                         controller.then(|| ModelId::try_from("controller-1".to_owned()).unwrap());
-                    config.engines.intake.detection_model =
+                    config
+                        .modules
+                        .intake
+                        .as_mut()
+                        .unwrap()
+                        .engine
+                        .detection_model =
                         detection.then(|| ModelId::try_from("detector-1".to_owned()).unwrap());
                 } else {
-                    config.engines.build_cloud.controller_model =
+                    config
+                        .modules
+                        .build_cloud
+                        .as_mut()
+                        .unwrap()
+                        .engine
+                        .controller_model =
                         controller.then(|| ModelId::try_from("controller-1".to_owned()).unwrap());
-                    config.engines.build_cloud.detection_model =
+                    config
+                        .modules
+                        .build_cloud
+                        .as_mut()
+                        .unwrap()
+                        .engine
+                        .detection_model =
                         detection.then(|| ModelId::try_from("detector-1".to_owned()).unwrap());
                 }
                 let plan = workspace.plan(&config).unwrap();
@@ -249,11 +277,21 @@ fn staged_and_inactive_settings_keep_live_safety_guards() {
     for workflow_enabled in [false, true] {
         for assignment_enabled in [false, true] {
             let mut config = config();
-            config.modules.intake.staged = true;
-            config.modules.build_cloud.staged = true;
-            config.modules.intake.workflow_enabled = workflow_enabled;
-            config.modules.build_cloud.workflow_enabled = workflow_enabled;
-            config.modules.build_cloud.assignment_enabled = assignment_enabled;
+            config.modules.intake.as_mut().unwrap().staged = true;
+            config.modules.build_cloud.as_mut().unwrap().staged = true;
+            config.modules.intake.as_mut().unwrap().workflow_enabled = workflow_enabled;
+            config
+                .modules
+                .build_cloud
+                .as_mut()
+                .unwrap()
+                .workflow_enabled = workflow_enabled;
+            config
+                .modules
+                .build_cloud
+                .as_mut()
+                .unwrap()
+                .assignment_enabled = assignment_enabled;
             let plan = workspace.plan(&config).unwrap();
             let intake = text(&plan, INTAKE);
             let build = text(&plan, BUILD);
@@ -289,13 +327,36 @@ fn staged_and_inactive_settings_keep_live_safety_guards() {
 fn supported_config_values_are_rendered_not_silently_ignored() {
     let workspace = Workspace::new();
     let mut config = config();
-    config.modules.intake.roles = vec!["maintain".to_owned(), "write".to_owned()];
-    config.engines.intake.token_secret = "INTAKE_TOKEN".to_owned();
-    config.engines.build_cloud.token_secret = "CONTROLLER_TOKEN".to_owned();
-    config.modules.build_cloud.token_secret = "ASSIGNMENT_TOKEN".to_owned();
-    config.engines.build_cloud.model = "builder-2".to_owned();
-    config.modules.build_cloud.target_minutes = 45;
-    config.budget.max_ai_credits_per_run = 1000;
+    config.modules.intake.as_mut().unwrap().roles = vec!["maintain".to_owned(), "write".to_owned()];
+    config
+        .modules
+        .intake
+        .as_mut()
+        .unwrap()
+        .engine
+        .inference_token_secret = "INTAKE_TOKEN".to_owned();
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .engine
+        .inference_token_secret = "CONTROLLER_TOKEN".to_owned();
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .assignment_token_secret = "ASSIGNMENT_TOKEN".to_owned();
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .engine
+        .builder_model = "builder-2".to_owned().try_into().unwrap();
+    config.modules.build_cloud.as_mut().unwrap().target_minutes = 45;
+    config.budget.as_mut().unwrap().max_ai_credits_per_run = 1000;
     let plan = workspace.plan(&config).unwrap();
     let intake = text(&plan, INTAKE);
     let build = text(&plan, BUILD);
@@ -311,16 +372,14 @@ fn supported_config_values_are_rendered_not_silently_ignored() {
 #[test]
 fn agent_sources_require_the_single_supported_compiler_version() {
     let workspace = Workspace::new();
-    let mut config = config();
-    config.toolchain.gh_aw.version = "v1.4.8".to_owned();
-    assert!(workspace.plan(&config).is_ok());
+    assert_eq!(workspace.plan(&config()).unwrap().gh_aw_version, "v1.4.8");
     for version in ["v0.93.5", "v1.4.7", "v1.4.9", "1.4.8", "latest"] {
-        config.toolchain.gh_aw.version = version.to_owned();
-        let error = workspace.plan(&config).unwrap_err().to_string();
-        assert!(
-            error.contains("acme.toolchain.gh_aw.version = v1.4.8"),
-            "{version}: {error}"
+        let input = format!(
+            "{}\n[acme.toolchain.gh_aw]\nversion = {version:?}\n",
+            shared_config::document(&config())
         );
+        let error = FactoryConfig::from_toml(&input).unwrap_err().to_string();
+        assert!(error.contains("gh_aw"), "{version}: {error}");
     }
 }
 
@@ -328,27 +387,57 @@ fn agent_sources_require_the_single_supported_compiler_version() {
 fn unsupported_inputs_and_injection_fail_explicitly() {
     let workspace = Workspace::new();
     let changes: &[fn(&mut FactoryConfig)] = &[
-        |config| config.toolchain.acme.target_version = "HEAD".to_owned(),
-        |config| config.toolchain.gh_aw.version = "latest".to_owned(),
-        |config| config.engines.intake.engine = "claude".to_owned(),
-        |config| config.engines.build_cloud.engine = "codex".to_owned(),
-        |config| config.engines.review.enabled = true,
-        |config| config.modules.spec.implementation = "agent".to_owned(),
-        |config| config.modules.spec.gate = "none".to_owned(),
-        |config| config.modules.intake.roles.clear(),
-        |config| config.modules.intake.roles = vec!["all".to_owned()],
-        |config| config.modules.intake.roles = vec!["admin]\npermissions: write-all".to_owned()],
-        |config| config.engines.intake.token_secret = "TOKEN }}".to_owned(),
-        |config| config.modules.build_cloud.token_secret = "${{ secrets.OTHER }}".to_owned(),
-        |config| config.engines.build_cloud.model = "builder\nmodel: malicious".to_owned(),
-        |config| config.modules.intake.gate = "none".to_owned(),
-        |config| config.modules.build_cloud.gate = "none".to_owned(),
-        |config| config.modules.build_cloud.max_repositories = 2,
-        |config| config.modules.build_cloud.max_pull_requests = 2,
-        |config| config.modules.build_cloud.target_minutes = 0,
-        |config| config.budget.max_ai_credits_per_run = 0,
-        |config| config.budget.enforce_monthly = true,
-        |config| config.budget.enforce_ai_credits = false,
+        |config| config.toolchain.acme.version = "HEAD".to_owned(),
+        |config| {
+            config.modules.review = acme::config::ReviewModuleConfig {
+                enabled: true,
+                engine: None,
+            }
+            .into();
+        },
+        |config| config.modules.intake.as_mut().unwrap().roles.clear(),
+        |config| config.modules.intake.as_mut().unwrap().roles = vec!["all".to_owned()],
+        |config| {
+            config.modules.intake.as_mut().unwrap().roles =
+                vec!["admin]\npermissions: write-all".to_owned()];
+        },
+        |config| {
+            config
+                .modules
+                .intake
+                .as_mut()
+                .unwrap()
+                .engine
+                .inference_token_secret = "TOKEN }}".to_owned();
+        },
+        |config| {
+            config
+                .modules
+                .build_cloud
+                .as_mut()
+                .unwrap()
+                .assignment_token_secret = "${{ secrets.OTHER }}".to_owned();
+        },
+        |config| {
+            config
+                .modules
+                .build_cloud
+                .as_mut()
+                .unwrap()
+                .max_repositories = 2;
+        },
+        |config| {
+            config
+                .modules
+                .build_cloud
+                .as_mut()
+                .unwrap()
+                .max_pull_requests = 2;
+        },
+        |config| config.modules.build_cloud.as_mut().unwrap().target_minutes = 0,
+        |config| config.budget.as_mut().unwrap().max_ai_credits_per_run = 0,
+        |config| config.budget.as_mut().unwrap().enforce_monthly = true,
+        |config| config.budget.as_mut().unwrap().enforce_ai_credits = false,
         |config| config.autonomy = "L5".to_owned(),
     ];
     for change in changes {
@@ -432,19 +521,29 @@ fn commit_types_validate_actual_definitions_and_select_a_supported_example() {
 fn disabled_modules_have_no_outputs_ownership_or_authored_requirements() {
     let workspace = Workspace::new();
     let mut config = config();
-    config.modules.intake.enabled = false;
-    config.modules.spec.enabled = false;
-    config.modules.build_cloud.enabled = false;
-    config.modules.intake.workflow_enabled = false;
-    config.modules.build_cloud.workflow_enabled = false;
-    config.modules.build_cloud.assignment_enabled = false;
+    config.modules.intake.disable();
+    config.modules.spec.disable();
+    config.modules.build_cloud.disable();
+    config.modules.intake.as_mut().unwrap().workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .assignment_enabled = false;
     fs::remove_file(workspace.0.join("AGENTS.md")).unwrap();
     fs::remove_file(workspace.0.join("commit-types.json")).unwrap();
     let plan = workspace.plan(&config).unwrap();
     assert!(plan.outputs.is_empty());
     assert!(plan.ownership.is_empty());
     assert!(plan.runtime_tools.is_empty());
-    config.modules.intake.enabled = true;
+    config.modules.intake.as_mut().unwrap().enabled = true;
     assert!(workspace.plan(&config).is_err());
 }
 
@@ -465,25 +564,27 @@ fn library_config(management: &str) -> FactoryConfig {
     let mut config = config();
     "library".clone_into(&mut config.profile);
     if management == "generated" {
-        config.modules.ci.management = acme::config::CiManagement::Generated;
-        config.modules.ci.required_checks = vec!["CI".to_owned()];
-        config.modules.ci.commands = vec![
+        config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Generated;
+        config.modules.ci.as_mut().unwrap().required_checks = vec!["CI".into()];
+        config.modules.ci.as_mut().unwrap().commands = vec![
             "cargo fmt --all -- --check".to_owned(),
             "cargo clippy --locked --all-targets --all-features -- -D warnings".to_owned(),
             "cargo test --locked --all-features".to_owned(),
             "cargo doc --locked --no-deps --all-features".to_owned(),
         ];
-        config.modules.ci.step_names = vec![
+        config.modules.ci.as_mut().unwrap().step_names = vec![
             "Formatting".to_owned(),
             "Clippy".to_owned(),
             "Tests".to_owned(),
             "Docs".to_owned(),
         ];
     } else {
-        config.modules.ci.management = acme::config::CiManagement::Existing;
-        config.modules.ci.required_checks = vec!["CI / test".to_owned(), "CI / msrv".to_owned()];
-        config.modules.ci.commands.clear();
-        config.modules.ci.step_names.clear();
+        config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
+        config.modules.ci.as_mut().unwrap().implementation = None;
+        config.modules.ci.as_mut().unwrap().required_checks =
+            vec!["CI / test".into(), "CI / msrv".into()];
+        config.modules.ci.as_mut().unwrap().commands.clear();
+        config.modules.ci.as_mut().unwrap().step_names.clear();
     }
     config
 }
@@ -506,12 +607,22 @@ fn library_agent_source_plan_requires_library_prerequisites_in_both_ci_modes() {
         // Even with agent modules disabled, library prerequisites are enforced.
         fs::write(workspace.0.join("src/main.rs"), "fn main() {}\n").unwrap();
         let mut disabled = cfg;
-        disabled.modules.intake.enabled = false;
-        disabled.modules.spec.enabled = false;
-        disabled.modules.build_cloud.enabled = false;
-        disabled.modules.intake.workflow_enabled = false;
-        disabled.modules.build_cloud.workflow_enabled = false;
-        disabled.modules.build_cloud.assignment_enabled = false;
+        disabled.modules.intake.disable();
+        disabled.modules.spec.disable();
+        disabled.modules.build_cloud.disable();
+        disabled.modules.intake.as_mut().unwrap().workflow_enabled = false;
+        disabled
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .workflow_enabled = false;
+        disabled
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .assignment_enabled = false;
         let error = workspace.plan(&disabled).unwrap_err().to_string();
         assert!(error.contains("binary"), "{management}: {error}");
     }

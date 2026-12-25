@@ -18,11 +18,11 @@ pub(super) fn check_local(
     compiled_inputs: Option<&Path>,
     report: &mut DoctorReport,
 ) {
-    if !config.modules.intake.enabled && !config.modules.build_cloud.enabled {
+    if !config.modules.intake.enabled() && !config.modules.build_cloud.enabled() {
         return;
     }
     // Validate the root and authored files before the source planner reads them.
-    let prerequisites = if config.modules.build_cloud.enabled {
+    let prerequisites = if config.modules.build_cloud.enabled() {
         &["AGENTS.md", "commit-types.json"][..]
     } else {
         &["AGENTS.md"][..]
@@ -80,7 +80,7 @@ pub(super) fn check_local(
 }
 
 fn check_activation_config(config: &FactoryConfig, report: &mut DoctorReport) {
-    if config.modules.intake.enabled {
+    if config.modules.intake.enabled() {
         push(
             report,
             "local.agent.intake.activation-config",
@@ -88,14 +88,14 @@ fn check_activation_config(config: &FactoryConfig, report: &mut DoctorReport) {
             "report approved configuration; exact source-byte checks are separate",
             format!(
                 "workflow_enabled={}; effective source gate={}; staged={}",
-                config.modules.intake.workflow_enabled,
-                config.modules.intake.workflow_enabled,
-                config.modules.intake.staged
+                config.modules.intake.as_ref().unwrap().workflow_enabled,
+                config.modules.intake.as_ref().unwrap().workflow_enabled,
+                config.modules.intake.as_ref().unwrap().staged
             ),
             CONSENT,
         );
     }
-    if config.modules.build_cloud.enabled {
+    if config.modules.build_cloud.enabled() {
         push(
             report,
             "local.agent.build-cloud.activation-config",
@@ -103,11 +103,31 @@ fn check_activation_config(config: &FactoryConfig, report: &mut DoctorReport) {
             "report approved configuration; exact source-byte checks are separate",
             format!(
                 "workflow_enabled={}; assignment_enabled={}; effective source gate={}; staged={}",
-                config.modules.build_cloud.workflow_enabled,
-                config.modules.build_cloud.assignment_enabled,
-                config.modules.build_cloud.workflow_enabled
-                    && config.modules.build_cloud.assignment_enabled,
-                config.modules.build_cloud.staged
+                config
+                    .modules
+                    .build_cloud
+                    .as_ref()
+                    .unwrap()
+                    .workflow_enabled,
+                config
+                    .modules
+                    .build_cloud
+                    .as_ref()
+                    .unwrap()
+                    .assignment_enabled,
+                config
+                    .modules
+                    .build_cloud
+                    .as_ref()
+                    .unwrap()
+                    .workflow_enabled
+                    && config
+                        .modules
+                        .build_cloud
+                        .as_ref()
+                        .unwrap()
+                        .assignment_enabled,
+                config.modules.build_cloud.as_ref().unwrap().staged
             ),
             CONSENT,
         );
@@ -122,15 +142,31 @@ fn check_models(
     for (name, enabled, controller, detection) in [
         (
             "intake",
-            config.modules.intake.enabled,
-            &config.engines.intake.controller_model,
-            &config.engines.intake.detection_model,
+            config.modules.intake.enabled(),
+            config
+                .modules
+                .intake
+                .active()
+                .and_then(|intake| intake.engine.controller_model.as_ref()),
+            config
+                .modules
+                .intake
+                .active()
+                .and_then(|intake| intake.engine.detection_model.as_ref()),
         ),
         (
             "build-cloud",
-            config.modules.build_cloud.enabled,
-            &config.engines.build_cloud.controller_model,
-            &config.engines.build_cloud.detection_model,
+            config.modules.build_cloud.enabled(),
+            config
+                .modules
+                .build_cloud
+                .active()
+                .and_then(|build| build.engine.controller_model.as_ref()),
+            config
+                .modules
+                .build_cloud
+                .active()
+                .and_then(|build| build.engine.detection_model.as_ref()),
         ),
     ] {
         if !enabled {
@@ -140,9 +176,7 @@ fn check_models(
             information(
                 report,
                 &format!("agent.models.{name}.{role}.configured"),
-                model
-                    .as_ref()
-                    .map_or("omitted; gh-aw runtime defaults", |model| model.as_str()),
+                model.map_or("omitted; gh-aw runtime defaults", |model| model.as_str()),
             );
         }
         let lock_path = format!(".github/workflows/{name}.lock.yml");
@@ -173,7 +207,14 @@ fn check_models(
             information(
                 report,
                 "agent.models.build-cloud.builder.configured",
-                &config.engines.build_cloud.model,
+                config
+                    .modules
+                    .build_cloud
+                    .as_ref()
+                    .unwrap()
+                    .engine
+                    .builder_model
+                    .as_str(),
             );
             let builder = lock.and_then(builder_selection);
             information(
@@ -254,12 +295,22 @@ pub(super) fn check_remote(
 ) {
     let intake = &config.modules.intake;
     let build = &config.modules.build_cloud;
-    if !intake.enabled && !build.enabled {
+    if !intake.enabled() && !build.enabled() {
         return;
     }
     for (name, enabled, active) in [
-        ("intake", intake.enabled, intake.workflow_enabled),
-        ("build-cloud", build.enabled, build.workflow_enabled),
+        (
+            "intake",
+            intake.enabled(),
+            intake
+                .active()
+                .is_some_and(|module| module.workflow_enabled),
+        ),
+        (
+            "build-cloud",
+            build.enabled(),
+            build.active().is_some_and(|module| module.workflow_enabled),
+        ),
     ] {
         if enabled {
             check_workflow(github, prefix, name, active, report);
@@ -354,15 +405,26 @@ fn check_variables(
     check_variable(
         &variables,
         "ACME_AGENT_WORKFLOWS_ENABLED",
-        config.modules.intake.enabled && config.modules.intake.workflow_enabled
-            || config.modules.build_cloud.enabled && config.modules.build_cloud.workflow_enabled,
+        config.modules.intake.enabled() && config.modules.intake.as_ref().unwrap().workflow_enabled
+            || config.modules.build_cloud.enabled()
+                && config
+                    .modules
+                    .build_cloud
+                    .as_ref()
+                    .unwrap()
+                    .workflow_enabled,
         report,
     );
-    if config.modules.build_cloud.enabled {
+    if config.modules.build_cloud.enabled() {
         check_variable(
             &variables,
             "ACME_CLOUD_ASSIGNMENT_ENABLED",
-            config.modules.build_cloud.assignment_enabled,
+            config
+                .modules
+                .build_cloud
+                .as_ref()
+                .unwrap()
+                .assignment_enabled,
             report,
         );
     }
@@ -452,17 +514,37 @@ fn check_secrets(
         CONSENT,
     );
     let mut required = Vec::new();
-    if config.modules.intake.enabled {
-        required.push(("intake.inference", &config.engines.intake.token_secret));
+    if config.modules.intake.enabled() {
+        required.push((
+            "intake.inference",
+            &config
+                .modules
+                .intake
+                .as_ref()
+                .unwrap()
+                .engine
+                .inference_token_secret,
+        ));
     }
-    if config.modules.build_cloud.enabled {
+    if config.modules.build_cloud.enabled() {
         required.push((
             "build-cloud.inference",
-            &config.engines.build_cloud.token_secret,
+            &config
+                .modules
+                .build_cloud
+                .as_ref()
+                .unwrap()
+                .engine
+                .inference_token_secret,
         ));
         required.push((
             "build-cloud.assignment",
-            &config.modules.build_cloud.token_secret,
+            &config
+                .modules
+                .build_cloud
+                .as_ref()
+                .unwrap()
+                .assignment_token_secret,
         ));
     }
     for (role, name) in required {

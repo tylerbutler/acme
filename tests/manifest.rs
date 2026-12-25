@@ -3,6 +3,25 @@ use acme::{ManifestError, ModuleManifest};
 const CI_MANIFEST: &str = include_str!("../modules/ci/module.toml");
 
 #[test]
+fn consuming_agent_manifests_require_an_exact_compiler_pin() {
+    let config =
+        acme::FactoryConfig::from_toml(include_str!("fixtures/factory-no-release.toml")).unwrap();
+    let mut intake =
+        ModuleManifest::from_toml(include_str!("../modules/intake/module.toml")).unwrap();
+    intake.dependencies.remove("gh-aw");
+    let error = acme::manifest::resolve_dependencies(&config, [&intake]).unwrap_err();
+    assert!(
+        error.contains("intake") && error.contains("gh-aw"),
+        "{error}"
+    );
+    intake
+        .dependencies
+        .insert("gh-aw".into(), semver::Version::new(1, 4, 8));
+    let resolved = acme::manifest::resolve_dependencies(&config, [&intake]).unwrap();
+    assert_eq!(resolved["gh-aw"].to_string(), "1.4.8");
+}
+
+#[test]
 fn accepts_only_full_exact_tool_requirements() {
     for requirement in ["=1.2.3", "=1.2.3-rc.1+build.02"] {
         ModuleManifest::from_toml(&format!(
@@ -110,7 +129,7 @@ fn implementation_selection_ignores_alternatives_and_requires_the_selected_decla
         .as_mut()
         .unwrap()
         .implementation = acme::config::ReleaseIntentImplementation::Trellis;
-    config.modules.release.implementation =
+    config.modules.release.as_mut().unwrap().implementation =
         Some(acme::config::ReleaseImplementation::RustCoordinated);
     let resolved = acme::manifest::resolve_dependencies(&config, [&intent, &release]).unwrap();
     assert_eq!(resolved.len(), 1);

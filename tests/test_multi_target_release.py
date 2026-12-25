@@ -117,11 +117,11 @@ class FakeHexAdapter:
 
 
 FACTORY = (ROOT / "tests/fixtures/factory-no-release.toml").read_text(encoding="utf-8")
-FIXTURE_PIN = tomllib.loads(FACTORY)["acme"]["toolchain"]["acme"]["target_version"]
+FIXTURE_PIN = tomllib.loads(FACTORY)["acme"]["toolchain"]["acme"]["version"]
 with (ROOT / "Cargo.toml").open("rb") as manifest:
     PACKAGE_VERSION = tomllib.load(manifest)["package"]["version"]
 BASE_FACTORY = FACTORY.replace(
-    f'target_version = "{FIXTURE_PIN}"', f'target_version = "{PACKAGE_VERSION}"', 1
+    f'version = "{FIXTURE_PIN}"', f'version = "{PACKAGE_VERSION}"', 1
 )
 
 
@@ -195,8 +195,8 @@ class MultiTargetReleaseTests(unittest.TestCase):
             BASE_FACTORY.replace('profile = "cli"', 'profile = "library"')
             .replace('languages = ["rust"]', 'languages = ["gleam"]')
             .replace(
-                "[acme.modules.ci]\nenabled = true",
-                '[acme.modules.ci]\nenabled = true\nimplementation = "trellis_workspace"',
+                'implementation = "rust"',
+                'implementation = "trellis_workspace"',
             )
             .replace(
                 "[acme.modules.intake]\nenabled = true",

@@ -89,8 +89,9 @@ pub fn resolve_dependencies<'a>(
                     ReleaseIntentImplementation::Changie => "changie",
                     ReleaseIntentImplementation::Trellis => "trellis",
                 }),
-            "github-release-execution" => (config.modules.release.enabled
-                && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist))
+            "github-release-execution" => (config.modules.release.enabled()
+                && config.modules.release.implementation()
+                    == Some(ReleaseImplementation::CargoDist))
             .then_some("cargo-dist"),
             _ => None,
         };
@@ -101,6 +102,14 @@ pub fn resolve_dependencies<'a>(
                     manifest.name
                 ));
             }
+        }
+        if matches!(manifest.name.as_str(), "intake" | "build_cloud")
+            && !manifest.dependencies.contains_key("gh-aw")
+        {
+            return Err(format!(
+                "module {} requires a gh-aw dependency in =X.Y.Z syntax",
+                manifest.name
+            ));
         }
         for (tool, version) in &manifest.dependencies {
             if (manifest.name == "release_intent" && matches!(tool.as_str(), "changie" | "trellis")

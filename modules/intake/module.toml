@@ -3,6 +3,9 @@ needs = []
 provides = ["triaged-issue"]
 gate = "issue-form"
 
+[dependencies]
+gh-aw = "=1.4.8"
+
 [[labels]]
 name = "needs-spec"
 color = "D4C5F9"

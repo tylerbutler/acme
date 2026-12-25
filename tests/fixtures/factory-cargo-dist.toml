@@ -1,20 +1,22 @@
+
 [acme]
-schema_version = 0
+schema_version = 1
 repository = "tylerbutler/acme"
 profile = "cli"
 languages = ["rust"]
 autonomy = "L3"
 solo = true
 
+[acme.github]
+
 [acme.github.issue_forms]
 blank_issues_enabled = false
 
+[acme.toolchain]
+
 [acme.toolchain.acme]
 bootstrap = false
-target_version = "0.8.0"
-
-[acme.toolchain.gh_aw]
-version = "v1.4.8"
+version = "0.8.0"
 
 [acme.budget]
 enforce_monthly = false
@@ -22,85 +24,53 @@ enforce_ai_credits = true
 max_ai_credits_per_run = 5000
 reason = "Owner approved 5000 AI credits per main agent run; monthly and daily budgets remain off."
 
-[acme.engines.intake]
-engine = "copilot"
-token_secret = "GH_PAT"
-
-[acme.engines.build_cloud]
-engine = "copilot"
-model = "gpt-6.1-sol"
-token_secret = "GH_PAT"
-
-[acme.engines.review]
-engine = "copilot"
-enabled = false
-model_policy = "different-from-builder"
+[acme.modules]
 
 [acme.modules.issue_forms]
 enabled = true
 
 [acme.modules.intake]
 enabled = true
-gate = "issue-form"
 staged = false
 workflow_enabled = true
 roles = ["admin"]
-needs = []
-provides = ["triaged-issue"]
+
+[acme.modules.intake.engine]
+provider = "copilot"
+inference_token_secret = "GH_PAT"
 
 [acme.modules.spec]
 enabled = true
-implementation = "human"
-gate = "owner-ready-for-agent"
-needs = ["triaged-issue"]
-provides = ["approved-spec"]
 
 [acme.modules.build_cloud]
 enabled = true
-gate = "owner-ready-for-agent"
 staged = false
 workflow_enabled = true
 assignment_enabled = true
-token_secret = "GH_PAT"
 token_configured = true
 token_verified = true
 max_repositories = 1
 max_pull_requests = 1
 target_minutes = 59
-needs = ["approved-spec", "ci"]
-provides = ["draft-pr"]
+assignment_token_secret = "GH_PAT"
+
+[acme.modules.build_cloud.engine]
+provider = "copilot"
+inference_token_secret = "GH_PAT"
+builder_model = "gpt-6.1-sol"
 
 [acme.modules.ci]
 enabled = true
-gate = "required-status-check"
 required_checks = ["CI"]
-commands = [
-  "cargo fmt --all -- --check",
-  "cargo clippy --locked --all-targets --all-features -- -D warnings",
-  "cargo test --locked --all-features",
-  "cargo run --quiet --locked --bin generate-schema -- --check",
-  "python3 scripts/check-configs-sync.py",
-  "python3 -m unittest discover -s tests -p 'test_*.py'",
-]
-step_names = [
-  "Check formatting",
-  "Clippy",
-  "Rust tests",
-  "Factory schema freshness",
-  "Commit-config consistency",
-  "Bootstrap tool tests",
-]
-provides = ["ci"]
+commands = ["cargo fmt --all -- --check", "cargo clippy --locked --all-targets --all-features -- -D warnings", "cargo test --locked --all-features", "cargo run --quiet --locked --bin generate-schema -- --check", "python3 scripts/check-configs-sync.py", "python3 -m unittest discover -s tests -p 'test_*.py'"]
+step_names = ["Check formatting", "Clippy", "Rust tests", "Factory schema freshness", "Commit-config consistency", "Bootstrap tool tests"]
+implementation = "rust"
 
 [acme.modules.merge]
 enabled = true
-implementation = "human"
-gate = "required-ci-and-resolved-threads"
 required_approvals = 0
 require_extra_approval_for_unattributed_changes = false
 auto_merge = false
-needs = ["ci"]
-provides = ["merged-pr"]
 
 [acme.modules.review]
 enabled = false
@@ -122,9 +92,11 @@ pr_title_template = "chore: release acme {version}"
 
 [acme.modules.release]
 enabled = true
-automatic_handoff_enabled = false
-implementation = "cargo-dist"
+implementation = "cargo_dist"
+
+[acme.modules.release.cargo_dist]
 release_label = "release"
+automatic_handoff_enabled = false
 
 [acme.modules.ops]
 enabled = false
@@ -132,32 +104,12 @@ enabled = false
 [acme.risk]
 default = "human-merge"
 auto_merge = []
-human_merge = [
-  "schema/**",
-  "modules/**",
-  "src/render/**",
-  "src/render.rs",
-  ".github/**",
-  "factory/**",
-  "scripts/**",
-]
-never_agent = [
-  "**/.env",
-  "**/.env.*",
-  "secrets/**",
-  "credentials/**",
-  "scenarios/private/**",
-]
+human_merge = ["schema/**", "modules/**", "src/render/**", "src/render.rs", ".github/**", "factory/**", "scripts/**"]
+never_agent = ["**/.env", "**/.env.*", "secrets/**", "credentials/**", "scenarios/private/**"]
 path_gate_enforced = false
 
 [acme.bootstrap]
 milestone = "M0"
 golden_source = "hand-built"
 live_loop_verified = true
-deferred = [
-  "CLI schema and module manifest types",
-  "doctor and enforced path policy",
-  "render and sync",
-  "first release-tag pin",
-  "second template repository",
-]
+deferred = ["CLI schema and module manifest types", "doctor and enforced path policy", "render and sync", "first release-tag pin", "second template repository"]
