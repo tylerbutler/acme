@@ -510,7 +510,7 @@ fn existing_to_generated_cli_adopts_only_exact_rendered_ci_bytes() {
                     .ci
                     .as_ref()
                     .unwrap()
-                    .commands
+                    .commands()
                     .iter()
                     .cloned()
                     .map(Into::into)
@@ -525,7 +525,7 @@ fn existing_to_generated_cli_adopts_only_exact_rendered_ci_bytes() {
                     .ci
                     .as_ref()
                     .unwrap()
-                    .step_names
+                    .step_names()
                     .iter()
                     .cloned()
                     .map(Into::into)

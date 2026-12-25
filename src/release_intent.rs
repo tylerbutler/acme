@@ -25,7 +25,7 @@ pub fn preflight_with_settings(
         return Ok(());
     };
 
-    match module.implementation {
+    match module.implementation() {
         ReleaseIntentImplementation::Changie => preflight_changie(module, root, settings),
         ReleaseIntentImplementation::Trellis => preflight_trellis(module, root, settings),
     }
@@ -37,8 +37,7 @@ fn preflight_changie(
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let changie = module
-        .changie
-        .as_ref()
+        .changie()
         .ok_or_else(|| "Changie release intent requires a changie table".to_owned())?;
     require_text_file(root, CHANGIE_CONFIG, true)?;
     for version_file in &changie.version_files {
@@ -77,8 +76,7 @@ fn preflight_trellis(
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let trellis = module
-        .trellis
-        .as_ref()
+        .trellis()
         .ok_or_else(|| "Trellis release intent requires a trellis table".to_owned())?;
     let gleam = read_toml(root, "gleam.toml", settings)?;
     if !gleam

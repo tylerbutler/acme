@@ -5,6 +5,11 @@ pub mod catalog;
 pub mod claim_store;
 pub mod claims;
 pub mod config;
+#[cfg(test)]
+use config as config_types;
+#[cfg(test)]
+#[path = "../tests/support/ci.rs"]
+mod ci_fixture;
 pub mod coordinator;
 pub mod coordinator_event;
 pub mod dispatch;

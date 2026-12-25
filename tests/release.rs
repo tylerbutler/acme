@@ -1,4 +1,5 @@
 use acme::FactoryConfig;
+use acme::config as config_types;
 use acme::render::{
     SyncError, SyncReport, build_render_plan, init_repository,
     render_to_directory_with_compiled_inputs, sync_repository_with_tools,
@@ -7,6 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[path = "support/ci.rs"]
+mod ci_fixture;
 
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const STARTER: &str =
@@ -76,8 +80,8 @@ fn config() -> FactoryConfig {
         .as_mut()
         .unwrap()
         .assignment_enabled = false;
-    config.modules.ci.as_mut().unwrap().commands = vec!["cargo test --locked".into()];
-    config.modules.ci.as_mut().unwrap().step_names = vec!["Tests".into()];
+    *config.modules.ci.as_mut().unwrap().commands_mut() = vec!["cargo test --locked".into()];
+    *config.modules.ci.as_mut().unwrap().step_names_mut() = vec!["Tests".into()];
     config
 }
 
@@ -834,39 +838,29 @@ fn disable_rejects_retained_configured_ci_references() {
         let project = Project::new();
         let mut config = config();
         sync_repository(&config, &project.0, false).unwrap();
+        let acme::config::CiSettings::Generated(acme::config::GeneratedCiConfig::Rust(ci)) =
+            &mut config.modules.ci.as_mut().unwrap().settings
+        else {
+            panic!("generated Rust CI fixture required");
+        };
         match kind {
             "command" => {
-                config
-                    .modules
-                    .ci
-                    .as_mut()
-                    .unwrap()
-                    .step_names
-                    .push("Retained check".into());
-                config
-                    .modules
-                    .ci
-                    .as_mut()
-                    .unwrap()
-                    .commands
+                ci.step_names.push("Retained check".into());
+                ci.commands
                     .push("python3 .github/acme/release.py check".into());
             }
             "project-check" => {
-                config.modules.ci.as_mut().unwrap().project_checks.push(
-                    acme::config::CiProjectCheck {
-                        name: "Retained check".into(),
-                        command: "python3 .github/acme/release.py check".into(),
-                    },
-                );
+                ci.project_checks.push(acme::config::CiProjectCheck {
+                    name: "Retained check".into(),
+                    command: "python3 .github/acme/release.py check".into(),
+                });
             }
             "workflow" => {
-                config.modules.ci.as_mut().unwrap().workflows.push(
-                    acme::config::CiReusableWorkflowCall {
-                        name: "Retained check".into(),
-                        path: "./.github/workflows/acme-release-check.yml".into(),
-                        ref_input: None,
-                    },
-                );
+                ci.workflows.push(acme::config::CiReusableWorkflowCall {
+                    name: "Retained check".into(),
+                    path: "./.github/workflows/acme-release-check.yml".into(),
+                    ref_input: None,
+                });
             }
             _ => unreachable!(),
         }
@@ -894,25 +888,27 @@ fn implementation_switch_requires_handoff_of_authored_snapshot_commands() {
         let ci = ".github/workflows/ci.yml";
         let command = "python3 .github/acme/release.py check-snapshot";
         if existing {
-            config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
-            config.modules.ci.as_mut().unwrap().implementation = None;
-            config.modules.ci.as_mut().unwrap().commands.clear();
-            config.modules.ci.as_mut().unwrap().step_names.clear();
+            ci_fixture::management(
+                config.modules.ci.as_mut().unwrap(),
+                acme::config::CiManagement::Existing,
+            );
+
+            config.modules.ci.as_mut().unwrap().commands_mut().clear();
+            config.modules.ci.as_mut().unwrap().step_names_mut().clear();
             project.write(
                 ci,
                 "run: python3 '.github/acme/release.py' check-snapshot\n",
             );
         } else {
-            config.modules.ci.as_mut().unwrap().commands[0] = command.into();
+            config.modules.ci.as_mut().unwrap().commands_mut()[0] = command.into();
         }
         sync_repository(&config, &project.0, false).unwrap();
         let helper = project.0.join(".github/acme/release.py");
         let before = fs::read(&helper).unwrap();
-        config.modules.release.as_mut().unwrap().implementation =
-            Some(acme::config::ReleaseImplementation::RustCoordinated);
-        config.modules.release.as_mut().unwrap().cargo_dist = None;
-        config.modules.release.as_mut().unwrap().rust_coordinated =
-            Some(serde_json::from_value(serde_json::json!({})).unwrap());
+        config.modules.release.as_mut().unwrap().settings =
+            acme::config::ReleaseSettings::RustCoordinated {
+                rust_coordinated: serde_json::from_value(serde_json::json!({})).unwrap(),
+            };
         assert!(
             acme::run_doctor(&config, &project.0, &Unavailable)
                 .checks
@@ -932,7 +928,7 @@ fn implementation_switch_requires_handoff_of_authored_snapshot_commands() {
         if existing {
             project.write(ci, "run: cargo test --locked\n");
         } else {
-            config.modules.ci.as_mut().unwrap().commands[0] = "cargo test --locked".into();
+            config.modules.ci.as_mut().unwrap().commands_mut()[0] = "cargo test --locked".into();
         }
         sync_repository(&config, &project.0, false).unwrap();
         assert!(
@@ -955,11 +951,10 @@ fn implementation_switch_keeps_referenced_check_assets_until_manual_handoff() {
             "source-tarball = false\nhost-jobs = [\"./acme-release-check\"]",
         ),
     );
-    config.modules.release.as_mut().unwrap().implementation =
-        Some(acme::config::ReleaseImplementation::RustCoordinated);
-    config.modules.release.as_mut().unwrap().cargo_dist = None;
-    config.modules.release.as_mut().unwrap().rust_coordinated =
-        Some(serde_json::from_value(serde_json::json!({})).unwrap());
+    config.modules.release.as_mut().unwrap().settings =
+        acme::config::ReleaseSettings::RustCoordinated {
+            rust_coordinated: serde_json::from_value(serde_json::json!({})).unwrap(),
+        };
     let before = fs::read(project.0.join("factory/managed-files.json")).unwrap();
     let error = sync_repository(&config, &project.0, false)
         .unwrap_err()
@@ -1303,15 +1298,12 @@ fn doctor_reports_static_effective_policy_and_unverified_remote_homebrew_access(
         sync_repository(&config, &project.0, false).unwrap();
         project.write(".github/workflows/release.yml", "# This file was autogenerated by dist: https://axodotdev.github.io/cargo-dist\non:\n  workflow_dispatch:\njobs:\n  plan:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7\n");
         for enabled in [false, true] {
-            config
-                .modules
-                .release
-                .as_mut()
-                .unwrap()
-                .cargo_dist
-                .as_mut()
-                .unwrap()
-                .automatic_handoff_enabled = enabled;
+            let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
+                &mut config.modules.release.as_mut().unwrap().settings
+            else {
+                panic!("cargo-dist fixture required");
+            };
+            cargo_dist.automatic_handoff_enabled = enabled;
             let report = acme::run_doctor(&config, &project.0, &Unavailable);
             let dist = report
                 .checks

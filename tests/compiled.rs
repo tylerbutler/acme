@@ -1,4 +1,5 @@
 use acme::FactoryConfig;
+use acme::config as config_types;
 use acme::render::{compile_agent_workflows, validate_compiled_inputs};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -7,6 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[path = "support/ci.rs"]
+mod ci_fixture;
 
 #[path = "support/compiled_fixture.rs"]
 pub mod compiled_fixture;
@@ -47,11 +51,14 @@ fn full_public_apis_require_compiled_inputs_for_enabled_agents() {
 fn existing_cli_compile_preflights_repository_before_creating_output() {
     let workspace = Workspace::new();
     let mut config = workspace.config();
-    config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
-    config.modules.ci.as_mut().unwrap().implementation = None;
-    config.modules.ci.as_mut().unwrap().required_checks = vec!["Authored CI / test".into()];
-    config.modules.ci.as_mut().unwrap().commands.clear();
-    config.modules.ci.as_mut().unwrap().step_names.clear();
+    ci_fixture::management(
+        config.modules.ci.as_mut().unwrap(),
+        acme::config::CiManagement::Existing,
+    );
+
+    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["Authored CI / test".into()];
+    config.modules.ci.as_mut().unwrap().commands_mut().clear();
+    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
     fs::write(
         workspace.0.join("Cargo.toml"),
         "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\nrust-version = \"1.88\"\n",
@@ -78,11 +85,14 @@ fn existing_cli_compile_preflights_repository_before_creating_output() {
 fn existing_cli_compilation_keeps_m5_config_binding() {
     let workspace = Workspace::new();
     let mut config = workspace.config();
-    config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
-    config.modules.ci.as_mut().unwrap().implementation = None;
-    config.modules.ci.as_mut().unwrap().required_checks = vec!["Authored CI / test".into()];
-    config.modules.ci.as_mut().unwrap().commands.clear();
-    config.modules.ci.as_mut().unwrap().step_names.clear();
+    ci_fixture::management(
+        config.modules.ci.as_mut().unwrap(),
+        acme::config::CiManagement::Existing,
+    );
+
+    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["Authored CI / test".into()];
+    config.modules.ci.as_mut().unwrap().commands_mut().clear();
+    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
     workspace.write_config(&config);
     fs::write(
         workspace.0.join("Cargo.toml"),
@@ -103,14 +113,20 @@ fn existing_cli_compilation_keeps_m5_config_binding() {
     assert!(validate_compiled_inputs(&config, &workspace.0, &review).is_ok());
 
     let mut stale = config;
-    stale.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Generated;
-    stale.modules.ci.as_mut().unwrap().implementation = Some(acme::config::CiImplementation::Rust);
-    stale.modules.ci.as_mut().unwrap().commands = vec![
+    ci_fixture::management(
+        stale.modules.ci.as_mut().unwrap(),
+        acme::config::CiManagement::Generated,
+    );
+    ci_fixture::implementation(
+        stale.modules.ci.as_mut().unwrap(),
+        acme::config::CiImplementation::Rust,
+    );
+    *stale.modules.ci.as_mut().unwrap().commands_mut() = vec![
         "cargo fmt --all -- --check".into(),
         "cargo clippy --locked --all-targets --all-features -- -D warnings".into(),
         "cargo test --locked --all-features".into(),
     ];
-    stale.modules.ci.as_mut().unwrap().step_names =
+    *stale.modules.ci.as_mut().unwrap().step_names_mut() =
         vec!["Formatting".into(), "Clippy".into(), "Tests".into()];
     let error = validate_compiled_inputs(&stale, &workspace.0, &review)
         .unwrap_err()
@@ -1453,29 +1469,37 @@ fn library_compile_enforces_prerequisites_before_tools_and_supports_both_ci_mode
         let mut config = workspace.config();
         config.profile = "library".to_owned();
         if management == "generated" {
-            config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Generated;
-            config.modules.ci.as_mut().unwrap().implementation =
-                Some(acme::config::CiImplementation::Rust);
-            config.modules.ci.as_mut().unwrap().required_checks = vec!["CI".into()];
-            config.modules.ci.as_mut().unwrap().commands = vec![
+            ci_fixture::management(
+                config.modules.ci.as_mut().unwrap(),
+                acme::config::CiManagement::Generated,
+            );
+            ci_fixture::implementation(
+                config.modules.ci.as_mut().unwrap(),
+                acme::config::CiImplementation::Rust,
+            );
+            *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into()];
+            *config.modules.ci.as_mut().unwrap().commands_mut() = vec![
                 "cargo fmt --all -- --check".to_owned(),
                 "cargo clippy --locked --all-targets --all-features -- -D warnings".to_owned(),
                 "cargo test --locked --all-features".to_owned(),
                 "cargo doc --locked --no-deps --all-features".to_owned(),
             ];
-            config.modules.ci.as_mut().unwrap().step_names = vec![
+            *config.modules.ci.as_mut().unwrap().step_names_mut() = vec![
                 "Formatting".to_owned(),
                 "Clippy".to_owned(),
                 "Tests".to_owned(),
                 "Docs".to_owned(),
             ];
         } else {
-            config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
-            config.modules.ci.as_mut().unwrap().implementation = None;
-            config.modules.ci.as_mut().unwrap().required_checks =
+            ci_fixture::management(
+                config.modules.ci.as_mut().unwrap(),
+                acme::config::CiManagement::Existing,
+            );
+
+            *config.modules.ci.as_mut().unwrap().required_checks_mut() =
                 vec!["CI / test".into(), "CI / msrv".into()];
-            config.modules.ci.as_mut().unwrap().commands.clear();
-            config.modules.ci.as_mut().unwrap().step_names.clear();
+            config.modules.ci.as_mut().unwrap().commands_mut().clear();
+            config.modules.ci.as_mut().unwrap().step_names_mut().clear();
         }
 
         workspace.write_config(&config);
@@ -1515,11 +1539,14 @@ fn gleam_compile_uses_checkout_root_and_compiles_without_rust_inputs() {
     let mut config = workspace.config();
     config.profile = "library".into();
     config.languages = vec!["gleam".into()];
-    config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
-    config.modules.ci.as_mut().unwrap().implementation = None;
-    config.modules.ci.as_mut().unwrap().required_checks = vec!["CI".into()];
-    config.modules.ci.as_mut().unwrap().commands.clear();
-    config.modules.ci.as_mut().unwrap().step_names.clear();
+    ci_fixture::management(
+        config.modules.ci.as_mut().unwrap(),
+        acme::config::CiManagement::Existing,
+    );
+
+    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into()];
+    config.modules.ci.as_mut().unwrap().commands_mut().clear();
+    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
     workspace.write_config(&config);
     fs::create_dir(workspace.0.join("alternate")).unwrap();
     fs::rename(

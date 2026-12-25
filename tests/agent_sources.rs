@@ -1,10 +1,14 @@
 use acme::FactoryConfig;
 use acme::agent_catalog::{AgentModule, AgentOwnedPath, AgentPathKind, agent_modules};
+use acme::config as config_types;
 use acme::config::ModelId;
 use acme::render::{AgentSourcePlan, build_agent_source_plan, build_render_plan};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[path = "support/ci.rs"]
+mod ci_fixture;
 
 #[path = "support/shared_config.rs"]
 mod shared_config;
@@ -564,27 +568,33 @@ fn library_config(management: &str) -> FactoryConfig {
     let mut config = config();
     "library".clone_into(&mut config.profile);
     if management == "generated" {
-        config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Generated;
-        config.modules.ci.as_mut().unwrap().required_checks = vec!["CI".into()];
-        config.modules.ci.as_mut().unwrap().commands = vec![
+        ci_fixture::management(
+            config.modules.ci.as_mut().unwrap(),
+            acme::config::CiManagement::Generated,
+        );
+        *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into()];
+        *config.modules.ci.as_mut().unwrap().commands_mut() = vec![
             "cargo fmt --all -- --check".to_owned(),
             "cargo clippy --locked --all-targets --all-features -- -D warnings".to_owned(),
             "cargo test --locked --all-features".to_owned(),
             "cargo doc --locked --no-deps --all-features".to_owned(),
         ];
-        config.modules.ci.as_mut().unwrap().step_names = vec![
+        *config.modules.ci.as_mut().unwrap().step_names_mut() = vec![
             "Formatting".to_owned(),
             "Clippy".to_owned(),
             "Tests".to_owned(),
             "Docs".to_owned(),
         ];
     } else {
-        config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
-        config.modules.ci.as_mut().unwrap().implementation = None;
-        config.modules.ci.as_mut().unwrap().required_checks =
+        ci_fixture::management(
+            config.modules.ci.as_mut().unwrap(),
+            acme::config::CiManagement::Existing,
+        );
+
+        *config.modules.ci.as_mut().unwrap().required_checks_mut() =
             vec!["CI / test".into(), "CI / msrv".into()];
-        config.modules.ci.as_mut().unwrap().commands.clear();
-        config.modules.ci.as_mut().unwrap().step_names.clear();
+        config.modules.ci.as_mut().unwrap().commands_mut().clear();
+        config.modules.ci.as_mut().unwrap().step_names_mut().clear();
     }
     config
 }

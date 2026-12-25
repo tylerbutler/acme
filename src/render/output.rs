@@ -249,7 +249,7 @@ fn resolve_template_bytes(output: &PlannedOutput) -> &[u8] {
             TemplateInputs::ReleaseIntent {
                 config:
                     crate::config::ReleaseIntentModuleConfig {
-                        implementation: crate::config::ReleaseIntentImplementation::Trellis,
+                        settings: crate::config::ReleaseIntentSettings::Trellis { .. },
                         ..
                     },
                 ..
@@ -263,7 +263,7 @@ fn resolve_template_bytes(output: &PlannedOutput) -> &[u8] {
             TemplateInputs::ReleaseIntent {
                 config:
                     crate::config::ReleaseIntentModuleConfig {
-                        implementation: crate::config::ReleaseIntentImplementation::Trellis,
+                        settings: crate::config::ReleaseIntentSettings::Trellis { .. },
                         ..
                     },
                 ..
@@ -986,7 +986,7 @@ fn output_substitutions(
                 preparation_acme_version.is_some(),
                 &config_argument,
             )?;
-            let tool = match config.implementation {
+            let tool = match config.implementation() {
                 crate::config::ReleaseIntentImplementation::Changie => "changie",
                 crate::config::ReleaseIntentImplementation::Trellis => "trellis",
             };
@@ -1536,9 +1536,9 @@ fn release_intent_substitutions(
             config.app_private_key_secret.clone(),
         ),
     ];
-    match config.implementation {
+    match config.implementation() {
         crate::config::ReleaseIntentImplementation::Changie => {
-            let changie = config.changie.as_ref().ok_or_else(|| {
+            let changie = config.changie().ok_or_else(|| {
                 RenderError("Changie release intent requires a changie table".to_owned())
             })?;
             values.extend([
@@ -1568,7 +1568,7 @@ fn release_intent_substitutions(
             ]);
         }
         crate::config::ReleaseIntentImplementation::Trellis => {
-            let trellis = config.trellis.as_ref().ok_or_else(|| {
+            let trellis = config.trellis().ok_or_else(|| {
                 RenderError("Trellis release intent requires a trellis table".to_owned())
             })?;
             values.extend([

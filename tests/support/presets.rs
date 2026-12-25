@@ -1,4 +1,5 @@
 use super::*;
+use crate::ci_fixture;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,9 +12,9 @@ const TOOLCHAIN: &str = include_str!("../fixtures/rust-library/rust-toolchain.to
 fn config(profile: &str, mode: CiManagement) -> FactoryConfig {
     let mut config = FactoryConfig::from_toml(FACTORY).unwrap();
     config.profile = profile.into();
-    config.modules.ci.as_mut().unwrap().management = mode;
+    ci_fixture::management(config.modules.ci.as_mut().unwrap(), mode);
     if profile == "library" {
-        config.modules.ci.as_mut().unwrap().commands = [
+        *config.modules.ci.as_mut().unwrap().commands_mut() = [
             "cargo fmt --all -- --check",
             "cargo clippy --locked --all-targets --all-features -- -D warnings",
             "cargo test --locked --all-features",
@@ -21,14 +22,13 @@ fn config(profile: &str, mode: CiManagement) -> FactoryConfig {
         ]
         .map(str::to_owned)
         .into();
-        config.modules.ci.as_mut().unwrap().step_names =
+        *config.modules.ci.as_mut().unwrap().step_names_mut() =
             ["Fmt", "Clippy", "Tests", "Docs"].map(str::to_owned).into();
     }
     if mode == CiManagement::Existing {
-        config.modules.ci.as_mut().unwrap().implementation = None;
-        config.modules.ci.as_mut().unwrap().commands.clear();
-        config.modules.ci.as_mut().unwrap().step_names.clear();
-        config.modules.ci.as_mut().unwrap().required_checks =
+        config.modules.ci.as_mut().unwrap().commands_mut().clear();
+        config.modules.ci.as_mut().unwrap().step_names_mut().clear();
+        *config.modules.ci.as_mut().unwrap().required_checks_mut() =
             vec!["CI Result".into(), "MSRV / Linux".into()];
     }
     config
@@ -43,8 +43,8 @@ fn selects_only_supported_combinations_and_preserves_legacy_cli_commands() {
         );
     }
     let mut cli = config("cli", CiManagement::Generated);
-    cli.modules.ci.as_mut().unwrap().commands = vec!["a legacy project command".into()];
-    cli.modules.ci.as_mut().unwrap().step_names = vec!["Legacy".into()];
+    *cli.modules.ci.as_mut().unwrap().commands_mut() = vec!["a legacy project command".into()];
+    *cli.modules.ci.as_mut().unwrap().step_names_mut() = vec!["Legacy".into()];
     assert_eq!(select(&cli).unwrap(), Preset::RustCli);
     for (profile, languages) in [
         ("unknown", vec!["rust"]),
@@ -60,7 +60,7 @@ fn selects_only_supported_combinations_and_preserves_legacy_cli_commands() {
 }
 
 #[test]
-fn gleam_library_requires_existing_ci_and_library_guardrails() {
+fn gleam_library_checks_ci_implementation_and_library_guardrails() {
     let omitted_management = FACTORY
         .replace("profile = \"cli\"", "profile = \"library\"")
         .replace("languages = [\"rust\"]", "languages = [\"gleam\"]");
@@ -69,30 +69,32 @@ fn gleam_library_requires_existing_ci_and_library_guardrails() {
     let mut input = config("library", CiManagement::Existing);
     input.languages = vec!["gleam".into()];
     assert!(select(&input).is_ok());
-    input.modules.ci.as_mut().unwrap().management = CiManagement::Generated;
+    ci_fixture::management(input.modules.ci.as_mut().unwrap(), CiManagement::Generated);
     let message = select(&input).unwrap_err().to_string();
-    assert!(message.contains("Gleam") && message.contains("existing"));
+    assert_eq!(message, "Rust CI implementation requires a Rust preset");
     input.profile = "cli".into();
     let message = select(&input).unwrap_err().to_string();
     assert!(message.contains("Gleam") && message.contains("library"));
     input.profile = "library".into();
-    input.modules.ci.as_mut().unwrap().management = CiManagement::Existing;
-    input.modules.ci.as_mut().unwrap().implementation = None;
+    ci_fixture::management(input.modules.ci.as_mut().unwrap(), CiManagement::Existing);
+
     for edit in [
-        |c: &mut FactoryConfig| c.modules.ci.as_mut().unwrap().required_checks = vec![],
-        |c: &mut FactoryConfig| c.modules.ci.as_mut().unwrap().required_checks = vec![" CI".into()],
+        |c: &mut FactoryConfig| *c.modules.ci.as_mut().unwrap().required_checks_mut() = vec![],
         |c: &mut FactoryConfig| {
-            c.modules.ci.as_mut().unwrap().required_checks = vec!["CI".into(), "CI".into()];
+            *c.modules.ci.as_mut().unwrap().required_checks_mut() = vec![" CI".into()];
         },
         |c: &mut FactoryConfig| {
-            c.modules.ci.as_mut().unwrap().required_checks = vec!["CI\n".into()];
+            *c.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into(), "CI".into()];
+        },
+        |c: &mut FactoryConfig| {
+            *c.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI\n".into()];
         },
         |c: &mut FactoryConfig| {
             c.modules
                 .ci
                 .as_mut()
                 .unwrap()
-                .commands
+                .commands_mut()
                 .push("gleam test".into());
         },
         |c: &mut FactoryConfig| {
@@ -100,7 +102,7 @@ fn gleam_library_requires_existing_ci_and_library_guardrails() {
                 .ci
                 .as_mut()
                 .unwrap()
-                .step_names
+                .step_names_mut()
                 .push("test".into());
         },
         |c: &mut FactoryConfig| c.modules.ci.disable(),
@@ -157,11 +159,11 @@ fn validates_library_mode_and_exact_command_contract() {
         |c: &mut FactoryConfig| c.modules.merge.disable(),
         |c: &mut FactoryConfig| c.modules.merge.as_mut().unwrap().auto_merge = true,
         |c: &mut FactoryConfig| {
-            c.modules.release = crate::config::ReleaseModuleConfig {
-                enabled: true,
-                ..Default::default()
-            }
-            .into();
+            c.modules.release =
+                FactoryConfig::from_toml(include_str!("../fixtures/factory-cargo-dist.toml"))
+                    .unwrap()
+                    .modules
+                    .release;
         },
     ] {
         let mut input = config("library", CiManagement::Existing);
@@ -185,12 +187,12 @@ fn validates_library_mode_and_exact_command_contract() {
         ],
     ] {
         let mut input = config("library", CiManagement::Generated);
-        input.modules.ci.as_mut().unwrap().commands =
+        *input.modules.ci.as_mut().unwrap().commands_mut() =
             commands.into_iter().map(str::to_owned).collect();
         assert!(select(&input).is_err());
     }
     let mut input = config("library", CiManagement::Generated);
-    input.modules.ci.as_mut().unwrap().step_names[0] = " ".into();
+    input.modules.ci.as_mut().unwrap().step_names_mut()[0] = " ".into();
     assert!(select(&input).is_err());
 }
 
@@ -206,7 +208,7 @@ fn existing_ci_requires_literal_distinct_contexts_and_no_commands_or_steps() {
         vec!["CI", "CI"],
     ] {
         let mut input = config("library", CiManagement::Existing);
-        input.modules.ci.as_mut().unwrap().required_checks =
+        *input.modules.ci.as_mut().unwrap().required_checks_mut() =
             checks.into_iter().map(Into::into).collect();
         assert!(select(&input).is_err());
     }
@@ -218,7 +220,7 @@ fn existing_ci_requires_literal_distinct_contexts_and_no_commands_or_steps() {
                 .ci
                 .as_mut()
                 .unwrap()
-                .step_names
+                .step_names_mut()
                 .push("Authored".into());
         } else {
             input
@@ -226,7 +228,7 @@ fn existing_ci_requires_literal_distinct_contexts_and_no_commands_or_steps() {
                 .ci
                 .as_mut()
                 .unwrap()
-                .commands
+                .commands_mut()
                 .push("cargo test".into());
         }
         assert!(select(&input).is_err());
@@ -239,7 +241,7 @@ fn existing_ci_requires_literal_distinct_contexts_and_no_commands_or_steps() {
             .ci
             .as_ref()
             .unwrap()
-            .required_checks
+            .required_checks()
             .iter()
             .map(super::super::config::RequiredCheck::as_str)
             .collect::<Vec<_>>(),

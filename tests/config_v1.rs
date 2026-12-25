@@ -123,7 +123,13 @@ fn programmatic_settings_fail_before_planning_or_github_reads() {
     }
     let mut config = FactoryConfig::from_toml(NO_AGENTS).unwrap();
     config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
-    config.modules.ci.as_mut().unwrap().implementation = Some(acme::config::CiImplementation::Rust);
+    config
+        .modules
+        .ci
+        .as_mut()
+        .unwrap()
+        .commands_mut()
+        .push("cargo test".into());
     assert!(acme::render::build_render_plan(&config).is_err());
     let report = acme::run_doctor(&config, std::path::Path::new("."), &NoGitHub);
     assert_eq!(report.checks.len(), 1);

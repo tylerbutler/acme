@@ -44,7 +44,7 @@ pub(super) fn preflight(
 ) -> Result<(), SyncError> {
     let mut locked = false;
     if config.modules.ci.enabled() {
-        for command in &config.modules.ci.as_ref().unwrap().commands {
+        for command in config.modules.ci.as_ref().unwrap().commands() {
             locked |= validate_command(command)?;
         }
     }

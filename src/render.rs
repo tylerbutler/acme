@@ -691,7 +691,8 @@ fn release_preparation_enabled(config: &FactoryConfig) -> bool {
             .as_ref()
             .is_some_and(|intent| {
                 intent.enabled
-                    && intent.implementation == crate::config::ReleaseIntentImplementation::Changie
+                    && intent.implementation()
+                        == crate::config::ReleaseIntentImplementation::Changie
             })
 }
 
@@ -802,7 +803,8 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
             .as_ref()
             .is_some_and(|module| {
                 module.enabled
-                    && module.implementation == crate::config::ReleaseIntentImplementation::Changie
+                    && module.implementation()
+                        == crate::config::ReleaseIntentImplementation::Changie
             })
     {
         return Err(RenderPlanError(
@@ -975,7 +977,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 TemplateInputs::ReleaseIntent {
                     preparation_config_path: "factory/factory.toml".to_owned(),
                     preparation_acme_version: (release_label.is_some()
-                        && intent.implementation
+                        && intent.implementation()
                             == crate::config::ReleaseIntentImplementation::Changie)
                         .then(|| config.toolchain.acme.version.clone()),
                     config: intent,
@@ -999,24 +1001,24 @@ fn ci_template_inputs(config: &FactoryConfig) -> TemplateInputs {
         });
     }
     steps.extend(
-        ci.step_names
+        ci.step_names()
             .iter()
-            .zip(&ci.commands)
+            .zip(ci.commands())
             .map(|(name, command)| CiStep {
                 name: name.clone(),
                 command: command.clone(),
             }),
     );
     TemplateInputs::Ci {
-        required_check: ci.required_checks[0].to_string(),
+        required_check: ci.required_checks()[0].to_string(),
         preparation_config_path: release_preparation_enabled(config)
             .then(|| "factory/factory.toml".to_owned()),
         steps,
         implementation: ci.effective_implementation(),
-        msrv: ci.rust.as_ref().and_then(|rust| rust.msrv.clone()),
-        gleam: ci.gleam.clone().or_else(|| ci.trellis_workspace.clone()),
-        project_checks: ci.project_checks.clone(),
-        workflows: ci.workflows.clone(),
+        msrv: ci.rust().as_ref().and_then(|rust| rust.msrv.clone()),
+        gleam: ci.gleam().cloned(),
+        project_checks: ci.project_checks().to_vec(),
+        workflows: ci.workflows().to_vec(),
     }
 }
 

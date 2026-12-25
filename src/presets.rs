@@ -94,9 +94,9 @@ pub fn select(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     let merge = &config.modules.merge;
     if merge.enabled()
         && ci.as_ref().is_none_or(|ci| {
-            ci.required_checks.is_empty()
+            ci.required_checks().is_empty()
                 || ci
-                    .required_checks
+                    .required_checks()
                     .iter()
                     .any(|check| check.trim().is_empty())
         })
@@ -119,17 +119,17 @@ fn validate_generated_ci(config: &FactoryConfig, preset: Preset) -> Result<(), R
         .ci
         .active()
         .ok_or_else(|| RenderPlanError("enabled generated CI is required".into()))?;
-    if ci.enabled && preset == Preset::GleamLibrary && ci.implementation.is_none() {
+    if ci.enabled() && preset == Preset::GleamLibrary && ci.implementation().is_none() {
         return Err(RenderPlanError(
             "Gleam generated CI is unsupported; configure existing CI".into(),
         ));
     }
-    if ci.enabled && preset == Preset::Mixed && ci.implementation.is_none() {
+    if ci.enabled() && preset == Preset::Mixed && ci.implementation().is_none() {
         return Err(RenderPlanError(
             "mixed-language generated CI requires an explicit modules.ci.implementation".into(),
         ));
     }
-    if let Some(implementation) = ci.implementation {
+    if let Some(implementation) = ci.implementation() {
         match implementation {
             CiImplementation::Rust if !matches!(preset, Preset::RustCli | Preset::RustLibrary) => {
                 return Err(RenderPlanError(
@@ -146,20 +146,20 @@ fn validate_generated_ci(config: &FactoryConfig, preset: Preset) -> Result<(), R
             _ => {}
         }
     }
-    if preset != Preset::RustCli && (!ci.enabled || !has_strict_guardrails(config)) {
+    if preset != Preset::RustCli && (!ci.enabled() || !has_strict_guardrails(config)) {
         return Err(RenderPlanError(
             "library requires L3, disabled automatic dispatch and review, enabled CI and human merge".into(),
         ));
     }
-    if ci.enabled
-        && (ci.required_checks.len() != 1
-            || ci.required_checks[0].trim().is_empty()
-            || ci.commands.is_empty()
-            || ci.commands.len() != ci.step_names.len()
+    if ci.enabled()
+        && (ci.required_checks().len() != 1
+            || ci.required_checks()[0].trim().is_empty()
+            || ci.commands().is_empty()
+            || ci.commands().len() != ci.step_names().len()
             || ci
-                .commands
+                .commands()
                 .iter()
-                .chain(&ci.step_names)
+                .chain(ci.step_names())
                 .any(|value| value.trim().is_empty()))
     {
         return Err(RenderPlanError(
@@ -168,7 +168,7 @@ fn validate_generated_ci(config: &FactoryConfig, preset: Preset) -> Result<(), R
     }
     if preset == Preset::RustLibrary
         && ci.effective_implementation() == CiImplementation::Rust
-        && ci.commands != LIBRARY_COMMANDS
+        && ci.commands().as_slice() != LIBRARY_COMMANDS
     {
         return Err(RenderPlanError(
             "generated library CI requires the four fixed library commands in order".into(),
@@ -362,15 +362,15 @@ fn validate_existing_ci(config: &FactoryConfig) -> Result<(), RenderPlanError> {
         ));
     }
     let mut names = std::collections::BTreeSet::new();
-    if ci.required_checks.is_empty()
-        || ci.required_checks.iter().any(|name| {
+    if ci.required_checks().is_empty()
+        || ci.required_checks().iter().any(|name| {
             name.is_empty()
                 || name.trim() != name.as_str()
                 || name.chars().any(char::is_control)
                 || !names.insert(name.as_str())
         })
-        || !ci.commands.is_empty()
-        || !ci.step_names.is_empty()
+        || !ci.commands().is_empty()
+        || !ci.step_names().is_empty()
     {
         return Err(RenderPlanError("existing CI requires distinct literal required-check names and empty commands and step_names".into()));
     }

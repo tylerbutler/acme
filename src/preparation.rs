@@ -339,9 +339,9 @@ fn prepare_release_with_tools(
         .release_intent
         .as_ref()
         .filter(|module| {
-            module.enabled && module.implementation == ReleaseIntentImplementation::Changie
+            module.enabled && module.implementation() == ReleaseIntentImplementation::Changie
         })
-        .and_then(|module| module.changie.as_ref())
+        .and_then(crate::config::ReleaseIntentModuleConfig::changie)
         .ok_or_else(|| error("requires enabled Changie release intent"))?;
 
     let owned = required(&root, MANAGED_RECORD)?;

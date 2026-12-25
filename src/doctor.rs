@@ -763,8 +763,8 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
 
 fn uses_configurable_github_settings(config: &FactoryConfig) -> bool {
     config.modules.ci.as_ref().is_some_and(|ci| {
-        ci.management == CiManagement::Existing
-            || !matches!(ci.required_checks.as_slice(), [crate::config::RequiredCheck::Name(name)] if name == "CI")
+        ci.management() == CiManagement::Existing
+            || !matches!(ci.required_checks().as_slice(), [crate::config::RequiredCheck::Name(name)] if name == "CI")
     }) || config.github.as_ref().is_some_and(|github| {
         github.repository.is_some() || github.ruleset.is_some() || github.issue_forms.is_none()
     })
@@ -828,7 +828,7 @@ fn check_local_module_asset(
 fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
     let path = root.join(".github/workflows/ci.yml");
     let workflow = read_text(&path).unwrap_or_default();
-    let checks = &config.modules.ci.as_ref().unwrap().required_checks;
+    let checks = &config.modules.ci.as_ref().unwrap().required_checks();
     let checks_valid = !checks.is_empty()
         && checks
             .iter()
@@ -842,7 +842,7 @@ fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorRep
         "Review the CI workflow and acme.modules.ci.required_checks together.",
     );
 
-    let commands = &config.modules.ci.as_ref().unwrap().commands;
+    let commands = &config.modules.ci.as_ref().unwrap().commands();
     let commands_valid = !commands.is_empty()
         && commands
             .iter()

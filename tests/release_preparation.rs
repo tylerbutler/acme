@@ -73,8 +73,8 @@ impl Project {
         config.modules.intake.disable();
         config.modules.spec.disable();
         config.modules.build_cloud.disable();
-        config.modules.ci.as_mut().unwrap().commands = vec!["cargo test --locked".into()];
-        config.modules.ci.as_mut().unwrap().step_names = vec!["Tests".into()];
+        *config.modules.ci.as_mut().unwrap().commands_mut() = vec!["cargo test --locked".into()];
+        *config.modules.ci.as_mut().unwrap().step_names_mut() = vec!["Tests".into()];
         project.write("factory/factory.toml", &shared_config::document(&config));
         sync_repository_with_tools(&config, &project.0, false, None, &CheckedTool).unwrap();
         project.write(

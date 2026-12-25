@@ -561,240 +561,6 @@
         "version_files"
       ]
     },
-    "CiImplementation": {
-      "type": "string",
-      "enum": [
-        "rust",
-        "gleam",
-        "trellis_workspace"
-      ]
-    },
-    "CiManagement": {
-      "type": "string",
-      "enum": [
-        "generated",
-        "existing"
-      ]
-    },
-    "CiModuleConfig": {
-      "type": "object",
-      "properties": {
-        "commands": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "gleam": {
-          "$ref": "#/definitions/GleamCiConfig"
-        },
-        "implementation": {
-          "$ref": "#/definitions/CiImplementation"
-        },
-        "management": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/CiManagement"
-            }
-          ],
-          "default": "generated"
-        },
-        "project_checks": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/CiProjectCheck"
-          }
-        },
-        "required_checks": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/RequiredCheck"
-          },
-          "minItems": 1,
-          "uniqueItems": true
-        },
-        "rust": {
-          "$ref": "#/definitions/RustCiConfig"
-        },
-        "step_names": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "trellis_workspace": {
-          "$ref": "#/definitions/GleamCiConfig"
-        },
-        "workflows": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/CiReusableWorkflowCall"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "allOf": [
-        {
-          "else": {
-            "properties": {
-              "required_checks": {
-                "maxItems": 1
-              }
-            },
-            "required": [
-              "implementation"
-            ]
-          },
-          "if": {
-            "properties": {
-              "management": {
-                "const": "existing"
-              }
-            },
-            "required": [
-              "management"
-            ]
-          },
-          "then": {
-            "properties": {
-              "commands": {
-                "maxItems": 0
-              },
-              "step_names": {
-                "maxItems": 0
-              }
-            },
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "implementation"
-                  ]
-                },
-                {
-                  "required": [
-                    "rust"
-                  ]
-                },
-                {
-                  "required": [
-                    "gleam"
-                  ]
-                },
-                {
-                  "required": [
-                    "trellis_workspace"
-                  ]
-                },
-                {
-                  "required": [
-                    "project_checks"
-                  ]
-                },
-                {
-                  "required": [
-                    "workflows"
-                  ]
-                }
-              ]
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "implementation": {
-                "const": "rust"
-              }
-            },
-            "required": [
-              "implementation"
-            ]
-          },
-          "then": {
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "gleam"
-                  ]
-                },
-                {
-                  "required": [
-                    "trellis_workspace"
-                  ]
-                }
-              ]
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "implementation": {
-                "const": "gleam"
-              }
-            },
-            "required": [
-              "implementation"
-            ]
-          },
-          "then": {
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "rust"
-                  ]
-                },
-                {
-                  "required": [
-                    "trellis_workspace"
-                  ]
-                }
-              ]
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "implementation": {
-                "const": "trellis_workspace"
-              }
-            },
-            "required": [
-              "implementation"
-            ]
-          },
-          "then": {
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "rust"
-                  ]
-                },
-                {
-                  "required": [
-                    "gleam"
-                  ]
-                }
-              ]
-            }
-          }
-        }
-      ],
-      "required": [
-        "enabled",
-        "required_checks",
-        "commands",
-        "step_names"
-      ]
-    },
     "CiProjectCheck": {
       "type": "object",
       "properties": {
@@ -828,6 +594,16 @@
       "required": [
         "name",
         "path"
+      ]
+    },
+    "CiSettings": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ExistingCiConfig"
+        },
+        {
+          "$ref": "#/definitions/GeneratedCiConfig"
+        }
       ]
     },
     "CoordinatorConfig": {
@@ -902,6 +678,72 @@
       "type": "string",
       "enum": [
         "copilot"
+      ]
+    },
+    "ExistingCiConfig": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 0
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "management": {
+          "$ref": "#/definitions/ExistingCiManagement"
+        },
+        "required_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RequiredCheck"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "step_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "management",
+        "required_checks",
+        "commands",
+        "step_names"
+      ]
+    },
+    "ExistingCiManagement": {
+      "type": "string",
+      "enum": [
+        "existing"
+      ]
+    },
+    "GeneratedCiConfig": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/RustGeneratedCiConfig"
+        },
+        {
+          "$ref": "#/definitions/GleamGeneratedCiConfig"
+        },
+        {
+          "$ref": "#/definitions/TrellisGeneratedCiConfig"
+        }
+      ]
+    },
+    "GeneratedCiManagement": {
+      "type": "string",
+      "enum": [
+        "generated"
       ]
     },
     "GitHubConfig": {
@@ -1011,6 +853,75 @@
       },
       "additionalProperties": false
     },
+    "GleamCiImplementation": {
+      "type": "string",
+      "enum": [
+        "gleam"
+      ]
+    },
+    "GleamGeneratedCiConfig": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "gleam": {
+          "$ref": "#/definitions/GleamCiConfig"
+        },
+        "implementation": {
+          "$ref": "#/definitions/GleamCiImplementation"
+        },
+        "management": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GeneratedCiManagement"
+            }
+          ],
+          "default": "generated"
+        },
+        "project_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CiProjectCheck"
+          }
+        },
+        "required_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RequiredCheck"
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "step_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "workflows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CiReusableWorkflowCall"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "implementation",
+        "required_checks",
+        "commands",
+        "step_names"
+      ]
+    },
     "IntakeModuleConfig": {
       "type": "object",
       "properties": {
@@ -1023,14 +934,7 @@
         "roles": {
           "type": "array",
           "items": {
-            "enum": [
-              "admin",
-              "maintainer",
-              "maintain",
-              "write",
-              "triage",
-              "read"
-            ]
+            "$ref": "#/definitions/RepositoryRole"
           },
           "maxItems": 50,
           "minItems": 1
@@ -1136,7 +1040,7 @@
         }
       ]
     },
-    "Module_CiModuleConfig": {
+    "Module_CiSettings": {
       "anyOf": [
         {
           "type": "object",
@@ -1151,7 +1055,7 @@
           ]
         },
         {
-          "$ref": "#/definitions/CiModuleConfig"
+          "$ref": "#/definitions/CiSettings"
         }
       ]
     },
@@ -1317,7 +1221,7 @@
           "$ref": "#/definitions/Module_DisabledModuleConfig"
         },
         "ci": {
-          "$ref": "#/definitions/Module_CiModuleConfig"
+          "$ref": "#/definitions/Module_CiSettings"
         },
         "holdout": {
           "$ref": "#/definitions/Module_DisabledModuleConfig"
@@ -1408,31 +1312,17 @@
         "existing"
       ]
     },
-    "ReleaseImplementation": {
-      "type": "string",
-      "enum": [
-        "cargo_dist",
-        "rust_coordinated",
-        "trellis_hex"
-      ]
-    },
     "ReleaseIncludePath": {
       "type": "string",
       "minLength": 1,
       "pattern": "^[^./\\\\:\\x00-\\x1f\\x7f-\\x9f][^/\\\\:\\x00-\\x1f\\x7f-\\x9f]*(/[^./\\\\:\\x00-\\x1f\\x7f-\\x9f][^/\\\\:\\x00-\\x1f\\x7f-\\x9f]*)*$"
-    },
-    "ReleaseIntentImplementation": {
-      "type": "string",
-      "enum": [
-        "changie",
-        "trellis"
-      ]
     },
     "ReleaseIntentModuleConfig": {
       "type": "object",
       "properties": {
         "app_id_secret": {
           "type": "string",
+          "default": "RELEASE_APP_ID",
           "not": {
             "pattern": "^GITHUB_"
           },
@@ -1440,19 +1330,14 @@
         },
         "app_private_key_secret": {
           "type": "string",
+          "default": "RELEASE_APP_PRIVATE_KEY",
           "not": {
             "pattern": "^GITHUB_"
           },
           "pattern": "^[A-Z][A-Z0-9_]*$"
         },
-        "changie": {
-          "$ref": "#/definitions/ChangieReleaseIntentConfig"
-        },
         "enabled": {
           "type": "boolean"
-        },
-        "implementation": {
-          "$ref": "#/definitions/ReleaseIntentImplementation"
         },
         "runs_on": {
           "allOf": [
@@ -1461,48 +1346,92 @@
             }
           ],
           "default": "ubuntu-24.04"
-        },
-        "trellis": {
-          "$ref": "#/definitions/TrellisReleaseIntentConfig"
         }
       },
-      "additionalProperties": false,
       "oneOf": [
         {
+          "type": "object",
           "properties": {
+            "app_id_secret": {
+              "type": "string",
+              "default": "RELEASE_APP_ID",
+              "not": {
+                "pattern": "^GITHUB_"
+              },
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "app_private_key_secret": {
+              "type": "string",
+              "default": "RELEASE_APP_PRIVATE_KEY",
+              "not": {
+                "pattern": "^GITHUB_"
+              },
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "changie": {
+              "$ref": "#/definitions/ChangieReleaseIntentConfig"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
             "implementation": {
+              "type": "string",
               "const": "changie"
+            },
+            "runs_on": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/ReleaseRunner"
+                }
+              ],
+              "default": "ubuntu-24.04"
             }
           },
-          "not": {
-            "anyOf": [
-              {
-                "required": [
-                  "trellis"
-                ]
-              }
-            ]
-          },
+          "additionalProperties": false,
           "required": [
             "implementation",
             "changie"
           ]
         },
         {
+          "type": "object",
           "properties": {
+            "app_id_secret": {
+              "type": "string",
+              "default": "RELEASE_APP_ID",
+              "not": {
+                "pattern": "^GITHUB_"
+              },
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "app_private_key_secret": {
+              "type": "string",
+              "default": "RELEASE_APP_PRIVATE_KEY",
+              "not": {
+                "pattern": "^GITHUB_"
+              },
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
             "implementation": {
+              "type": "string",
               "const": "trellis"
+            },
+            "runs_on": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/ReleaseRunner"
+                }
+              ],
+              "default": "ubuntu-24.04"
+            },
+            "trellis": {
+              "$ref": "#/definitions/TrellisReleaseIntentConfig"
             }
           },
-          "not": {
-            "anyOf": [
-              {
-                "required": [
-                  "changie"
-                ]
-              }
-            ]
-          },
+          "additionalProperties": false,
           "required": [
             "implementation",
             "trellis"
@@ -1510,8 +1439,7 @@
         }
       ],
       "required": [
-        "enabled",
-        "implementation"
+        "enabled"
       ]
     },
     "ReleaseLabel": {
@@ -1523,94 +1451,66 @@
     "ReleaseModuleConfig": {
       "type": "object",
       "properties": {
-        "cargo_dist": {
-          "$ref": "#/definitions/CargoDistReleaseConfig"
-        },
         "enabled": {
           "type": "boolean"
-        },
-        "implementation": {
-          "$ref": "#/definitions/ReleaseImplementation"
-        },
-        "rust_coordinated": {
-          "$ref": "#/definitions/RustCoordinatedReleaseConfig"
-        },
-        "trellis_hex": {
-          "$ref": "#/definitions/TrellisHexReleaseConfig"
         }
       },
-      "additionalProperties": false,
       "oneOf": [
         {
+          "type": "object",
           "properties": {
+            "cargo_dist": {
+              "$ref": "#/definitions/CargoDistReleaseConfig"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
             "implementation": {
+              "type": "string",
               "const": "cargo_dist"
             }
           },
-          "not": {
-            "anyOf": [
-              {
-                "required": [
-                  "rust_coordinated"
-                ]
-              },
-              {
-                "required": [
-                  "trellis_hex"
-                ]
-              }
-            ]
-          },
+          "additionalProperties": false,
           "required": [
             "implementation",
             "cargo_dist"
           ]
         },
         {
+          "type": "object",
           "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
             "implementation": {
+              "type": "string",
               "const": "rust_coordinated"
+            },
+            "rust_coordinated": {
+              "$ref": "#/definitions/RustCoordinatedReleaseConfig"
             }
           },
-          "not": {
-            "anyOf": [
-              {
-                "required": [
-                  "cargo_dist"
-                ]
-              },
-              {
-                "required": [
-                  "trellis_hex"
-                ]
-              }
-            ]
-          },
+          "additionalProperties": false,
           "required": [
             "implementation",
             "rust_coordinated"
           ]
         },
         {
+          "type": "object",
           "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
             "implementation": {
+              "type": "string",
               "const": "trellis_hex"
+            },
+            "trellis_hex": {
+              "$ref": "#/definitions/TrellisHexReleaseConfig"
             }
           },
-          "not": {
-            "anyOf": [
-              {
-                "required": [
-                  "cargo_dist"
-                ]
-              },
-              {
-                "required": [
-                  "rust_coordinated"
-                ]
-              }
-            ]
-          },
+          "additionalProperties": false,
           "required": [
             "implementation",
             "trellis_hex"
@@ -1618,8 +1518,7 @@
         }
       ],
       "required": [
-        "enabled",
-        "implementation"
+        "enabled"
       ]
     },
     "ReleaseRunner": {
@@ -1634,6 +1533,17 @@
       "type": "string",
       "enum": [
         "mise"
+      ]
+    },
+    "RepositoryRole": {
+      "type": "string",
+      "enum": [
+        "admin",
+        "maintainer",
+        "maintain",
+        "write",
+        "triage",
+        "read"
       ]
     },
     "RequiredCheck": {
@@ -1759,6 +1669,12 @@
       },
       "additionalProperties": false
     },
+    "RustCiImplementation": {
+      "type": "string",
+      "enum": [
+        "rust"
+      ]
+    },
     "RustCoordinatedReleaseConfig": {
       "type": "object",
       "properties": {
@@ -1774,6 +1690,7 @@
         },
         "crates_io_token_secret": {
           "type": "string",
+          "default": "CARGO_REGISTRY_TOKEN",
           "not": {
             "pattern": "^GITHUB_"
           },
@@ -1849,6 +1766,69 @@
         }
       ]
     },
+    "RustGeneratedCiConfig": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "implementation": {
+          "$ref": "#/definitions/RustCiImplementation"
+        },
+        "management": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GeneratedCiManagement"
+            }
+          ],
+          "default": "generated"
+        },
+        "project_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CiProjectCheck"
+          }
+        },
+        "required_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RequiredCheck"
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "rust": {
+          "$ref": "#/definitions/RustCiConfig"
+        },
+        "step_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "workflows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CiReusableWorkflowCall"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "implementation",
+        "required_checks",
+        "commands",
+        "step_names"
+      ]
+    },
     "SettingMode": {
       "type": "string",
       "enum": [
@@ -1880,11 +1860,81 @@
         "acme"
       ]
     },
+    "TrellisCiImplementation": {
+      "type": "string",
+      "enum": [
+        "trellis_workspace"
+      ]
+    },
+    "TrellisGeneratedCiConfig": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "implementation": {
+          "$ref": "#/definitions/TrellisCiImplementation"
+        },
+        "management": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GeneratedCiManagement"
+            }
+          ],
+          "default": "generated"
+        },
+        "project_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CiProjectCheck"
+          }
+        },
+        "required_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RequiredCheck"
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "step_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "trellis_workspace": {
+          "$ref": "#/definitions/GleamCiConfig"
+        },
+        "workflows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CiReusableWorkflowCall"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "implementation",
+        "required_checks",
+        "commands",
+        "step_names"
+      ]
+    },
     "TrellisHexReleaseConfig": {
       "type": "object",
       "properties": {
         "app_id_secret": {
           "type": "string",
+          "default": "RELEASE_APP_ID",
           "not": {
             "pattern": "^GITHUB_"
           },
@@ -1892,6 +1942,7 @@
         },
         "app_private_key_secret": {
           "type": "string",
+          "default": "RELEASE_APP_PRIVATE_KEY",
           "not": {
             "pattern": "^GITHUB_"
           },
@@ -1899,6 +1950,7 @@
         },
         "hex_api_key_secret": {
           "type": "string",
+          "default": "HEX_API_KEY",
           "not": {
             "pattern": "^GITHUB_"
           },

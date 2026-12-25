@@ -6,8 +6,20 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod ci;
+mod constraints;
 mod schema;
 mod selection;
+pub use ci::{
+    CiModuleConfig, CiSettings, ExistingCiConfig, ExistingCiManagement, GeneratedCiConfig,
+    GeneratedCiManagement, GleamCiImplementation, GleamGeneratedCiConfig, RustCiImplementation,
+    RustGeneratedCiConfig, TrellisCiImplementation, TrellisGeneratedCiConfig,
+};
+use constraints::{
+    agent_secret_schema, branch_schema, changie_title_schema, close_flattened_variants,
+    coordinated_release_schema, coverage_schema, hint_schema, release_secret_schema,
+    version_files_schema, versions_schema,
+};
 pub use selection::{Module, ModuleSettings};
 
 #[derive(Debug, Eq, Serialize)]
@@ -326,7 +338,7 @@ impl FactoryConfig {
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
         }
         let changie = modules.release_intent.as_ref().is_some_and(|module| {
-            module.enabled && module.implementation == ReleaseIntentImplementation::Changie
+            module.enabled && module.implementation() == ReleaseIntentImplementation::Changie
         });
         if changie
             && modules.release.enabled()
@@ -709,7 +721,7 @@ impl FactoryConfig {
                 .and_then(|ruleset| ruleset.required_review_thread_resolution)
                 .unwrap_or(true),
             required_status_checks: self.modules.ci.as_ref().map_or_else(Vec::new, |ci| {
-                ci.required_checks
+                ci.required_checks()
                     .iter()
                     .map(RequiredCheck::effective)
                     .collect()
@@ -830,6 +842,7 @@ pub struct BudgetConfig {
 #[serde(deny_unknown_fields)]
 pub struct EngineConfig {
     pub provider: EngineProvider,
+    #[schemars(schema_with = "agent_secret_schema")]
     pub inference_token_secret: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ModelId")]
@@ -844,6 +857,7 @@ pub struct EngineConfig {
 pub struct BuildCloudEngineConfig {
     pub provider: EngineProvider,
     pub builder_model: ModelId,
+    #[schemars(schema_with = "agent_secret_schema")]
     pub inference_token_secret: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ModelId")]
@@ -974,10 +988,9 @@ pub struct ToggleModuleConfig {
 #[serde(deny_unknown_fields)]
 pub struct IssueManagementConfig {
     pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "std::num::NonZeroU32")]
-    pub report_issue: Option<std::num::NonZeroU32>,
+    pub report_issue: std::num::NonZeroU32,
     #[serde(default)]
+    #[schemars(schema_with = "coverage_schema")]
     pub coverage: std::collections::BTreeMap<String, std::num::NonZeroU32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "WeeklySchedule")]
@@ -997,9 +1010,6 @@ pub struct WeeklySchedule {
 
 impl IssueManagementConfig {
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.report_issue.is_none() {
-            return Err("enabled issue_management requires a positive report_issue".into());
-        }
         if self
             .schedule
             .as_ref()
@@ -1030,22 +1040,26 @@ impl IssueManagementConfig {
 
 #[allow(clippy::ref_option)]
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[schemars(transform = close_flattened_variants)]
 pub struct ReleaseIntentModuleConfig {
     pub enabled: bool,
-    pub implementation: ReleaseIntentImplementation,
     #[serde(default = "default_release_app_id_secret")]
+    #[schemars(schema_with = "release_secret_schema")]
     pub app_id_secret: String,
     #[serde(default = "default_release_app_private_key_secret")]
+    #[schemars(schema_with = "release_secret_schema")]
     pub app_private_key_secret: String,
     #[serde(default)]
     pub runs_on: ReleaseRunner,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "ChangieReleaseIntentConfig")]
-    pub changie: Option<ChangieReleaseIntentConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "TrellisReleaseIntentConfig")]
-    pub trellis: Option<TrellisReleaseIntentConfig>,
+    #[serde(flatten)]
+    pub settings: ReleaseIntentSettings,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(tag = "implementation", rename_all = "lowercase", deny_unknown_fields)]
+pub enum ReleaseIntentSettings {
+    Changie { changie: ChangieReleaseIntentConfig },
+    Trellis { trellis: TrellisReleaseIntentConfig },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1084,6 +1098,7 @@ pub enum TrellisReleaseMode {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChangieReleaseIntentConfig {
+    #[schemars(schema_with = "version_files_schema")]
     pub version_files: Vec<String>,
     #[serde(default = "default_true")]
     pub update_cargo_lock: bool,
@@ -1091,9 +1106,10 @@ pub struct ChangieReleaseIntentConfig {
     #[schemars(with = "String")]
     pub prepare_command: Option<String>,
     #[serde(default = "default_pr_title_template")]
+    #[schemars(schema_with = "changie_title_schema")]
     pub pr_title_template: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String")]
+    #[schemars(schema_with = "hint_schema")]
     pub missing_entry_hint: Option<String>,
     #[serde(default)]
     pub version_source: ReleaseVersionSource,
@@ -1104,8 +1120,10 @@ pub struct ChangieReleaseIntentConfig {
 pub struct TrellisReleaseIntentConfig {
     pub release_mode: TrellisReleaseMode,
     #[serde(default = "default_base_branch")]
+    #[schemars(schema_with = "branch_schema")]
     pub base_branch: String,
     #[serde(default = "default_release_branch")]
+    #[schemars(schema_with = "branch_schema")]
     pub release_branch: String,
     #[serde(default)]
     pub version_source: ReleaseVersionSource,
@@ -1136,31 +1154,37 @@ fn default_release_branch() -> String {
 }
 
 impl ReleaseIntentModuleConfig {
+    #[must_use]
+    pub const fn implementation(&self) -> ReleaseIntentImplementation {
+        match self.settings {
+            ReleaseIntentSettings::Changie { .. } => ReleaseIntentImplementation::Changie,
+            ReleaseIntentSettings::Trellis { .. } => ReleaseIntentImplementation::Trellis,
+        }
+    }
+
+    #[must_use]
+    pub const fn changie(&self) -> Option<&ChangieReleaseIntentConfig> {
+        match &self.settings {
+            ReleaseIntentSettings::Changie { changie } => Some(changie),
+            ReleaseIntentSettings::Trellis { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn trellis(&self) -> Option<&TrellisReleaseIntentConfig> {
+        match &self.settings {
+            ReleaseIntentSettings::Trellis { trellis } => Some(trellis),
+            ReleaseIntentSettings::Changie { .. } => None,
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
         validate_secret_name("app_id_secret", &self.app_id_secret)?;
         validate_secret_name("app_private_key_secret", &self.app_private_key_secret)?;
 
-        match self.implementation {
-            ReleaseIntentImplementation::Changie => {
-                if self.trellis.is_some() {
-                    return Err("Changie release intent must not define a trellis table".to_owned());
-                }
-                let changie = self
-                    .changie
-                    .as_ref()
-                    .ok_or_else(|| "Changie release intent requires a changie table".to_owned())?;
-                changie.validate()
-            }
-            ReleaseIntentImplementation::Trellis => {
-                if self.changie.is_some() {
-                    return Err("Trellis release intent must not define a changie table".to_owned());
-                }
-                let trellis = self
-                    .trellis
-                    .as_ref()
-                    .ok_or_else(|| "Trellis release intent requires a trellis table".to_owned())?;
-                trellis.validate()
-            }
+        match &self.settings {
+            ReleaseIntentSettings::Changie { changie } => changie.validate(),
+            ReleaseIntentSettings::Trellis { trellis } => trellis.validate(),
         }
     }
 }
@@ -1305,8 +1329,20 @@ pub struct IntakeModuleConfig {
     pub enabled: bool,
     pub staged: bool,
     pub workflow_enabled: bool,
+    #[schemars(with = "Vec<RepositoryRole>", length(min = 1, max = 50))]
     pub roles: Vec<String>,
     pub engine: EngineConfig,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum RepositoryRole {
+    Admin,
+    Maintainer,
+    Maintain,
+    Write,
+    Triage,
+    Read,
 }
 
 pub type SpecModuleConfig = ToggleModuleConfig;
@@ -1319,58 +1355,28 @@ pub struct BuildCloudModuleConfig {
     pub staged: bool,
     pub workflow_enabled: bool,
     pub assignment_enabled: bool,
+    #[schemars(schema_with = "agent_secret_schema")]
     pub assignment_token_secret: String,
     pub token_configured: bool,
     pub token_verified: bool,
+    #[schemars(range(min = 1, max = 1))]
     pub max_repositories: u32,
+    #[schemars(range(min = 1, max = 1))]
     pub max_pull_requests: u32,
+    #[schemars(range(min = 1, max = 59))]
     pub target_minutes: u32,
     pub engine: BuildCloudEngineConfig,
-}
-
-#[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct CiModuleConfig {
-    pub enabled: bool,
-    #[serde(default)]
-    pub management: CiManagement,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "CiImplementation")]
-    pub implementation: Option<CiImplementation>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "RustCiConfig")]
-    pub rust: Option<RustCiConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "GleamCiConfig")]
-    pub gleam: Option<GleamCiConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "GleamCiConfig")]
-    pub trellis_workspace: Option<GleamCiConfig>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub project_checks: Vec<CiProjectCheck>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub workflows: Vec<CiReusableWorkflowCall>,
-    pub required_checks: Vec<RequiredCheck>,
-    pub commands: Vec<String>,
-    pub step_names: Vec<String>,
 }
 
 impl CiModuleConfig {
     #[must_use]
     pub fn effective_implementation(&self) -> CiImplementation {
-        self.implementation.unwrap_or(CiImplementation::Rust)
+        self.implementation().unwrap_or(CiImplementation::Rust)
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.management == CiManagement::Existing
-            && (self.implementation.is_some()
-                || self.rust.is_some()
-                || self.gleam.is_some()
-                || self.trellis_workspace.is_some()
-                || !self.project_checks.is_empty()
-                || !self.workflows.is_empty()
-                || !self.commands.is_empty()
-                || !self.step_names.is_empty())
+        if self.management() == CiManagement::Existing
+            && (!self.commands().is_empty() || !self.step_names().is_empty())
         {
             return Err(
                 "acme.modules.ci: existing CI requires empty commands and step_names and no implementation, rust, gleam, trellis_workspace, project_checks or workflows"
@@ -1378,16 +1384,13 @@ impl CiModuleConfig {
             );
         }
         let implementation = self.effective_implementation();
-        if self.management == CiManagement::Generated && self.implementation.is_none() {
-            return Err("acme.modules.ci.implementation is required for generated CI".into());
-        }
-        if self.required_checks.is_empty()
-            || self.management == CiManagement::Generated && self.required_checks.len() != 1
+        if self.required_checks().is_empty()
+            || self.management() == CiManagement::Generated && self.required_checks().len() != 1
         {
             return Err("acme.modules.ci.required_checks must be nonempty; generated CI requires exactly one check".into());
         }
         let mut contexts = std::collections::BTreeSet::new();
-        for check in &self.required_checks {
+        for check in self.required_checks() {
             if !valid_setting_name(check.as_str()) {
                 return Err("acme.modules.ci.required_checks.context must be nonempty without edge whitespace or controls".into());
             }
@@ -1400,16 +1403,7 @@ impl CiModuleConfig {
                 );
             }
         }
-        if self.rust.is_some() && implementation != CiImplementation::Rust
-            || self.gleam.is_some() && implementation != CiImplementation::Gleam
-            || self.trellis_workspace.is_some()
-                && implementation != CiImplementation::TrellisWorkspace
-        {
-            return Err(
-                "acme.modules.ci: only the options table matching implementation is allowed".into(),
-            );
-        }
-        if let Some(msrv) = self.rust.as_ref().and_then(|rust| rust.msrv.as_ref()) {
+        if let Some(msrv) = self.rust().and_then(|rust| rust.msrv.as_ref()) {
             if implementation != CiImplementation::Rust {
                 return Err("ci.msrv is valid only for Rust CI".to_owned());
             }
@@ -1419,7 +1413,7 @@ impl CiModuleConfig {
                 );
             }
         }
-        if let Some(gleam) = self.gleam.as_ref().or(self.trellis_workspace.as_ref()) {
+        if let Some(gleam) = self.gleam() {
             if !matches!(
                 implementation,
                 CiImplementation::Gleam | CiImplementation::TrellisWorkspace
@@ -1429,11 +1423,11 @@ impl CiModuleConfig {
             validate_version_list("ci.gleam.erlang_versions", &gleam.erlang_versions)?;
             validate_version_list("ci.gleam.node_versions", &gleam.node_versions)?;
         }
-        for check in &self.project_checks {
+        for check in self.project_checks() {
             validate_ci_plain_string("ci.project_checks.name", &check.name)?;
             validate_ci_plain_string("ci.project_checks.command", &check.command)?;
         }
-        for workflow in &self.workflows {
+        for workflow in self.workflows() {
             validate_ci_plain_string("ci.workflows.name", &workflow.name)?;
             validate_local_reusable_workflow(&workflow.path)?;
             if let Some(ref_input) = &workflow.ref_input {
@@ -1451,6 +1445,7 @@ impl CiModuleConfig {
 pub struct RustCiConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
+    #[schemars(regex(pattern = r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?$"))]
     pub msrv: Option<String>,
 }
 
@@ -1528,8 +1523,10 @@ pub enum CiImplementation {
 #[serde(deny_unknown_fields)]
 pub struct GleamCiConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(schema_with = "versions_schema")]
     pub erlang_versions: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(schema_with = "versions_schema")]
     pub node_versions: Vec<String>,
 }
 
@@ -1659,22 +1656,26 @@ pub struct ReviewModuleConfig {
     #[schemars(with = "ReviewEngineConfig")]
     pub engine: Option<ReviewEngineConfig>,
 }
-#[derive(Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[schemars(transform = close_flattened_variants)]
 pub struct ReleaseModuleConfig {
     pub enabled: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "ReleaseImplementation")]
-    pub implementation: Option<ReleaseImplementation>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "CargoDistReleaseConfig")]
-    pub cargo_dist: Option<CargoDistReleaseConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "RustCoordinatedReleaseConfig")]
-    pub rust_coordinated: Option<RustCoordinatedReleaseConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "TrellisHexReleaseConfig")]
-    pub trellis_hex: Option<TrellisHexReleaseConfig>,
+    #[serde(flatten)]
+    pub settings: ReleaseSettings,
+}
+
+#[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(tag = "implementation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReleaseSettings {
+    CargoDist {
+        cargo_dist: CargoDistReleaseConfig,
+    },
+    RustCoordinated {
+        rust_coordinated: RustCoordinatedReleaseConfig,
+    },
+    TrellisHex {
+        trellis_hex: TrellisHexReleaseConfig,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1722,6 +1723,39 @@ impl ReleaseTarget {
 
 impl ReleaseModuleConfig {
     #[must_use]
+    pub const fn implementation(&self) -> ReleaseImplementation {
+        match self.settings {
+            ReleaseSettings::CargoDist { .. } => ReleaseImplementation::CargoDist,
+            ReleaseSettings::RustCoordinated { .. } => ReleaseImplementation::RustCoordinated,
+            ReleaseSettings::TrellisHex { .. } => ReleaseImplementation::TrellisHex,
+        }
+    }
+
+    #[must_use]
+    pub const fn cargo_dist(&self) -> Option<&CargoDistReleaseConfig> {
+        match &self.settings {
+            ReleaseSettings::CargoDist { cargo_dist } => Some(cargo_dist),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn rust_coordinated(&self) -> Option<&RustCoordinatedReleaseConfig> {
+        match &self.settings {
+            ReleaseSettings::RustCoordinated { rust_coordinated } => Some(rust_coordinated),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn trellis_hex(&self) -> Option<&TrellisHexReleaseConfig> {
+        match &self.settings {
+            ReleaseSettings::TrellisHex { trellis_hex } => Some(trellis_hex),
+            _ => None,
+        }
+    }
+
+    #[must_use]
     pub fn effective_targets(&self) -> Vec<ReleaseTarget> {
         ReleaseTarget::ALL.to_vec()
     }
@@ -1732,30 +1766,14 @@ impl ReleaseModuleConfig {
         languages: &[String],
         bypass_actors: &[BypassActorConfig],
     ) -> Result<(), &'static str> {
-        if self.implementation != Some(ReleaseImplementation::CargoDist)
-            && self.cargo_dist.is_some()
-            || self.implementation != Some(ReleaseImplementation::RustCoordinated)
-                && self.rust_coordinated.is_some()
-            || self.implementation != Some(ReleaseImplementation::TrellisHex)
-                && self.trellis_hex.is_some()
-        {
-            return Err(
-                "acme.modules.release permits only the options table matching implementation",
-            );
-        }
-        match self.implementation {
-            Some(ReleaseImplementation::CargoDist) => {
+        match self.implementation() {
+            ReleaseImplementation::CargoDist => {
                 self.validate_cargo_dist(profile, languages, bypass_actors)
             }
-            Some(ReleaseImplementation::RustCoordinated) => {
+            ReleaseImplementation::RustCoordinated => {
                 self.validate_rust_coordinated(profile, languages)
             }
-            Some(ReleaseImplementation::TrellisHex) => {
-                self.validate_trellis_hex(profile, languages)
-            }
-            None => Err(
-                "acme.modules.release.implementation is required; select cargo_dist, rust_coordinated, or trellis_hex",
-            ),
+            ReleaseImplementation::TrellisHex => self.validate_trellis_hex(profile, languages),
         }
     }
 
@@ -1765,12 +1783,6 @@ impl ReleaseModuleConfig {
         languages: &[String],
         bypass_actors: &[BypassActorConfig],
     ) -> Result<(), &'static str> {
-        if self.rust_coordinated.is_some() || self.trellis_hex.is_some() {
-            return Err("cargo-dist release must not set rust_coordinated or trellis_hex");
-        }
-        if self.cargo_dist.is_none() {
-            return Err("acme.modules.release.cargo_dist is required");
-        }
         if self.enabled
             && (profile != "cli" || !matches!(languages, [language] if language == "rust"))
         {
@@ -1789,11 +1801,6 @@ impl ReleaseModuleConfig {
         profile: &str,
         languages: &[String],
     ) -> Result<(), &'static str> {
-        if self.trellis_hex.is_some() || self.cargo_dist.is_some() {
-            return Err(
-                "rust_coordinated release must not set trellis_hex, release_label, or top-level dist_config",
-            );
-        }
         if self.enabled
             && (!matches!(profile, "cli" | "library")
                 || !matches!(languages, [language] if language == "rust"))
@@ -1801,8 +1808,7 @@ impl ReleaseModuleConfig {
             return Err("rust_coordinated release requires a Rust CLI or Rust library");
         }
         let coordinated = self
-            .rust_coordinated
-            .as_ref()
+            .rust_coordinated()
             .ok_or("rust_coordinated release requires a rust_coordinated table")?;
         if !coordinated.crates_io && coordinated.cargo_dist.is_none() {
             return Err(
@@ -1848,15 +1854,11 @@ impl ReleaseModuleConfig {
         profile: &str,
         languages: &[String],
     ) -> Result<(), &'static str> {
-        if self.rust_coordinated.is_some() || self.cargo_dist.is_some() {
-            return Err("trellis_hex release must not set cargo-dist or rust_coordinated fields");
-        }
         if self.enabled && (profile != "library" || !languages.iter().any(|lang| lang == "gleam")) {
             return Err("trellis_hex release requires a Gleam or mixed Gleam/Rust library");
         }
         let hex = self
-            .trellis_hex
-            .as_ref()
+            .trellis_hex()
             .ok_or("trellis_hex release requires a trellis_hex table")?;
         if validate_secret_name("hex_api_key_secret", &hex.hex_api_key_secret).is_err()
             || validate_secret_name("app_id_secret", &hex.app_id_secret).is_err()
@@ -1884,6 +1886,7 @@ fn default_crates_io_token_secret() -> Option<String> {
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = coordinated_release_schema)]
 pub struct RustCoordinatedReleaseConfig {
     #[serde(default = "default_crates_io_enabled")]
     pub crates_io: bool,
@@ -1891,7 +1894,7 @@ pub struct RustCoordinatedReleaseConfig {
         default = "default_crates_io_token_secret",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "String")]
+    #[schemars(schema_with = "release_secret_schema")]
     pub crates_io_token_secret: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ReleaseDistConfig")]
@@ -1916,10 +1919,13 @@ pub struct TrellisHexReleaseConfig {
     #[serde(default)]
     pub workspace: bool,
     #[serde(default = "default_hex_api_key_secret")]
+    #[schemars(schema_with = "release_secret_schema")]
     pub hex_api_key_secret: String,
     #[serde(default = "default_release_app_id_secret")]
+    #[schemars(schema_with = "release_secret_schema")]
     pub app_id_secret: String,
     #[serde(default = "default_release_app_private_key_secret")]
+    #[schemars(schema_with = "release_secret_schema")]
     pub app_private_key_secret: String,
     #[serde(default)]
     pub lockfile_refresh: bool,
@@ -2118,11 +2124,19 @@ module_settings!(
     IssueManagementConfig,
     IntakeModuleConfig,
     BuildCloudModuleConfig,
-    CiModuleConfig,
     MergeModuleConfig,
     ReleaseModuleConfig,
     ReleaseIntentModuleConfig,
 );
+
+impl ModuleSettings for CiModuleConfig {
+    fn enabled(&self) -> bool {
+        self.enabled()
+    }
+    fn set_enabled(&mut self, enabled: bool) {
+        *self.enabled_mut() = enabled;
+    }
+}
 
 impl ModuleSettings for ToggleModuleConfig {
     fn enabled(&self) -> bool {
@@ -2164,7 +2178,7 @@ impl Module<CiModuleConfig> {
     #[must_use]
     pub fn management(&self) -> CiManagement {
         self.as_ref()
-            .map_or(CiManagement::Generated, |ci| ci.management)
+            .map_or(CiManagement::Generated, CiModuleConfig::management)
     }
 
     pub fn effective_implementation(&self) -> CiImplementation {
@@ -2179,31 +2193,30 @@ impl Module<ReleaseModuleConfig> {
     #[must_use]
     pub fn rust_coordinated(&self) -> Option<&RustCoordinatedReleaseConfig> {
         self.as_ref()
-            .and_then(|release| release.rust_coordinated.as_ref())
+            .and_then(ReleaseModuleConfig::rust_coordinated)
     }
 
     #[must_use]
     pub fn trellis_hex(&self) -> Option<&TrellisHexReleaseConfig> {
-        self.as_ref()
-            .and_then(|release| release.trellis_hex.as_ref())
+        self.as_ref().and_then(ReleaseModuleConfig::trellis_hex)
     }
 
     #[must_use]
     pub fn implementation(&self) -> Option<ReleaseImplementation> {
-        self.as_ref().and_then(|release| release.implementation)
+        self.as_ref().map(ReleaseModuleConfig::implementation)
     }
 
     #[must_use]
     pub fn release_label(&self) -> Option<&ReleaseLabel> {
         self.as_ref()
-            .and_then(|release| release.cargo_dist.as_ref())
+            .and_then(ReleaseModuleConfig::cargo_dist)
             .map(|options| &options.release_label)
     }
 
     #[must_use]
     pub fn automatic_handoff_enabled(&self) -> bool {
         self.active()
-            .and_then(|release| release.cargo_dist.as_ref())
+            .and_then(ReleaseModuleConfig::cargo_dist)
             .is_some_and(|options| options.automatic_handoff_enabled)
     }
 }

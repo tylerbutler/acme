@@ -1,5 +1,9 @@
+use acme::config as config_types;
 use acme::render::{TemplateInputs, build_render_plan, build_render_plan_with_catalog};
 use acme::{ConfigBinding, FactoryConfig, ModuleAsset, builtin_modules};
+
+#[path = "support/ci.rs"]
+mod ci_fixture;
 
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 
@@ -114,11 +118,15 @@ fn explicit_generated_management_preserves_the_cli_plan() {
 fn cli_existing_ci_uses_empty_inventory_and_literal_required_check_contexts() {
     let mut input = config();
     input.profile = "cli".into();
-    input.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
-    input.modules.ci.as_mut().unwrap().implementation = None;
-    input.modules.ci.as_mut().unwrap().required_checks = vec!["test".into(), "MSRV / Linux".into()];
-    input.modules.ci.as_mut().unwrap().commands.clear();
-    input.modules.ci.as_mut().unwrap().step_names.clear();
+    ci_fixture::management(
+        input.modules.ci.as_mut().unwrap(),
+        acme::config::CiManagement::Existing,
+    );
+
+    *input.modules.ci.as_mut().unwrap().required_checks_mut() =
+        vec!["test".into(), "MSRV / Linux".into()];
+    input.modules.ci.as_mut().unwrap().commands_mut().clear();
+    input.modules.ci.as_mut().unwrap().step_names_mut().clear();
     let plan = build_render_plan(&input).unwrap();
     assert!(plan.modules.iter().any(|module| module.name == "ci"));
     assert!(plan.outputs.iter().all(|output| !matches!(
@@ -156,15 +164,18 @@ fn cli_existing_ci_uses_empty_inventory_and_literal_required_check_contexts() {
 fn library_generated_mode_plans_ci_and_ruleset_without_filesystem_access() {
     let mut input = config();
     input.profile = "library".into();
-    input.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Generated;
-    input.modules.ci.as_mut().unwrap().required_checks = vec!["CI".into()];
-    input.modules.ci.as_mut().unwrap().commands = vec![
+    ci_fixture::management(
+        input.modules.ci.as_mut().unwrap(),
+        acme::config::CiManagement::Generated,
+    );
+    *input.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into()];
+    *input.modules.ci.as_mut().unwrap().commands_mut() = vec![
         "cargo fmt --all -- --check".to_owned(),
         "cargo clippy --locked --all-targets --all-features -- -D warnings".to_owned(),
         "cargo test --locked --all-features".to_owned(),
         "cargo doc --locked --no-deps --all-features".to_owned(),
     ];
-    input.modules.ci.as_mut().unwrap().step_names = vec![
+    *input.modules.ci.as_mut().unwrap().step_names_mut() = vec![
         "Check formatting".to_owned(),
         "Run clippy".to_owned(),
         "Run tests".to_owned(),
@@ -195,12 +206,15 @@ fn library_generated_mode_plans_ci_and_ruleset_without_filesystem_access() {
 fn library_existing_mode_selects_ci_with_empty_output_inventory_and_multiple_checks() {
     let mut input = config();
     input.profile = "library".into();
-    input.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
-    input.modules.ci.as_mut().unwrap().implementation = None;
-    input.modules.ci.as_mut().unwrap().required_checks =
+    ci_fixture::management(
+        input.modules.ci.as_mut().unwrap(),
+        acme::config::CiManagement::Existing,
+    );
+
+    *input.modules.ci.as_mut().unwrap().required_checks_mut() =
         vec!["CI".into(), "MSRV".into(), "Docs".into()];
-    input.modules.ci.as_mut().unwrap().commands.clear();
-    input.modules.ci.as_mut().unwrap().step_names.clear();
+    input.modules.ci.as_mut().unwrap().commands_mut().clear();
+    input.modules.ci.as_mut().unwrap().step_names_mut().clear();
     input.modules.intake.disable();
     input.modules.issue_forms = acme::config::Module::Absent;
     input.github = None;
@@ -333,20 +347,20 @@ fn plan_is_stable_and_orders_modules_paths_and_template_inputs() {
 #[test]
 fn mapped_fields_reach_only_their_template_inputs() {
     let mut config = config();
-    config.modules.ci.as_mut().unwrap().required_checks = vec!["Quality".into()];
+    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["Quality".into()];
     config
         .modules
         .ci
         .as_mut()
         .unwrap()
-        .commands
+        .commands_mut()
         .push("echo extra".to_owned());
     config
         .modules
         .ci
         .as_mut()
         .unwrap()
-        .step_names
+        .step_names_mut()
         .push("Extra check".to_owned());
     config.modules.merge.as_mut().unwrap().required_approvals = 2;
     config
@@ -508,15 +522,15 @@ fn invalid_ci_inputs_fail_before_a_plan_is_returned() {
         vec![String::new()],
     ] {
         let mut config = config();
-        config.modules.ci.as_mut().unwrap().required_checks =
+        *config.modules.ci.as_mut().unwrap().required_checks_mut() =
             checks.into_iter().map(Into::into).collect();
         assert!(build_render_plan(&config).is_err());
     }
     let mut config = config();
-    config.modules.ci.as_mut().unwrap().step_names.pop();
+    config.modules.ci.as_mut().unwrap().step_names_mut().pop();
     assert!(build_render_plan(&config).is_err());
-    config.modules.ci.as_mut().unwrap().commands.clear();
-    config.modules.ci.as_mut().unwrap().step_names.clear();
+    config.modules.ci.as_mut().unwrap().commands_mut().clear();
+    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
     assert!(build_render_plan(&config).is_err());
 }
 
@@ -637,11 +651,13 @@ fn dependency_order_places_a_provider_before_its_consumer() {
 #[test]
 fn external_ci_provider_preserves_required_checks_in_ruleset_inputs() {
     let mut config = config();
-    config.modules.ci.as_mut().unwrap().management = acme::config::CiManagement::Existing;
-    config.modules.ci.as_mut().unwrap().implementation = None;
-    config.modules.ci.as_mut().unwrap().implementation = None;
-    config.modules.ci.as_mut().unwrap().commands.clear();
-    config.modules.ci.as_mut().unwrap().step_names.clear();
+    ci_fixture::management(
+        config.modules.ci.as_mut().unwrap(),
+        acme::config::CiManagement::Existing,
+    );
+
+    config.modules.ci.as_mut().unwrap().commands_mut().clear();
+    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
     let plan = build_render_plan(&config).unwrap();
     assert!(!plan.outputs.iter().any(|output| output.module == "ci"));
     let ruleset = plan
@@ -663,6 +679,12 @@ fn external_ci_provider_preserves_required_checks_in_ruleset_inputs() {
         ["CI"]
     );
 
-    config.modules.ci.as_mut().unwrap().required_checks.clear();
+    config
+        .modules
+        .ci
+        .as_mut()
+        .unwrap()
+        .required_checks_mut()
+        .clear();
     assert!(build_render_plan(&config).is_err());
 }

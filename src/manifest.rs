@@ -85,7 +85,7 @@ pub fn resolve_dependencies<'a>(
                 .release_intent
                 .as_ref()
                 .filter(|module| module.enabled)
-                .map(|module| match module.implementation {
+                .map(|module| match module.implementation() {
                     ReleaseIntentImplementation::Changie => "changie",
                     ReleaseIntentImplementation::Trellis => "trellis",
                 }),

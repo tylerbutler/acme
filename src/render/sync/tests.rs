@@ -1,4 +1,5 @@
 use super::*;
+use crate::ci_fixture;
 use crate::render::build_render_plan;
 use crate::{BuiltinModule, ModuleAsset};
 
@@ -360,7 +361,7 @@ fn retired_ci_and_dist_records_still_require_manual_handoff_even_when_missing() 
         "../../../tests/fixtures/factory-no-release.toml"
     ))
     .unwrap();
-    config.modules.ci.as_mut().unwrap().management = CiManagement::Existing;
+    ci_fixture::management(config.modules.ci.as_mut().unwrap(), CiManagement::Existing);
     config.modules.release = FactoryConfig::from_toml(include_str!(
         "../../../tests/fixtures/factory-cargo-dist.toml"
     ))

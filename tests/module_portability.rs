@@ -158,15 +158,12 @@ fn configured_release_label_cannot_override_a_form_label() {
     let mut config =
         FactoryConfig::from_toml(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
     config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
-    config
-        .modules
-        .release
-        .as_mut()
-        .unwrap()
-        .cargo_dist
-        .as_mut()
-        .unwrap()
-        .release_label = "bug".to_owned().try_into().unwrap();
+    let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
+        &mut config.modules.release.as_mut().unwrap().settings
+    else {
+        panic!("cargo-dist fixture required");
+    };
+    cargo_dist.release_label = "bug".to_owned().try_into().unwrap();
     let error = build_render_plan(&config)
         .map(|_| ())
         .expect_err("a conflicting release label must fail")
