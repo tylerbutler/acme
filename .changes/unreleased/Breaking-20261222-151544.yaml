@@ -1,3 +1,0 @@
-kind: Breaking
-body: Compose required labels from module declarations, retire modules.labels, and make issue forms and blank-issue policy explicit and independent of Intake. Preserve hash-checked upgrades for existing label and chooser ownership.
-time: 2026-12-22T15:15:44.624755174-08:00
