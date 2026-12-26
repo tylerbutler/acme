@@ -6,13 +6,17 @@ This local rehearsal does **not** qualify an installed-factory upgrade.
 The migrated checkout passes compilation, deterministic rendering, sync and
 read-only doctor, but its `just check` stops at the installed-release preflight.
 `scripts/check-installed-factory.py` still reads schema-0 `target_version`;
-the migrated config supplies schema-1 `version`. Resolve this project-owned
-preflight in the separately approved released-version upgrade. Do not skip it.
+the migrated config supplies schema-1 `version`.
+[The separately approved fix PR #359](https://github.com/tylerbutler/acme/pull/359)
+makes this project-owned reader schema-aware without changing installed assets.
+It does not qualify the later released-version upgrade. Do not skip the preflight.
 
-The owner must also review the removed Spec dependency on `triaged-issue`.
+In the follow-up, the owner chose to keep the deliberate v1 graph unchanged.
 The v1 built-in Spec manifest has no dependencies. Keeping Intake enabled
 does not preserve the old config's ordering requirement. No compatibility
-override exists. Identical workflow bytes do not settle this contract change.
+override exists. This choice accepts the removed Spec dependency on
+`triaged-issue`; it does not approve adoption. Identical workflow bytes alone
+would not settle this contract change.
 
 A supporting release is still required. At the rehearsal, v0.12.0 was the
 latest published release and [#355](https://github.com/tylerbutler/acme/pull/355)
@@ -59,7 +63,7 @@ Run each command from the checkout named in the scope column.
 | Build / source checkout | `cargo build --locked --bin acme` | Passed at the recorded `main` revision. |
 | Old baseline / unchanged `main` checkout | `"$OLD" compile --output "$OLD_REVIEW"`; `"$OLD" sync --check --compiled-inputs "$OLD_REVIEW"` | Passed with fresh v0 inputs; `Sync is clean.` |
 | Version boundary / unchanged `main` checkout | `"$NEW" sync --check` | Expected exit 1: schema 0 is unsupported; diagnostic points to manual migration. No checkout changes. |
-| Migration / disposable target | Compare the original document with the complete v1 document below and the selected manifests | Module selections, activation flags, names, models, limits and risk policy preserved. Spec's triage dependency is not preserved; owner decision required. Merge's explicit `ci`/`ruleset` requirements replace the prior implicit ruleset requirement. |
+| Migration / disposable target | Compare the original document with the complete v1 document below and the selected manifests | Module selections, activation flags, names, models, limits and risk policy preserved. Spec's triage dependency is not preserved; the owner subsequently chose the v1 graph unchanged. Merge's explicit `ci`/`ruleset` requirements replace the prior implicit ruleset requirement. |
 | Fresh review / disposable target | `"$NEW" compile --output "$NEW_REVIEW"` with session-local gh-aw first on `PATH` | Passed with five reviewed outputs: two workflow sources, two locks and the build-approval helper. Never reused the v0 review record. |
 | Preview / unchanged baseline and disposable target, respectively | `"$OLD" render --compiled-inputs "$OLD_REVIEW" --output "$OLD_PREVIEW"`; `"$NEW" render --compiled-inputs "$NEW_REVIEW" --output "$PREVIEW_A"`; repeat to `"$PREVIEW_B"` | Passed; each inventory has 21 files. `diff -r "$PREVIEW_A" "$PREVIEW_B"` returned 0. |
 | Upgrade diff / previews | `diff -rq "$OLD_PREVIEW" "$PREVIEW_A"` and review both helper diffs | Expected exit 1: only `.github/acme/prepare-release.py` and `.github/acme/release.py` differ. All workflow sources, locks, CI, labels, issue forms and ruleset outputs match. |
