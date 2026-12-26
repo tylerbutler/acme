@@ -201,13 +201,23 @@ fn check_plan(
     root: &Path,
     tools: &impl ExternalToolRunner,
     cargo: &toml::Value,
+    library: bool,
 ) -> Result<(), SyncError> {
     let version = cargo
         .get("package")
         .and_then(|package| package.get("version"))
         .and_then(toml::Value::as_str)
         .ok_or_else(|| error("missing Cargo package version"))?;
-    let tag = format!("v{version}");
+    let tag = if library {
+        release::package_tag(
+            cargo["package"]
+                .as_table()
+                .ok_or_else(|| error("missing package"))?,
+            true,
+        )?
+    } else {
+        format!("v{version}")
+    };
     let plan = tools
         .run(
             root,
@@ -231,20 +241,21 @@ fn capture_external_base(
     root: &Path,
     revision: &str,
     protected: &mut ProtectedFiles,
+    config: &FactoryConfig,
 ) -> Result<Vec<u8>, SyncError> {
-    let definition = &release::EXTERNAL_TOOL;
+    let definition = release::external_tool(config, |path| tracked(root, revision, path))?;
     let approved_record = tracked(root, revision, external::RECORD)?.ok_or_else(|| {
         error("missing trusted factory/external-files.json; run ordinary acme sync first")
     })?;
     let approved_snapshot =
-        external::snapshot_from(definition, |path| tracked(root, revision, path))?;
-    if external::parse(&approved_record, definition)? != approved_snapshot {
+        external::snapshot_from(&definition, |path| tracked(root, revision, path))?;
+    if external::parse(&approved_record, &definition)? != approved_snapshot {
         return Err(error(
             "factory/external-files.json does not match trusted HEAD inputs",
         ));
     }
-    for path in definition.inputs.iter().chain(definition.outputs) {
-        if matches!(*path, "Cargo.toml" | "Cargo.lock") {
+    for path in definition.inputs.iter().chain(&definition.outputs) {
+        if matches!(path.as_str(), "Cargo.toml" | "Cargo.lock") {
             continue;
         }
         let approved = tracked(root, revision, path)?;
@@ -253,7 +264,7 @@ fn capture_external_base(
                 "protected external file differs from trusted HEAD: {path}"
             )));
         }
-        protected.insert((*path).to_owned(), approved);
+        protected.insert(path.clone(), approved);
     }
     Ok(approved_record)
 }
@@ -264,8 +275,9 @@ fn verify_unchanged(
     protected: &ProtectedFiles,
     captured: &external::Record,
     record_before: &[u8],
+    definition: &external::ToolDefinition,
 ) -> Result<(), SyncError> {
-    if *captured != external::snapshot(root, &release::EXTERNAL_TOOL)? {
+    if *captured != external::snapshot(root, definition)? {
         return Err(error("external files changed during release validation"));
     }
     for (path, bytes) in protected {
@@ -353,8 +365,8 @@ fn prepare_release_with_tools(
         }
         protected.insert(path, Some(bytes));
     }
-    let definition = &release::EXTERNAL_TOOL;
-    let approved_record = capture_external_base(&root, &revision, &mut protected)?;
+    let definition = release::external_tool(config, |path| read_regular(&root.join(path)))?;
+    let approved_record = capture_external_base(&root, &revision, &mut protected, config)?;
     let before_cargo = tracked(&root, &revision, "Cargo.toml")?
         .ok_or_else(|| error("missing trusted Cargo.toml"))?;
     let cargo = version_changes(
@@ -367,9 +379,9 @@ fn prepare_release_with_tools(
     lock_changes(&before_lock, &required(&root, "Cargo.lock")?, &cargo)?;
     release::preflight(config, &root)?;
     release_intent::preflight(config, &root).map_err(error)?;
-    let captured = external::snapshot(&root, definition)?;
+    let captured = external::snapshot(&root, &definition)?;
     let record_before = required(&root, external::RECORD)?;
-    if record_before != approved_record && external::parse(&record_before, definition)? != captured
+    if record_before != approved_record && external::parse(&record_before, &definition)? != captured
     {
         return Err(error(
             "factory/external-files.json differs from the trusted or prepared baseline",
@@ -380,8 +392,15 @@ fn prepare_release_with_tools(
     }
     let pending = external::prepare(config, &root, false, tools, &BTreeMap::new())?
         .ok_or_else(|| error("missing cargo-dist recorder"))?;
-    check_plan(&root, tools, &cargo)?;
-    verify_unchanged(&root, &revision, &protected, &captured, &record_before)?;
+    check_plan(&root, tools, &cargo, config.profile == "library")?;
+    verify_unchanged(
+        &root,
+        &revision,
+        &protected,
+        &captured,
+        &record_before,
+        &definition,
+    )?;
     if pending.before.as_deref() != Some(&record_before) {
         return Err(error(
             "factory/external-files.json changed during validation",

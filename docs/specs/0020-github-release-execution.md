@@ -1052,6 +1052,114 @@ Acceptance scenarios:
    ownership, read-only verification and nonselected behavior. Run the required
    full checks and actionlint on affected rendered workflows.
 
+### Approved native Rust-library adapter amendment
+
+The owner approved this concrete amendment and its bounded implementation for
+[#369](https://github.com/tylerbutler/acme/issues/369) through an authenticated
+direct conversation on 2026-12-26. The accepted proposal is recorded in that
+issue. Its base is `48a3b1603973cd878f2433a5615ac2795eb7acd0`, with spec blob
+`a4d0535ec971ed0b6b443abdaf135de51769edb7`. This combined amendment does not
+authorize target migration, installed-asset upgrades, activation, credentials
+or publication. The local qualification is recorded in #367 at
+`d851881c7fc5cc6abfa93431cf0904098863c043`; that documentation PR is not an
+implementation prerequisite.
+
+Extend `cargo_dist` to `profile = "library"`, `languages = ["rust"]` without
+adding config fields. This supersedes this spec's library-only and crates.io
+exclusions only for the following bounded adapter. Preserve the existing CLI
+contract, including its unqualified generation options and `vVERSION` tags.
+
+Require one publishable root package with the supported ordinary `src/lib.rs`
+target, no binary or workspace, and existing project-owned cargo-dist settings.
+Use the module's qualified cargo-dist `0.34.0`. Retain the supported target
+selection and Action pins; those targets do not imply library binary builds.
+Require `pr-run-mode = "skip"`, `github-release = "announce"`, release creation,
+no installers or tap, and exactly one custom publish job `./NAME`. `NAME` may
+contain only ASCII letters, digits, underscores and hyphens. Reject integration
+workflow name collisions and additional custom phase hooks. The corresponding
+`.github/workflows/NAME.yml` must be a nonempty regular file.
+
+The project owns that reusable crates.io publisher, its `workflow_call` plan
+input, credentials, permissions, publication behavior and retry policy. Acme
+does not generate a second publisher or certify the authored job's semantics.
+Cargo-dist calls it with `plan` and inherited secrets. Announce mode orders the
+GitHub Release after the custom publisher; a successful job is not proof of
+registry contents. Native publishing and manual runs remain independent of
+Acme's default-off automatic handoff switch.
+
+Generate and check with an explicit `<package>-v<version>` tag:
+
+```sh
+dist generate --mode ci --tag PACKAGE-vVERSION
+dist generate --mode ci --tag PACKAGE-vVERSION --check
+dist plan --tag PACKAGE-vVERSION --output-format=json
+```
+
+Untagged and unified `vVERSION` library plans are unsupported. Native PR
+planning is therefore disabled; the Acme integration check supplies the
+explicit-tag, read-only replacement. The native manual dispatch default
+`dry-run` also remains unsupported for this library shape. Do not select a
+real publishing tag just to test a dispatch.
+
+The native self-repository call `$/.github/workflows/NAME.yml` is valid GitHub
+syntax on github.com with runner 2.336.0 or later. Do not rewrite generated
+YAML. Acme's Action check accepts only the configured publisher's exact
+self-repository path in addition to the existing pinned/local forms.
+Actionlint 1.7.12 predates this syntax. During qualification, ignore only its
+unsupported-format diagnostic for that exact publisher path; lint all other
+diagnostics and the authored reusable workflow normally. Do not disable the
+whole `uses` rule or ignore arbitrary reusable workflow paths.
+
+Keep external record format 1. For a library, append `--tag` and the derived
+package-version tag to `generation_options`, and bind the publisher's LF-only
+bytes as one additional, path-sorted input. The publisher never becomes an
+Acme-owned output. Verification and exact-merge handoff require the current
+derived tag and the publisher hash to match. An intentionally reviewed
+publisher/config change requires ordinary validated sync, not preparation or
+handoff hash refresh.
+
+For Changie preparation, derive the trusted base definition from its own Cargo
+version and the prepared definition from the prepared version. Permit the
+version-derived tag to advance with the existing allowed Cargo/lock changes.
+Keep the publisher path and bytes protected against trusted HEAD. Retain all
+other preparation constraints and metadata-only writes.
+
+Handoff uses the package-version tag and retains the exact approved merge
+after the default branch advances. Keep all existing label, human squash
+merge, repository, policy, successful required-check, current/merged
+enablement, immutable-candidate and retry checks. The merged config's library
+profile must agree with the merged Cargo targets. Ordinary changes cannot
+dispatch. Candidate parsing and observation must accept the bounded
+package-version form without weakening CLI correlation.
+
+For library plans, require one release with the intended package, version and
+tag, and no downloadable artifacts. Status validates the correlated plan,
+repository, public GitHub Release and exact tag target. An asset-free public
+library release is not incomplete merely because it has no binary downloads.
+Report the custom publisher job conclusion separately from crates.io
+publication, which remains `unverified`. Binary downloads are `not_selected`;
+installation and platform execution remain unverified. A green run or empty
+manifest must never become successful registry/download verification.
+
+Acceptance scenarios:
+
+1. A real pinned library passes generation, generation-check and nonpublishing
+   plan without a dummy binary. Unsafe and incompatible settings fail before
+   Acme writes. Apply the narrow actionlint exception above.
+2. Verification, preparation and handoff reject unsafe/drifted publisher inputs
+   and wrong derived tags. Snapshots bind publisher bytes without ownership;
+   preparation advances only permitted version-derived metadata.
+3. Handoff keeps the approved merge after main advances, while ordinary PRs
+   cannot dispatch. Existing CLI snapshots and checks remain compatible.
+4. Status distinguishes public GitHub Release and custom-job evidence from
+   unverified registry contents and unselected binary downloads.
+
+Local generation does not qualify hosted permissions, inherited credentials,
+native publishing retries or partial-failure recovery. Those remain explicitly
+unverified and need separate owner-approved operational qualification. No
+target onboarding, release-intent redesign, workspace support or installed
+factory changes are part of this amendment.
+
 ### Automatic handoff
 
 The intended path is:

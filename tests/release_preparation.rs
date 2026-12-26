@@ -165,6 +165,102 @@ impl Drop for Project {
     }
 }
 
+struct LibraryCheckedTool;
+
+impl ExternalToolRunner for LibraryCheckedTool {
+    fn run(&self, _: &Path, _: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
+        match arguments {
+            ["--version"] => Ok(b"cargo-dist 0.34.0\n".to_vec()),
+            [
+                "generate",
+                "--mode",
+                "ci",
+                "--tag",
+                "demo-v1.2.3",
+                "--check",
+            ] => Ok(vec![]),
+            _ => panic!("unexpected library command: {arguments:?}"),
+        }
+    }
+}
+
+#[test]
+fn library_preparation_updates_the_tag_but_protects_the_project_publisher() {
+    let project = Project::new();
+    fs::remove_file(project.0.join("src/main.rs")).unwrap();
+    project.write("src/lib.rs", "pub fn answer() -> u32 { 42 }\n");
+    project.write("Cargo.toml", &CARGO.replace("publish = false\n", ""));
+    project.write(
+        "rust-toolchain.toml",
+        "[toolchain]\nchannel = \"1.85\"\ncomponents = [\"clippy\", \"rustfmt\"]\n",
+    );
+    let dist = String::from_utf8(project.bytes("dist-workspace.toml"))
+        .unwrap()
+        .replace("github-release = \"host\"", "github-release = \"announce\"")
+        .replace(
+            "installers = []",
+            "installers = []\npr-run-mode = \"skip\"\npublish-jobs = [\"./publish-crate\"]",
+        );
+    project.write("dist-workspace.toml", &dist);
+    let publisher = ".github/workflows/publish-crate.yml";
+    project.write(publisher, "name: Project publisher\non: workflow_call\n");
+    let mut config = FactoryConfig::load(project.0.join("factory/factory.toml")).unwrap();
+    config.profile = "library".into();
+    *config.modules.ci.as_mut().unwrap().commands_mut() = [
+        "cargo fmt --all -- --check",
+        "cargo clippy --locked --all-targets --all-features -- -D warnings",
+        "cargo test --locked --all-features",
+        "cargo doc --locked --no-deps --all-features",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    *config.modules.ci.as_mut().unwrap().step_names_mut() =
+        vec!["Fmt".into(), "Clippy".into(), "Tests".into(), "Docs".into()];
+    project.write("factory/factory.toml", &shared_config::document(&config));
+    fs::remove_file(project.0.join("factory/external-files.json")).unwrap();
+    sync_repository_with_tools(&config, &project.0, false, None, &LibraryCheckedTool).unwrap();
+    project.write(".tools/dist", "#!/bin/sh\ncase \"$*\" in\n'--version') echo 'cargo-dist 0.34.0' ;;\n'generate --mode ci --tag demo-v1.2.4 --check') exit 0 ;;\n'plan --tag demo-v1.2.4 --output-format=json') printf '{\"announcement_tag\":\"demo-v1.2.4\"}\\n' ;;\n*) exit 97 ;;\nesac\n");
+    project.git(&["add", "."]);
+    project.git(&[
+        "-c",
+        "user.name=Acme test",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "-m",
+        "Approved library fixture",
+    ]);
+    let publisher_bytes = project.bytes(publisher);
+    let before = project.bytes("factory/external-files.json");
+    project.write(
+        "Cargo.toml",
+        &CARGO
+            .replace("publish = false\n", "")
+            .replace("1.2.3", "1.2.4"),
+    );
+    project.write("Cargo.lock", &LOCK.replace("1.2.3", "1.2.4"));
+    project.write(publisher, "changed publisher\n");
+    let result = project.prepare(&[], "");
+    assert!(!result.status.success());
+    assert_eq!(before, project.bytes("factory/external-files.json"));
+    project.write(publisher, std::str::from_utf8(&publisher_bytes).unwrap());
+    let result = project.prepare(&[], "");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let after = project.bytes("factory/external-files.json");
+    let record: serde_json::Value = serde_json::from_slice(&after).unwrap();
+    assert_eq!(
+        record["tools"][0]["generation_options"],
+        serde_json::json!(["generate", "--mode", "ci", "--tag", "demo-v1.2.4"])
+    );
+    assert_eq!(publisher_bytes, project.bytes(publisher));
+    assert!(project.prepare(&[], "").status.success());
+    assert_eq!(after, project.bytes("factory/external-files.json"));
+}
+
 #[test]
 fn check_accepts_the_trusted_baseline_without_writes_or_tool_execution() {
     let project = Project::new();

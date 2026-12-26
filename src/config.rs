@@ -1784,10 +1784,11 @@ impl ReleaseModuleConfig {
         bypass_actors: &[BypassActorConfig],
     ) -> Result<(), &'static str> {
         if self.enabled
-            && (profile != "cli" || !matches!(languages, [language] if language == "rust"))
+            && (!matches!(profile, "cli" | "library")
+                || !matches!(languages, [language] if language == "rust"))
         {
             return Err(
-                "enabled release requires Rust CLI, implementation cargo-dist and a literal release_label",
+                "enabled release requires Rust CLI or library, implementation cargo-dist and a literal release_label",
             );
         }
         if self.enabled && !bypass_actors.is_empty() {

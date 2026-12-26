@@ -42,14 +42,15 @@ impl ExternalToolRunner for SystemTools {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct ToolDefinition {
     pub module: &'static str,
     pub tool: &'static str,
     pub executable: &'static str,
     pub version: &'static str,
-    pub generation_options: &'static [&'static str],
-    pub inputs: &'static [&'static str],
-    pub outputs: &'static [&'static str],
+    pub generation_options: Vec<String>,
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -83,10 +84,24 @@ fn error(message: impl std::fmt::Display) -> SyncError {
     ))
 }
 
-fn selected(config: &FactoryConfig) -> Option<&'static ToolDefinition> {
-    (config.modules.release.enabled()
-        && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist))
-    .then_some(&*release::EXTERNAL_TOOL)
+fn selected(
+    config: &FactoryConfig,
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<Option<ToolDefinition>, SyncError> {
+    if config.modules.release.enabled()
+        && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
+    {
+        release::external_tool(config, |path| {
+            if let Some(bytes) = settings.get(path) {
+                return Ok(Some(bytes.clone()));
+            }
+            read_regular(&root.join(path))
+        })
+        .map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 fn hash(bytes: &[u8]) -> String {
@@ -115,7 +130,7 @@ pub(crate) fn snapshot_from(
         .iter()
         .map(|path| {
             Ok((
-                (*path).to_owned(),
+                path.clone(),
                 read(path)?
                     .map(|bytes| file_hash(path, &bytes))
                     .transpose()?,
@@ -129,7 +144,7 @@ pub(crate) fn snapshot_from(
             let bytes = read(path)?
                 .filter(|bytes| !bytes.is_empty())
                 .ok_or_else(|| error(format!("missing or empty external output: {path}")))?;
-            Ok(((*path).to_owned(), file_hash(path, &bytes)?))
+            Ok((path.clone(), file_hash(path, &bytes)?))
         })
         .collect::<Result<_, SyncError>>()?;
     Ok(Record {
@@ -138,11 +153,7 @@ pub(crate) fn snapshot_from(
             module: definition.module.into(),
             tool: definition.tool.into(),
             version: definition.version.into(),
-            generation_options: definition
-                .generation_options
-                .iter()
-                .map(|option| (*option).to_owned())
-                .collect(),
+            generation_options: definition.generation_options.clone(),
             inputs,
             outputs,
         }],
@@ -171,12 +182,12 @@ pub(crate) fn parse(bytes: &[u8], definition: &ToolDefinition) -> Result<Record,
             .inputs
             .keys()
             .map(String::as_str)
-            .eq(definition.inputs.iter().copied())
+            .eq(definition.inputs.iter().map(String::as_str))
         || !tool
             .outputs
             .keys()
             .map(String::as_str)
-            .eq(definition.outputs.iter().copied())
+            .eq(definition.outputs.iter().map(String::as_str))
         || !tool
             .inputs
             .values()
@@ -192,13 +203,13 @@ pub(crate) fn parse(bytes: &[u8], definition: &ToolDefinition) -> Result<Record,
 }
 
 pub(crate) fn verify(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
-    let Some(definition) = selected(config) else {
+    let Some(definition) = selected(config, root, &BTreeMap::new())? else {
         return Ok(());
     };
     let bytes =
         read_regular(&root.join(RECORD))?.ok_or_else(|| error("missing external baseline"))?;
-    let record = parse(&bytes, definition)?;
-    if record != snapshot(root, definition)? {
+    let record = parse(&bytes, &definition)?;
+    if record != snapshot(root, &definition)? {
         return Err(error(
             "external tool identity, inputs or outputs differ from the baseline",
         ));
@@ -290,6 +301,63 @@ impl Drop for Scratch {
     }
 }
 
+fn parse_previous(
+    bytes: &[u8],
+    definition: &ToolDefinition,
+    library: bool,
+) -> Result<(), SyncError> {
+    if !library {
+        parse(bytes, definition)?;
+        return Ok(());
+    }
+    let record: Record = serde_json::from_slice(bytes).map_err(error)?;
+    let tool = record
+        .tools
+        .first()
+        .ok_or_else(|| error("missing tool inventory"))?;
+    let options = &tool.generation_options;
+    let prefix = definition.generation_options[4]
+        .rsplit_once("-v")
+        .expect("validated library tag")
+        .0;
+    if options.len() != 5
+        || options[..4] != definition.generation_options[..4]
+        || !options[4]
+            .strip_prefix(prefix)
+            .and_then(|suffix| suffix.strip_prefix("-v"))
+            .is_some_and(|version| {
+                semver::Version::parse(version)
+                    .is_ok_and(|version| version.pre.is_empty() && version.build.is_empty())
+            })
+    {
+        return Err(error("invalid previous library generation tag"));
+    }
+    let mut previous = definition.clone();
+    previous.generation_options.clone_from(options);
+    // Validate the old inventory without reading paths from the record.
+    let publishers: Vec<_> = tool
+        .inputs
+        .keys()
+        .filter(|path| !release::EXTERNAL_TOOL.inputs.contains(path))
+        .collect();
+    let [publisher] = publishers.as_slice() else {
+        return Err(error("library record requires one publisher input"));
+    };
+    let stem = publisher
+        .strip_prefix(".github/workflows/")
+        .and_then(|path| path.strip_suffix(".yml"))
+        .ok_or_else(|| error("invalid previous library publisher path"))?;
+    let path = release::library_publisher_path(&format!("./{stem}"))?;
+    if path != **publisher || tool.inputs.get(*publisher).is_none_or(Option::is_none) {
+        return Err(error("invalid previous library publisher input"));
+    }
+    previous.inputs.clone_from(&release::EXTERNAL_TOOL.inputs);
+    previous.inputs.push(path);
+    previous.inputs.sort();
+    parse(bytes, &previous)?;
+    Ok(())
+}
+
 pub(crate) fn prepare(
     config: &FactoryConfig,
     root: &Path,
@@ -297,7 +365,7 @@ pub(crate) fn prepare(
     tools: &impl ExternalToolRunner,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Option<PendingRecord>, SyncError> {
-    let Some(definition) = selected(config) else {
+    let Some(definition) = selected(config, root, settings)? else {
         return Ok(None);
     };
     if check {
@@ -306,11 +374,11 @@ pub(crate) fn prepare(
     }
     let before = read_regular(&root.join(RECORD))?;
     if let Some(bytes) = &before {
-        parse(bytes, definition)?;
+        parse_previous(bytes, &definition, config.profile == "library")?;
     }
     let planned = |path: &str| {
         settings.get(path).filter(|_| {
-            definition.inputs.contains(&path)
+            definition.inputs.iter().any(|input| input == path)
                 && Path::new(path).extension().is_some_and(|ext| ext == "toml")
         })
     };
@@ -320,9 +388,9 @@ pub(crate) fn prepare(
         .any(|path| planned(path).is_some())
         .then(|| Scratch::new(root))
         .transpose()?;
-    // Capture the checkout and populate scratch from the same reads. Only the
-    // fixed inventory can become a destination, never a project-supplied path.
-    let original = snapshot_from(definition, |path| {
+    // Capture the checkout and populate scratch from the same reads.
+    // Use only validated definition paths, not paths from the record.
+    let original = snapshot_from(&definition, |path| {
         let bytes = read_regular(&root.join(path))?;
         if let Some(scratch) = &scratch {
             if let Some(bytes) = &bytes {
@@ -336,7 +404,7 @@ pub(crate) fn prepare(
     let candidate;
     let (tool_root, captured) = if let Some(scratch) = &scratch {
         scratch.mirror_targets(root)?;
-        candidate = snapshot(&scratch.0, definition)?;
+        candidate = snapshot(&scratch.0, &definition)?;
         (scratch.0.as_path(), &candidate)
     } else {
         (root, &original)
@@ -352,13 +420,17 @@ pub(crate) fn prepare(
             definition.tool, definition.version
         )));
     }
-    let mut arguments = definition.generation_options.to_vec();
+    let mut arguments: Vec<_> = definition
+        .generation_options
+        .iter()
+        .map(String::as_str)
+        .collect();
     arguments.push("--check");
     tools
         .run(tool_root, definition.executable, &arguments)
         .map_err(error)?;
-    if *captured != snapshot(tool_root, definition)?
-        || (scratch.is_some() && original != snapshot(root, definition)?)
+    if *captured != snapshot(tool_root, &definition)?
+        || (scratch.is_some() && original != snapshot(root, &definition)?)
     {
         return Err(error(
             "external inputs or outputs changed during validation",

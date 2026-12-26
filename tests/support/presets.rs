@@ -164,6 +164,7 @@ fn validates_library_mode_and_exact_command_contract() {
                     .unwrap()
                     .modules
                     .release;
+            c.languages = vec!["gleam".into()];
         },
     ] {
         let mut input = config("library", CiManagement::Existing);

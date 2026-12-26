@@ -194,7 +194,10 @@
                 ]
               },
               "profile": {
-                "const": "cli"
+                "enum": [
+                  "cli",
+                  "library"
+                ]
               }
             }
           }

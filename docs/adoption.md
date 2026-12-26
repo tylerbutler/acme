@@ -635,10 +635,85 @@ ruleset does not replace the repository check.
 Live publication also requires verified empty `bypass_actors` on active
 default-branch rulesets (checked via
 read-only `acme doctor` with repository-administration `gh` access; `doctor --fix`
-is rejected when release execution is enabled). Keep project-owned publishers
-or manual releases for libraries and Gleam projects. See
+is rejected when release execution is enabled). Gleam projects retain their
+separate project-owned publishing paths. See
 [Spec 0020](specs/0020-github-release-execution.md) for full inputs,
 permissions, activation handoff and assurance limits.
+
+### Rust library with an existing native publisher
+
+A single Rust library can select the same `cargo_dist` module with
+`profile = "library"` and `languages = ["rust"]`. Use the supported ordinary
+`src/lib.rs` layout, no binary/workspace, and a publishable package. Acme does
+not add a dummy binary or a second crates.io publisher.
+
+Bring existing project-owned cargo-dist configuration and one reviewed
+reusable crates.io publisher, for example `.github/workflows/publish-crate.yml`.
+The workflow must accept cargo-dist's required string `plan` input.
+Configure its credentials, permissions, exact checkout and publication/retry
+behavior yourself. Acme binds the file's bytes, not its correctness.
+
+In the existing `[dist]` table, retain the pinned version, GitHub CI, dispatch
+setting, supported targets and SHA Action pins described above, and set:
+
+```toml
+pr-run-mode = "skip"
+github-release = "announce"
+installers = []
+publish-jobs = ["./publish-crate"]
+```
+
+Do not configure a tap or additional custom phase hooks. The custom job name
+must be a simple filename stem without an extension or path. GitHub Release
+announcement follows the project publisher. Cargo-dist passes `plan` and
+inherited secrets; review its generated caller permissions together with the
+reusable workflow before activation.
+
+Replace the CLI's generator and plan commands with explicit package-version
+tags, using the literal Cargo package name and version:
+
+```sh
+mise exec cargo-dist@0.34.0 -- dist generate --mode ci --tag PACKAGE-vVERSION
+mise exec cargo-dist@0.34.0 -- acme sync
+acme sync --check
+mise exec cargo-dist@0.34.0 -- dist plan --tag PACKAGE-vVERSION --output-format=json
+```
+
+The integration check and Changie snapshot preparation derive this tag
+automatically. Native untagged/`vVERSION` library plans and the manual dispatch
+default `dry-run` remain unsupported. Disabling native PR planning prevents its
+untagged failure; Acme's read-only explicit-tag check replaces it.
+Do not dispatch a publishing tag to test setup.
+
+Cargo-dist emits `$/.github/workflows/publish-crate.yml`. This is GitHub's
+self-repository syntax, not a generator bug. It requires github.com and runner
+2.336.0 or later. Actionlint 1.7.12 needs this exact-path diagnostic exception:
+
+```sh
+actionlint -shellcheck= -pyflakes= \
+  -ignore '^reusable workflow call "\$/\.github/workflows/publish-crate\.yml" at "uses" is not following the format ' \
+  .github/workflows/release.yml .github/workflows/publish-crate.yml
+```
+
+Adapt only the literal publisher stem when you use a different approved file.
+Do not suppress unrelated paths or alter generated YAML.
+
+The format-1 external snapshot adds that project-owned publisher as an input
+and records the explicit tag in generation options. Publisher drift blocks
+verification and handoff. Changie preparation protects its bytes against
+trusted HEAD while advancing only permitted version/tag metadata. Reviewed
+publisher changes require ordinary validated sync.
+For a publisher rename, regenerate cargo-dist's workflow first, then sync.
+Read-only checks and release preparation cannot adopt the rename.
+
+Library status can confirm a correlated asset-free public GitHub Release.
+It reports the publisher job separately, keeps crates.io publication
+**unverified**, and marks binary downloads **not selected**. Green jobs do
+not verify registry bytes, installation or platform execution.
+Hosted permissions, publication and native retry/partial-failure behavior
+still need separate owner-approved qualification. A supporting Acme release,
+reviewed adoption and explicit activation are required; this source change
+does not migrate a target or modify installed factory assets.
 
 <a id="proposed-migration-from-schema-0-to-1"></a>
 

@@ -89,6 +89,8 @@ class FakeGitHub:
 
 
 class HandoffFixture(unittest.TestCase):
+    library = False
+
     def setUp(self):
         self.root = ROOT / "tests" / (".release-execution-" + uuid.uuid4().hex)
         self.root.mkdir()
@@ -100,14 +102,22 @@ class HandoffFixture(unittest.TestCase):
             '[acme]\nschema_version=1\nrepository="owner/project"\nprofile="cli"\nlanguages=["rust"]\n'
             '[acme.modules.release]\nenabled=true\nimplementation="cargo_dist"\n'
             '[acme.modules.release.cargo_dist]\nautomatic_handoff_enabled=true\nrelease_label="release"\n')
+        if self.library:
+            self.config = self.config.replace('profile="cli"', 'profile="library"')
         files = {
             "factory/factory.toml": self.config, "Cargo.toml": self.cargo("1.0.0"),
             "Cargo.lock": lockfile("1.0.0"), "dist-workspace.toml": self.dist_config(),
             "rust-toolchain.toml": '[toolchain]\nchannel="1.85"\n',
-            "src/main.rs": 'fn main() { println!("tool"); }\n', "LICENSE": "Project license\n",
+            ("src/lib.rs" if self.library else "src/main.rs"): "pub fn answer() {}\n",
+            "LICENSE": "Project license\n",
             "CHANGELOG.md": "# Changelog\n\n## 1.0.0\n\nOld changes.\n",
             ".github/workflows/release.yml": "name: Release\n",
         }
+        if self.library:
+            files[".github/workflows/publish-crate.yml"] = (
+                "on:\n  workflow_call:\n    inputs:\n      plan:\n        type: string\n"
+                "        required: true\njobs:\n  publish:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - run: cargo publish --locked\n")
         for name, value in files.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -147,7 +157,8 @@ class HandoffFixture(unittest.TestCase):
         }
         self.check = {"name": "CI", "id": 55, "app": {"id": 15368, "slug": "github-actions"},
                       "head_sha": HEAD, "status": "completed", "conclusion": "success"}
-        self.branch = "acme-release/pr-42/v1.1.0/run-99-attempt-1"
+        tag = "package-name-v1.1.0" if self.library else "v1.1.0"
+        self.branch = f"acme-release/pr-42/{tag}/run-99-attempt-1"
         self.origin = {"id": 99, "path": release.HANDOFF_WORKFLOW, "event": "pull_request",
                        "repository": {"id": 7}, "run_attempt": 1, "head_sha": self.revision,
                        "created_at": NOW, "pull_requests": []}
@@ -196,6 +207,12 @@ class HandoffFixture(unittest.TestCase):
             "outputs": {".github/workflows/release.yml": hashlib.sha256(
                 (self.root / ".github/workflows/release.yml").read_bytes()).hexdigest()},
         }]}
+        if self.library:
+            publisher = ".github/workflows/publish-crate.yml"
+            record["tools"][0]["inputs"][publisher] = hashlib.sha256(
+                (self.root / publisher).read_bytes()).hexdigest()
+            version = tomllib.loads((self.root / "Cargo.toml").read_text())["package"]["version"]
+            record["tools"][0]["generation_options"] += ["--tag", "package-name-v" + version]
         (self.root / "factory/external-files.json").write_text(json.dumps(record))
 
     def refresh(self):
@@ -309,6 +326,156 @@ class HandoffFixture(unittest.TestCase):
 
     def observe(self):
         return release.observe(self.api, self.root, REPOSITORY, 100)
+
+
+class LibraryAdapterTests(HandoffFixture):
+    library = True
+
+    @staticmethod
+    def cargo(version):
+        return HandoffFixture.cargo(version).replace("publish=false\n", "")
+
+    @staticmethod
+    def dist_config():
+        return HandoffFixture.dist_config().replace(
+            'github-release="host"', 'github-release="announce"\npr-run-mode="skip"\n'
+            'publish-jobs=["./publish-crate"]')
+
+    def commit_revision(self):
+        self.git("add", ".")
+        self.git("commit", "--amend", "--quiet", "--no-edit")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.revision
+        self.origin["head_sha"] = self.revision
+        self.observed["head_sha"] = self.revision
+        self.refresh()
+
+    def library_plan(self):
+        return {"dist_version": "0.34.0", "announcement_tag": "package-name-v1.1.0",
+                "announcement_is_prerelease": False,
+                "releases": [{"app_name": "package-name", "app_version": "1.1.0",
+                              "hosting": {"github": {"owner": "owner", "repo": "project"}}}]}
+
+    def test_check_uses_explicit_package_tag_and_safe_self_repository_call(self):
+        generated = self.root / release.DIST_WORKFLOW
+        generated.write_text(
+            "jobs:\n  publish:\n    uses: $/.github/workflows/publish-crate.yml\n")
+        self.record_external()
+        def command(args, cwd):
+            if args == ["dist", "--version"]:
+                return "cargo-dist 0.34.0"
+            if args == ["dist", "generate", "--mode", "ci", "--tag", "package-name-v1.1.0", "--check"]:
+                return ""
+            if args == ["dist", "plan", "--tag", "package-name-v1.1.0", "--output-format=json"]:
+                return json.dumps(self.library_plan())
+            self.fail(f"unexpected command: {args}")
+        self.assertEqual(release.check(self.root, command)["plan"], "success")
+        generated.write_text("jobs:\n  publish:\n    uses: $/.github/workflows/other.yml\n")
+        self.record_external()
+        with self.assertRaisesRegex(release.ReleaseError, "pins"):
+            release.check(self.root, command)
+
+    def test_library_wrong_plan_tag_is_rejected(self):
+        (self.root / release.DIST_WORKFLOW).write_text(
+            "jobs:\n  publish:\n    uses: $/.github/workflows/publish-crate.yml\n")
+        self.record_external()
+        plan = {**self.library_plan(), "announcement_tag": "v1.1.0"}
+        def command(args, cwd):
+            return ("cargo-dist 0.34.0" if args == ["dist", "--version"]
+                    else json.dumps(plan) if "plan" in args else "")
+        with self.assertRaisesRegex(release.ReleaseError, "tag"):
+            release.check(self.root, command)
+
+    def test_real_pinned_library_generator_and_non_publishing_plan(self):
+        if not shutil.which("dist"):
+            self.skipTest("requires pinned cargo-dist on PATH")
+        if release.run(["dist", "--version"], self.root) != "cargo-dist 0.34.0":
+            self.skipTest("requires cargo-dist 0.34.0 on PATH")
+        release.run(["dist", "generate", "--mode", "ci", "--tag", "package-name-v1.1.0"], self.root)
+        self.record_external()
+        self.assertEqual(release.check(self.root)["plan"], "success")
+        self.assertFalse((self.root / "src/main.rs").exists())
+        self.assertNotIn(".github/workflows/publish-crate.yml", self.git("diff", "--name-only"))
+        if shutil.which("actionlint"):
+            release.run([
+                "actionlint", "-shellcheck=", "-pyflakes=", "-ignore",
+                r'^reusable workflow call "\$/\.github/workflows/publish-crate\.yml" at "uses" is not following the format ',
+                release.DIST_WORKFLOW, ".github/workflows/publish-crate.yml"], self.root)
+
+    def test_handoff_keeps_approved_library_merge_after_main_advances(self):
+        current = "c" * 40
+        self.api.get("/git/ref/heads/main", {"object": {"type": "commit", "sha": current}})
+        self.api.get("/contents/factory/factory.toml?ref=" + current, {
+            "type": "file", "encoding": "base64",
+            "content": base64.b64encode(self.config.encode()).decode()})
+        self.write_endpoints()
+        result = self.handoff()
+        self.assertEqual(result["merge_sha"], self.revision)
+        self.assertEqual(result["tag"], "package-name-v1.1.0")
+        self.assertEqual(self.api.writes[0][2], {"ref": "refs/heads/" + self.branch,
+                                                "sha": self.revision})
+        self.assertEqual(self.api.writes[1][2], {
+            "ref": self.branch, "inputs": {"tag": "package-name-v1.1.0"}})
+
+    def test_ordinary_library_pr_cannot_dispatch(self):
+        self.api.get("/pulls/42", {**self.pr, "labels": []})
+        self.assertFalse(self.handoff()["release"])
+        self.assertEqual(self.api.writes, [])
+
+    def test_library_disallowed_crates_io_publication_blocks_handoff(self):
+        for value in ("false", "[]", '["private-registry"]'):
+            (self.root / "Cargo.toml").write_text(self.cargo("1.1.0").replace(
+                "[package]\n", f"[package]\npublish={value}\n"))
+            self.record_external()
+            self.commit_revision()
+            with self.assertRaisesRegex(release.ReleaseError, "publication"):
+                self.handoff()
+            self.assertEqual(self.api.writes, [])
+
+    def test_publisher_drift_and_wrong_snapshot_tag_block_writes(self):
+        publisher = self.root / ".github/workflows/publish-crate.yml"
+        publisher.write_text(publisher.read_text() + "# drift\n")
+        self.commit_revision()
+        with self.assertRaisesRegex(release.ReleaseError, "baseline"):
+            self.handoff()
+        self.assertEqual(self.api.writes, [])
+        self.record_external()
+        path = self.root / release.EXTERNAL_RECORD
+        record = json.loads(path.read_text())
+        record["tools"][0]["generation_options"][-1] = "v1.1.0"
+        path.write_text(json.dumps(record))
+        self.commit_revision()
+        with self.assertRaisesRegex(release.ReleaseError, "baseline"):
+            self.handoff()
+        self.assertEqual(self.api.writes, [])
+
+    def test_library_observation_does_not_infer_registry_or_download_success(self):
+        self.existing()
+        self.api.collection("/actions/runs/100/attempts/1/jobs", [
+            {"name": "custom-publish-crate / publish", "conclusion": "success"},
+            {"name": "announce", "conclusion": "success"}], "jobs")
+        self.api.get("/git/ref/tags/package-name-v1.1.0", {
+            "object": {"type": "commit", "sha": self.revision}})
+        self.api.collection("/releases", [{
+            "id": 20, "tag_name": "package-name-v1.1.0", "draft": False, "prerelease": False,
+            "published_at": self.observed["created_at"],
+            "html_url": "https://github.com/owner/project/releases/tag/package-name-v1.1.0"}])
+        self.api.collection("/releases/20/assets", [])
+        self.api.collection("/actions/runs/100/artifacts", [{
+            "id": 40, "name": "artifacts-plan-dist-manifest", "expired": False,
+            "workflow_run": {"id": 100, "head_sha": self.revision}}], "artifacts")
+        self.api.get("/actions/artifacts/40/zip", zipped("plan-dist-manifest.json", self.library_plan()))
+        result = self.observe()
+        self.assertEqual(result["github_publication"], "published")
+        self.assertEqual(result["registry_publication"], "unverified")
+        self.assertEqual(result["publisher_job"], "success")
+        self.assertEqual(result["verification"]["outcome"], "unverified")
+        self.assertEqual(result["verification"]["binary_downloads"], "not_selected")
+        self.assertEqual(self.api.writes, [])
+        plan = self.library_plan()
+        plan["releases"][0]["app_name"] = "other"
+        self.api.get("/actions/artifacts/40/zip", zipped("plan-dist-manifest.json", plan))
+        self.assertEqual(self.observe()["verification"]["outcome"], "failure")
 
 
 class EligibilityTests(HandoffFixture):
