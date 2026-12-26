@@ -28,7 +28,7 @@ def install(test, repository, report, known=None):
     root = Path(directory.name)
     source = (ROOT / "tests/fixtures/factory-no-release.toml").read_text()
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
-    source = re.sub(r'target_version = ".*"', f'target_version = "{version}"', source)
+    source = re.sub(r'version = ".*"', f'version = "{version}"', source)
     for module in ("intake", "build_cloud", "ci", "merge"):
         source = source.replace(f"[acme.modules.{module}]\nenabled = true",
                                 f"[acme.modules.{module}]\nenabled = false")

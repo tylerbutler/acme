@@ -42,7 +42,7 @@ impl Drop for TempProject {
 
 fn base_factory() -> String {
     let mut doc: toml::Value = toml::from_str(FACTORY).expect("factory fixture should parse");
-    doc["acme"]["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
+    doc["acme"]["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
     doc["acme"]["modules"]["intake"]["enabled"] = false.into();
     doc["acme"]["modules"]["spec"]["enabled"] = false.into();
     doc["acme"]["modules"]["build_cloud"]["enabled"] = false.into();
@@ -551,7 +551,7 @@ fn changie_handoff_rejects_comma_labels_only_for_the_enabled_composition() {
         let input = changie_config(intent_enabled, "ubuntu-24.04").replace(
             "[acme.modules.release]\nenabled = false",
             &format!(
-                "[acme.modules.release]\nenabled = {publisher_enabled}\nimplementation = \"cargo-dist\"\nrelease_label = \"{label}\""
+                "[acme.modules.release]\nenabled = {publisher_enabled}\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"{label}\""
             ),
         );
         assert_eq!(
@@ -580,7 +580,7 @@ fn cargo_dist_changie_project() -> (TempProject, String) {
     project.write("CHANGELOG.md", "# Changelog\n\n## 1.0.0\n\nChanges.\n");
     let document = changie_config(true, "ubuntu-24.04").replace(
         "[acme.modules.release]\nenabled = false",
-        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"",
+        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"",
     );
     project.write(
         "dist-workspace.toml",
@@ -1634,13 +1634,22 @@ fn release_intent_rejects_empty_title_template_and_at_branch() {
 }
 
 #[test]
-fn omitted_and_disabled_release_intent_have_identical_normalized_config() {
+fn omitted_and_retained_disabled_release_intent_preserve_selection_and_settings() {
     let omitted = FactoryConfig::from_toml(&base_factory()).unwrap();
     let disabled = FactoryConfig::from_toml(&changie_config(false, "ubuntu-24.04")).unwrap();
 
+    assert!(
+        serde_json::to_value(&omitted).unwrap()["modules"]
+            .get("release_intent")
+            .is_none()
+    );
     assert_eq!(
-        serde_json::to_vec(&omitted).unwrap(),
-        serde_json::to_vec(&disabled).unwrap()
+        serde_json::to_value(&disabled).unwrap()["modules"]["release_intent"]["implementation"],
+        "changie"
+    );
+    assert_eq!(
+        acme::render::build_render_plan(&omitted).unwrap(),
+        acme::render::build_render_plan(&disabled).unwrap()
     );
 }
 

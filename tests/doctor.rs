@@ -1,3 +1,4 @@
+use acme::config::{self as config_types, CiManagement};
 use acme::{
     FactoryConfig, GitHubError, GitHubMethod, GitHubTransport, builtin_modules,
     checkout_repository, run_doctor, run_doctor_fix, run_doctor_fix_with_compiled_inputs,
@@ -9,6 +10,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[path = "support/ci.rs"]
+mod ci_fixture;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
@@ -43,11 +47,12 @@ fn doctor_fix_rejects_existing_cli_before_github_reads() {
     }
     let mut config = agent_config();
     config.profile = "cli".into();
-    config.modules.ci.management = acme::config::CiManagement::Existing;
-    config.modules.ci.commands.clear();
-    config.modules.ci.step_names.clear();
-    config.modules.intake.enabled = false;
-    config.modules.build_cloud.enabled = false;
+    ci_fixture::management(config.modules.ci.as_mut().unwrap(), CiManagement::Existing);
+
+    config.modules.ci.as_mut().unwrap().commands_mut().clear();
+    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
+    config.modules.intake.disable();
+    config.modules.build_cloud.disable();
     let report = run_doctor_fix(&config, Path::new(ROOT), &NoGitHub, None);
     assert!(!report.is_success());
     assert!(!check(&report, "repair.plan").passed);
@@ -79,16 +84,13 @@ fn invalid_programmatic_github_settings_fail_before_local_or_remote_checks() {
     }
 
     let mut config = with_github_settings("[acme.github]");
-    let ruleset = config
-        .github
-        .as_mut()
-        .unwrap()
-        .ruleset
-        .get_or_insert_with(Default::default);
-    ruleset.required_status_checks = Some(vec![acme::config::RequiredStatusCheckConfig {
-        context: "not-CI".to_owned(),
-        integration_id: None,
-    }]);
+    *config.modules.ci.as_mut().unwrap().required_checks_mut() =
+        vec![acme::config::RequiredCheck::Detailed(
+            acme::config::RequiredStatusCheckConfig {
+                context: " CI ".into(),
+                integration_id: None,
+            },
+        )];
 
     let report = run_doctor(&config, Path::new(ROOT), &NoGitHub);
     assert!(!report.is_success());
@@ -99,16 +101,26 @@ fn invalid_programmatic_github_settings_fail_before_local_or_remote_checks() {
 #[test]
 fn existing_cli_doctor_checks_selected_assets_and_reports_ci_as_unverified() {
     let mut config = agent_config();
-    config.modules.ci.management = acme::config::CiManagement::Existing;
-    config.modules.ci.required_checks = vec!["Authored CI / test".into()];
-    config.modules.ci.commands.clear();
-    config.modules.ci.step_names.clear();
-    config.modules.intake.enabled = false;
-    config.modules.spec.enabled = false;
-    config.modules.build_cloud.enabled = false;
-    config.modules.intake.workflow_enabled = false;
-    config.modules.build_cloud.workflow_enabled = false;
-    config.modules.build_cloud.assignment_enabled = false;
+    ci_fixture::management(config.modules.ci.as_mut().unwrap(), CiManagement::Existing);
+    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["Authored CI / test".into()];
+    config.modules.ci.as_mut().unwrap().commands_mut().clear();
+    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
+    config.modules.intake.disable();
+    config.modules.spec.disable();
+    config.modules.build_cloud.disable();
+    config.modules.intake.as_mut().unwrap().workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .assignment_enabled = false;
     let root = temporary_root();
     fs::create_dir_all(&root).unwrap();
     fs::write(
@@ -165,27 +177,34 @@ has_projects = true
 name = "protected-main"
 required_linear_history = true"#,
     );
-    config.modules.ci.management = acme::config::CiManagement::Existing;
-    config.modules.ci.required_checks = vec!["Authored CI / test".into()];
-    config.modules.ci.commands.clear();
-    config.modules.ci.step_names.clear();
+    ci_fixture::management(config.modules.ci.as_mut().unwrap(), CiManagement::Existing);
+
+    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["Authored CI / test".into()];
+    config.modules.ci.as_mut().unwrap().commands_mut().clear();
+    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
+    *config.modules.ci.as_mut().unwrap().required_checks_mut() =
+        vec![acme::config::RequiredCheck::Detailed(
+            acme::config::RequiredStatusCheckConfig {
+                context: "Authored CI / test".into(),
+                integration_id: None,
+            },
+        )];
+    config.modules.intake.disable();
+    config.modules.spec.disable();
+    config.modules.build_cloud.disable();
+    config.modules.intake.as_mut().unwrap().workflow_enabled = false;
     config
-        .github
+        .modules
+        .build_cloud
         .as_mut()
         .unwrap()
-        .ruleset
+        .workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
         .as_mut()
         .unwrap()
-        .required_status_checks = Some(vec![acme::config::RequiredStatusCheckConfig {
-        context: "Authored CI / test".to_owned(),
-        integration_id: None,
-    }]);
-    config.modules.intake.enabled = false;
-    config.modules.spec.enabled = false;
-    config.modules.build_cloud.enabled = false;
-    config.modules.intake.workflow_enabled = false;
-    config.modules.build_cloud.workflow_enabled = false;
-    config.modules.build_cloud.assignment_enabled = false;
+        .assignment_enabled = false;
     let root = temporary_root();
     fs::create_dir_all(&root).unwrap();
     fs::write(
@@ -271,34 +290,45 @@ fn copy_dir(source: &Path, destination: &Path) {
 fn library_config(management: acme::config::CiManagement, with_agents: bool) -> FactoryConfig {
     let mut config = agent_config();
     config.profile = "library".into();
-    config.modules.ci.management = management;
-    if management == acme::config::CiManagement::Generated {
-        config.modules.ci.required_checks = vec!["CI".into()];
-        config.modules.ci.commands = vec![
+    ci_fixture::management(config.modules.ci.as_mut().unwrap(), management);
+    if management == CiManagement::Generated {
+        *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into()];
+        *config.modules.ci.as_mut().unwrap().commands_mut() = vec![
             "cargo fmt --all -- --check".into(),
             "cargo clippy --locked --all-targets --all-features -- -D warnings".into(),
             "cargo test --locked --all-features".into(),
             "cargo doc --locked --no-deps --all-features".into(),
         ];
-        config.modules.ci.step_names = vec![
+        *config.modules.ci.as_mut().unwrap().step_names_mut() = vec![
             "Formatting".into(),
             "Clippy".into(),
             "Tests".into(),
             "Docs".into(),
         ];
     } else {
-        config.modules.ci.required_checks = vec!["CI / test".into(), "CI / msrv".into()];
-        config.modules.ci.commands.clear();
-        config.modules.ci.step_names.clear();
+        *config.modules.ci.as_mut().unwrap().required_checks_mut() =
+            vec!["CI / test".into(), "CI / msrv".into()];
+        config.modules.ci.as_mut().unwrap().commands_mut().clear();
+        config.modules.ci.as_mut().unwrap().step_names_mut().clear();
     }
     if !with_agents {
-        config.modules.intake.enabled = false;
-        config.modules.spec.enabled = false;
-        config.modules.build_cloud.enabled = false;
-        config.modules.intake.workflow_enabled = false;
-        config.modules.build_cloud.workflow_enabled = false;
-        config.modules.build_cloud.assignment_enabled = false;
-        config.modules.issue_forms = None;
+        config.modules.intake.disable();
+        config.modules.spec.disable();
+        config.modules.build_cloud.disable();
+        config.modules.intake.as_mut().unwrap().workflow_enabled = false;
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .workflow_enabled = false;
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .assignment_enabled = false;
+        config.modules.issue_forms = acme::config::Module::Absent;
         config.github = None;
     }
     config
@@ -309,11 +339,14 @@ fn independent_config(labels: bool, forms: bool) -> FactoryConfig {
 
     let mut config = library_config(CiManagement::Existing, false);
     config.languages = vec!["gleam".into()];
-    config.modules.ci.enabled = false;
-    config.modules.merge.enabled = false;
-    config.modules.spec.enabled = labels;
-    config.modules.spec.needs.clear();
-    config.modules.issue_forms = forms.then_some(ToggleModuleConfig { enabled: true });
+    config.modules.ci.disable();
+    config.modules.merge.disable();
+    config.modules.spec = ToggleModuleConfig { enabled: labels }.into();
+    config.modules.issue_forms = if forms {
+        ToggleModuleConfig { enabled: true }.into()
+    } else {
+        acme::config::Module::Absent
+    };
     config.github = None;
     config
 }
@@ -321,8 +354,7 @@ fn independent_config(labels: bool, forms: bool) -> FactoryConfig {
 #[test]
 fn issue_management_doctor_compares_rendered_repository_settings() {
     let mut config = independent_config(true, false);
-    config.modules.spec.enabled = true;
-    config.modules.spec.needs.clear();
+    config.modules.spec.as_mut().unwrap().enabled = true;
     let input = format!(
         "{}\n[acme.modules.issue_management]\nenabled = true\nreport_issue = 42\n",
         shared_config::document(&config)
@@ -350,7 +382,7 @@ fn issue_management_doctor_compares_rendered_repository_settings() {
 
 #[test]
 fn independent_modules_check_only_selected_assets_and_global_settings() {
-    use acme::config::CiManagement;
+    use acme::config::{CiImplementation, CiManagement};
     use acme::render::{init_repository, sync_repository};
 
     for (profile, language) in [("library", "gleam"), ("cli", "rust")] {
@@ -359,7 +391,20 @@ fn independent_modules_check_only_selected_assets_and_global_settings() {
                 let mut config = independent_config(labels, forms);
                 profile.clone_into(&mut config.profile);
                 config.languages = vec![language.into()];
-                config.modules.ci.management = management;
+                ci_fixture::management(config.modules.ci.as_mut().unwrap(), management);
+                if management == CiManagement::Generated {
+                    ci_fixture::implementation(
+                        config.modules.ci.as_mut().unwrap(),
+                        if language == "rust" {
+                            CiImplementation::Rust
+                        } else {
+                            CiImplementation::Gleam
+                        },
+                    );
+                }
+                if management == CiManagement::Generated {
+                    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into()];
+                }
                 let root = temporary_root();
                 fs::create_dir(&root).unwrap();
                 fs::write(root.join("approved.toml"), shared_config::document(&config)).unwrap();
@@ -421,7 +466,13 @@ fn ruleset_with_checks(contexts: &[&str]) -> Value {
             rule["parameters"]["required_status_checks"] = Value::Array(
                 contexts
                     .iter()
-                    .map(|context| json!({"context": context}))
+                    .map(|context| {
+                        if *context == "CI" {
+                            json!({"context": context, "integration_id": 15368})
+                        } else {
+                            json!({"context": context})
+                        }
+                    })
                     .collect(),
             );
         }
@@ -431,7 +482,7 @@ fn ruleset_with_checks(contexts: &[&str]) -> Value {
 
 #[test]
 fn library_generated_doctor_checks_prerequisites_planned_assets_and_remote_settings() {
-    let config = library_config(acme::config::CiManagement::Generated, false);
+    let config = library_config(CiManagement::Generated, false);
     let root = temporary_root();
     copy_dir(&Path::new(ROOT).join("tests/fixtures/rust-library"), &root);
     let approved = shared_config::with_foreign(&shared_config::document(&config));
@@ -484,7 +535,7 @@ fn library_generated_doctor_checks_prerequisites_planned_assets_and_remote_setti
 
 #[test]
 fn library_existing_doctor_checks_ruleset_contexts_skips_authored_ci_and_reports_unverified() {
-    let config = library_config(acme::config::CiManagement::Existing, false);
+    let config = library_config(CiManagement::Existing, false);
     let root = temporary_root();
     copy_dir(&Path::new(ROOT).join("tests/fixtures/rust-library"), &root);
     let approved = shared_config::with_foreign(&shared_config::document(&config));
@@ -541,7 +592,7 @@ fn library_existing_doctor_checks_ruleset_contexts_skips_authored_ci_and_reports
 
 #[test]
 fn gleam_doctor_checks_root_and_reports_only_semantic_uncertainty() {
-    let mut config = library_config(acme::config::CiManagement::Existing, false);
+    let mut config = library_config(CiManagement::Existing, false);
     config.languages = vec!["gleam".into()];
     let root = temporary_root();
     fs::create_dir_all(root.join(".github/workflows")).unwrap();
@@ -647,7 +698,7 @@ fn gleam_doctor_fix_rejects_before_github_even_with_missing_inputs() {
             panic!("unexpected GitHub write")
         }
     }
-    let mut config = library_config(acme::config::CiManagement::Existing, false);
+    let mut config = library_config(CiManagement::Existing, false);
     config.languages = vec!["gleam".into()];
     let root = temporary_root();
     fs::create_dir(&root).unwrap();
@@ -660,7 +711,7 @@ fn gleam_doctor_fix_rejects_before_github_even_with_missing_inputs() {
 #[cfg(unix)]
 #[test]
 fn library_doctor_with_enabled_agents_checks_m5_compiled_inputs_and_labels() {
-    let config = library_config(acme::config::CiManagement::Existing, true);
+    let config = library_config(CiManagement::Existing, true);
     let root = temporary_root();
     copy_dir(&Path::new(ROOT).join("tests/fixtures/rust-library"), &root);
     fs::copy(Path::new(ROOT).join("AGENTS.md"), root.join("AGENTS.md")).unwrap();
@@ -708,10 +759,7 @@ fn library_doctor_fix_is_rejected_before_any_github_reads_or_writes() {
             panic!("doctor --fix must reject library preset before GitHub writes");
         }
     }
-    for mode in [
-        acme::config::CiManagement::Generated,
-        acme::config::CiManagement::Existing,
-    ] {
+    for mode in [CiManagement::Generated, CiManagement::Existing] {
         let config = library_config(mode, false);
         let report = run_doctor_fix(&config, Path::new(ROOT), &NoGitHub, None);
         assert!(!report.is_success());
@@ -724,17 +772,14 @@ mod compiled_fixture;
 
 fn agent_config() -> FactoryConfig {
     let mut config = FactoryConfig::from_toml(FACTORY).unwrap();
-    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
     config
 }
 
 fn with_github_settings(settings: &str) -> FactoryConfig {
-    let input = FACTORY.replace(
-        "[acme.bootstrap]",
-        &format!("{settings}\n\n[acme.bootstrap]"),
-    );
+    let input = shared_config::with_settings(FACTORY, settings);
     let mut config = FactoryConfig::from_toml(&input).expect("GitHub settings should parse");
-    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
     config
 }
 
@@ -800,9 +845,19 @@ fn enabled_agents_require_reviewed_compiled_inputs_without_implicit_compilation(
 #[test]
 fn configured_activation_flags_are_reported_separately_from_remote_state() {
     let mut config = agent_config();
-    config.modules.build_cloud.workflow_enabled = true;
-    config.modules.build_cloud.assignment_enabled = false;
-    config.modules.build_cloud.staged = true;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .workflow_enabled = true;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .assignment_enabled = false;
+    config.modules.build_cloud.as_mut().unwrap().staged = true;
     let report = run_doctor(&config, Path::new(ROOT), &FakeGitHub::matching());
     let configured = check(&report, "local.agent.build-cloud.activation-config");
     assert!(configured.passed);
@@ -824,11 +879,21 @@ fn configured_activation_flags_are_reported_separately_from_remote_state() {
 fn cleanly_absent_activation_variables_are_off_but_cannot_enable_active_workflows() {
     for active in [false, true] {
         let mut config = agent_config();
-        config.modules.intake.workflow_enabled = active;
-        config.modules.intake.staged = !active;
-        config.modules.build_cloud.workflow_enabled = active;
-        config.modules.build_cloud.assignment_enabled = active;
-        config.modules.build_cloud.staged = !active;
+        config.modules.intake.as_mut().unwrap().workflow_enabled = active;
+        config.modules.intake.as_mut().unwrap().staged = !active;
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .workflow_enabled = active;
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .assignment_enabled = active;
+        config.modules.build_cloud.as_mut().unwrap().staged = !active;
         let fixture = AgentFixture::new(&config);
         let compiled = fixture.compiled();
         fixture.adopt(&config, &compiled);
@@ -861,11 +926,21 @@ fn cleanly_absent_activation_variables_are_off_but_cannot_enable_active_workflow
 #[test]
 fn fork_disabled_workflows_are_inactive_but_deleted_workflows_are_not() {
     let mut config = agent_config();
-    config.modules.intake.workflow_enabled = false;
-    config.modules.intake.staged = true;
-    config.modules.build_cloud.workflow_enabled = false;
-    config.modules.build_cloud.assignment_enabled = false;
-    config.modules.build_cloud.staged = true;
+    config.modules.intake.as_mut().unwrap().workflow_enabled = false;
+    config.modules.intake.as_mut().unwrap().staged = true;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .assignment_enabled = false;
+    config.modules.build_cloud.as_mut().unwrap().staged = true;
     let fixture = AgentFixture::new(&config);
     let compiled = fixture.compiled();
     fixture.adopt(&config, &compiled);
@@ -932,9 +1007,19 @@ fn variable_listing_handles_pagination_without_reporting_unrelated_values() {
 #[test]
 fn inactive_variable_listing_errors_never_become_clean_absence() {
     let mut config = agent_config();
-    config.modules.intake.workflow_enabled = false;
-    config.modules.build_cloud.workflow_enabled = false;
-    config.modules.build_cloud.assignment_enabled = false;
+    config.modules.intake.as_mut().unwrap().workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .assignment_enabled = false;
     for pages in [
         vec![],
         vec![json!([])],
@@ -1061,11 +1146,21 @@ fn live_and_staged_inactive_agent_fixtures_pass_with_reviewed_inputs() {
         (false, false, true),
     ] {
         let mut config = agent_config();
-        config.modules.intake.workflow_enabled = intake_active;
-        config.modules.build_cloud.workflow_enabled = build_active;
-        config.modules.build_cloud.assignment_enabled = assignment;
-        config.modules.intake.staged = !intake_active;
-        config.modules.build_cloud.staged = !assignment;
+        config.modules.intake.as_mut().unwrap().workflow_enabled = intake_active;
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .workflow_enabled = build_active;
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .assignment_enabled = assignment;
+        config.modules.intake.as_mut().unwrap().staged = !intake_active;
+        config.modules.build_cloud.as_mut().unwrap().staged = !assignment;
         let fixture = AgentFixture::new(&config);
         let compiled = fixture.compiled();
         fixture.adopt(&config, &compiled);
@@ -1244,10 +1339,10 @@ fn compiled_inputs_missing_edited_extra_and_stale_fail_explicitly() {
     run(&config, &compiled);
     fs::remove_file(compiled.join("extra")).unwrap();
     let mut stale = agent_config();
-    stale.modules.intake.staged = !stale.modules.intake.staged;
+    stale.modules.intake.as_mut().unwrap().staged = !stale.modules.intake.as_ref().unwrap().staged;
     run(&stale, &compiled);
     let mut wrong_pin = agent_config();
-    wrong_pin.toolchain.acme.target_version = "99.0.0".to_owned();
+    wrong_pin.toolchain.acme.version = "99.0.0".to_owned();
     run(&wrong_pin, &compiled);
 }
 
@@ -1378,6 +1473,7 @@ fn missing_and_nonregular_agent_files_and_authored_prerequisites_fail() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn model_roles_and_runtime_expressions_are_separate_from_unavailable_usage_evidence() {
     use acme::config::ModelId;
     for (controller, detection) in [
@@ -1387,15 +1483,43 @@ fn model_roles_and_runtime_expressions_are_separate_from_unavailable_usage_evide
         (Some("gpt-4.1"), Some("gpt-5.1")),
     ] {
         let mut config = agent_config();
-        config.engines.intake.controller_model =
+        config
+            .modules
+            .intake
+            .as_mut()
+            .unwrap()
+            .engine
+            .controller_model =
             controller.map(|model| ModelId::try_from(model.to_owned()).unwrap());
-        config.engines.intake.detection_model =
-            detection.map(|model| ModelId::try_from(model.to_owned()).unwrap());
-        config.engines.build_cloud.controller_model =
+        config
+            .modules
+            .intake
+            .as_mut()
+            .unwrap()
+            .engine
+            .detection_model = detection.map(|model| ModelId::try_from(model.to_owned()).unwrap());
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .engine
+            .controller_model =
             controller.map(|model| ModelId::try_from(model.to_owned()).unwrap());
-        config.engines.build_cloud.detection_model =
-            detection.map(|model| ModelId::try_from(model.to_owned()).unwrap());
-        config.engines.build_cloud.model = "gpt-4.1".to_owned();
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .engine
+            .detection_model = detection.map(|model| ModelId::try_from(model.to_owned()).unwrap());
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .engine
+            .builder_model = "gpt-4.1".to_owned().try_into().unwrap();
         let fixture = AgentFixture::new(&config);
         let compiled = fixture.compiled();
         fixture.adopt(&config, &compiled);
@@ -1594,9 +1718,26 @@ fn malformed_secret_metadata_fails_without_exposing_response_fields() {
 #[test]
 fn remote_secret_metadata_is_paginated_and_checks_distinct_configured_names_only() {
     let mut config = agent_config();
-    config.engines.intake.token_secret = "intake_inference".to_owned();
-    config.engines.build_cloud.token_secret = "BUILD_INFERENCE".to_owned();
-    config.modules.build_cloud.token_secret = "BUILD_ASSIGNMENT".to_owned();
+    config
+        .modules
+        .intake
+        .as_mut()
+        .unwrap()
+        .engine
+        .inference_token_secret = "intake_inference".to_owned();
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .engine
+        .inference_token_secret = "BUILD_INFERENCE".to_owned();
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .assignment_token_secret = "BUILD_ASSIGNMENT".to_owned();
     let mut github = FakeGitHub::matching();
     github.responses.insert(SECRETS.to_owned(), vec![
         json!({"total_count": 4, "secrets": [{"name": "INTAKE_INFERENCE", "value": "unknown-secret-value"}, {"name": "BUILD_INFERENCE"}]}),
@@ -1637,9 +1778,26 @@ fn remote_secret_metadata_is_paginated_and_checks_distinct_configured_names_only
 #[test]
 fn lowercase_secret_references_match_uppercase_names_and_reject_case_duplicates() {
     let mut config = agent_config();
-    config.engines.intake.token_secret = "gh_pat".to_owned();
-    config.engines.build_cloud.token_secret = "gh_pat".to_owned();
-    config.modules.build_cloud.token_secret = "gh_pat".to_owned();
+    config
+        .modules
+        .intake
+        .as_mut()
+        .unwrap()
+        .engine
+        .inference_token_secret = "gh_pat".to_owned();
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .engine
+        .inference_token_secret = "gh_pat".to_owned();
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .assignment_token_secret = "gh_pat".to_owned();
     let fixture = AgentFixture::new(&config);
     let compiled = fixture.compiled();
     fixture.adopt(&config, &compiled);
@@ -1674,13 +1832,28 @@ fn lowercase_secret_references_match_uppercase_names_and_reject_case_duplicates(
 fn inactive_unprovisioned_credentials_fail_despite_stored_token_metadata() {
     for stored in [false, true] {
         let mut config = agent_config();
-        config.modules.intake.workflow_enabled = false;
-        config.modules.intake.staged = true;
-        config.modules.build_cloud.workflow_enabled = false;
-        config.modules.build_cloud.assignment_enabled = false;
-        config.modules.build_cloud.staged = true;
-        config.modules.build_cloud.token_configured = stored;
-        config.modules.build_cloud.token_verified = stored;
+        config.modules.intake.as_mut().unwrap().workflow_enabled = false;
+        config.modules.intake.as_mut().unwrap().staged = true;
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .workflow_enabled = false;
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .assignment_enabled = false;
+        config.modules.build_cloud.as_mut().unwrap().staged = true;
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .token_configured = stored;
+        config.modules.build_cloud.as_mut().unwrap().token_verified = stored;
         let fixture = AgentFixture::new(&config);
         let compiled = fixture.compiled();
         fixture.adopt(&config, &compiled);
@@ -1803,8 +1976,8 @@ fn unreadable_secret_metadata_is_not_reported_as_credential_absence() {
 #[test]
 fn disabled_agent_modules_do_not_require_review_inputs_or_agent_metadata_requests() {
     let mut config = agent_config();
-    config.modules.intake.enabled = false;
-    config.modules.build_cloud.enabled = false;
+    config.modules.intake.disable();
+    config.modules.build_cloud.disable();
     let github = FakeGitHub::matching();
     let report = run_doctor(&config, Path::new(ROOT), &github);
     assert!(
@@ -1976,7 +2149,15 @@ required_review_thread_resolution = false
 [acme.bootstrap]"#,
     );
     let mut config = FactoryConfig::from_toml(&input).unwrap();
-    config.modules.merge.enabled = false;
+    config.modules.merge.disable();
+    config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
+    *config.modules.ci.as_mut().unwrap().required_checks_mut() =
+        vec![acme::config::RequiredCheck::Detailed(
+            acme::config::RequiredStatusCheckConfig {
+                context: "CI".into(),
+                integration_id: None,
+            },
+        )];
     let mut github = FakeGitHub::matching();
     github.responses.insert(
         RULESETS.to_owned(),
@@ -2150,21 +2331,36 @@ fn opt_in_doctor_rejects_malformed_or_drifted_actors_and_rules() {
 }
 
 fn pinned_ruleset_config() -> FactoryConfig {
-    let input = FACTORY.replace(
-        "[acme.bootstrap]",
-        r#"[acme.github.ruleset]
-required_status_checks = [{ context = "CI", integration_id = 15368 }]
+    let input = shared_config::with_settings(
+        FACTORY,
+        r#"[acme.modules.ci]
+required_checks = [{ context = "CI", integration_id = 15368 }]
+
+[acme.github.ruleset]
 bypass_actors = [{ actor_type = "Team", actor_id = 1, bypass_mode = "always" }]
 
 [acme.bootstrap]"#,
     );
-    FactoryConfig::from_toml(&input).unwrap()
+    let mut config = FactoryConfig::from_toml(&input).unwrap();
+    config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
+    config
 }
 
 fn pinned_ruleset_github() -> FakeGitHub {
     let mut github = FakeGitHub::matching();
     github.responses.get_mut(RULESET).unwrap()[0]["bypass_actors"] = json!([{"actor_type": "Team", "actor_id": 1, "bypass_mode": "always", "metadata": "ignored"}]);
     github
+}
+
+#[test]
+fn ci_status_ids_are_checked_without_github_opt_in() {
+    let mut config = agent_config();
+    config.github = None;
+    let mut github = FakeGitHub::matching();
+    github.responses.get_mut(RULESET).unwrap()[0]["rules"][3]["parameters"]["required_status_checks"]
+        [0]["integration_id"] = json!(42);
+    let report = run_doctor(&config, Path::new(ROOT), &github);
+    assert!(!check(&report, "github.ruleset.integration-ids").passed);
 }
 
 #[test]
@@ -2283,9 +2479,8 @@ fn opt_in_doctor_accepts_only_well_formed_ruleset_lists_and_details() {
 
 #[test]
 fn opt_in_doctor_treats_unpinned_app_ids_as_unverified_but_checks_integer_shape() {
-    let config = with_github_settings(
-        "[acme.github.ruleset]\nrequired_status_checks = [{ context = \"CI\" }]",
-    );
+    let config =
+        with_github_settings("[acme.modules.ci]\nrequired_checks = [{ context = \"CI\" }]");
     for (observed, expected) in [
         ("missing", None),
         ("null", Some(Value::Null)),
@@ -2354,10 +2549,7 @@ fn opt_in_doctor_treats_unpinned_app_ids_as_unverified_but_checks_integer_shape(
             "{field}\n{report}"
         );
         assert!(
-            !report
-                .checks
-                .iter()
-                .any(|check| check.id == "github.ruleset.integration-ids"),
+            !check(&report, "github.ruleset.integration-ids").passed,
             "{field}\n{report}"
         );
     }
@@ -2365,16 +2557,19 @@ fn opt_in_doctor_treats_unpinned_app_ids_as_unverified_but_checks_integer_shape(
 
 #[test]
 fn opt_in_doctor_reports_malformed_unpinned_id_alongside_pinned_checks() {
-    let mixed_input = FACTORY
-        .replace(
-            r#"required_checks = ["CI"]"#,
-            r#"required_checks = ["CI", "external/check"]"#,
-        )
-        .replace(
-            "[acme.bootstrap]",
-            "[acme.github.ruleset]\nrequired_status_checks = [{ context = \"CI\", integration_id = 15368 }, { context = \"external/check\" }]\n\n[acme.bootstrap]",
-        );
-    let mixed_config = FactoryConfig::from_toml(&mixed_input).unwrap();
+    let mut mixed_config = agent_config();
+    let ci = mixed_config.modules.ci.as_mut().unwrap();
+    ci_fixture::management(ci, CiManagement::Existing);
+
+    ci.commands_mut().clear();
+    ci.step_names_mut().clear();
+    *ci.required_checks_mut() = vec![
+        acme::config::RequiredCheck::Detailed(acme::config::RequiredStatusCheckConfig {
+            context: "CI".into(),
+            integration_id: Some(15368),
+        }),
+        "external/check".into(),
+    ];
     let mut mixed_malformed = FakeGitHub::matching();
     mixed_malformed.responses.get_mut(RULESET).unwrap()[0]["rules"][3]["parameters"]["required_status_checks"] = json!([
         {"context": "CI", "integration_id": 15368},
@@ -2404,13 +2599,14 @@ fn configured_ruleset_duplicate_names_fail_and_fix_rejects_before_github_reads()
     }
 
     let empty = FACTORY
+        .replace("[acme.github]\n\n", "")
         .replace(
             "[acme.github.issue_forms]\nblank_issues_enabled = false\n",
             "",
         )
         .replace("[acme.bootstrap]", "[acme.github]\n\n[acme.bootstrap]");
-    let equivalent_defaults = FACTORY.replace(
-        "[acme.bootstrap]",
+    let equivalent_defaults = shared_config::with_settings(
+        FACTORY,
         r#"[acme.github.repository]
 allow_auto_merge = false
 has_wiki = false
@@ -2419,11 +2615,13 @@ allow_merge_commit = false
 allow_squash_merge = true
 allow_rebase_merge = false
 
+[acme.modules.ci]
+required_checks = [{ context = "CI", integration_id = 15368 }]
+
 [acme.github.ruleset]
 name = "main"
 required_linear_history = false
 required_review_thread_resolution = true
-required_status_checks = [{ context = "CI", integration_id = 15368 }]
 bypass_actors = []
 
 [acme.bootstrap]"#,
@@ -2450,6 +2648,7 @@ bypass_actors = []
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn configured_ruleset_target_ref_and_dismiss_stale_reviews_doctor_checks_and_rejects_fix() {
     struct NoGitHub;
     impl GitHubTransport for NoGitHub {
@@ -2463,16 +2662,27 @@ fn configured_ruleset_target_ref_and_dismiss_stale_reviews_doctor_checks_and_rej
 target_ref = "~DEFAULT_BRANCH"
 dismiss_stale_reviews_on_push = false"#,
     );
-    config.modules.ci.management = acme::config::CiManagement::Existing;
-    config.modules.ci.required_checks = vec!["CI".into()];
-    config.modules.ci.commands.clear();
-    config.modules.ci.step_names.clear();
-    config.modules.intake.enabled = false;
-    config.modules.spec.enabled = false;
-    config.modules.build_cloud.enabled = false;
-    config.modules.intake.workflow_enabled = false;
-    config.modules.build_cloud.workflow_enabled = false;
-    config.modules.build_cloud.assignment_enabled = false;
+    ci_fixture::management(config.modules.ci.as_mut().unwrap(), CiManagement::Existing);
+
+    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into()];
+    config.modules.ci.as_mut().unwrap().commands_mut().clear();
+    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
+    config.modules.intake.disable();
+    config.modules.spec.disable();
+    config.modules.build_cloud.disable();
+    config.modules.intake.as_mut().unwrap().workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .assignment_enabled = false;
 
     let root = temporary_root();
     fs::create_dir_all(root.join("src")).unwrap();
@@ -2559,14 +2769,16 @@ fn cli_opt_in_doctor_checks_local_ruleset_against_planned_output() {
 allow_auto_merge = true
 has_projects = false
 
+[acme.modules.ci]
+required_checks = [{ context = "CI", integration_id = 15368 }]
+
 [acme.github.ruleset]
 name = "protected-main"
 required_linear_history = true
 required_review_thread_resolution = false
-required_status_checks = [{ context = "CI", integration_id = 15368 }]
 bypass_actors = [{ actor_type = "Integration", actor_id = 123, bypass_mode = "pull_request" }]"#,
     );
-    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
     let fixture = AgentFixture::new(&config);
     let compiled = fixture.compiled();
     fixture.adopt(&config, &compiled);
@@ -2610,8 +2822,9 @@ bypass_actors = [{ actor_type = "Integration", actor_id = 123, bypass_mode = "pu
 }
 
 fn library_existing_opt_in_config() -> FactoryConfig {
-    let mut config = library_config(acme::config::CiManagement::Existing, false);
-    config.modules.ci.required_checks = vec!["CI".into(), "external/check".into()];
+    let mut config = library_config(CiManagement::Existing, false);
+    *config.modules.ci.as_mut().unwrap().required_checks_mut() =
+        vec!["CI".into(), "external/check".into()];
     config.github = Some(acme::config::GitHubConfig {
         issue_forms: None,
         repository: Some(acme::config::GitHubRepositoryConfig {
@@ -2624,16 +2837,6 @@ fn library_existing_opt_in_config() -> FactoryConfig {
             required_linear_history: Some(true),
             dismiss_stale_reviews_on_push: None,
             required_review_thread_resolution: Some(false),
-            required_status_checks: Some(vec![
-                acme::config::RequiredStatusCheckConfig {
-                    context: "CI".into(),
-                    integration_id: Some(15368),
-                },
-                acme::config::RequiredStatusCheckConfig {
-                    context: "external/check".into(),
-                    integration_id: None,
-                },
-            ]),
             bypass_actors: Some(vec![
                 acme::config::BypassActorConfig {
                     actor_type: acme::config::BypassActorType::Team,
@@ -3003,7 +3206,7 @@ fn authentication_and_permission_errors_are_unsuccessful_without_leaking_values(
     let mut config =
         FactoryConfig::load(Path::new(ROOT).join("tests/fixtures/factory-cargo-dist.toml"))
             .expect("fixture config");
-    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
     for (error, observed) in [
         (
             GitHubError::AuthenticationRequired,
@@ -3037,8 +3240,7 @@ fn invalid_repository_identity_does_not_contact_github() {
 #[test]
 fn disabling_intake_does_not_disable_form_checks() {
     let mut config = agent_config();
-    config.modules.intake.enabled = false;
-    config.modules.spec.needs.clear();
+    config.modules.intake.disable();
     let report = run_doctor(&config, Path::new(ROOT), &FakeGitHub::matching());
     assert!(check(&report, "local.module.issue-forms.config-binding").passed);
     assert!(check(&report, "local.issue-forms.inventory").passed);
@@ -3312,14 +3514,10 @@ impl RepairGitHub {
 #[test]
 fn repairs_use_only_labels_required_by_selected_responsibilities() {
     let mut config = agent_config();
-    for module in [
-        &mut config.modules.intake.enabled,
-        &mut config.modules.spec.enabled,
-        &mut config.modules.build_cloud.enabled,
-    ] {
-        *module = false;
-    }
-    config.modules.issue_forms = None;
+    config.modules.intake.disable();
+    config.modules.spec.disable();
+    config.modules.build_cloud.disable();
+    config.modules.issue_forms = acme::config::Module::Absent;
     let fixture = AgentFixture::new(&config);
     let github = RepairGitHub::matching();
     github

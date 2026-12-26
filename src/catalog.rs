@@ -159,7 +159,7 @@ const MODULES: [BuiltinModule; 6] = [
             },
             ModuleAsset {
                 output_path: ".github/acme/prepare-release.py",
-                contents: include_bytes!("../scripts/check-installed-factory.py"),
+                contents: include_bytes!("../modules/release-intent/assets/prepare-release.py"),
             },
         ],
     },

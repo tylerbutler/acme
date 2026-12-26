@@ -29,6 +29,24 @@ PREFIX = "repos/" + REPOSITORY
 HEAD = "b" * 40
 NOW = "2026-12-21T00:00:00Z"
 
+class V1Settings(unittest.TestCase):
+    def test_release_settings_use_the_exact_v1_namespace_and_variant(self):
+        document = {"acme": {
+            "schema_version": 1, "profile": "cli", "languages": ["rust"],
+            "modules": {"release": {"enabled": True, "implementation": "cargo_dist",
+                                    "cargo_dist": {"release_label": "ship"}}},
+        }, "modules": {"release": "foreign-private-marker"}}
+        config, label, options = release.active_settings(document)
+        self.assertEqual(label, "ship")
+        self.assertNotIn("automatic_handoff_enabled", options)
+        self.assertEqual(config["schema_version"], 1)
+        for invalid in [
+            {"acme": {**document["acme"], "schema_version": 0}},
+            document["acme"],
+        ]:
+            with self.assertRaises(release.ReleaseError):
+                release.active_settings(invalid)
+
 
 def lockfile(version):
     return ('version = 4\n\n[[package]]\nname = "package-name"\n'
@@ -79,9 +97,9 @@ class HandoffFixture(unittest.TestCase):
         self.git("config", "user.name", "Release Test")
         self.git("config", "user.email", "release@example.invalid")
         self.config = (
-            '[acme]\nrepository="owner/project"\nprofile="cli"\nlanguages=["rust"]\n'
-            '[acme.modules.release]\nenabled=true\nautomatic_handoff_enabled=true\n'
-            'implementation="cargo-dist"\nrelease_label="release"\n')
+            '[acme]\nschema_version=1\nrepository="owner/project"\nprofile="cli"\nlanguages=["rust"]\n'
+            '[acme.modules.release]\nenabled=true\nimplementation="cargo_dist"\n'
+            '[acme.modules.release.cargo_dist]\nautomatic_handoff_enabled=true\nrelease_label="release"\n')
         files = {
             "factory/factory.toml": self.config, "Cargo.toml": self.cargo("1.0.0"),
             "Cargo.lock": lockfile("1.0.0"), "dist-workspace.toml": self.dist_config(),
@@ -860,8 +878,9 @@ class SetupTests(HandoffFixture):
 
     def test_retired_factory_fields_have_actionable_migration_errors(self):
         for field in ("publication_enabled", "dist_config", "targets", "binary", "include"):
-            document = {"acme": {"profile": "cli", "languages": ["rust"], "modules": {"release": {
-                "enabled": True, "implementation": "cargo-dist", field: False}}}}
+            document = {"acme": {"schema_version": 1, "profile": "cli", "languages": ["rust"], "modules": {"release": {
+                "enabled": True, "implementation": "cargo_dist",
+                "cargo_dist": {"release_label": "release", field: False}}}}}
             with self.subTest(field=field), self.assertRaisesRegex(release.ReleaseError, "retired.*" + field):
                 release.active_settings(document)
 

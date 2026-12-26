@@ -65,16 +65,16 @@ impl Project {
              [acme.modules.release_intent.changie]\nversion_files = [\"Cargo.toml:package.version\"]\n",
             include_str!("fixtures/factory-no-release.toml").replace(
                 "[acme.modules.release]\nenabled = false",
-                "[acme.modules.release]\nenabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release\"",
+                "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release\"",
             ),
         );
         let mut config = FactoryConfig::from_toml(&document).unwrap();
-        config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
-        config.modules.intake.enabled = false;
-        config.modules.spec.enabled = false;
-        config.modules.build_cloud.enabled = false;
-        config.modules.ci.commands = vec!["cargo test --locked".into()];
-        config.modules.ci.step_names = vec!["Tests".into()];
+        config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
+        config.modules.intake.disable();
+        config.modules.spec.disable();
+        config.modules.build_cloud.disable();
+        *config.modules.ci.as_mut().unwrap().commands_mut() = vec!["cargo test --locked".into()];
+        *config.modules.ci.as_mut().unwrap().step_names_mut() = vec!["Tests".into()];
         project.write("factory/factory.toml", &shared_config::document(&config));
         sync_repository_with_tools(&config, &project.0, false, None, &CheckedTool).unwrap();
         project.write(

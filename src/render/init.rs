@@ -18,17 +18,17 @@ pub(super) fn validate_config(config: &FactoryConfig) -> Result<(), SyncError> {
         ));
     }
     let modules = &config.modules;
-    if modules.spec.enabled && modules.spec.implementation != "human" {
-        return Err(error(
-            "enabled spec module requires implementation = \"human\"",
-        ));
-    }
-    if modules.intake.enabled
-        || modules.build_cloud.enabled
-        || modules.intake.workflow_enabled
-        || modules.build_cloud.workflow_enabled
-        || modules.build_cloud.assignment_enabled
-        || config.engines.review.enabled
+    if modules.intake.enabled()
+        || modules.build_cloud.enabled()
+        || modules
+            .intake
+            .as_ref()
+            .is_some_and(|module| module.workflow_enabled)
+        || modules
+            .build_cloud
+            .as_ref()
+            .is_some_and(|module| module.workflow_enabled || module.assignment_enabled)
+        || modules.review.enabled()
     {
         return Err(error(
             "init requires agent modules and workflow/assignment flags off, and review disabled",
@@ -43,13 +43,13 @@ pub(super) fn preflight(
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(), SyncError> {
     let mut locked = false;
-    if config.modules.ci.enabled {
-        for command in &config.modules.ci.commands {
+    if config.modules.ci.enabled() {
+        for command in config.modules.ci.as_ref().unwrap().commands() {
             locked |= validate_command(command)?;
         }
     }
-    if config.modules.release.enabled
-        && config.modules.release.implementation
+    if config.modules.release.enabled()
+        && config.modules.release.implementation()
             == Some(crate::config::ReleaseImplementation::CargoDist)
     {
         crate::presets::validate_cargo_config_with_settings(root, settings)?;

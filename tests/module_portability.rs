@@ -35,11 +35,9 @@ fn base_document() -> toml::Value {
         .unwrap()
         .remove("issue_forms");
     doc["acme"]["toolchain"]["acme"]["bootstrap"] = false.into();
-    doc["acme"]["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
+    doc["acme"]["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
     doc["acme"]["modules"]["intake"]["enabled"] = false.into();
     doc["acme"]["modules"]["build_cloud"]["enabled"] = false.into();
-    doc["acme"]["modules"]["spec"]["needs"] = Vec::<String>::new().into();
-    doc["acme"]["modules"]["merge"]["needs"] = Vec::<String>::new().into();
     doc
 }
 
@@ -132,7 +130,6 @@ fn intake_sources_do_not_require_forms() {
         doc["acme"]["modules"][module]["enabled"] = false.into();
     }
     doc["acme"]["modules"]["intake"]["enabled"] = true.into();
-    doc["acme"]["modules"]["intake"]["needs"] = Vec::<String>::new().into();
     insert_key(
         &mut doc["acme"]["modules"],
         "issue_forms",
@@ -160,8 +157,13 @@ fn intake_sources_do_not_require_forms() {
 fn configured_release_label_cannot_override_a_form_label() {
     let mut config =
         FactoryConfig::from_toml(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
-    config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
-    config.modules.release.release_label = Some("bug".to_owned().try_into().unwrap());
+    config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
+    let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
+        &mut config.modules.release.as_mut().unwrap().settings
+    else {
+        panic!("cargo-dist fixture required");
+    };
+    cargo_dist.release_label = "bug".to_owned().try_into().unwrap();
     let error = build_render_plan(&config)
         .map(|_| ())
         .expect_err("a conflicting release label must fail")
@@ -188,9 +190,14 @@ fn issue_management_is_opt_in_and_scoped_to_each_repository() {
         toml::from_str::<toml::Value>("enabled = false").unwrap(),
     );
     let disabled = parse(&doc);
+    assert!(
+        serde_json::to_value(&omitted).unwrap()["modules"]
+            .get("issue_management")
+            .is_none()
+    );
     assert_eq!(
-        serde_json::to_value(&omitted).unwrap(),
-        serde_json::to_value(&disabled).unwrap()
+        serde_json::to_value(&disabled).unwrap()["modules"]["issue_management"]["enabled"],
+        false
     );
     assert_eq!(
         build_render_plan(&omitted).unwrap(),
@@ -275,6 +282,10 @@ fn independent_issue_forms_without_intake_or_cargo_inputs() {
     doc["acme"]["languages"] = vec!["gleam"].into();
     doc["acme"]["modules"]["ci"]["enabled"] = false.into();
     insert_key(&mut doc["acme"]["modules"]["ci"], "management", "existing");
+    doc["acme"]["modules"]["ci"]
+        .as_table_mut()
+        .unwrap()
+        .remove("implementation");
     doc["acme"]["modules"]["ci"]["commands"] = Vec::<String>::new().into();
     doc["acme"]["modules"]["ci"]["step_names"] = Vec::<String>::new().into();
     doc["acme"]["modules"]["merge"]["enabled"] = false.into();
@@ -355,6 +366,10 @@ fn slice_a_accepts_multi_language_gleam_and_rust_metadata() {
     doc["acme"]["profile"] = "library".into();
     doc["acme"]["languages"] = vec!["gleam", "rust"].into();
     insert_key(&mut doc["acme"]["modules"]["ci"], "management", "existing");
+    doc["acme"]["modules"]["ci"]
+        .as_table_mut()
+        .unwrap()
+        .remove("implementation");
     doc["acme"]["modules"]["ci"]["commands"] = Vec::<String>::new().into();
     doc["acme"]["modules"]["ci"]["step_names"] = Vec::<String>::new().into();
     let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
@@ -366,7 +381,11 @@ fn slice_a_accepts_multi_language_gleam_and_rust_metadata() {
 fn slice_b_rust_ci_supports_msrv_and_project_checks() {
     let mut doc = base_document();
     insert_key(&mut doc["acme"]["modules"]["ci"], "implementation", "rust");
-    insert_key(&mut doc["acme"]["modules"]["ci"], "msrv", "1.88");
+    insert_key(
+        &mut doc["acme"]["modules"]["ci"],
+        "rust",
+        toml::from_str::<toml::Value>("msrv = '1.88'").unwrap(),
+    );
     insert_key(
         &mut doc["acme"]["modules"]["ci"],
         "project_checks",
@@ -516,7 +535,7 @@ fn slice_c_trellis_workspace_and_slate_reusable_workflow_ci() {
     );
     insert_key(
         &mut lattice["acme"]["modules"]["ci"],
-        "gleam",
+        "trellis_workspace",
         toml::toml! {
             erlang_versions = ["28"]
             node_versions = ["24"]
@@ -799,6 +818,10 @@ fn slice_e_rust_coordinated_renders_crates_io_and_post_publish_and_rejects_inval
         "management",
         "existing",
     );
+    lib_doc["acme"]["modules"]["ci"]
+        .as_table_mut()
+        .unwrap()
+        .remove("implementation");
     lib_doc["acme"]["modules"]["ci"]["commands"] = Vec::<String>::new().into();
     lib_doc["acme"]["modules"]["ci"]["step_names"] = Vec::<String>::new().into();
     lib_doc["acme"]["modules"]["intake"]["enabled"] = false.into();

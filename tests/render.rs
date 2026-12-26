@@ -62,7 +62,7 @@ const GOLDENS: &[(&str, &[u8])] = &[
 
 fn config() -> toml::Value {
     let mut config: toml::Value = toml::from_str(FACTORY).unwrap();
-    config["acme"]["toolchain"]["acme"]["target_version"] = env!("CARGO_PKG_VERSION").into();
+    config["acme"]["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
     config
 }
 
@@ -226,7 +226,7 @@ fn matching_pin_and_bootstrap_bypass_render_the_golden_inventory() {
         let workspace = Workspace::new();
         let actual = workspace.changed(|config| {
             config["toolchain"]["acme"]["bootstrap"] = bootstrap.into();
-            config["toolchain"]["acme"]["target_version"] = pin.into();
+            config["toolchain"]["acme"]["version"] = pin.into();
         });
         assert_eq!(actual, golden_tree());
     }
@@ -236,13 +236,14 @@ fn matching_pin_and_bootstrap_bypass_render_the_golden_inventory() {
 fn configured_ruleset_render_is_escaped_ordered_and_deterministic() {
     let workspace = Workspace::new();
     let actual = workspace.changed(|config| {
+        config["modules"]["ci"]["required_checks"] =
+            toml::Value::try_from(serde_json::json!([{"context": "CI"}])).unwrap();
         config["github"].as_table_mut().unwrap().insert(
             "ruleset".into(),
             toml::Value::try_from(serde_json::json!({
                 "name": "protected \"main\"",
                 "required_linear_history": true,
                 "required_review_thread_resolution": false,
-                "required_status_checks": [{"context": "CI"}],
                 "bypass_actors": [
                     {"actor_type": "Team", "actor_id": 1, "bypass_mode": "always"},
                     {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
@@ -259,7 +260,11 @@ fn configured_ruleset_render_is_escaped_ordered_and_deterministic() {
 fn configured_existing_ci_library_ruleset_matches_spec_example() {
     let workspace = library_workspace("existing");
     let mut document = library_config("existing");
-    document["acme"]["modules"]["ci"]["required_checks"] = vec!["CI", "external/check"].into();
+    document["acme"]["modules"]["ci"]["required_checks"] =
+        toml::Value::try_from(serde_json::json!([
+            {"context": "CI", "integration_id": 15368}, {"context": "external/check"}
+        ]))
+        .unwrap();
     document["acme"].as_table_mut().unwrap().insert(
         "github".into(),
         toml::Value::try_from(serde_json::json!({
@@ -271,10 +276,6 @@ fn configured_existing_ci_library_ruleset_matches_spec_example() {
                 "name": "protected-main",
                 "required_linear_history": true,
                 "required_review_thread_resolution": false,
-                "required_status_checks": [
-                    {"context": "CI", "integration_id": 15368},
-                    {"context": "external/check"}
-                ],
                 "bypass_actors": [
                     {"actor_type": "Integration", "actor_id": 123, "bypass_mode": "pull_request"}
                 ]
@@ -312,7 +313,7 @@ fn rejected_version_pins_leave_missing_and_empty_destinations_untouched() {
             let workspace = Workspace::new();
             let mut config: toml::Value = toml::from_str(FACTORY).unwrap();
             config["acme"]["toolchain"]["acme"]["bootstrap"] = false.into();
-            config["acme"]["toolchain"]["acme"]["target_version"] = pin.into();
+            config["acme"]["toolchain"]["acme"]["version"] = pin.into();
             fs::write(
                 workspace.0.join("factory/factory.toml"),
                 toml::to_string(&config).unwrap(),
@@ -326,8 +327,7 @@ fn rejected_version_pins_leave_missing_and_empty_destinations_untouched() {
             let output = workspace.render(&destination);
             assert!(!output.status.success(), "accepted {pin:?}");
             assert!(
-                String::from_utf8_lossy(&output.stderr)
-                    .contains("acme.toolchain.acme.target_version")
+                String::from_utf8_lossy(&output.stderr).contains("acme.toolchain.acme.version")
             );
             assert_eq!(tree(&workspace.0), before);
             assert_eq!(destination.exists(), exists);
@@ -393,7 +393,6 @@ fn approval_settings_change_only_their_ruleset_values() {
 #[test]
 fn disabled_modules_remove_only_their_inventory() {
     for (disabled, removed) in [
-        ("ci", vec![CI, ".github/actions/setup-rust/action.yml"]),
         ("merge", vec![RULESET]),
         (
             "intake",
@@ -409,12 +408,7 @@ fn disabled_modules_remove_only_their_inventory() {
         let workspace = Workspace::new();
         let actual = workspace.changed(|config| {
             config["modules"][disabled]["enabled"] = false.into();
-            if disabled == "ci" {
-                config["modules"]["spec"]["provides"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push("ci".into());
-            } else if disabled == "intake" {
+            if disabled == "intake" {
                 config["modules"]["spec"]["enabled"] = false.into();
                 config["modules"]["build_cloud"]["enabled"] = false.into();
             }
@@ -449,14 +443,12 @@ fn disabled_modules_remove_only_their_inventory() {
 
 #[test]
 fn external_ci_supports_multiple_json_escaped_required_checks() {
-    let workspace = Workspace::new();
-    let checks = ["Check \"one\"", "Check\\two\nthree"];
+    let workspace = library_workspace("existing");
+    fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
+    fs::write(workspace.0.join(CI), "# Authored CI\n").unwrap();
+    let checks = ["Check \"one\"", "Check\\two three"];
     let actual = workspace.changed(|config| {
-        config["modules"]["ci"]["enabled"] = false.into();
-        config["modules"]["spec"]["provides"]
-            .as_array_mut()
-            .unwrap()
-            .push("ci".into());
+        *config = library_config("existing")["acme"].clone();
         config["modules"]["ci"]["required_checks"] =
             toml::Value::Array(checks.iter().map(|value| (*value).into()).collect());
     });
@@ -465,8 +457,8 @@ fn external_ci_supports_multiple_json_escaped_required_checks() {
     assert_eq!(
         ruleset["rules"][3]["parameters"]["required_status_checks"],
         serde_json::json!([
-            {"context": checks[0], "integration_id": 15368},
-            {"context": checks[1], "integration_id": 15368},
+            {"context": checks[0]},
+            {"context": checks[1]},
         ])
     );
 }
@@ -486,7 +478,9 @@ fn scalar_escaping_cannot_inject_yaml_or_trigger_recursive_substitution() {
         let actual = workspace.changed(|config| {
             config["modules"]["ci"]["step_names"][0] = value.into();
             config["modules"]["ci"]["commands"][0] = value.into();
-            config["modules"]["ci"]["required_checks"][0] = value.into();
+            if !value.chars().any(char::is_control) {
+                config["modules"]["ci"]["required_checks"][0] = value.into();
+            }
         });
         let workflow = std::str::from_utf8(&actual[CI]).unwrap();
         for prefix in ["    name: ", "      - name: ", "        run: "] {
@@ -494,14 +488,23 @@ fn scalar_escaping_cannot_inject_yaml_or_trigger_recursive_substitution() {
                 .lines()
                 .find_map(|line| line.strip_prefix(prefix))
                 .unwrap();
-            assert_eq!(serde_json::from_str::<String>(scalar).unwrap(), value);
+            let expected = if prefix == "    name: " && value.chars().any(char::is_control) {
+                "CI"
+            } else {
+                value
+            };
+            assert_eq!(serde_yaml_ng::from_str::<String>(scalar).unwrap(), expected);
         }
         assert_eq!(workflow.matches("      - name: ").count(), 6);
         assert!(!workflow.contains('\r'));
         let ruleset: serde_json::Value = serde_json::from_slice(&actual[RULESET]).unwrap();
         assert_eq!(
             ruleset["rules"][3]["parameters"]["required_status_checks"][0]["context"],
-            value
+            if value.chars().any(char::is_control) {
+                "CI"
+            } else {
+                value
+            }
         );
     }
 }
@@ -590,8 +593,8 @@ fn invalid_config_or_plan_fails_before_creating_the_destination() {
         "schema_version = [".to_owned(),
         fixture.replace("profile = \"cli\"", "profile = \"web\""),
         fixture.replace(
-            "needs = [\"approved-spec\", \"ci\"]",
-            "needs = [\"missing\"]",
+            "[acme.modules.build_cloud]",
+            "[acme.modules.build_cloud]\nneeds = [\"missing\"]",
         ),
     ] {
         fs::write(workspace.0.join("factory/factory.toml"), config).unwrap();
@@ -679,6 +682,10 @@ fn library_config(mode: &str) -> toml::Value {
         .unwrap()
         .insert("management".to_owned(), mode.into());
     if mode == "existing" {
+        config["modules"]["ci"]
+            .as_table_mut()
+            .unwrap()
+            .remove("implementation");
         config["modules"]["ci"]["required_checks"] = vec!["CI", "MSRV"].into();
         config["modules"]["ci"]["commands"] = Vec::<String>::new().into();
         config["modules"]["ci"]["step_names"] = Vec::<String>::new().into();
@@ -775,7 +782,7 @@ fn library_existing_render_emits_only_selected_assets_with_multiple_ruleset_cont
         ruleset["rules"][3]["parameters"]["required_status_checks"],
         serde_json::json!([
             {"context": "CI", "integration_id": 15368},
-            {"context": "MSRV", "integration_id": 15368},
+            {"context": "MSRV"},
         ])
     );
     assert_eq!(

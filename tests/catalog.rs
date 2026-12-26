@@ -45,10 +45,10 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
 
         match module.binding {
             ConfigBinding::ModuleSection(section) => match section {
-                "modules.ci" => assert!(config.modules.ci.enabled),
+                "modules.ci" => assert!(config.modules.ci.enabled()),
                 "modules.issue_forms" => assert!(config.modules.issue_forms_enabled()),
                 "modules.issue_management" => assert!(!config.modules.issue_management_enabled()),
-                "modules.release" => assert!(config.modules.release.enabled),
+                "modules.release" => assert!(config.modules.release.enabled()),
                 "modules.release_intent" => {
                     assert!(config.modules.release_intent.as_ref().unwrap().enabled);
                 }
@@ -56,12 +56,17 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             },
             ConfigBinding::EnabledDependency(section) => {
                 assert_eq!(section, "modules.intake");
-                assert!(config.modules.intake.enabled);
-                assert!(config.modules.intake.needs.contains(&manifest.name));
+                assert!(config.modules.intake.enabled());
+                assert!(
+                    acme::agent_catalog::agent_modules()[0]
+                        .manifest()
+                        .unwrap()
+                        .needs
+                        .contains(&manifest.name)
+                );
             }
             ConfigBinding::HumanMerge => {
-                assert!(config.modules.merge.enabled);
-                assert_eq!(config.modules.merge.implementation, "human");
+                assert!(config.modules.merge.enabled());
                 assert!(
                     config
                         .risk
@@ -143,7 +148,7 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         ),
         (
             ".github/acme/prepare-release.py",
-            include_bytes!("../scripts/check-installed-factory.py").as_slice(),
+            include_bytes!("../modules/release-intent/assets/prepare-release.py").as_slice(),
         ),
     ];
     let modules = builtin_modules();

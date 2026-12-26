@@ -3,6 +3,9 @@ needs = ["approved-spec", "ci"]
 provides = ["draft-pr"]
 gate = "owner-ready-for-agent"
 
+[dependencies]
+gh-aw = "=1.4.8"
+
 [[labels]]
 name = "ready-for-agent"
 color = "0E8A16"

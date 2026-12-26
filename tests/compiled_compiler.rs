@@ -137,6 +137,7 @@ fn assert_compiled_models(
 
 #[test]
 #[ignore = "requires installed gh-aw v1.4.8 and actionlint; run just prove-compilation"]
+#[allow(clippy::too_many_lines)]
 fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
     for (controller, detection, expected_controller, expected_detection, expected_fallback) in [
         (
@@ -172,15 +173,35 @@ fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
         let repository = Workspace::new();
         let mut config =
             FactoryConfig::from_toml(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
-        env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
-        config.engines.intake.controller_model =
-            controller.map(|id| ModelId::try_from(id.to_owned()).unwrap());
-        config.engines.build_cloud.controller_model =
-            controller.map(|id| ModelId::try_from(id.to_owned()).unwrap());
-        config.engines.intake.detection_model =
-            detection.map(|id| ModelId::try_from(id.to_owned()).unwrap());
-        config.engines.build_cloud.detection_model =
-            detection.map(|id| ModelId::try_from(id.to_owned()).unwrap());
+        env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
+        config
+            .modules
+            .intake
+            .as_mut()
+            .unwrap()
+            .engine
+            .controller_model = controller.map(|id| ModelId::try_from(id.to_owned()).unwrap());
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .engine
+            .controller_model = controller.map(|id| ModelId::try_from(id.to_owned()).unwrap());
+        config
+            .modules
+            .intake
+            .as_mut()
+            .unwrap()
+            .engine
+            .detection_model = detection.map(|id| ModelId::try_from(id.to_owned()).unwrap());
+        config
+            .modules
+            .build_cloud
+            .as_mut()
+            .unwrap()
+            .engine
+            .detection_model = detection.map(|id| ModelId::try_from(id.to_owned()).unwrap());
         fs::write(
             repository.0.join("factory.toml"),
             shared_config::document(&config),
@@ -233,7 +254,7 @@ fn pinned_validator_compatibility_preserves_unrelated_errors() {
     let repository = Workspace::new();
     let mut config =
         FactoryConfig::from_toml(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
-    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.target_version);
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
     let review = repository.0.join("review");
     compile_agent_workflows(&config, &repository.0, &review).unwrap();
     let record: serde_json::Value =

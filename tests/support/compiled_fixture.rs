@@ -24,7 +24,7 @@ impl ReviewFixture {
     #[must_use]
     pub fn refresh(&self, repository: &Path, config_path: &Path) -> Option<PathBuf> {
         let config = FactoryConfig::load(repository.join(config_path)).ok()?;
-        if !config.modules.intake.enabled && !config.modules.build_cloud.enabled {
+        if !config.modules.intake.enabled() && !config.modules.build_cloud.enabled() {
             return None;
         }
         let destination = self.0.join("review");
@@ -89,10 +89,10 @@ pub fn compile_fixture(
     let config = FactoryConfig::load(repository.join(config_path)).unwrap();
     let mut arguments =
         "compile --no-check-update --strict --action-mode action --action-tag v1.4.8".to_owned();
-    if config.modules.build_cloud.enabled {
+    if config.modules.build_cloud.enabled() {
         arguments.push_str(" .github/workflows/build-cloud.md");
     }
-    if config.modules.intake.enabled {
+    if config.modules.intake.enabled() {
         arguments.push_str(" .github/workflows/intake.md");
     }
     let count = arguments.split_whitespace().count();

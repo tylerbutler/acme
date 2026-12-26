@@ -19,14 +19,7 @@ const ACTION_SHA: &str = "77d9990c6365a3aec005be071518ac236abafce5";
 const ACTIONLINT_MINIMUM: (u32, u32, u32) = (1, 7, 12);
 // Preserve the reviewed version comments and manifest.
 // Resolve the tag only from the fixed local cache.
-const OPTIONS: &[&str] = &[
-    "--no-check-update",
-    "--strict",
-    "--action-mode",
-    "action",
-    "--action-tag",
-    COMPILER,
-];
+const OPTIONS: &[&str] = &["--no-check-update", "--strict", "--action-mode", "action"];
 const LINT_OPTIONS: &[&str] = &[
     "-shellcheck=",
     "-pyflakes=",
@@ -139,10 +132,12 @@ pub fn compile_agent_workflows(
     let environment = Environment { path, home };
     let version = environment.run(&compiler, &["version"], &root)?;
     if !version.status.success()
-        || String::from_utf8_lossy(&version.stdout).trim() != format!("gh aw version {COMPILER}")
+        || String::from_utf8_lossy(&version.stdout).trim()
+            != format!("gh aw version {}", plan.gh_aw_version)
     {
         return Err(error(format!(
-            "compile requires gh-aw {COMPILER}; installed compiler reported {:?}",
+            "compile requires gh-aw {}; installed compiler reported {:?}",
+            plan.gh_aw_version,
             String::from_utf8_lossy(&version.stdout).trim()
         )));
     }
@@ -160,9 +155,10 @@ pub fn compile_agent_workflows(
     for output in &plan.outputs {
         write_new(&root.join(output.path), &output.contents)?;
     }
-    write_new(&root.join(CACHE_PATH), &action_cache()?)?;
+    write_new(&root.join(CACHE_PATH), &action_cache(&plan.gh_aw_version)?)?;
     let mut arguments = vec!["compile"];
     arguments.extend_from_slice(OPTIONS);
+    arguments.extend(["--action-tag", &plan.gh_aw_version]);
     for output in &plan.outputs {
         if plan
             .ownership
@@ -252,11 +248,6 @@ pub fn validate_compiled_inputs(
 }
 
 fn source_plan(config: &FactoryConfig, repository: &Path) -> Result<AgentSourcePlan, CompileError> {
-    if config.toolchain.gh_aw.version != COMPILER {
-        return Err(error(format!(
-            "compile requires acme.toolchain.gh_aw.version = {COMPILER}"
-        )));
-    }
     let repository = safe_absolute(repository)?;
     check_directories(&repository)?;
     build_agent_source_plan(config, repository).map_err(|source| error(source.to_string()))
@@ -324,13 +315,17 @@ fn make_record(
         }
     }
     Ok(CompilationRecord {
-        format_version: 1,
+        format_version: 2,
         acme_version: plan.acme_version.to_owned(),
         config_sha256: hash(&json(config)?),
         assets,
-        compiler_version: COMPILER.to_owned(),
-        compiler_options: OPTIONS.iter().map(|value| (*value).to_owned()).collect(),
-        action_cache_sha256: hash(&action_cache()?),
+        compiler_version: plan.gh_aw_version.clone(),
+        compiler_options: OPTIONS
+            .iter()
+            .map(|value| (*value).to_owned())
+            .chain(["--action-tag".to_owned(), plan.gh_aw_version.clone()])
+            .collect(),
+        action_cache_sha256: hash(&action_cache(&plan.gh_aw_version)?),
         validator_options: LINT_OPTIONS
             .iter()
             .map(|value| (*value).to_owned())
@@ -384,10 +379,15 @@ fn read_outputs(
         .collect()
 }
 
-fn action_cache() -> Result<Vec<u8>, CompileError> {
+fn action_cache(compiler: &str) -> Result<Vec<u8>, CompileError> {
     let entries: BTreeMap<_, _> = PINS
         .iter()
         .map(|(repo, version, sha)| {
+            let version = if *repo == "github/gh-aw-actions/setup" {
+                compiler
+            } else {
+                version
+            };
             (
                 format!("{repo}@{version}"),
                 serde_json::json!({"repo": repo, "version": version, "sha": sha}),

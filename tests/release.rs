@@ -1,4 +1,5 @@
 use acme::FactoryConfig;
+use acme::config as config_types;
 use acme::render::{
     SyncError, SyncReport, build_render_plan, init_repository,
     render_to_directory_with_compiled_inputs, sync_repository_with_tools,
@@ -7,6 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+#[path = "support/ci.rs"]
+mod ci_fixture;
 
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const STARTER: &str =
@@ -55,19 +59,29 @@ fn sync_repository(
 fn config() -> FactoryConfig {
     let document = FACTORY.replace(
         "[acme.modules.release]\nenabled = false",
-        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo-dist\"\nrelease_label = \"release: reviewed\"",
+        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"",
     );
     let mut config = FactoryConfig::from_toml(&document).unwrap();
     config.toolchain.acme.bootstrap = false;
-    config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").into();
-    config.modules.intake.enabled = false;
-    config.modules.spec.enabled = false;
-    config.modules.build_cloud.enabled = false;
-    config.modules.intake.workflow_enabled = false;
-    config.modules.build_cloud.workflow_enabled = false;
-    config.modules.build_cloud.assignment_enabled = false;
-    config.modules.ci.commands = vec!["cargo test --locked".into()];
-    config.modules.ci.step_names = vec!["Tests".into()];
+    config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
+    config.modules.intake.disable();
+    config.modules.spec.disable();
+    config.modules.build_cloud.disable();
+    config.modules.intake.as_mut().unwrap().workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .workflow_enabled = false;
+    config
+        .modules
+        .build_cloud
+        .as_mut()
+        .unwrap()
+        .assignment_enabled = false;
+    *config.modules.ci.as_mut().unwrap().commands_mut() = vec!["cargo test --locked".into()];
+    *config.modules.ci.as_mut().unwrap().step_names_mut() = vec!["Tests".into()];
     config
 }
 
@@ -182,7 +196,7 @@ fn inventory_contains_only_acme_integration_and_disable_preserves_project_files(
     let workflow =
         fs::read_to_string(project.0.join(".github/workflows/acme-release.yml")).unwrap();
     assert!(!workflow.contains("__ACME_"));
-    config.modules.release.enabled = false;
+    config.modules.release.disable();
     let record = fs::read(project.0.join("factory/managed-files.json")).unwrap();
     project.write(".github/acme/release.py", "# owner edit\n");
     assert!(
@@ -251,7 +265,7 @@ fn generated_ci_rejects_stale_release_snapshots() {
     assert!(String::from_utf8_lossy(&stale.stderr).contains("external-files.json"));
     assert_eq!(fs::read(&record_path).unwrap(), baseline);
 
-    config.modules.release.enabled = false;
+    config.modules.release.disable();
     sync_repository(&config, &project.0, false).unwrap();
     assert!(
         !fs::read_to_string(ci_path)
@@ -425,7 +439,7 @@ fn cargo_dist_manages_an_existing_mise_pin_without_owning_the_file() {
     assert_eq!(fs::read_to_string(&path).unwrap(), drift);
     sync_repository(&config, &project.0, false).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), pinned);
-    config.modules.release.enabled = false;
+    config.modules.release.disable();
     sync_repository(&config, &project.0, false).unwrap();
     assert_eq!(
         fs::read_to_string(path).unwrap(),
@@ -764,7 +778,7 @@ fn legacy_ownership_blocks_before_writes_even_when_disabled_or_missing() {
                 }).to_string();
                 project.write("factory/managed-files.json", &record);
                 let mut config = config();
-                config.modules.release.enabled = enabled;
+                config.modules.release.as_mut().unwrap().enabled = enabled;
                 let error = sync_repository(&config, &project.0, false)
                     .unwrap_err()
                     .to_string();
@@ -803,7 +817,7 @@ fn disable_requires_project_owned_reference_handoff_without_deleting_any_assets(
         sync_repository(&config, &project.0, false).unwrap();
         project.write(path, reference);
         let before = fs::read(project.0.join("factory/managed-files.json")).unwrap();
-        config.modules.release.enabled = false;
+        config.modules.release.disable();
         let error = sync_repository(&config, &project.0, false)
             .unwrap_err()
             .to_string();
@@ -824,39 +838,33 @@ fn disable_rejects_retained_configured_ci_references() {
         let project = Project::new();
         let mut config = config();
         sync_repository(&config, &project.0, false).unwrap();
+        let acme::config::CiSettings::Generated(acme::config::GeneratedCiConfig::Rust(ci)) =
+            &mut config.modules.ci.as_mut().unwrap().settings
+        else {
+            panic!("generated Rust CI fixture required");
+        };
         match kind {
             "command" => {
-                config.modules.ci.step_names.push("Retained check".into());
-                config
-                    .modules
-                    .ci
-                    .commands
+                ci.step_names.push("Retained check".into());
+                ci.commands
                     .push("python3 .github/acme/release.py check".into());
             }
             "project-check" => {
-                config
-                    .modules
-                    .ci
-                    .project_checks
-                    .push(acme::config::CiProjectCheck {
-                        name: "Retained check".into(),
-                        command: "python3 .github/acme/release.py check".into(),
-                    });
+                ci.project_checks.push(acme::config::CiProjectCheck {
+                    name: "Retained check".into(),
+                    command: "python3 .github/acme/release.py check".into(),
+                });
             }
             "workflow" => {
-                config
-                    .modules
-                    .ci
-                    .workflows
-                    .push(acme::config::CiReusableWorkflowCall {
-                        name: "Retained check".into(),
-                        path: "./.github/workflows/acme-release-check.yml".into(),
-                        ref_input: None,
-                    });
+                ci.workflows.push(acme::config::CiReusableWorkflowCall {
+                    name: "Retained check".into(),
+                    path: "./.github/workflows/acme-release-check.yml".into(),
+                    ref_input: None,
+                });
             }
             _ => unreachable!(),
         }
-        config.modules.release.enabled = false;
+        config.modules.release.disable();
         let baseline = fs::read(project.0.join("factory/managed-files.json")).unwrap();
         let error = sync_repository(&config, &project.0, false)
             .unwrap_err()
@@ -880,24 +888,27 @@ fn implementation_switch_requires_handoff_of_authored_snapshot_commands() {
         let ci = ".github/workflows/ci.yml";
         let command = "python3 .github/acme/release.py check-snapshot";
         if existing {
-            config.modules.ci.management = acme::config::CiManagement::Existing;
-            config.modules.ci.commands.clear();
-            config.modules.ci.step_names.clear();
+            ci_fixture::management(
+                config.modules.ci.as_mut().unwrap(),
+                acme::config::CiManagement::Existing,
+            );
+
+            config.modules.ci.as_mut().unwrap().commands_mut().clear();
+            config.modules.ci.as_mut().unwrap().step_names_mut().clear();
             project.write(
                 ci,
                 "run: python3 '.github/acme/release.py' check-snapshot\n",
             );
         } else {
-            config.modules.ci.commands[0] = command.into();
+            config.modules.ci.as_mut().unwrap().commands_mut()[0] = command.into();
         }
         sync_repository(&config, &project.0, false).unwrap();
         let helper = project.0.join(".github/acme/release.py");
         let before = fs::read(&helper).unwrap();
-        config.modules.release.implementation =
-            Some(acme::config::ReleaseImplementation::RustCoordinated);
-        config.modules.release.release_label = None;
-        config.modules.release.rust_coordinated =
-            Some(serde_json::from_value(serde_json::json!({})).unwrap());
+        config.modules.release.as_mut().unwrap().settings =
+            acme::config::ReleaseSettings::RustCoordinated {
+                rust_coordinated: serde_json::from_value(serde_json::json!({})).unwrap(),
+            };
         assert!(
             acme::run_doctor(&config, &project.0, &Unavailable)
                 .checks
@@ -917,7 +928,7 @@ fn implementation_switch_requires_handoff_of_authored_snapshot_commands() {
         if existing {
             project.write(ci, "run: cargo test --locked\n");
         } else {
-            config.modules.ci.commands[0] = "cargo test --locked".into();
+            config.modules.ci.as_mut().unwrap().commands_mut()[0] = "cargo test --locked".into();
         }
         sync_repository(&config, &project.0, false).unwrap();
         assert!(
@@ -940,11 +951,10 @@ fn implementation_switch_keeps_referenced_check_assets_until_manual_handoff() {
             "source-tarball = false\nhost-jobs = [\"./acme-release-check\"]",
         ),
     );
-    config.modules.release.implementation =
-        Some(acme::config::ReleaseImplementation::RustCoordinated);
-    config.modules.release.release_label = None;
-    config.modules.release.rust_coordinated =
-        Some(serde_json::from_value(serde_json::json!({})).unwrap());
+    config.modules.release.as_mut().unwrap().settings =
+        acme::config::ReleaseSettings::RustCoordinated {
+            rust_coordinated: serde_json::from_value(serde_json::json!({})).unwrap(),
+        };
     let before = fs::read(project.0.join("factory/managed-files.json")).unwrap();
     let error = sync_repository(&config, &project.0, false)
         .unwrap_err()
@@ -978,7 +988,7 @@ fn unowned_workflow_cannot_keep_a_reference_to_removed_helper() {
             .retain(|entry| entry["path"] != path);
         project.write("factory/managed-files.json", &record.to_string());
         project.write(path, "run: python3 .github/acme/release.py\n");
-        config.modules.release.enabled = false;
+        config.modules.release.disable();
         let error = sync_repository(&config, &project.0, false)
             .unwrap_err()
             .to_string();
@@ -1097,7 +1107,7 @@ fn sync_records_external_bytes_without_ownership_and_checks_do_not_invoke_tools(
             })
     );
     let mut disabled = config;
-    disabled.modules.release.enabled = false;
+    disabled.modules.release.disable();
     sync_repository_with_tools(&disabled, &project.0, false, None, &NoTools).unwrap();
     assert_eq!(
         fs::read(project.0.join("factory/external-files.json")).unwrap(),
@@ -1288,7 +1298,12 @@ fn doctor_reports_static_effective_policy_and_unverified_remote_homebrew_access(
         sync_repository(&config, &project.0, false).unwrap();
         project.write(".github/workflows/release.yml", "# This file was autogenerated by dist: https://axodotdev.github.io/cargo-dist\non:\n  workflow_dispatch:\njobs:\n  plan:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7\n");
         for enabled in [false, true] {
-            config.modules.release.automatic_handoff_enabled = enabled;
+            let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
+                &mut config.modules.release.as_mut().unwrap().settings
+            else {
+                panic!("cargo-dist fixture required");
+            };
+            cargo_dist.automatic_handoff_enabled = enabled;
             let report = acme::run_doctor(&config, &project.0, &Unavailable);
             let dist = report
                 .checks

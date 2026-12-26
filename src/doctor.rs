@@ -156,13 +156,13 @@ fn run_checks(
         checks: Vec::new(),
         unverified: Vec::new(),
     };
-    if let Err(error) = config.validate_github_settings() {
+    if let Err(error) = config.validate_local() {
         push(
             &mut report,
             "local.config",
             false,
-            "valid configurable GitHub settings",
-            error,
+            "valid local factory settings",
+            error.to_string(),
             "Correct acme.github settings before local checks or GitHub reads.",
         );
         return report;
@@ -189,19 +189,19 @@ fn run_checks(
             "Correct the setting inputs before running acme sync.",
         ),
     }
-    if config.modules.release.enabled {
+    if config.modules.release.enabled() {
         release::check(config, root, github, &mut report);
     }
     // Repair needs the full generated CLI inventory for its plan and fresh checks.
     let independent = matches!(mode, DoctorMode::ReadOnly)
-        && !config.modules.ci.enabled
-        && !config.modules.merge.enabled;
+        && !config.modules.ci.enabled()
+        && !config.modules.merge.enabled();
     if independent
         || config.modules.issue_management_enabled()
         || config.profile == "library"
         || config.languages != ["rust"]
-        || config.modules.ci.management == CiManagement::Existing
-        || config.modules.release.enabled
+        || config.modules.ci.management() == CiManagement::Existing
+        || config.modules.release.enabled()
     {
         match crate::render::validate_config(config) {
             Ok(preset) if independent || preset != Preset::RustCli => {
@@ -209,8 +209,8 @@ fn run_checks(
                 return report;
             }
             Ok(Preset::RustCli)
-                if config.modules.ci.management == CiManagement::Existing
-                    || config.modules.release.enabled
+                if config.modules.ci.management() == CiManagement::Existing
+                    || config.modules.release.enabled()
                     || config.modules.issue_management_enabled() =>
             {
                 run_existing_cli_doctor(config, root, github, compiled_inputs, &mut report);
@@ -281,7 +281,7 @@ fn run_existing_cli_doctor(
         .iter()
         .map(|module| module.name.as_str())
         .collect();
-    let expected_ruleset = if config.modules.ci.management == CiManagement::Existing {
+    let expected_ruleset = if config.modules.ci.management() == CiManagement::Existing {
         check_existing_cli_local(config, root, &render_plan, &selected_modules, report)
     } else {
         let expected =
@@ -456,7 +456,7 @@ fn check_library_prerequisites(
     preset: Preset,
     report: &mut DoctorReport,
 ) -> Option<presets::LibraryInputs> {
-    if !config.modules.ci.enabled {
+    if !config.modules.ci.enabled() {
         return None;
     }
     if preset == Preset::GleamLibrary {
@@ -464,7 +464,7 @@ fn check_library_prerequisites(
         return None;
     }
     if preset == Preset::Mixed {
-        match presets::preflight_mixed(root, &config.languages, config.modules.ci.management) {
+        match presets::preflight_mixed(root, &config.languages, config.modules.ci.management()) {
             Ok(()) => push(
                 report,
                 "local.library.prerequisites",
@@ -562,7 +562,7 @@ fn check_planned_local(
         report,
     );
 
-    match config.modules.ci.management {
+    match config.modules.ci.management() {
         _ if !selected_modules.contains("ci") => {}
         CiManagement::Generated => {
             check_ci_contract(config, root, report);
@@ -752,7 +752,7 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         .filter(|output| output.module == crate::render::resources::OWNER)
         .collect();
     check_library_assets(root, &resources, Preset::RustCli, None, report);
-    if config.modules.ci.enabled {
+    if config.modules.ci.enabled() {
         check_ci_contract(config, root, report);
         check_action_pins(root, report);
     }
@@ -762,7 +762,10 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
 }
 
 fn uses_configurable_github_settings(config: &FactoryConfig) -> bool {
-    config.github.as_ref().is_some_and(|github| {
+    config.modules.ci.as_ref().is_some_and(|ci| {
+        ci.management() == CiManagement::Existing
+            || !matches!(ci.required_checks().as_slice(), [crate::config::RequiredCheck::Name(name)] if name == "CI")
+    }) || config.github.as_ref().is_some_and(|github| {
         github.repository.is_some() || github.ruleset.is_some() || github.issue_forms.is_none()
     })
 }
@@ -775,35 +778,34 @@ fn check_local_module_asset(
 ) {
     let path = root.join(asset.output_path);
     let contents = crate::render::read_regular(&path);
-    let (expected, label, repair): (std::borrow::Cow<'_, [u8]>, &str, &str) =
-        if uses_configurable_github_settings(config)
-            && asset.output_path == ".github/rulesets/main.json"
-        {
-            match crate::render::expected_ruleset_bytes(config) {
-                Ok(bytes) => (
-                    std::borrow::Cow::Owned(bytes),
-                    "planned module asset",
-                    "Review the local change against its planned asset; doctor does not rewrite files.",
-                ),
-                Err(error) => {
-                    push(
-                        report,
-                        &format!("local.asset.{}", stable_path(asset.output_path)),
-                        false,
-                        "valid planned module asset",
-                        error.to_string(),
-                        "Review factory.toml and local prerequisites.",
-                    );
-                    return;
-                }
+    let (expected, label, repair): (std::borrow::Cow<'_, [u8]>, &str, &str) = if asset.output_path
+        == ".github/rulesets/main.json"
+    {
+        match crate::render::expected_ruleset_bytes(config) {
+            Ok(bytes) => (
+                std::borrow::Cow::Owned(bytes),
+                "planned module asset",
+                "Review the local change against its planned asset; doctor does not rewrite files.",
+            ),
+            Err(error) => {
+                push(
+                    report,
+                    &format!("local.asset.{}", stable_path(asset.output_path)),
+                    false,
+                    "valid planned module asset",
+                    error.to_string(),
+                    "Review factory.toml and local prerequisites.",
+                );
+                return;
             }
-        } else {
-            (
-                std::borrow::Cow::Borrowed(asset.contents),
-                "bundled module asset",
-                "Review the local change against its module asset; doctor does not rewrite files.",
-            )
-        };
+        }
+    } else {
+        (
+            std::borrow::Cow::Borrowed(asset.contents),
+            "bundled module asset",
+            "Review the local change against its module asset; doctor does not rewrite files.",
+        )
+    };
     let passed = contents
         .as_ref()
         .is_ok_and(|actual| actual.as_deref() == Some(expected.as_ref()));
@@ -826,7 +828,7 @@ fn check_local_module_asset(
 fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
     let path = root.join(".github/workflows/ci.yml");
     let workflow = read_text(&path).unwrap_or_default();
-    let checks = &config.modules.ci.required_checks;
+    let checks = &config.modules.ci.as_ref().unwrap().required_checks();
     let checks_valid = !checks.is_empty()
         && checks
             .iter()
@@ -840,7 +842,7 @@ fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorRep
         "Review the CI workflow and acme.modules.ci.required_checks together.",
     );
 
-    let commands = &config.modules.ci.commands;
+    let commands = &config.modules.ci.as_ref().unwrap().commands();
     let commands_valid = !commands.is_empty()
         && commands
             .iter()
@@ -861,7 +863,7 @@ fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorRep
 
 fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: &str) -> bool {
     match binding {
-        ConfigBinding::ModuleSection("modules.ci") => name == "ci" && config.modules.ci.enabled,
+        ConfigBinding::ModuleSection("modules.ci") => name == "ci" && config.modules.ci.enabled(),
         ConfigBinding::ModuleSection("modules.issue_management") => {
             name == "issue-management" && config.modules.issue_management_enabled()
         }
@@ -869,23 +871,17 @@ fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: 
             name == "issue-forms" && config.modules.issue_forms_enabled()
         }
         ConfigBinding::ModuleSection("modules.release") => {
-            name == "github-release-execution" && config.modules.release.enabled
+            name == "github-release-execution" && config.modules.release.enabled()
         }
         ConfigBinding::EnabledDependency("modules.intake") => {
-            (config.modules.intake.enabled
-                && config.modules.intake.needs.iter().any(|need| need == name))
-                || (name == "issue-forms"
-                    && config
-                        .modules
-                        .issue_forms
-                        .as_ref()
-                        .is_some_and(|module| module.enabled))
+            name == "issue-forms"
+                && config
+                    .modules
+                    .issue_forms
+                    .as_ref()
+                    .is_some_and(|module| module.enabled)
         }
-        ConfigBinding::HumanMerge => {
-            name == "ruleset"
-                && config.modules.merge.enabled
-                && config.modules.merge.implementation == "human"
-        }
+        ConfigBinding::HumanMerge => name == "ruleset" && config.modules.merge.enabled(),
         ConfigBinding::ModuleSection("modules.release_intent") => {
             name == "release_intent"
                 && config
@@ -1142,11 +1138,7 @@ fn check_ruleset(
     prefix: &str,
     report: &mut DoctorReport,
 ) {
-    let expected = if uses_configurable_github_settings(config) {
-        crate::render::expected_ruleset(config).map_err(|_| ())
-    } else {
-        asset_json(".github/rulesets/main.json")
-    };
+    let expected = crate::render::expected_ruleset(config).map_err(|_| ());
     let Ok(expected) = expected else {
         push(
             report,
@@ -1285,15 +1277,10 @@ fn configured_ruleset_id(pages: &[Value], name: &str, report: &mut DoctorReport)
 
 fn add_configured_unverified(config: &FactoryConfig, report: &mut DoctorReport) {
     let settings = config.effective_ruleset_settings();
-    let explicitly_configured = config
-        .github
-        .as_ref()
-        .and_then(|github| github.ruleset.as_ref())
-        .and_then(|ruleset| ruleset.required_status_checks.as_ref());
     let unpinned: Vec<_> = settings
         .required_status_checks
         .iter()
-        .filter(|check| explicitly_configured.is_none() || check.integration_id.is_none())
+        .filter(|check| check.integration_id.is_none())
         .map(|check| check.context.as_str())
         .collect();
     if !settings.required_review_thread_resolution {
@@ -1608,16 +1595,11 @@ fn observed_status_contexts<'a>(
 }
 
 fn compare_configured_status_checks(
-    config: &FactoryConfig,
+    _config: &FactoryConfig,
     expected_rules: &BTreeMap<&str, &Value>,
     actual_rules: &BTreeMap<&str, &Value>,
     report: &mut DoctorReport,
 ) {
-    let explicit = config
-        .github
-        .as_ref()
-        .and_then(|github| github.ruleset.as_ref())
-        .and_then(|ruleset| ruleset.required_status_checks.as_ref());
     let expected = expected_rules
         .get("required_status_checks")
         .and_then(|rule| rule["parameters"]["required_status_checks"].as_array());
@@ -1638,8 +1620,7 @@ fn compare_configured_status_checks(
     let Some(expected_by_context) = planned_status_contexts(expected, report) else {
         return;
     };
-    let Some((actual_by_context, invalid_ids)) =
-        observed_status_contexts(actual, explicit.is_some(), report)
+    let Some((actual_by_context, invalid_ids)) = observed_status_contexts(actual, true, report)
     else {
         return;
     };
@@ -1661,14 +1642,12 @@ fn compare_configured_status_checks(
         },
     );
 
-    if explicit.is_some() {
-        compare_configured_integration_ids(
-            &expected_by_context,
-            &actual_by_context,
-            &invalid_ids,
-            report,
-        );
-    }
+    compare_configured_integration_ids(
+        &expected_by_context,
+        &actual_by_context,
+        &invalid_ids,
+        report,
+    );
 }
 
 fn compare_configured_integration_ids(
@@ -1855,6 +1834,14 @@ fn compare_ruleset(expected: &Value, actual: &Value, report: &mut DoctorReport) 
             &json!(actual_contexts),
             "Require CI in the main ruleset.",
         );
+        if let (Some(expected), Some(actual)) = (
+            expected_checks["parameters"]["required_status_checks"].as_array(),
+            actual_checks["parameters"]["required_status_checks"].as_array(),
+        ) && let Some(expected) = planned_status_contexts(expected, report)
+            && let Some((actual, invalid)) = observed_status_contexts(actual, true, report)
+        {
+            compare_configured_integration_ids(&expected, &actual, &invalid, report);
+        }
     }
 }
 

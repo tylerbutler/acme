@@ -234,7 +234,8 @@ fn invalid_command_arguments_use_usage_errors_without_printing() {
 
 #[test]
 fn root_only_config_is_rejected_by_every_command_before_effects() {
-    let document: toml::Value = toml::from_str(include_str!("../factory/factory.toml")).unwrap();
+    let document: toml::Value =
+        toml::from_str(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
     let legacy = toml::to_string(&document["acme"]).unwrap();
     assert_config_rejected_before_effects(&legacy, "[acme]");
 }

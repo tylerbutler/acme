@@ -1,0 +1,31 @@
+[acme]
+schema_version = 1
+repository = "owner/project"
+profile = "cli"
+languages = ["rust"]
+autonomy = "L3"
+solo = true
+
+[acme.toolchain.acme]
+bootstrap = false
+version = "0.12.0"
+
+[acme.risk]
+default = "human-merge"
+auto_merge = []
+human_merge = ["**"]
+never_agent = ["**/.env", "secrets/**", "credentials/**", "scenarios/private/**"]
+path_gate_enforced = false
+
+[acme.modules.ci]
+enabled = true
+management = "existing"
+required_checks = ["CI"]
+commands = []
+step_names = []
+
+[acme.modules.merge]
+enabled = true
+required_approvals = 0
+require_extra_approval_for_unattributed_changes = false
+auto_merge = false

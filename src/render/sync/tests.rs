@@ -1,4 +1,5 @@
 use super::*;
+use crate::ci_fixture;
 use crate::render::build_render_plan;
 use crate::{BuiltinModule, ModuleAsset};
 
@@ -360,9 +361,13 @@ fn retired_ci_and_dist_records_still_require_manual_handoff_even_when_missing() 
         "../../../tests/fixtures/factory-no-release.toml"
     ))
     .unwrap();
-    config.modules.ci.management = CiManagement::Existing;
-    config.modules.release.enabled = true;
-    config.modules.release.dist_config = Some(crate::config::ReleaseDistConfig::Existing);
+    ci_fixture::management(config.modules.ci.as_mut().unwrap(), CiManagement::Existing);
+    config.modules.release = FactoryConfig::from_toml(include_str!(
+        "../../../tests/fixtures/factory-cargo-dist.toml"
+    ))
+    .unwrap()
+    .modules
+    .release;
     for (owner, path) in [
         ("ci", OLD),
         ("github-release-execution", "dist-workspace.toml"),
@@ -398,7 +403,7 @@ fn retirement_declarations_do_not_enter_render_plans() {
         "../../../tests/fixtures/factory-no-release.toml"
     ))
     .unwrap();
-    config.toolchain.acme.target_version = env!("CARGO_PKG_VERSION").to_owned();
+    config.toolchain.acme.version = env!("CARGO_PKG_VERSION").to_owned();
     let original = build_render_plan(&config).unwrap();
     let mut catalog = builtin_modules().to_vec();
     catalog[0].retired_paths = &[OLD];

@@ -84,8 +84,8 @@ fn error(message: impl std::fmt::Display) -> SyncError {
 }
 
 fn selected(config: &FactoryConfig) -> Option<&'static ToolDefinition> {
-    (config.modules.release.enabled
-        && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist))
+    (config.modules.release.enabled()
+        && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist))
     .then_some(&*release::EXTERNAL_TOOL)
 }
 

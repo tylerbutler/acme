@@ -242,7 +242,7 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     crate::release::ownership_handoff(&config, &root)?;
     let inventory = OwnershipInventory::builtin()?;
     let settings = plan_settings(&config, &root, &inventory, Some(&path))?;
-    if config.modules.release.enabled {
+    if config.modules.release.enabled() {
         crate::release::preflight_with_settings(&config, &root, &settings.after)?;
     }
     let library_inputs = prepare_init(
@@ -269,8 +269,8 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     );
     report.outputs.sort();
     report.outputs.dedup();
-    if config.modules.release.enabled
-        && config.modules.release.implementation
+    if config.modules.release.enabled()
+        && config.modules.release.implementation()
             == Some(crate::config::ReleaseImplementation::CargoDist)
     {
         report.notes.push(format!(
@@ -449,7 +449,7 @@ fn reject_existing_ci_handoff(
     root: &Path,
     inventory: &OwnershipInventory,
 ) -> Result<(), SyncError> {
-    if config.modules.ci.management != CiManagement::Existing {
+    if config.modules.ci.management() != CiManagement::Existing {
         return Ok(());
     }
     let record_path = root.join(RECORD);
@@ -474,7 +474,7 @@ fn reject_existing_release_dist_handoff(
     root: &Path,
     inventory: &OwnershipInventory,
 ) -> Result<(), SyncError> {
-    if config.modules.release.implementation
+    if config.modules.release.implementation()
         == Some(crate::config::ReleaseImplementation::RustCoordinated)
     {
         return Ok(());
@@ -517,10 +517,10 @@ fn prepare_init(
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Option<LibraryInputs>, SyncError> {
     crate::release_intent::preflight_with_settings(config, root, settings).map_err(SyncError)?;
-    let library_inputs = if config.modules.ci.enabled {
+    let library_inputs = if config.modules.ci.enabled() {
         match preset {
             Preset::RustCli => {
-                if config.modules.ci.management == CiManagement::Existing {
+                if config.modules.ci.management() == CiManagement::Existing {
                     presets::preflight_existing_cli_with_settings(root, settings)?;
                 } else {
                     init::preflight(config, root, settings)?;
@@ -529,7 +529,7 @@ fn prepare_init(
             }
             Preset::RustLibrary => Some(presets::preflight_library_with_settings(root, settings)?),
             Preset::GleamLibrary => {
-                if config.modules.ci.management == CiManagement::Generated {
+                if config.modules.ci.management() == CiManagement::Generated {
                     presets::preflight_gleam_generated_with_settings(
                         root,
                         config.modules.ci.effective_implementation(),
@@ -544,10 +544,10 @@ fn prepare_init(
                 presets::preflight_mixed_with_settings(
                     root,
                     &config.languages,
-                    config.modules.ci.management,
+                    config.modules.ci.management(),
                     settings,
                 )?;
-                if config.modules.ci.management == CiManagement::Generated {
+                if config.modules.ci.management() == CiManagement::Generated {
                     presets::preflight_gleam_generated_with_settings(
                         root,
                         config.modules.ci.effective_implementation(),

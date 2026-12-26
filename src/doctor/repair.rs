@@ -147,7 +147,7 @@ fn unsupported_fix_reason(config: &FactoryConfig) -> Option<&'static str> {
             "doctor --fix does not support enabled issue_management; run read-only acme doctor.",
         );
     }
-    if config.modules.release.enabled {
+    if config.modules.release.enabled() {
         return Some(
             "doctor --fix does not support enabled release execution; run read-only acme doctor and apply reviewed settings changes manually.",
         );
@@ -169,7 +169,7 @@ fn unsupported_fix_reason(config: &FactoryConfig) -> Option<&'static str> {
     }
     if config.profile == "library"
         || config.languages != ["rust"]
-        || config.modules.ci.management == crate::config::CiManagement::Existing
+        || config.modules.ci.management() == crate::config::CiManagement::Existing
     {
         return Some(
             "doctor --fix does not support library presets, non-Rust configs, or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",

@@ -187,7 +187,7 @@ fn check_config(
     github: &impl GitHubTransport,
     report: &mut DoctorReport,
 ) {
-    if config.modules.release.implementation
+    if config.modules.release.implementation()
         != Some(crate::config::ReleaseImplementation::CargoDist)
     {
         return;
@@ -210,7 +210,7 @@ fn check_config(
         "release.automatic-handoff",
         true,
         "default-off Acme automatic_handoff_enabled, not a universal publication gate",
-        if config.modules.release.automatic_handoff_enabled {
+        if config.modules.release.automatic_handoff_enabled() {
             "ACTIVE: Acme automatic handoff enabled; direct manual cargo-dist releases remain independent"
         } else {
             "inactive: Acme automatic handoff disabled; direct manual cargo-dist releases and existing runs remain independent"

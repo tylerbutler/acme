@@ -164,7 +164,7 @@ pub fn preflight_with_settings(
         root: &root,
         settings,
     };
-    match config.modules.release.implementation {
+    match config.modules.release.implementation() {
         Some(ReleaseImplementation::RustCoordinated) => {
             return preflight_rust_coordinated(config, &inputs);
         }
@@ -226,8 +226,7 @@ fn preflight_rust_coordinated(
     let coordinated = config
         .modules
         .release
-        .rust_coordinated
-        .as_ref()
+        .rust_coordinated()
         .ok_or_else(|| error("rust_coordinated requires a rust_coordinated table"))?;
     let cargo = inputs.document("Cargo.toml")?;
     let package = cargo
@@ -267,8 +266,7 @@ fn preflight_trellis_hex(config: &FactoryConfig, inputs: &Inputs<'_>) -> Result<
     let hex = config
         .modules
         .release
-        .trellis_hex
-        .as_ref()
+        .trellis_hex()
         .ok_or_else(|| error("trellis_hex requires a trellis_hex table"))?;
     let gleam = inputs.document("gleam.toml")?;
     if !gleam
@@ -557,7 +555,7 @@ pub fn ownership_handoff(
     root: &Path,
 ) -> Result<Vec<&'static str>, SyncError> {
     let coordinated =
-        config.modules.release.implementation == Some(ReleaseImplementation::RustCoordinated);
+        config.modules.release.implementation() == Some(ReleaseImplementation::RustCoordinated);
     let mut owned_integration = BTreeSet::new();
     let mut managed_ci = false;
     if let Some(bytes) = read_regular(&root.join("factory/managed-files.json"))? {
@@ -571,7 +569,7 @@ pub fn ownership_handoff(
                 }
                 if entry["module"] == "ci"
                     && path == ".github/workflows/ci.yml"
-                    && config.modules.ci.management == CiManagement::Generated
+                    && config.modules.ci.management() == CiManagement::Generated
                 {
                     managed_ci = true;
                 }
@@ -588,8 +586,8 @@ pub fn ownership_handoff(
             }
         }
     }
-    let cargo_dist = config.modules.release.enabled
-        && config.modules.release.implementation == Some(ReleaseImplementation::CargoDist);
+    let cargo_dist = config.modules.release.enabled()
+        && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist);
     let mut removed_references = Vec::new();
     if !cargo_dist {
         if owned_integration.contains(".github/workflows/acme-release-check.yml") {
@@ -600,12 +598,12 @@ pub fn ownership_handoff(
         }
     }
     // The cargo-dist workflows identify a provider change. The new helper has a different command interface.
-    if (!config.modules.release.enabled || !removed_references.is_empty())
+    if (!config.modules.release.enabled() || !removed_references.is_empty())
         && owned_integration.contains(".github/acme/release.py")
     {
         removed_references.push(".github/acme/release.py");
     }
-    if !config.modules.release.enabled
+    if !config.modules.release.enabled()
         && owned_integration.contains(".github/workflows/acme-release.yml")
     {
         removed_references.push("acme-release");
