@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
+import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
+from contextlib import chdir
 from pathlib import Path
+from unittest.mock import patch
+
+from test_workflow_events import evaluate_gate
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -123,6 +131,187 @@ with (ROOT / "Cargo.toml").open("rb") as manifest:
 BASE_FACTORY = FACTORY.replace(
     f'version = "{FIXTURE_PIN}"', f'version = "{PACKAGE_VERSION}"', 1
 )
+
+
+class CoordinatedApprovalTests(unittest.TestCase):
+    def setUp(self):
+        config = BASE_FACTORY
+        for name in ("intake", "spec", "build_cloud"):
+            config = config.replace(
+                f"[acme.modules.{name}]\nenabled = true",
+                f"[acme.modules.{name}]\nenabled = false",
+            )
+        config = config.replace(
+            "[acme.modules.release]\nenabled = false",
+            '[acme.modules.release]\nenabled = true\nimplementation = "rust_coordinated"\n'
+            '[acme.modules.release.rust_coordinated]\ncrates_io = true\n'
+            'crates_io_token_secret = "CARGO_REGISTRY_TOKEN"\ncargo_dist = "existing"\n',
+        )
+        self.helper = render_release_helper(self, config, {
+            "Cargo.toml": '[package]\nname = "demo"\nversion = "0.5.0"\n'
+                          '[profile.dist]\ninherits = "release"\n',
+            "Cargo.lock": 'version = 4\n\n[[package]]\nname = "demo"\nversion = "0.5.0"\n',
+            "rust-toolchain.toml": '[toolchain]\nchannel = "1.85"\n',
+            "dist-workspace.toml": "[workspace]\n",
+            "CHANGELOG.md": "# Changelog\n\n## 0.5.0\n",
+        })
+        self.mod = load_module(self.helper, "coordinated_approval")
+        self.repository = self.mod.REPOSITORY
+        self.root = self.helper.parents[3] / "repo"
+        self.git("init", "--quiet", "--initial-branch=main")
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "--quiet", "-m", "release")
+        self.merge_sha = self.git("rev-parse", "HEAD")
+        self.repo = {"id": 7, "full_name": self.repository, "default_branch": "main"}
+        self.pr = {
+            "number": 42, "merged": True, "state": "closed",
+            "labels": [{"name": "release"}], "merge_commit_sha": self.merge_sha,
+            "base": {"ref": "main", "repo": {"id": 7}},
+            "head": {"repo": {"id": 7}},
+            "merged_by": {"type": "User", "id": 11},
+        }
+        self.event = {"action": "closed", "number": 42,
+                      "repository": self.repo, "pull_request": self.pr}
+        self.event_path = self.root / "event.json"
+        self.output = self.root / "output"
+        self.adapter = FakeRustAdapter()
+        self.requests = []
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root).decode().strip()
+
+    def api_run(self, args, **kwargs):
+        if args[0] == "git":
+            return subprocess.run(args, **kwargs)
+        self.requests.append(args)
+        endpoint = args[-1]
+        if endpoint == f"repos/{self.repository}":
+            value = self.repo
+        elif endpoint == f"repos/{self.repository}/pulls/42":
+            value = self.pr
+        else:
+            raise AssertionError(f"unexpected API request: {args}")
+        return subprocess.CompletedProcess(args, 0, json.dumps(value), "")
+
+    def invoke(self, event=None, event_name="pull_request", check=False):
+        self.event_path.write_text(json.dumps(self.event if event is None else event))
+        env = {
+            "GITHUB_EVENT_NAME": event_name,
+            "GITHUB_EVENT_PATH": str(self.event_path),
+            "GITHUB_REPOSITORY": self.repository,
+            "GITHUB_OUTPUT": str(self.output),
+            "ACME_COMMIT_SHA": self.merge_sha,
+        }
+        real_run = subprocess.run
+
+        def run(args, **kwargs):
+            if args[0] == "git":
+                return real_run(args, **kwargs)
+            return self.api_run(args, **kwargs)
+        with chdir(self.root), patch.dict(os.environ, env, clear=True), \
+                patch.object(self.mod.subprocess, "run", side_effect=run), \
+                patch.object(self.mod, "SubprocessRustReleaseAdapter", return_value=self.adapter), \
+                patch.object(sys, "argv", ["release.py", *(["--check"] if check else [])]):
+            return self.mod.main()
+
+    def assert_no_writes(self):
+        self.assertEqual(self.adapter.tags, {})
+        self.assertEqual(self.adapter.published, set())
+        self.assertEqual(self.adapter.dist_calls, [])
+        self.assertFalse(self.output.exists())
+
+    def test_push_manual_and_missing_pr_evidence_cannot_publish(self):
+        for event_name, event in (
+            ("push", {}), ("workflow_dispatch", {}),
+            ("pull_request", {"action": "closed"}),
+        ):
+            with self.subTest(event_name=event_name, event=event):
+                self.assertEqual(self.invoke(event, event_name), 1)
+                self.assert_no_writes()
+        self.assertEqual(self.requests, [])
+
+    def test_missing_or_conflicting_event_evidence_cannot_publish(self):
+        mutations = [
+            {"action": "opened"}, {"pull_request": None},
+            {"number": 0}, {"number": "42"},
+            {"repository": {**self.repo, "id": 8}},
+            {"pull_request": {**self.pr, "labels": []}},
+            {"pull_request": {**self.pr, "merged": False}},
+            {"pull_request": {**self.pr, "merge_commit_sha": "f" * 40}},
+        ]
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                self.assertEqual(self.invoke({**self.event, **mutation}), 1)
+                self.assert_no_writes()
+
+    def test_ordinary_merge_and_invalid_authenticated_pr_fail_before_writes(self):
+        original = copy.deepcopy(self.pr)
+        mutations = [
+            {"labels": []}, {"merged": False}, {"state": "open"},
+            {"number": 43}, {"merge_commit_sha": "f" * 40},
+            {"merge_commit_sha": "not-a-sha"},
+            {"base": {"ref": "main", "repo": {"id": 8}}},
+            {"base": {"ref": "other", "repo": {"id": 7}}},
+            {"head": {"repo": {"id": 8}}},
+            {"merged_by": {"type": "Bot", "id": 11}},
+            {"merged_by": None},
+        ]
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                self.pr = {**copy.deepcopy(original), **mutation}
+                self.assertEqual(self.invoke(), 1)
+                self.assert_no_writes()
+        self.pr = original
+        self.repo = {**self.repo, "full_name": "wrong/repository"}
+        self.assertEqual(self.invoke(), 1)
+        self.assert_no_writes()
+
+    def test_check_resolves_approved_merge_without_publication_after_main_advances(self):
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "--quiet", "--allow-empty", "-m", "later change")
+        self.assertNotEqual(self.git("rev-parse", "HEAD"), self.merge_sha)
+        self.assertEqual(self.invoke(check=True), 0)
+        self.assertEqual(self.output.read_text(), f"commit_sha={self.merge_sha}\n")
+        self.assertEqual(self.adapter.tags, {})
+        self.assertEqual(self.adapter.published, set())
+        self.assertEqual(self.adapter.dist_calls, [])
+
+    def test_publication_uses_exact_merge_and_rejects_another_checkout(self):
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "--quiet", "--allow-empty", "-m", "later change")
+        self.assertEqual(self.invoke(), 1)
+        self.assert_no_writes()
+        self.git("switch", "--quiet", "--detach", self.merge_sha)
+        self.assertEqual(self.invoke(), 0)
+        self.assertEqual(self.adapter.tags, {"v0.5.0": self.merge_sha})
+        self.assertEqual(self.adapter.published, {("demo", "0.5.0")})
+        self.assertEqual(self.adapter.dist_calls, [("v0.5.0", self.merge_sha)])
+        self.assertEqual(self.output.read_text(),
+                         f"tag=v0.5.0\ncommit_sha={self.merge_sha}\n")
+
+    def test_authenticated_release_still_rejects_conflicting_tag_before_publication(self):
+        self.adapter.tags["v0.5.0"] = "f" * 40
+        self.assertEqual(self.invoke(), 1)
+        self.assertEqual(self.adapter.tags, {"v0.5.0": "f" * 40})
+        self.assertEqual(self.adapter.published, set())
+        self.assertEqual(self.adapter.dist_calls, [])
+        self.assertFalse(self.output.exists())
+
+    def test_workflow_allows_only_closed_pr_validation_and_checks_out_verified_sha(self):
+        workflow = (self.helper.parents[1] / "workflows/acme-release.yml").read_text()
+        gate = re.search(r"^    if: (.+)$", workflow, re.MULTILINE)
+        self.assertIsNotNone(gate)
+        for name, action, want in (
+            ("push", "", False), ("workflow_dispatch", "", False),
+            ("pull_request", "opened", False), ("pull_request", "closed", True),
+        ):
+            with self.subTest(name=name, action=action):
+                self.assertEqual(evaluate_gate(gate[1], {
+                    "github.event_name": name, "github.event.action": action,
+                }), want)
+        self.assertIn("ref: ${{ needs.verify.outputs.commit_sha }}", workflow)
+        self.assertIn("fetch-depth: 0", workflow)
 
 
 class MultiTargetReleaseTests(unittest.TestCase):

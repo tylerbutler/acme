@@ -314,11 +314,34 @@ fn render_rust_coordinated_workflow(
     let rust_cache = action_pin(pins, "PIN_SWATINEM_RUST_CACHE")?;
 
     let mut yaml = String::from(
-        "name: Release\n\non:\n  workflow_dispatch:\n  push:\n    branches:\n      - main\n\npermissions:\n  contents: write\n\njobs:\n  publish:\n    name: Publish Rust release\n    runs-on: ubuntu-latest\n    outputs:\n      tag: ${{ steps.release.outputs.tag }}\n      commit_sha: ${{ steps.release.outputs.commit_sha }}\n    steps:\n",
+        "name: Release\n\non:\n  pull_request:\n    types: [closed]\n\npermissions:\n  contents: read\n  pull-requests: read\n\njobs:\n  verify:\n    name: Verify approved Rust release\n    if: github.event_name == 'pull_request' && github.event.action == 'closed'\n    runs-on: ubuntu-latest\n    outputs:\n      commit_sha: ${{ steps.approval.outputs.commit_sha }}\n    steps:\n",
     );
     let _ = writeln!(yaml, "      - uses: {checkout}");
     let _ = writeln!(yaml, "        with:");
-    let _ = writeln!(yaml, "          ref: ${{{{ github.sha }}}}");
+    let _ = writeln!(
+        yaml,
+        "          ref: ${{{{ github.event.repository.default_branch }}}}"
+    );
+    let _ = writeln!(yaml, "          persist-credentials: false");
+    let _ = writeln!(yaml, "      - id: approval");
+    let _ = writeln!(
+        yaml,
+        "        if: github.event.pull_request.merged == true && contains(github.event.pull_request.labels.*.name, 'release')"
+    );
+    let _ = writeln!(yaml, "        env:");
+    let _ = writeln!(yaml, "          GH_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}");
+    let _ = writeln!(yaml, "        run: python3 .github/acme/release.py --check");
+    let _ = writeln!(
+        yaml,
+        "\n  publish:\n    name: Publish Rust release\n    needs: [verify]\n    if: needs.verify.outputs.commit_sha != ''\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n      pull-requests: read\n    outputs:\n      tag: ${{{{ steps.release.outputs.tag }}}}\n      commit_sha: ${{{{ steps.release.outputs.commit_sha }}}}\n    steps:"
+    );
+    let _ = writeln!(yaml, "      - uses: {checkout}");
+    let _ = writeln!(yaml, "        with:");
+    let _ = writeln!(
+        yaml,
+        "          ref: ${{{{ needs.verify.outputs.commit_sha }}}}"
+    );
+    let _ = writeln!(yaml, "          fetch-depth: 0");
     let _ = writeln!(yaml, "      - uses: {rust_toolchain}");
     let _ = writeln!(yaml, "      - uses: {rust_cache}");
     let _ = writeln!(yaml, "      - id: release");
@@ -329,11 +352,11 @@ fn render_rust_coordinated_workflow(
         "          ACME_REPOSITORY: {}",
         yaml_scalar(repository)
     );
-    let _ = writeln!(yaml, "          ACME_COMMIT_SHA: ${{{{ github.sha }}}}");
     let _ = writeln!(
         yaml,
-        "          GITHUB_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}"
+        "          ACME_COMMIT_SHA: ${{{{ needs.verify.outputs.commit_sha }}}}"
     );
+    let _ = writeln!(yaml, "          GH_TOKEN: ${{{{ secrets.GITHUB_TOKEN }}}}");
     if let Some(secret) = config
         .crates_io_token_secret
         .as_deref()
@@ -350,6 +373,8 @@ fn render_rust_coordinated_workflow(
         let _ = writeln!(yaml, "\n  post-publish:");
         let _ = writeln!(yaml, "    name: Post-publish");
         let _ = writeln!(yaml, "    needs: [publish]");
+        let _ = writeln!(yaml, "    permissions:");
+        let _ = writeln!(yaml, "      contents: write");
         let _ = writeln!(yaml, "    uses: {post_publish}");
         let _ = writeln!(yaml, "    with:");
         let _ = writeln!(yaml, "      tag: ${{{{ needs.publish.outputs.tag }}}}");
@@ -381,6 +406,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -402,6 +428,69 @@ const RUST_COORDINATED_HELPER_BODY: &str = r#"
 
 class ReleaseError(RuntimeError):
     """Fail closed when release state conflicts or publication fails."""
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ReleaseError(message)
+
+
+def mapping(value: object) -> dict:
+    require(isinstance(value, dict), "missing or invalid PR or repository evidence")
+    return value
+
+
+def approved_pr(pr: dict, repo: dict, number: int) -> str:
+    require(type(pr.get("number")) is int and pr["number"] == number, "PR identity mismatch")
+    require(pr.get("merged") is True and pr.get("state") == "closed", "release PR is not merged")
+    labels = pr.get("labels")
+    require(isinstance(labels, list) and any(
+        isinstance(label, dict) and label.get("name") == "release" for label in labels
+    ), "PR does not carry the release label")
+    base, head = mapping(pr.get("base")), mapping(pr.get("head"))
+    require(mapping(base.get("repo")).get("id") == repo["id"]
+            and mapping(head.get("repo")).get("id") == repo["id"]
+            and base.get("ref") == repo["default_branch"],
+            "release PR must use this repository and its default branch")
+    merger = mapping(pr.get("merged_by"))
+    require(merger.get("type") == "User" and type(merger.get("id")) is int
+            and merger["id"] > 0, "release PR must be merged by a GitHub human account")
+    revision = pr.get("merge_commit_sha")
+    require(isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{40}", revision),
+            "invalid approved merge commit SHA")
+    return revision
+
+
+def github_json(endpoint: str) -> dict:
+    result = subprocess.run(
+        ["gh", "api", "--hostname", "github.com", "--method", "GET", endpoint],
+        check=True, text=True, capture_output=True,
+    )
+    return mapping(json.loads(result.stdout))
+
+
+def resolve_approved_commit() -> str:
+    require(os.environ.get("GITHUB_EVENT_NAME") == "pull_request",
+            "publication requires a closed release PR event")
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    require(bool(event_path), "missing PR event evidence")
+    event = mapping(json.loads(Path(event_path).read_text(encoding="utf-8")))
+    require(event.get("action") == "closed", "publication requires a closed release PR event")
+    number = event.get("number")
+    require(type(number) is int and number > 0, "missing PR identity")
+    require(os.environ.get("GITHUB_REPOSITORY") == REPOSITORY, "workflow repository mismatch")
+    prefix = "repos/" + REPOSITORY
+    repo = github_json(prefix)
+    require(repo.get("full_name") == REPOSITORY and type(repo.get("id")) is int
+            and repo["id"] > 0 and isinstance(repo.get("default_branch"), str)
+            and bool(repo["default_branch"]), "authenticated repository identity mismatch")
+    event_repo = mapping(event.get("repository"))
+    require(event_repo.get("id") == repo["id"] and event_repo.get("full_name") == REPOSITORY,
+            "event repository identity mismatch")
+    event_sha = approved_pr(mapping(event.get("pull_request")), repo, number)
+    revision = approved_pr(github_json(prefix + "/pulls/" + str(number)), repo, number)
+    require(revision == event_sha, "event and authenticated PR merge commits conflict")
+    return revision
 
 
 class RustReleaseAdapter(Protocol):
@@ -497,11 +586,22 @@ def load_root_crate(root: Path) -> tuple[str, str]:
 
 
 def main() -> int:
-    commit_sha = os.environ.get("ACME_COMMIT_SHA", "").strip()
-    if not commit_sha:
-        print("missing ACME_COMMIT_SHA", file=sys.stderr)
-        return 1
     try:
+        require(sys.argv[1:] in ([], ["--check"]), "unsupported release arguments")
+        commit_sha = resolve_approved_commit()
+        github_output = os.environ.get("GITHUB_OUTPUT")
+        if sys.argv[1:] == ["--check"]:
+            if github_output:
+                with open(github_output, "a", encoding="utf-8") as out:
+                    out.write(f"commit_sha={commit_sha}\n")
+            print(json.dumps({"repository": REPOSITORY, "commit_sha": commit_sha}))
+            return 0
+        require(os.environ.get("ACME_COMMIT_SHA") == commit_sha,
+                "publication commit conflicts with approved release PR")
+        checkout_sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"], check=True, text=True, capture_output=True,
+        ).stdout.strip()
+        require(checkout_sha == commit_sha, "checkout is not the approved release merge commit")
         crate, version = load_root_crate(Path.cwd())
         actions = execute_coordinated_release(
             crate=crate,
@@ -509,10 +609,9 @@ def main() -> int:
             commit_sha=commit_sha,
             adapter=SubprocessRustReleaseAdapter(),
         )
-    except (OSError, subprocess.CalledProcessError, ReleaseError) as err:
+    except (OSError, ValueError, subprocess.CalledProcessError, ReleaseError) as err:
         print(f"release failed: {err}", file=sys.stderr)
         return 1
-    github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:
         with open(github_output, "a", encoding="utf-8") as out:
             out.write(f"tag=v{version}\ncommit_sha={commit_sha}\n")
