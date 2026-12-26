@@ -2,12 +2,22 @@
 
 ## Decision and scope
 
-**Not qualified for Acme adoption with cargo-dist 0.34.0.** A real Rust library
-can generate and plan an experimental, explicitly named announcement, without
-a dummy binary. However, the pinned generator emits an invalid reusable-workflow
-call. Generation consistency alone does not detect it. Resolve that native
-blocker and repeat qualification before approving an adapter implementation;
+**Locally viable with bounded workarounds; not yet qualified for Acme adoption.**
+A real Rust library can generate and plan an experimental, explicitly named
+announcement without a dummy binary. Native configuration can skip unsupported
+untagged PR planning and move GitHub Release creation after crate publication.
+The remaining adapter and hosted-evidence gaps need separately approved work;
 do not add a second Acme publisher or patch generated YAML.
+
+**Correction:** the first revision misclassified `$/.github/workflows/...` as
+invalid generated syntax. GitHub
+[supports and recommends self-repository references](https://github.blog/changelog/2026-07-30-reference-same-repository-actions-with-self-repository-syntax/)
+on github.com with runner 2.336.0 or newer. They resolve to the running
+workflow's exact commit. Cargo-dist deliberately adopted them in
+[axodotdev/cargo-dist#2456](https://github.com/axodotdev/cargo-dist/issues/2456).
+The observed actionlint 1.7.12 failure is a
+[known linter compatibility gap](https://github.com/rhysd/actionlint/issues/711),
+not proof of a GitHub execution failure.
 
 This is the local qualification record for
 [#364](https://github.com/tylerbutler/acme/issues/364), performed on
@@ -177,8 +187,8 @@ three explicit-tag commands and actionlint. Let cargo-dist regenerate
 | `plan --output-format=json --tag v0.1.0` | Exit 255; a unified version tag does not select this library. |
 | Explicit package-tag generation, generation-check and plan | All exit 0, including the pinned-input repeat. No dummy binary or generated-file edit. |
 | Explicit plan content | One release, version `0.1.0`, tag `acme-library-qualification-v0.1.0`; `ci.github.artifacts_matrix = {}`, `pr_run_mode = "plan"`, and no `artifacts` field. No archive, binary, installer or checksum was planned. |
-| Actionlint 1.7.12 on pinned host output and publisher | Exit 1: generated line 290 has `uses: $/.github/workflows/publish-crate.yml`, not a valid local or remote reusable-workflow reference. Shellcheck and Pyflakes were explicitly disabled. |
-| Announce-input generation, generation-check and plan | All exit 0; actionlint still exits 1 on the same invalid call. GitHub Release creation moves to `announce`. |
+| Actionlint 1.7.12 on pinned host output and publisher | Exit 1 on generated line 290's valid self-repository reference, `uses: $/.github/workflows/publish-crate.yml`. This is a linter compatibility gap. Shellcheck and Pyflakes were explicitly disabled. |
+| Announce-input generation, generation-check and plan | All exit 0; unmodified actionlint still exits 1 on the same unsupported syntax. GitHub Release creation moves to `announce`. |
 
 The pinned host workflow's SHA-256 was
 `ebbb6d78bb0e665a52b3ae6a109fa6ff2427d727f7f9b3dde2698616dfaaa1dd`;
@@ -200,10 +210,10 @@ The following pinned sources corroborate, but do not replace, local results:
 - [Custom-job documentation](https://github.com/axodotdev/cargo-dist/blob/294c1b25d372d86e74cafead8469b9f36d02da29/book/src/ci/customizing.md#custom-jobs)
   defines `publish-jobs = ["./publish-crate"]` and the JSON `plan` input.
 - [Native workflow template](https://github.com/axodotdev/cargo-dist/blob/294c1b25d372d86e74cafead8469b9f36d02da29/cargo-dist/templates/ci/github/release.yml.j2#L692-L712)
-  contains the same invalid `$/.github/workflows/...` literal. This is a
-  generator defect, not a mistake in the fixture's `./publish-crate` setting.
-  It affects custom jobs generally; it does not prove libraries are inherently
-  unsupported by the native extension point.
+  contains the supported `$/.github/workflows/...` reference. The fixture's
+  `./publish-crate` setting is correct; no native template fix is needed.
+  Actionlint's rejection affects these custom jobs generally, not libraries
+  specifically.
 - [Release computation](https://github.com/axodotdev/cargo-dist/blob/294c1b25d372d86e74cafead8469b9f36d02da29/cargo-dist/src/tasks.rs#L2945-L2968)
   creates a Rust-library release but skips build variants when there are no
   executable or C-library targets.
@@ -264,7 +274,7 @@ Do not modify generated YAML to narrow them or imply Acme enforces them.
 
 | Failure or partial success | Consequence and safe next step |
 | --- | --- |
-| Invalid generated reusable call | Stop before hosted qualification; fix upstream or qualify a corrected native release. A passing generation-check is insufficient. |
+| Actionlint rejects valid self-repository syntax | Use a compatible linter or a narrowly scoped exception for the reviewed reference. Keep generated YAML unchanged and verify the runner requirement. |
 | PR/dry-run has no explicit package tag | Plan fails before publication. Qualify a native non-publishing library path; do not add a dummy binary. |
 | Plan/build/host fails | Dependent publisher cannot complete normally. Inspect the actual jobs and remote state; an overall failure does not prove no write occurred. |
 | Host-mode crate publish fails | GitHub Release/tag may already exist. No rollback is implied. Inspect both destinations before deciding recovery. |
@@ -279,21 +289,67 @@ conflicting-tag or partial-publication recovery was executed. Registry
 publication is not rolled back by a later failure. Retain the original run
 and commit association; re-observation must not dispatch another publisher.
 
+## Tested workarounds
+
+In a separate copy of the same disposable fixture, change only these
+project-owned `[dist]` inputs:
+
+```toml
+dispatch-releases = true
+pr-run-mode = "skip"
+github-release = "announce"
+```
+
+Generation, generation-check and non-publishing plan with
+`--tag acme-library-qualification-v0.1.0` all exited 0. The plan reports
+`pr_run_mode = "skip"` and the generated workflow has no `pull_request`
+trigger. Its SHA-256 is
+`bb9f3eddd223fa0558c61241da32f3195ed592de0f4f56f9ef32b64946483044`.
+No generated output was edited.
+
+Actionlint 1.7.12 also exited 0 with this exception for the exact reviewed
+self-repository call:
+
+```sh
+actionlint -shellcheck= -pyflakes= \
+  -ignore '^reusable workflow call "\$/\.github/workflows/publish-crate\.yml" at "uses" is not following the format ' \
+  .github/workflows/release.yml .github/workflows/publish-crate.yml
+```
+
+This suppresses the known format diagnostic for that call, not all workflow
+validation. It does not verify GitHub execution or the called workflow's
+existence. Prefer a linter with native support when available. Do not rewrite
+`$/` references to `./` in generated files.
+
+Skipping native PR planning is an explicit loss of that native PR check, not
+a claim that it works. A project-owned read-only CI check can instead run
+`dist plan --output-format=json --tag <package>-v<version>` and the matching
+generation-check at the candidate revision. The local commands above establish
+this option, not a hosted CI implementation. The generated dispatch's default
+`dry-run` still takes the unsupported untagged path; use explicit local planning
+for non-publication checks and reserve actual dispatch for separately approved
+publication with the explicit package tag.
+
+Announce mode gives the desired crate-before-GitHub-Release ordering at the
+source level. It does not solve inherited secrets, approval validation,
+existing-tag conflicts, duplicate-release writes or registry retry safety.
+Those remain publisher/adapter requirements and hosted qualification gaps.
+
 ## Exact follow-up boundary
 
-There is no supported production adapter recommendation yet. The bounded
-next step is native requalification after the invalid custom-call output is
-resolved, including PR/non-publishing behavior and hosted ordering, permissions,
-commit/tag association and partial-success recovery under separate approval.
-If these remain unsupported, retain the incumbent publisher and report the
-native blocker. Do not infer a need for another Acme release engine.
+The recommended path is a bounded native library adapter, using the tested
+options above, rather than waiting for a cargo-dist template fix. Keep the
+incumbent publisher until the contract, adapter and hosted qualification are
+complete. If remaining native constraints cannot satisfy the accepted contract,
+report that specific gap; do not infer a need for another Acme release engine.
 
-If requalification succeeds, a separately approved adapter task must address:
+A separately approved adapter task must address:
 
 1. **Config and spec:** amend spec 0020's single-package Rust-CLI scope to a
    narrowly defined Rust library plus crates.io custom job. Define the singular
-   package tag, host-versus-announce order, prerelease behavior, project-owned
-   publisher requirements, inherited-secret boundary and recovery assurance.
+   package tag, announce order, skipped native PR/default-dry-run behavior,
+   project-owned read-only replacement checks, prerelease behavior, publisher
+   requirements, inherited-secret boundary and recovery assurance.
    Reconcile spec 0029 explicitly; do not silently switch `rust_coordinated`.
    Preserve manual-native versus automatic-Acme authorization boundaries.
 2. **Validation:** update `ReleaseModuleConfig::validate_cargo_dist` in
@@ -338,14 +394,14 @@ Likewise, this research does not fix or relax that gate.
 | Scenario | Claim and evidence | Gap |
 | --- | --- | --- |
 | 1. Real library generation/check/plan | The complete fixture and command/results above show explicit-tag success and untagged/unified-tag failures with 0.34.0; metadata proves one library and no binary. | Experimental announcement is not supported general library CI. Generated PR/dry-run planning fails. |
-| 2. Native custom publisher and GitHub Release | Both input variants generate the reusable call and native release ordering without edited outputs; pinned template and actionlint identify the invalid `$/.github/...` blocker. | No hosted job or publication; valid reusable invocation and release execution are not qualified. |
+| 2. Native custom publisher and GitHub Release | Both input variants generate supported self-repository calls and native release ordering without edited outputs. Official GitHub documentation corrects the initial linter-based misclassification; the exact linter exception passes locally. | No hosted job or publication; runner compatibility, reusable invocation and release execution remain unqualified. |
 | 3. Boundaries and recovery | Generated dependencies, `github.sha`, permissions, inherited secrets and native publisher source support the ordering/boundary analysis above. #365 remains distinct. | Credential effectiveness, approval propagation and recovery are source-based analysis, not hosted evidence; retries and partial success were not exercised. |
-| 4. Recommendation and adapter delta | Not-qualified recommendation follows the concrete generator/CI blockers; follow-up lists the exact config/spec, validation, snapshot, handoff and observer changes. | No production contract or implementation changed; any follow-up and hosted qualification need separate approval. |
+| 4. Recommendation and adapter delta | Tested skip/announce settings and explicit-tag commands establish a locally viable path; follow-up lists the exact config/spec, validation, snapshot, handoff and observer changes. | No production contract or implementation changed; adoption and hosted qualification still need separate approval. |
 
 No live publication, `dist host`, hosted workflow dispatch, migration,
 activation, secret-value access or installed managed-asset change occurred.
 Repository validation is recorded separately from native qualification; green
-Acme tests cannot override the native failures above.
+Acme tests cannot qualify the unsupported native planning paths or hosted gaps.
 
 ### Repository validation
 
