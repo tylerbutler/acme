@@ -311,11 +311,11 @@ fn parse_previous(
         return Ok(());
     }
     let record: Record = serde_json::from_slice(bytes).map_err(error)?;
-    let options = &record
+    let tool = record
         .tools
         .first()
-        .ok_or_else(|| error("missing tool inventory"))?
-        .generation_options;
+        .ok_or_else(|| error("missing tool inventory"))?;
+    let options = &tool.generation_options;
     let prefix = definition.generation_options[4]
         .rsplit_once("-v")
         .expect("validated library tag")
@@ -334,6 +334,26 @@ fn parse_previous(
     }
     let mut previous = definition.clone();
     previous.generation_options.clone_from(options);
+    // Validate the old inventory without reading paths from the record.
+    let publishers: Vec<_> = tool
+        .inputs
+        .keys()
+        .filter(|path| !release::EXTERNAL_TOOL.inputs.contains(path))
+        .collect();
+    let [publisher] = publishers.as_slice() else {
+        return Err(error("library record requires one publisher input"));
+    };
+    let stem = publisher
+        .strip_prefix(".github/workflows/")
+        .and_then(|path| path.strip_suffix(".yml"))
+        .ok_or_else(|| error("invalid previous library publisher path"))?;
+    let path = release::library_publisher_path(&format!("./{stem}"))?;
+    if path != **publisher || tool.inputs.get(*publisher).is_none_or(Option::is_none) {
+        return Err(error("invalid previous library publisher input"));
+    }
+    previous.inputs.clone_from(&release::EXTERNAL_TOOL.inputs);
+    previous.inputs.push(path);
+    previous.inputs.sort();
     parse(bytes, &previous)?;
     Ok(())
 }
@@ -368,8 +388,8 @@ pub(crate) fn prepare(
         .any(|path| planned(path).is_some())
         .then(|| Scratch::new(root))
         .transpose()?;
-    // Capture the checkout and populate scratch from the same reads. Only the
-    // fixed inventory can become a destination, never a project-supplied path.
+    // Capture the checkout and populate scratch from the same reads.
+    // Use only validated definition paths, not paths from the record.
     let original = snapshot_from(&definition, |path| {
         let bytes = read_regular(&root.join(path))?;
         if let Some(scratch) = &scratch {

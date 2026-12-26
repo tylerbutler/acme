@@ -97,6 +97,10 @@ fn library_publisher(dist: &toml::Table) -> Result<String, SyncError> {
     let [job] = jobs.as_slice() else {
         return Err(error("library requires one local publish-jobs entry"));
     };
+    library_publisher_path(job)
+}
+
+pub fn library_publisher_path(job: &str) -> Result<String, SyncError> {
     let slug = job
         .strip_prefix("./")
         .filter(|slug| name(slug))
@@ -191,9 +195,10 @@ pub struct DistIntegration {
     pub version: String,
     pub targets: Vec<String>,
     pub tap: Option<String>,
+    pub publisher: Option<String>,
 }
 
-pub fn effective_dist(root: &Path) -> Result<DistIntegration, SyncError> {
+pub fn effective_dist(config: &FactoryConfig, root: &Path) -> Result<DistIntegration, SyncError> {
     let inputs = Inputs {
         root,
         settings: &BTreeMap::new(),
@@ -204,9 +209,7 @@ pub fn effective_dist(root: &Path) -> Result<DistIntegration, SyncError> {
         .and_then(|value| value.get("metadata"))
         .and_then(|value| value.get("dist"));
     let (source, table) = existing_dist_table(&inputs, metadata)?;
-    let library = !root.join("src/main.rs").exists()
-        && root.join("src/lib.rs").is_file()
-        && cargo.get("bin").is_none();
+    let library = config.profile == "library";
     validate_dist(&table, library).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
@@ -218,6 +221,7 @@ pub fn effective_dist(root: &Path) -> Result<DistIntegration, SyncError> {
             .map(str::to_owned)
             .collect(),
         tap: selected_tap(&table)?,
+        publisher: library.then(|| library_publisher(&table)).transpose()?,
     })
 }
 

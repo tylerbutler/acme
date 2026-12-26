@@ -703,6 +703,8 @@ and records the explicit tag in generation options. Publisher drift blocks
 verification and handoff. Changie preparation protects its bytes against
 trusted HEAD while advancing only permitted version/tag metadata. Reviewed
 publisher changes require ordinary validated sync.
+For a publisher rename, regenerate cargo-dist's workflow first, then sync.
+Read-only checks and release preparation cannot adopt the rename.
 
 Library status can confirm a correlated asset-free public GitHub Release.
 It reports the publisher job separately, keeps crates.io publication

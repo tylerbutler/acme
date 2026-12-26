@@ -285,6 +285,103 @@ fn library_requires_crates_io_publication_to_be_allowed() {
 }
 
 #[test]
+fn doctor_accepts_only_the_configured_library_self_reference() {
+    let (project, config) = library_project();
+    for (publisher, expected) in [("publish-crate", true), ("other", false)] {
+        project.write(
+            ".github/workflows/release.yml",
+            &format!("{GENERATED}  custom:\n    uses: $/.github/workflows/{publisher}.yml\n"),
+        );
+        let report = acme::run_doctor(&config, &project.0, &Unavailable);
+        let check = report
+            .checks
+            .iter()
+            .find(|check| check.id == "local.release.cargo-dist-workflow")
+            .unwrap();
+        assert_eq!(check.passed, expected, "{report}");
+    }
+}
+
+#[test]
+fn doctor_retains_homebrew_checks_for_a_cli_with_library_and_auto_binary() {
+    let project = Project::new();
+    fs::remove_file(project.0.join("src/main.rs")).unwrap();
+    project.write("src/lib.rs", "pub fn answer() -> u32 { 42 }\n");
+    project.write("src/bin/tool.rs", "fn main() {}\n");
+    project.write("dist-workspace.toml", &STARTER.replace("installers = []",
+        "installers = [\"homebrew\"]\ntap = \"owner/homebrew-tap\"\npublish-jobs = [\"homebrew\"]"));
+    let report = acme::run_doctor(&config(), &project.0, &Unavailable);
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|check| check.id == "release.dist" && check.passed),
+        "{report}"
+    );
+    assert!(
+        report
+            .unverified
+            .iter()
+            .any(|check| check.id == "github.release.homebrew-secret"),
+        "{report}"
+    );
+}
+
+#[test]
+fn library_sync_can_rebaseline_a_reviewed_publisher_rename() {
+    let (project, config) = library_project();
+    sync_repository_with_tools(&config, &project.0, false, None, &LibraryTool).unwrap();
+    let old = ".github/workflows/publish-crate.yml";
+    let new = ".github/workflows/publish-library.yml";
+    fs::rename(project.0.join(old), project.0.join(new)).unwrap();
+    let dist = fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap();
+    project.write(
+        "dist-workspace.toml",
+        &dist.replace("./publish-crate", "./publish-library"),
+    );
+    assert!(sync_repository_with_tools(&config, &project.0, true, None, &LibraryTool).is_err());
+    sync_repository_with_tools(&config, &project.0, false, None, &LibraryTool).unwrap();
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.0.join("factory/external-files.json")).unwrap())
+            .unwrap();
+    assert!(record["tools"][0]["inputs"].get(old).is_none());
+    assert!(record["tools"][0]["inputs"][new].is_string());
+    assert!(!project.0.join(old).exists());
+    assert!(
+        sync_repository_with_tools(&config, &project.0, true, None, &LibraryTool)
+            .unwrap()
+            .is_clean()
+    );
+}
+
+#[test]
+fn library_refresh_rejects_unsafe_previous_publisher_inventory() {
+    for invalid in [
+        ".github/workflows/../outside.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/name.with.dots.yml",
+    ] {
+        let (project, config) = library_project();
+        sync_repository_with_tools(&config, &project.0, false, None, &LibraryTool).unwrap();
+        let path = project.0.join("factory/external-files.json");
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let inputs = record["tools"][0]["inputs"].as_object_mut().unwrap();
+        let hash = inputs
+            .remove(".github/workflows/publish-crate.yml")
+            .unwrap();
+        inputs.insert(invalid.into(), hash);
+        project.write("factory/external-files.json", &record.to_string());
+        let before = fs::read(&path).unwrap();
+        assert!(
+            sync_repository_with_tools(&config, &project.0, false, None, &LibraryTool).is_err(),
+            "{invalid}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+}
+
+#[test]
 fn inventory_contains_only_acme_integration_and_disable_preserves_project_files() {
     let project = Project::new();
     project.write(
@@ -665,6 +762,14 @@ fn real_pinned_dist_checks_the_planned_settings() {
             &original.replace("dispatch-releases = true", "dispatch-releases = false"),
         );
         acme::render::sync_repository(&config, &project.0, false).unwrap();
+        let report = acme::run_doctor(&config, &project.0, &Unavailable);
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.id == "local.release.cargo-dist-workflow" && check.passed),
+            "{report}"
+        );
         assert_eq!(fs::read(&workflow).unwrap(), generated);
         assert_eq!(
             fs::read_to_string(project.0.join(path)).unwrap(),
