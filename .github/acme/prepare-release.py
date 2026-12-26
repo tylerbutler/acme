@@ -39,13 +39,18 @@ def read_document(root, relative):
 
 def approved_pins(root, config_path):
     try:
-        pin = read_document(root, config_path)["acme"]["toolchain"]["acme"]
-        bootstrap, version = pin["bootstrap"], pin["target_version"]
+        config = read_document(root, config_path)["acme"]
+        if type(config["schema_version"]) is not int or config["schema_version"] != 1:
+            raise CheckError("acme.schema_version must be 1; follow the manual migration guide")
+        pin = config["toolchain"]["acme"]
+        bootstrap, version = pin["bootstrap"], pin["version"]
+        if set(pin) != {"bootstrap", "version"}:
+            raise CheckError("acme.toolchain.acme accepts only bootstrap and version")
         channel = read_document(root, "rust-toolchain.toml")["toolchain"]["channel"]
     except (KeyError, TypeError) as error:
-        raise CheckError("missing or invalid Acme pin or Rust channel") from error
+        raise CheckError("missing or invalid Acme v1 pin or Rust channel") from error
     if bootstrap is not False:
-        raise CheckError("installed release checks do not support bootstrap mode")
+        raise CheckError("release preparation checks do not support bootstrap mode")
     if not isinstance(version, str) or not VERSION.fullmatch(version):
         raise CheckError("requires a concrete released Acme pin")
     if not isinstance(channel, str) or not CHANNEL.fullmatch(channel):
@@ -65,8 +70,7 @@ def provision(root, tool_root, version, channel):
     if not binary.exists():
         tool_root.mkdir(parents=True, exist_ok=True)
         subprocess.run(["rustup", "toolchain", "install", channel, "--profile", "minimal",
-                        "--no-self-update"],
-                       cwd=tool_root, check=True)
+                        "--no-self-update"], cwd=tool_root, check=True)
         environment = dict(os.environ, CARGO_HOME=str(tool_root / "cargo-home"),
                            CARGO_TARGET_DIR=str(tool_root / "target"))
         subprocess.run(
@@ -93,7 +97,6 @@ def main(argv=None):
         cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
         tool_root = args.tool_root or cache / "acme" / "release-preparation" / version / channel
         binary = provision(root, tool_root, version, channel)
-        # Use the provisioned channel without installing project-only Rust components.
         result = subprocess.run(
             [str(binary), "prepare-release", "--check", "--config", args.config], cwd=root,
             env=dict(os.environ, RUSTUP_TOOLCHAIN=channel),
@@ -108,7 +111,7 @@ def main(argv=None):
                 with Path(os.environ[name]).open("a") as output:
                     output.write(value)
     except (CheckError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
-        print(f"Installed factory check failed: {error}", file=sys.stderr)
+        print(f"Release preparation check failed: {error}", file=sys.stderr)
         return 1
     return 0
 

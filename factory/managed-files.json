@@ -1,6 +1,6 @@
 {
   "format_version": 2,
-  "acme_version": "0.12.0",
+  "acme_version": "0.13.0",
   "entries": [
     {
       "module": "issue-forms",
@@ -30,12 +30,12 @@
     {
       "module": "release_intent",
       "path": ".github/acme/prepare-release.py",
-      "sha256": "9ccaaa46f33eb89ea74cee88bafa879016495bfd00830176d91206bba000b625"
+      "sha256": "49d8c4ae32c07a1a08cb9d05c135b77dcc3689854faaa4178e718c32a3ee2050"
     },
     {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
-      "sha256": "e77bb94b25c0a086a2e68e65400ee6154a5069fc79152ce47a4a7d5579ebf843"
+      "sha256": "8a1e3b21420b5ec903cff52c555ae68b3a95888b03f91d44687a83ccec2a337b"
     },
     {
       "module": "ci",
