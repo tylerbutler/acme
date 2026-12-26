@@ -28,7 +28,7 @@ TARGETS = (
 SHA = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 CANDIDATE = re.compile(
-    r"acme-release/pr-([1-9][0-9]*)/(v[0-9]+\.[0-9]+\.[0-9]+)/"
+    r"acme-release/pr-([1-9][0-9]*)/((?:[A-Za-z0-9_-]+-)?v[0-9]+\.[0-9]+\.[0-9]+)/"
     r"run-([1-9][0-9]*)-attempt-([1-9][0-9]*)")
 REGENERATE = f"mise exec cargo-dist@{DIST_VERSION} -- dist generate --mode ci"
 EXTERNAL_RECORD = "factory/external-files.json"
@@ -234,8 +234,8 @@ def active_settings(document):
     require(isinstance(label, str) and label.strip() == label and label,
             "a literal release label is required")
     project = config
-    require(project.get("profile") == "cli" and project.get("languages") == ["rust"],
-            "release integration requires one Rust CLI project")
+    require(project.get("profile") in ("cli", "library") and project.get("languages") == ["rust"],
+            "release integration requires one Rust CLI or library project")
     return config, label, release
 
 
@@ -251,6 +251,14 @@ def project_dist(read, exists):
     cargo = tomllib.loads(read("Cargo.toml").decode())
     require("workspace" not in cargo and "package" in cargo, "Cargo workspaces are unsupported")
     package = cargo["package"]
+    library = (exists("src/lib.rs") and not exists("src/main.rs")
+               and not exists("src/bin") and "bin" not in cargo)
+    if library:
+        require(read("src/lib.rs").strip(), "library entry point is empty")
+        publication = package.get("publish", True)
+        require(publication is True or isinstance(publication, list)
+                and all(isinstance(item, str) for item in publication) and "crates-io" in publication,
+                "library must permit crates.io publication")
     metadata = package.get("metadata", {}).get("dist", {})
     require(isinstance(metadata, dict), "Cargo.toml package.metadata.dist must be a table")
     source = "dist-workspace.toml"
@@ -275,10 +283,28 @@ def project_dist(read, exists):
             and dist.get("ci") in ("github", ["github"]),
             f"{source}: set ci = \"github\" and dispatch-releases = true; remove release-branch; "
             f"then {REGENERATE}")
-    require(dist.get("github-release", "auto") in ("auto", "host")
-            and dist.get("create-release", True) is True,
-            f"{source}: GitHub publication must create releases in host phase; set "
-            f"github-release = \"host\", then {REGENERATE}")
+    publisher = None
+    if library:
+        jobs = dist.get("publish-jobs")
+        require(isinstance(jobs, list) and len(jobs) == 1 and isinstance(jobs[0], str)
+                and re.fullmatch(r"\./[A-Za-z0-9_-]+", jobs[0]),
+                "library requires one local publish-jobs entry ./NAME with no extension or path")
+        slug = jobs[0][2:]
+        require(slug not in ("release", "acme-release", "acme-release-check", "acme-release-status"),
+                "library publisher conflicts with an integration workflow")
+        publisher = f".github/workflows/{slug}.yml"
+        require(read(publisher).strip(), "library publisher must be a nonempty regular file")
+        require(dist.get("github-release") == "announce" and dist.get("pr-run-mode") == "skip"
+                and not dist.get("installers") and "tap" not in dist,
+                "library requires github-release = announce, pr-run-mode = skip, no installers or tap")
+        require(not any(dist.get(key) for key in (
+            "plan-jobs", "build-local-jobs", "build-global-jobs", "host-jobs", "post-announce-jobs")),
+                "library supports only one custom publish job")
+    else:
+        require(dist.get("github-release", "auto") in ("auto", "host"),
+                f"{source}: GitHub publication must create releases in host phase; set "
+                f"github-release = \"host\", then {REGENERATE}")
+    require(dist.get("create-release", True) is True, "cargo-dist must create the GitHub Release")
     require(package.get("publish") is not False or dist.get("dist") is True,
             f"{source}: publish=false packages require dist = true; do not enable crate publication")
     require(cargo.get("profile", {}).get("dist", {}).get("inherits") == "release",
@@ -307,7 +333,32 @@ def project_dist(read, exists):
             f"{source}: add full SHA github-action-commits pins for all selected Actions "
             f"({', '.join(sorted(actions))}), then {REGENERATE}")
     return {"source": source, "settings": dist, "package": package,
-            "targets": targets, "tap_selected": tap}
+            "targets": targets, "tap_selected": tap, "library": library, "publisher": publisher}
+
+
+def release_tag(dist):
+    version = dist["package"].get("version")
+    stable(version)
+    name = dist["package"].get("name")
+    require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-]+", name),
+            "invalid package name")
+    return (name + "-" if dist["library"] else "") + "v" + version
+
+
+def generation_options(dist):
+    return ["generate", "--mode", "ci"] + (["--tag", release_tag(dist)] if dist["library"] else [])
+
+
+def library_plan(manifest, dist):
+    require(manifest.get("dist_version") == DIST_VERSION
+            and manifest.get("announcement_tag") == release_tag(dist)
+            and manifest.get("announcement_is_prerelease") is False,
+            "library plan version/tag differs from the intended release")
+    releases = manifest.get("releases", [])
+    require(len(releases) == 1 and releases[0].get("app_name") == dist["package"]["name"]
+            and releases[0].get("app_version") == dist["package"]["version"]
+            and not releases[0].get("artifacts") and not manifest.get("artifacts"),
+            "library plan must identify one intended package without downloadable artifacts")
 
 
 def local_dist(root):
@@ -339,8 +390,9 @@ def verify_external(root, revision=None):
         require(not entry or entry.startswith("040000 "),
                 f"{EXTERNAL_RECORD}: .cargo must be a tracked directory")
     record = json.loads(read(EXTERNAL_RECORD))
+    dist = revision_dist(root, revision) if revision else local_dist(root)
     inputs = {}
-    for name in EXTERNAL_INPUTS:
+    for name in (*EXTERNAL_INPUTS, *([dist["publisher"]] if dist["library"] else [])):
         data = read(name, optional=True)
         require(data is None or b"\r\n" not in data,
                 f"{EXTERNAL_RECORD}: LF line endings required for {name}; "
@@ -353,7 +405,7 @@ def verify_external(root, revision=None):
         "format_version": 1,
         "tools": [{
             "module": "github-release-execution", "tool": "cargo-dist",
-            "version": DIST_VERSION, "generation_options": ["generate", "--mode", "ci"],
+            "version": DIST_VERSION, "generation_options": generation_options(dist),
             "inputs": inputs, "outputs": {DIST_WORKFLOW: digest(output)},
         }],
     }
@@ -402,6 +454,19 @@ def release_inputs(root, revision, dist):
                 and all(value == {} for value in targets.values()), "unsupported Cargo config target setting")
     binaries = {}
     package = cargo["package"]
+    if dist["library"]:
+        lib = cargo.get("lib", {})
+        require("bin" not in cargo and "src/main.rs" not in files
+                and not any(path.startswith("src/bin/") for path in files)
+                and "build.rs" not in files and package.get("build", False) is False,
+                "library binaries and root build scripts are unsupported")
+        require(isinstance(lib, dict) and lib.get("path", "src/lib.rs") == "src/lib.rs"
+                and not lib.get("proc-macro") and lib.get("crate-type", ["lib"]) in (["lib"], ["rlib"])
+                and (bool(lib) or package.get("autolib", True) is True),
+                "library requires one ordinary src/lib.rs target")
+        require(git_file(root, revision, "src/lib.rs").strip(), "library entry point is empty")
+        return {"toolchain": channel, "library": True, "package": package["name"],
+                "version": package["version"]}
     if package.get("autobins", True):
         if "src/main.rs" in files:
             binaries[package["name"]] = "src/main.rs"
@@ -441,22 +506,26 @@ def check(root, command=run):
     require(version.strip() == f"cargo-dist {DIST_VERSION}",
             f"install cargo-dist {DIST_VERSION} before running checks")
     try:
-        command(["dist", "generate", "--mode", "ci", "--check"], root)
+        command(["dist", *generation_options(config), "--check"], root)
     except ReleaseError as error:
         raise ReleaseError("cargo-dist generated files are stale or invalid: install cargo-dist "
                            f"{DIST_VERSION}, run `{REGENERATE}`, review and commit its changes; {error}") from error
     generated = regular(root, DIST_WORKFLOW).read_text()
     uses = re.findall(r"(?m)^\s*(?:-\s*)?uses:\s*([^\n]+)", generated)
-    require(uses and all(value.startswith("./") or re.fullmatch(
+    require(uses and all(value.startswith("./")
+                        or config["library"] and value.strip() == "$/" + config["publisher"]
+                        or re.fullmatch(
         r"([^@\s]+)@[0-9a-f]{40}\s+#\s*ratchet:\1@\S+\s*", value) for value in uses),
             "cargo-dist generated Actions lack complete SHA pins; add github-action-commits "
             f"entries for every selected Action, then {REGENERATE}")
     version = config["package"].get("version")
     stable(version)
-    plan = json.loads(command(["dist", "plan", "--tag", "v" + version,
+    plan = json.loads(command(["dist", "plan", "--tag", release_tag(config),
                                "--output-format=json"], root))
     require(plan.get("dist_version") == DIST_VERSION,
             f"plan cargo-dist version differs from {DIST_VERSION}")
+    if config["library"]:
+        library_plan(plan, config)
     return {"generation": "success", "plan": "success", "source": config["source"],
             "targets": config["targets"], "tap_selected": config["tap_selected"],
             "scope": "read-only consistency and non-publishing plan; not hosted publication"}
@@ -615,6 +684,8 @@ def validate(api, root, repository, pr_number, config_path, run_id, historical=F
     require(release.get("automatic_handoff_enabled", False) is True,
             "Acme automatic handoff is disabled in approved merged-release configuration")
     dist = revision_dist(root, revision)
+    require((authored["profile"] == "library") == dist["library"],
+            "merged release profile differs from Cargo targets")
     verify_external(root, revision)
     inputs = release_inputs(root, revision, dist)
     version = dist["package"].get("version")
@@ -637,13 +708,14 @@ def validate(api, root, repository, pr_number, config_path, run_id, historical=F
         pages(api, prefix + "/tags") + pages(api, prefix + "/releases"))
     for item in remote_versions:
         name = item.get("tag_name", item.get("name", ""))
-        if isinstance(name, str) and name.startswith("v") and VERSION.fullmatch(name[1:]):
-            require(stable(name[1:]) <= stable(version),
+        tag_prefix = dist["package"]["name"] + "-v" if dist["library"] else "v"
+        if isinstance(name, str) and name.startswith(tag_prefix) and VERSION.fullmatch(name[len(tag_prefix):]):
+            require(stable(name[len(tag_prefix):]) <= stable(version),
                     f"release version is older than existing stable state: {name}")
     require(re.fullmatch(r"[1-9][0-9]*", str(run_id)), "originating workflow run ID is required")
     return {"format": 2, "release": True, "repository": repository, "repository_id": repo["id"],
             "pr": pr_number, "pr_url": pr["html_url"], "merge_sha": revision,
-            "reviewed_head": head, "tag": "v" + version, "origin_run_id": int(run_id),
+            "reviewed_head": head, "tag": release_tag(dist), "origin_run_id": int(run_id),
             "config": config_path, "policy": policy, "current_policy_revision": current_sha,
             "tap_selected": dist["tap_selected"], "dist_source": dist["source"], **inputs}
 
@@ -735,7 +807,7 @@ def candidate_from_ref(api, repository, branch):
     match = CANDIDATE.fullmatch(branch)
     require(match is not None, "run is not associated with an Acme candidate ref")
     pr_number, tag, origin_id, attempt = match.groups()
-    stable(tag[1:])
+    stable(tag.rsplit("-v", 1)[-1] if "-v" in tag else tag[1:])
     prefix = "repos/" + repository
     repo = api.request("GET", prefix)
     require(repo.get("full_name") == repository and type(repo.get("id")) is int,
@@ -882,7 +954,8 @@ def manifest_assets(manifest, candidate):
             and manifest.get("announcement_is_prerelease") is False,
             "cargo-dist manifest version/tag differs from the intended release")
     releases = manifest.get("releases", [])
-    require(len(releases) == 1 and releases[0].get("app_version") == candidate["tag"][1:],
+    version = candidate.get("version", candidate["tag"][1:])
+    require(len(releases) == 1 and releases[0].get("app_version") == version,
             "cargo-dist manifest must identify one intended stable release")
     hosting = releases[0].get("hosting", {}).get("github", {})
     owner, repository = hosting.get("owner"), hosting.get("repo")
@@ -895,6 +968,10 @@ def manifest_assets(manifest, candidate):
         "cargo-dist manifest download path differs from the intended tag")
     names = releases[0].get("artifacts", [])
     artifacts = manifest.get("artifacts", {})
+    if candidate.get("library"):
+        require(releases[0].get("app_name") == candidate["package"] and not names and not artifacts,
+                "library manifest must identify the intended package without downloadable artifacts")
+        return {}
     require(isinstance(names, list) and names and len(names) == len(set(names))
             and isinstance(artifacts, dict) and all(name in artifacts for name in names),
             "cargo-dist manifest has a missing or ambiguous selected artifact")
@@ -1011,8 +1088,12 @@ def observe(api, root, repository, run_id):
                                "platform_execution": "unverified"},
               "recovery": []}
     dist = revision_dist(root, candidate["merge_sha"])
-    require("v" + dist["package"]["version"] == candidate["tag"],
+    require(release_tag(dist) == candidate["tag"],
             "candidate tag differs from the authenticated merge package version")
+    if dist["library"]:
+        candidate.update(library=True, package=dist["package"]["name"], version=dist["package"]["version"])
+        result.update(registry_publication="unverified", publisher_job="unknown",
+                      registry_scope="A publisher job conclusion does not verify crates.io package bytes.")
     result["tap_publication"] = "unknown" if dist["tap_selected"] else "not_selected"
     try:
         attempt = observed.get("run_attempt")
@@ -1023,6 +1104,10 @@ def observe(api, root, repository, run_id):
         if dist["tap_selected"]:
             result["tap_publication"] = job_outcome(jobs, lambda name: name == "publish-homebrew-formula")
             result["tap_scope"] = "authenticated cargo-dist job conclusion; tap installation is unverified"
+        if dist["library"]:
+            publisher_job = "custom-" + Path(dist["publisher"]).stem
+            result["publisher_job"] = job_outcome(
+                jobs, lambda name: name == publisher_job or name.startswith(publisher_job + " / "))
         result["jobs"] = [{"name": item["name"], "conclusion": item.get("conclusion"),
                            "url": item.get("html_url")} for item in jobs]
     except ReleaseError as error:
@@ -1043,13 +1128,20 @@ def observe(api, root, repository, run_id):
             require(isinstance(published.get("published_at"), str)
                     and published["published_at"] >= observed["created_at"],
                     "release predates the correlated run; publication association is ambiguous")
-            result["github_publication"] = "published" if assets else "incomplete"
+            result["github_publication"] = "published" if assets or dist["library"] else "incomplete"
             try:
                 plan = plan_from_run(api, candidate, observed)
                 planned = manifest_assets(plan, candidate)
                 if not set(planned) <= set(assets):
                     result["github_publication"] = "incomplete"
-                result["verification"] = verify_downloads(api, candidate, plan, assets)
+                if dist["library"]:
+                    result["verification"] = {
+                        "outcome": "unverified", "binary_downloads": "not_selected",
+                        "manifest": "success", "registry": "unverified",
+                        "installation": "unverified", "platform_execution": "unverified",
+                        "scope": "Correlated asset-free library plan and public GitHub Release; not registry verification."}
+                else:
+                    result["verification"] = verify_downloads(api, candidate, plan, assets)
             except (ReleaseError, ValueError, UnicodeError, zipfile.BadZipFile) as error:
                 unavailable = isinstance(error, APIError) or any(
                     word in str(error) for word in ("missing, expired", "unavailable", "memory limit"))

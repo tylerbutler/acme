@@ -143,6 +143,147 @@ impl Drop for Project {
     }
 }
 
+fn library_project() -> (Project, FactoryConfig) {
+    let project = Project::new();
+    fs::remove_file(project.0.join("src/main.rs")).unwrap();
+    project.write("src/lib.rs", "pub fn answer() -> u32 { 42 }\n");
+    project.write(
+        "rust-toolchain.toml",
+        "[toolchain]\nchannel = \"1.85\"\ncomponents = [\"clippy\", \"rustfmt\"]\n",
+    );
+    project.write("Cargo.toml", &CARGO.replace("publish = false\n", ""));
+    project.write(
+        "dist-workspace.toml",
+        &STARTER
+            .replace("github-release = \"host\"", "github-release = \"announce\"")
+            .replace(
+                "installers = []",
+                "installers = []\npr-run-mode = \"skip\"\npublish-jobs = [\"./publish-crate\"]",
+            ),
+    );
+    project.write(".github/workflows/publish-crate.yml", "name: Publish crate\non:\n  workflow_call:\n    inputs:\n      plan:\n        type: string\n        required: true\njobs:\n  publish:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cargo publish --locked\n");
+    let mut config = config();
+    config.profile = "library".into();
+    *config.modules.ci.as_mut().unwrap().commands_mut() = [
+        "cargo fmt --all -- --check",
+        "cargo clippy --locked --all-targets --all-features -- -D warnings",
+        "cargo test --locked --all-features",
+        "cargo doc --locked --no-deps --all-features",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    *config.modules.ci.as_mut().unwrap().step_names_mut() =
+        vec!["Fmt".into(), "Clippy".into(), "Test".into(), "Docs".into()];
+    (project, config)
+}
+
+struct LibraryTool;
+
+impl acme::external::ExternalToolRunner for LibraryTool {
+    fn run(&self, _: &Path, _: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
+        match arguments {
+            ["--version"] => Ok(b"cargo-dist 0.34.0\n".to_vec()),
+            [
+                "generate",
+                "--mode",
+                "ci",
+                "--tag",
+                "demo-v1.2.3",
+                "--check",
+            ] => Ok(vec![]),
+            _ => panic!("unexpected library command: {arguments:?}"),
+        }
+    }
+}
+
+#[test]
+fn library_snapshot_binds_native_tag_and_project_owned_publisher() {
+    let (project, config) = library_project();
+    let publisher = project.0.join(".github/workflows/publish-crate.yml");
+    let before = fs::read(&publisher).unwrap();
+    sync_repository_with_tools(&config, &project.0, false, None, &LibraryTool).unwrap();
+    let snapshot: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.0.join("factory/external-files.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        snapshot["tools"][0]["generation_options"],
+        serde_json::json!(["generate", "--mode", "ci", "--tag", "demo-v1.2.3"])
+    );
+    assert!(snapshot["tools"][0]["inputs"][".github/workflows/publish-crate.yml"].is_string());
+    assert_eq!(before, fs::read(&publisher).unwrap());
+    assert!(
+        !project.record()["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == ".github/workflows/publish-crate.yml")
+    );
+    assert!(
+        sync_repository_with_tools(&config, &project.0, true, None, &LibraryTool)
+            .unwrap()
+            .is_clean()
+    );
+    project.write(".github/workflows/publish-crate.yml", "changed\n");
+    assert!(sync_repository_with_tools(&config, &project.0, true, None, &LibraryTool).is_err());
+}
+
+#[test]
+fn library_rejects_unsafe_publishers_and_incompatible_order_before_writes() {
+    for (from, to) in [
+        ("./publish-crate", "./../publish"),
+        ("./publish-crate", "./publish-crate.yml"),
+        ("github-release = \"announce\"", "github-release = \"host\""),
+        ("pr-run-mode = \"skip\"", "pr-run-mode = \"plan\""),
+        ("installers = []", "installers = [\"homebrew\"]"),
+    ] {
+        let (project, config) = library_project();
+        let path = project.0.join("dist-workspace.toml");
+        let dist = fs::read_to_string(&path).unwrap();
+        project.write("dist-workspace.toml", &dist.replace(from, to));
+        assert!(
+            sync_repository_with_tools(&config, &project.0, false, None, &LibraryTool).is_err(),
+            "{to}"
+        );
+        assert!(!project.0.join("factory/managed-files.json").exists());
+    }
+}
+
+#[test]
+fn library_publisher_must_be_nonempty_and_regular() {
+    let (project, config) = library_project();
+    project.write(".github/workflows/publish-crate.yml", "");
+    let result = sync_repository_with_tools(&config, &project.0, false, None, &LibraryTool);
+    assert!(result.is_err(), "empty publisher was accepted");
+    assert!(!project.0.join("factory/managed-files.json").exists());
+    #[cfg(unix)]
+    {
+        let publisher = project.0.join(".github/workflows/publish-crate.yml");
+        fs::remove_file(&publisher).unwrap();
+        project.write("publisher.yml", "name: Authored publisher\n");
+        std::os::unix::fs::symlink("../../publisher.yml", &publisher).unwrap();
+        assert!(
+            sync_repository_with_tools(&config, &project.0, false, None, &LibraryTool).is_err()
+        );
+        assert!(!project.0.join("factory/managed-files.json").exists());
+    }
+}
+
+#[test]
+fn library_requires_crates_io_publication_to_be_allowed() {
+    for setting in ["false", "[]", "[\"private-registry\"]"] {
+        let (project, config) = library_project();
+        project.write(
+            "Cargo.toml",
+            &CARGO.replace("publish = false", &format!("publish = {setting}")),
+        );
+        assert!(
+            sync_repository_with_tools(&config, &project.0, false, None, &LibraryTool).is_err(),
+            "{setting}"
+        );
+        assert!(!project.0.join("factory/managed-files.json").exists());
+    }
+}
+
 #[test]
 fn inventory_contains_only_acme_integration_and_disable_preserves_project_files() {
     let project = Project::new();
@@ -468,59 +609,73 @@ fn cargo_dist_init_inserts_a_pin_and_sync_rejects_ambiguous_mise_files() {
 #[test]
 #[ignore = "requires cargo-dist 0.34.0, Git and Cargo on PATH"]
 fn real_pinned_dist_checks_the_planned_settings() {
-    let config = config();
-    let project = Project::new();
-    // dist writes the workflow at the Git root, not necessarily its cwd.
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "--quiet"])
+    for library in [false, true] {
+        let (project, config) = if library {
+            library_project()
+        } else {
+            (Project::new(), config())
+        };
+        // dist writes the workflow at the Git root, not necessarily its cwd.
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "--quiet"])
+                .current_dir(&project.0)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_COMMON_DIR")
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(project.0.join(".git").is_dir());
+        project.write(
+            "rust-toolchain.toml",
+            "[toolchain]\nchannel = \"1.88\"\ncomponents = [\"clippy\", \"rustfmt\"]\n",
+        );
+        let cargo = fs::read_to_string(project.0.join("Cargo.toml"))
+            .unwrap()
+            .replace(
+                "[package]",
+                "[package]\nrepository = \"https://github.com/owner/demo\"",
+            );
+        let path = "dist-workspace.toml";
+        project.write("Cargo.toml", &cargo);
+        let mut command = std::process::Command::new("dist");
+        command.args(["generate", "--mode", "ci"]);
+        if library {
+            command.args(["--tag", "demo-v1.2.3"]);
+        }
+        let output = command
             .current_dir(&project.0)
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_COMMON_DIR")
-            .status()
-            .unwrap()
-            .success()
-    );
-    assert!(project.0.join(".git").is_dir());
-    project.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.88\"\n");
-    let cargo = CARGO.replace(
-        "[package]",
-        "[package]\nrepository = \"https://github.com/owner/demo\"",
-    );
-    let path = "dist-workspace.toml";
-    project.write("Cargo.toml", &cargo);
-    let output = std::process::Command::new("dist")
-        .args(["generate", "--mode", "ci"])
-        .current_dir(&project.0)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_COMMON_DIR")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let workflow = project.0.join(".github/workflows/release.yml");
-    let generated = fs::read(&workflow).unwrap();
-    let original = fs::read_to_string(project.0.join(path)).unwrap();
-    project.write(
-        path,
-        &original.replace("dispatch-releases = true", "dispatch-releases = false"),
-    );
-    acme::render::sync_repository(&config, &project.0, false).unwrap();
-    assert_eq!(fs::read(&workflow).unwrap(), generated);
-    assert_eq!(
-        fs::read_to_string(project.0.join(path)).unwrap(),
-        marked_dist(&original)
-    );
-    assert!(
-        acme::render::sync_repository(&config, &project.0, true)
-            .unwrap()
-            .is_clean()
-    );
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let workflow = project.0.join(".github/workflows/release.yml");
+        let generated = fs::read(&workflow).unwrap();
+        let original = fs::read_to_string(project.0.join(path)).unwrap();
+        project.write(
+            path,
+            &original.replace("dispatch-releases = true", "dispatch-releases = false"),
+        );
+        acme::render::sync_repository(&config, &project.0, false).unwrap();
+        assert_eq!(fs::read(&workflow).unwrap(), generated);
+        assert_eq!(
+            fs::read_to_string(project.0.join(path)).unwrap(),
+            marked_dist(&original)
+        );
+        assert!(
+            acme::render::sync_repository(&config, &project.0, true)
+                .unwrap()
+                .is_clean()
+        );
+    }
 }
 
 #[test]

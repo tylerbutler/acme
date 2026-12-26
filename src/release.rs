@@ -27,18 +27,90 @@ pub static EXTERNAL_TOOL: std::sync::LazyLock<crate::external::ToolDefinition> =
         tool: "cargo-dist",
         executable: "dist",
         version: dist_version(),
-        generation_options: &["generate", "--mode", "ci"],
-        inputs: &[
+        generation_options: ["generate", "--mode", "ci"].map(str::to_owned).to_vec(),
+        inputs: [
             ".cargo/config",
             ".cargo/config.toml",
             "Cargo.lock",
             "Cargo.toml",
             "dist-workspace.toml",
             "rust-toolchain.toml",
-        ],
-        outputs: &[".github/workflows/release.yml"],
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        outputs: vec![".github/workflows/release.yml".into()],
     });
 
+pub fn external_tool(
+    config: &FactoryConfig,
+    mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>, SyncError>,
+) -> Result<crate::external::ToolDefinition, SyncError> {
+    let mut tool = EXTERNAL_TOOL.clone();
+    if config.profile == "library" {
+        let cargo = read("Cargo.toml")?.ok_or_else(|| error("missing Cargo.toml"))?;
+        let cargo: Value = toml::from_str(
+            std::str::from_utf8(&cargo).map_err(|_| error("Cargo.toml must be UTF-8"))?,
+        )
+        .map_err(|_| error("invalid Cargo.toml"))?;
+        let package = cargo
+            .get("package")
+            .and_then(Value::as_table)
+            .ok_or_else(|| error("requires one root package"))?;
+        let tag = package_tag(package, true)?;
+        let dist =
+            read("dist-workspace.toml")?.ok_or_else(|| error("missing dist-workspace.toml"))?;
+        let dist: Value = toml::from_str(
+            std::str::from_utf8(&dist).map_err(|_| error("dist-workspace.toml must be UTF-8"))?,
+        )
+        .map_err(|_| error("invalid dist-workspace.toml"))?;
+        let dist = dist
+            .get("dist")
+            .and_then(Value::as_table)
+            .ok_or_else(|| error("missing dist table"))?;
+        tool.generation_options.extend(["--tag".into(), tag]);
+        tool.inputs.push(library_publisher(dist)?);
+        tool.inputs.sort();
+    }
+    Ok(tool)
+}
+
+pub fn package_tag(package: &toml::Table, library: bool) -> Result<String, SyncError> {
+    let version = package
+        .get("version")
+        .and_then(Value::as_str)
+        .filter(|value| stable_version(value, 3))
+        .ok_or_else(|| error("requires stable package version"))?;
+    if library {
+        let name = package
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|value| name(value))
+            .ok_or_else(|| error("invalid package name"))?;
+        Ok(format!("{name}-v{version}"))
+    } else {
+        Ok(format!("v{version}"))
+    }
+}
+
+fn library_publisher(dist: &toml::Table) -> Result<String, SyncError> {
+    let jobs = strings(dist, "publish-jobs")?;
+    let [job] = jobs.as_slice() else {
+        return Err(error("library requires one local publish-jobs entry"));
+    };
+    let slug = job
+        .strip_prefix("./")
+        .filter(|slug| name(slug))
+        .ok_or_else(|| error("library publisher must be ./NAME with no extension or path"))?;
+    if matches!(
+        slug,
+        "release" | "acme-release" | "acme-release-check" | "acme-release-status"
+    ) {
+        return Err(error(
+            "library publisher conflicts with an integration workflow",
+        ));
+    }
+    Ok(format!(".github/workflows/{slug}.yml"))
+}
 fn error(message: &str) -> SyncError {
     SyncError(format!("release preflight: {message}"))
 }
@@ -132,7 +204,10 @@ pub fn effective_dist(root: &Path) -> Result<DistIntegration, SyncError> {
         .and_then(|value| value.get("metadata"))
         .and_then(|value| value.get("dist"));
     let (source, table) = existing_dist_table(&inputs, metadata)?;
-    validate_dist(&table).map_err(|failure| error(&format!(
+    let library = !root.join("src/main.rs").exists()
+        && root.join("src/lib.rs").is_file()
+        && cargo.get("bin").is_none();
+    validate_dist(&table, library).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
     Ok(DistIntegration {
@@ -202,9 +277,34 @@ pub fn preflight_with_settings(
     validate_dist_profile(&cargo)?;
     let metadata = package.get("metadata").and_then(|value| value.get("dist"));
     let (source, effective) = existing_dist_table(&inputs, metadata)?;
-    validate_dist(&effective).map_err(|failure| error(&format!(
+    let library = config.profile == "library";
+    validate_dist(&effective, library).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
+    if library {
+        crate::presets::preflight_library_with_settings(&root, settings)?;
+        if !match package.get("publish") {
+            None | Some(Value::Boolean(true)) => true,
+            Some(Value::Array(registries)) => {
+                registries.iter().all(Value::is_str)
+                    && registries
+                        .iter()
+                        .any(|registry| registry.as_str() == Some("crates-io"))
+            }
+            _ => false,
+        } {
+            return Err(error(
+                "library crates.io publication requires a publishable package",
+            ));
+        }
+        if inputs
+            .required(&library_publisher(&effective)?)?
+            .iter()
+            .all(u8::is_ascii_whitespace)
+        {
+            return Err(error("library publisher must be nonempty"));
+        }
+    }
     if package.get("publish") == Some(&Value::Boolean(false))
         && effective.get("dist").and_then(Value::as_bool) != Some(true)
     {
@@ -448,7 +548,32 @@ fn selected_tap(dist: &toml::Table) -> Result<Option<String>, SyncError> {
     Ok(Some(tap.to_owned()))
 }
 
-fn validate_dist(dist: &toml::Table) -> Result<(), SyncError> {
+fn validate_library_dist(dist: &toml::Table) -> Result<(), SyncError> {
+    if dist.get("github-release").and_then(Value::as_str) != Some("announce")
+        || dist.get("pr-run-mode").and_then(Value::as_str) != Some("skip")
+        || !strings(dist, "installers")?.is_empty()
+        || dist.get("tap").is_some()
+    {
+        return Err(error(
+            "library requires github-release = announce, pr-run-mode = skip, no installers or tap",
+        ));
+    }
+    library_publisher(dist)?;
+    for key in [
+        "plan-jobs",
+        "build-local-jobs",
+        "build-global-jobs",
+        "host-jobs",
+        "post-announce-jobs",
+    ] {
+        if !strings(dist, key)?.is_empty() {
+            return Err(error("library supports only one custom publish job"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_dist(dist: &toml::Table, library: bool) -> Result<(), SyncError> {
     if dist.get("cargo-dist-version").and_then(Value::as_str) != Some(dist_version()) {
         return Err(error(&format!(
             "cargo-dist must be pinned to {}",
@@ -468,7 +593,9 @@ fn validate_dist(dist: &toml::Table) -> Result<(), SyncError> {
     {
         return Err(error("cargo-dist ci must select github"));
     }
-    if dist
+    if library {
+        validate_library_dist(dist)?;
+    } else if dist
         .get("github-release")
         .is_some_and(|value| !matches!(value.as_str(), Some("host" | "auto")))
     {

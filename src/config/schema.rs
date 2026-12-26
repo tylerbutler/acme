@@ -31,7 +31,7 @@ pub(super) fn generate() -> Schema {
             }}
         }}},
         "then": {"properties": {
-            "profile": {"const": "cli"},
+            "profile": {"enum": ["cli", "library"]},
             "languages": {"const": ["rust"]},
             "github": {"properties": {"ruleset": {"properties": {"bypass_actors": {"maxItems": 0}}}}}
         }}

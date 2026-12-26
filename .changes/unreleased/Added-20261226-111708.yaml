@@ -1,0 +1,3 @@
+kind: Added
+body: Support native cargo-dist release handoff for a single Rust library with a project-owned crates.io publisher.
+time: 2026-12-26T11:17:08.463407462-08:00
