@@ -1,3 +1,0 @@
-kind: Breaking
-body: Require schema-1 factory configuration with module-local engines, manifest-owned dependencies and compiler pins, and nested CI and release options. Migrate schema-0 configurations manually and recompile reviewed agent inputs; installed factories remain on their approved release until a separate upgrade.
-time: 2026-12-25T12:33:44.239989602-08:00
