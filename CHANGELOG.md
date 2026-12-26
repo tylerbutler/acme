@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.13.0] - 2026-12-26
+
+### Breaking
+
+- Require schema-1 factory configuration with module-local engines, manifest-owned dependencies and compiler pins, and nested CI and release options. Migrate schema-0 configurations manually and recompile reviewed agent inputs; installed factories remain on their approved release until a separate upgrade.
+
 ## [0.12.0] - 2026-12-24
 
 ### Breaking
