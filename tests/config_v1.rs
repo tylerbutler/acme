@@ -41,6 +41,12 @@ inference_token_secret = "BUILD_INFERENCE"
 builder_model = "gpt-6.1-sol"
 "#;
 
+fn no_agents() -> String {
+    let mut config: toml::Value = toml::from_str(NO_AGENTS).unwrap();
+    config["acme"]["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
+    toml::to_string(&config).unwrap()
+}
+
 fn accepts(input: &str) {
     FactoryConfig::from_toml(input).unwrap();
     let raw: toml::Value = toml::from_str(input).unwrap();
@@ -78,8 +84,8 @@ fn version_is_checked_before_fields_and_foreign_data_stays_private() {
 
 #[test]
 fn retained_disabled_configuration_is_preserved_but_supplies_no_capabilities() {
-    let input =
-        format!("{NO_AGENTS}{INTAKE}").replace("enabled = true\nstaged", "enabled = false\nstaged");
+    let input = format!("{}{INTAKE}", no_agents())
+        .replace("enabled = true\nstaged", "enabled = false\nstaged");
     accepts(&input);
     let config = FactoryConfig::from_toml(&input).unwrap();
     let serialized = serde_json::to_value(&config).unwrap();
@@ -164,6 +170,7 @@ fn no_agent_commands_need_no_compiler_or_inference_credentials() {
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    let no_agents = no_agents();
     for additions in [
         String::new(),
         "[acme.modules.intake]\nenabled = false\n".into(),
@@ -197,7 +204,7 @@ fn no_agent_commands_need_no_compiler_or_inference_credentials() {
             fs::write(root.join(path), contents).unwrap();
         }
         let source = format!(
-            "{NO_AGENTS}\n{additions}\n[acme.modules.release_intent]\nenabled=true\nimplementation='changie'\n[acme.modules.release_intent.changie]\nversion_files=['Cargo.toml:package.version']\n"
+            "{no_agents}\n{additions}\n[acme.modules.release_intent]\nenabled=true\nimplementation='changie'\n[acme.modules.release_intent.changie]\nversion_files=['Cargo.toml:package.version']\n"
         );
         fs::write(root.join("approved.toml"), &source).unwrap();
         for arguments in [
