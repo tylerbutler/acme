@@ -9,6 +9,13 @@ Use [tracker #233](https://github.com/tylerbutler/acme/issues/233) for findings,
 task status and follow-up decisions. This note preserves cross-cutting evidence;
 it does not authorize implementation, adoption, settings changes or publication.
 
+The [library-only cargo-dist qualification](cargo-dist-library-qualification.md)
+records #364's pinned native generation, custom-publisher and plan probes.
+Explicit library tags work locally, but cargo-dist 0.34.0 generates an invalid
+reusable-workflow call. The library adapter is not qualified for adoption.
+That finding is separate from #365's existing `rust_coordinated` authorization
+defect; neither task establishes hosted publication parity.
+
 ## What the rehearsal established
 
 The policy-only rehearsal used
