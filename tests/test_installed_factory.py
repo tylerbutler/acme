@@ -8,7 +8,10 @@ import unittest
 
 
 HELPER = Path(__file__).resolve().parents[1] / "scripts/check-installed-factory.py"
-CONFIG = '[acme.toolchain.acme]\nbootstrap = false\ntarget_version = "0.10.3"\n'
+CONFIG = (
+    '[acme]\nschema_version = 0\n'
+    '[acme.toolchain.acme]\nbootstrap = false\ntarget_version = "0.10.3"\n'
+)
 
 
 class InstalledFactoryTests(unittest.TestCase):
@@ -84,6 +87,45 @@ class InstalledFactoryTests(unittest.TestCase):
                          ["prepare-release", "--check", "--config", self.config.name])
         self.assertEqual(self.config.read_bytes(), before)
 
+    def test_schema_one_selects_version_without_rewriting_config(self):
+        self.binary()
+        self.config.write_text(
+            CONFIG.replace("schema_version = 0", "schema_version = 1")
+            .replace("target_version", "version")
+        )
+        before = self.config.read_bytes()
+        result = self.run_helper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.root / "invocation.json").read_text()),
+                         ["prepare-release", "--check", "--config", self.config.name])
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_rejects_wrong_pin_layout_before_running_binary(self):
+        self.binary()
+        for schema, key, other in [(0, "target_version", "version"),
+                                   (1, "version", "target_version")]:
+            canonical = CONFIG.replace("schema_version = 0", f"schema_version = {schema}")
+            canonical = canonical.replace("target_version", key)
+            for config in [canonical.replace(f"\n{key} =", f"\n{other} ="),
+                           canonical + f'{other} = "0.10.3"\n']:
+                with self.subTest(schema=schema, config=config):
+                    self.config.write_text(config)
+                    result = self.run_helper()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"schema {schema}", result.stderr)
+                    self.assertFalse((self.root / "invocation.json").exists())
+
+    def test_rejects_unsupported_schema_before_running_binary(self):
+        self.binary()
+        for value in ["2", "-1", '"1"', "true", "0.0"]:
+            with self.subTest(value=value):
+                self.config.write_text(CONFIG.replace("schema_version = 0",
+                                                      f"schema_version = {value}"))
+                result = self.run_helper()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("acme.schema_version", result.stderr)
+                self.assertFalse((self.root / "invocation.json").exists())
+
     def test_preflight_pins_child_cargo_to_the_approved_rust_channel(self):
         self.binary(run_cargo=True)
         cargo = self.tools / "bin/cargo"
@@ -122,16 +164,19 @@ class InstalledFactoryTests(unittest.TestCase):
         self.assertFalse((self.root / "invocation.json").exists())
 
     def test_rejects_unreleased_pins_and_bootstrap_before_provisioning(self):
-        for config in [CONFIG.replace("0.10.3", value) for value in ["HEAD", "latest", ""]]:
-            with self.subTest(config=config):
-                self.config.write_text(config)
-                result = self.run_helper()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("concrete released Acme pin", result.stderr)
-        self.config.write_text(CONFIG.replace("bootstrap = false", "bootstrap = true"))
-        result = self.run_helper()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("bootstrap", result.stderr)
+        schema_one = CONFIG.replace("schema_version = 0", "schema_version = 1")
+        schema_one = schema_one.replace("target_version", "version")
+        for canonical in [CONFIG, schema_one]:
+            for value in ["HEAD", "latest", ""]:
+                with self.subTest(config=canonical, value=value):
+                    self.config.write_text(canonical.replace("0.10.3", value))
+                    result = self.run_helper()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("concrete released Acme pin", result.stderr)
+            self.config.write_text(canonical.replace("bootstrap = false", "bootstrap = true"))
+            result = self.run_helper()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("bootstrap", result.stderr)
         self.assertFalse((self.tools / "cargo-home").exists())
 
     def test_rejects_provisioning_inside_the_checkout(self):
