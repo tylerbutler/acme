@@ -212,20 +212,28 @@ def tree_file(root, revision, name):
 
 
 def active_settings(document):
-    config = document.get("acme", document)
+    config = document.get("acme")
+    require(isinstance(config, dict), "acme must be a table")
+    require(type(config.get("schema_version")) is int and config["schema_version"] == 1,
+            "acme.schema_version must be 1; follow the manual migration guide")
     release = config.get("modules", {}).get("release", {})
-    require(release.get("enabled") is True and release.get("implementation") == "cargo-dist",
+    for settings in (release, release.get("cargo_dist", {})):
+        for field in ("publication_enabled", "dist_config", "targets", "binary", "include"):
+            require(field not in settings, f"retired {field}: remove it from Acme configuration; use project-owned dist settings")
+    require(release.get("enabled") is True and release.get("implementation") == "cargo_dist",
             "configuration does not select cargo-dist release integration")
-    retired = set(release) & {"publication_enabled", "dist_config", "targets", "binary", "include"}
-    require(not retired, "retired release settings " + ", ".join(sorted(retired))
-            + ": move packaging settings to project cargo-dist config; replace publication_enabled "
-            "with default-off automatic_handoff_enabled after owner review")
+    require(set(release) <= {"enabled", "implementation", "cargo_dist"},
+            "acme.modules.release accepts only the selected cargo_dist table")
+    release = release.get("cargo_dist")
+    require(isinstance(release, dict), "acme.modules.release.cargo_dist is required")
+    require(set(release) <= {"release_label", "automatic_handoff_enabled"},
+            "acme.modules.release.cargo_dist contains unknown fields")
     require(type(release.get("automatic_handoff_enabled", False)) is bool,
             "automatic_handoff_enabled must be a boolean")
-    label = release.get("release_label", "release")
+    label = release.get("release_label")
     require(isinstance(label, str) and label.strip() == label and label,
             "a literal release label is required")
-    project = config.get("project", config)
+    project = config
     require(project.get("profile") == "cli" and project.get("languages") == ["rust"],
             "release integration requires one Rust CLI project")
     return config, label, release

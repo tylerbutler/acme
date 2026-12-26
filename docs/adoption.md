@@ -14,8 +14,9 @@ in [#233](https://github.com/tylerbutler/acme/issues/233).
 
 The current source reads schema 1 only. Follow the
 [manual migration](#proposed-migration-from-schema-0-to-1) when upgrading a
-schema-0 project. This repository's installed factory stays on schema 0 and its
-approved released binary until a separate released-version upgrade.
+schema-0 project. This repository's installed factory uses schema 1 and released
+Acme v0.13.0 after the [onboarding rehearsal](https://github.com/tylerbutler/acme/pull/358)
+and a separate released-version upgrade.
 
 ## Start with a supported binary and project
 
@@ -37,7 +38,7 @@ APPROVED=/absolute/path/to/approved-factory.toml
 Run the later commands in the target checkout root, not in the Acme source
 checkout. `--config` selects a document; it does not select a project root.
 Set `acme.toolchain.acme.version` to the built checkout's `Cargo.toml`
-package version, without `v` (`0.12.0` in this source example). Matching version
+package version, without `v` (`0.13.0` in this source example). Matching version
 strings do not prove that an older tag contains these features. Do not use
 bootstrap mode to bypass a missing supporting release.
 
@@ -77,7 +78,7 @@ solo = true
 
 [acme.toolchain.acme]
 bootstrap = false
-version = "0.12.0"
+version = "0.13.0"
 
 [acme.risk]
 default = "human-merge"
