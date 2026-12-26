@@ -16,6 +16,9 @@ The current source reads schema 1 only. Follow the
 [manual migration](#proposed-migration-from-schema-0-to-1) when upgrading a
 schema-0 project. This repository's installed factory stays on schema 0 and its
 approved released binary until a separate released-version upgrade.
+The [Acme schema-1 pilot](acme-schema1-pilot.md) records a local rehearsal,
+including the installed-preflight failure and the unresolved Spec-ordering
+decision. It does not qualify an installed upgrade.
 
 ## Start with a supported binary and project
 
