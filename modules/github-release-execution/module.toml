@@ -3,6 +3,11 @@ needs = []
 provides = ["github-release-execution"]
 gate = "human-merged-release-pr"
 
+[map]
+input = "Merged release PR"
+output = "cargo-dist handoff"
+trigger = "Human merges a qualifying release PR"
+
 [dependencies]
 cargo-dist = "=0.34.0"
 

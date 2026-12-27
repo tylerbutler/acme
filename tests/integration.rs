@@ -13,10 +13,21 @@ fn help_works_without_repository_config_or_tools() {
                 "prepare-release",
                 "compile",
                 "doctor",
+                "map",
                 "--version",
             ],
         ),
         (Some("init"), &["--config <PATH>", "Example:"]),
+        (
+            Some("map"),
+            &[
+                "--config <PATH>",
+                "--module <NAME>",
+                "--all",
+                "--details",
+                "Example:",
+            ],
+        ),
         (
             Some("render"),
             &[
@@ -84,23 +95,32 @@ fn help_works_without_repository_config_or_tools() {
 
         assert_eq!(files, 0, "{command:?} help must not write files");
         for (alias, output) in outputs {
-            assert!(output.status.success(), "{command:?} {alias}: {output:?}");
-            assert!(output.stderr.is_empty(), "{command:?} {alias}: {output:?}");
-            let help = String::from_utf8(output.stdout).unwrap();
-            let usage = command.map_or_else(
-                || "Usage: acme".to_owned(),
-                |command| format!("Usage: acme {command}"),
-            );
-            for text in [usage.as_str(), "-h", "--help"]
-                .into_iter()
-                .chain(expected.iter().copied())
-            {
-                assert!(
-                    help.contains(text),
-                    "{command:?} {alias} missing {text:?}: {help}"
-                );
-            }
+            assert_help(command, alias, output, expected);
         }
+    }
+}
+
+fn assert_help(
+    command: Option<&str>,
+    alias: &str,
+    output: std::process::Output,
+    expected: &[&str],
+) {
+    assert!(output.status.success(), "{command:?} {alias}: {output:?}");
+    assert!(output.stderr.is_empty(), "{command:?} {alias}: {output:?}");
+    let help = String::from_utf8(output.stdout).unwrap();
+    let usage = command.map_or_else(
+        || "Usage: acme".to_owned(),
+        |command| format!("Usage: acme {command}"),
+    );
+    for text in [usage.as_str(), "-h", "--help"]
+        .into_iter()
+        .chain(expected.iter().copied())
+    {
+        assert!(
+            help.contains(text),
+            "{command:?} {alias} missing {text:?}: {help}"
+        );
     }
 }
 
@@ -109,6 +129,7 @@ fn help_rejects_trailing_arguments_without_printing() {
     for command in [
         None,
         Some("init"),
+        Some("map"),
         Some("render"),
         Some("sync"),
         Some("prepare-release"),

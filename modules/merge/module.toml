@@ -3,6 +3,11 @@ needs = ["ci", "ruleset"]
 provides = ["merged-pr"]
 gate = "required-ci-and-resolved-threads"
 
+[map]
+input = "PR + required checks"
+output = "Merged change"
+trigger = "Human merges a PR under the repository ruleset"
+
 [[labels]]
 name = "needs-human-review"
 color = "FBCA04"

@@ -3,6 +3,11 @@ needs = []
 provides = ["issue-forms"]
 gate = "enabled-issue-forms"
 
+[map]
+input = "Contributor report"
+output = "New issue"
+trigger = "Contributor submits a GitHub issue form"
+
 [[labels]]
 name = "tracking"
 color = "5319E7"

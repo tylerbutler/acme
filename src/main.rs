@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 mod cli;
+mod map;
 
 fn main() -> ExitCode {
     match run(&cli::parse().command) {
@@ -23,6 +24,12 @@ fn main() -> ExitCode {
 
 fn run(command: &CliCommand) -> Result<(), String> {
     match command {
+        CliCommand::Map {
+            config,
+            all,
+            details,
+            module,
+        } => map::run(&config.path, *all, *details, module.as_deref()),
         CliCommand::Init(config) => init(&config.path),
         CliCommand::Render { inputs, output } => render(
             &inputs.config.path,

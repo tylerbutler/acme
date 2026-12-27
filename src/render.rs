@@ -571,6 +571,26 @@ pub fn build_render_plan_with_catalog(
     catalog: &[BuiltinModule],
 ) -> Result<RenderPlan, RenderPlanError> {
     validate_config(config)?;
+    plan_with_catalog(config, catalog)
+}
+
+/// Inspect the selected modules without requiring the installed version of Acme.
+/// Return only manifests. Render and sync must still check the version pin.
+pub fn configured_modules(config: &FactoryConfig) -> Result<Vec<ModuleManifest>, RenderPlanError> {
+    validate_module_settings(config)?;
+    crate::presets::select(config)?;
+    let plan = plan_with_catalog(config, builtin_modules())?;
+    Ok(plan
+        .modules
+        .into_iter()
+        .chain(plan.external_stages)
+        .collect())
+}
+
+fn plan_with_catalog(
+    config: &FactoryConfig,
+    catalog: &[BuiltinModule],
+) -> Result<RenderPlan, RenderPlanError> {
     let mut modules = BTreeMap::new();
     for module in catalog {
         let mut manifest = module
@@ -765,7 +785,7 @@ fn module_enabled(
     Ok(enabled)
 }
 
-pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
+fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanError> {
     config
         .validate_local()
         .map_err(|error| RenderPlanError(error.to_string()))?;
@@ -793,20 +813,13 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
             ));
         }
     }
+    Ok(())
+}
+
+pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
+    validate_module_settings(config)?;
     let acme = &config.toolchain.acme;
-    if acme.bootstrap
-        && config.modules.release.enabled()
-        && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
-        && config
-            .modules
-            .release_intent
-            .as_ref()
-            .is_some_and(|module| {
-                module.enabled
-                    && module.implementation()
-                        == crate::config::ReleaseIntentImplementation::Changie
-            })
-    {
+    if acme.bootstrap && release_preparation_enabled(config) {
         return Err(RenderPlanError(
             "cargo-dist release preparation requires a concrete non-bootstrap Acme pin".into(),
         ));

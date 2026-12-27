@@ -20,6 +20,20 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum CliCommand {
     #[command(
+        about = "Show configured modules and their main inputs and outputs",
+        after_help = "Example:\n  acme map --module build_cloud"
+    )]
+    Map {
+        #[command(flatten)]
+        config: ConfigArgs,
+        #[arg(long, help = "Include disabled and omitted modules")]
+        all: bool,
+        #[arg(long, help = "Show implementations, triggers, gates and dependencies")]
+        details: bool,
+        #[arg(long, value_name = "NAME", help = "Inspect one module by config name")]
+        module: Option<String>,
+    },
+    #[command(
         about = "Prepare local factory files from an approved config",
         after_help = "Example:\n  acme init --config approved.toml"
     )]

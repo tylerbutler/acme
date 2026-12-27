@@ -42,6 +42,18 @@ Module manifests describe static capabilities and gates, not project-specific
 commands, credentials or enablement. Provider resolution and gate enforcement
 come later; parsing a manifest does not prove its gate is implemented.
 
+### Terminal map metadata
+
+For [task #371](https://github.com/tylerbutler/acme/issues/371), the owner
+[approved this amendment and its implementation](https://github.com/tylerbutler/acme/issues/371#issuecomment-8108177965)
+together against `3c4fb0368e4992cd04d61efdd7591f4c4f989ebd`.
+
+A module manifest may include a `[map]` table. When present, it contains
+exactly three required, nonblank, single-line strings: `input`, `output` and
+`trigger`. They describe the main handoff for `acme map`, not live state.
+These fields are for display only. They do not change `needs`, `provides`,
+`gate`, module selection, generated assets or the factory configuration schema.
+
 ## Acceptance scenarios
 
 ### Rust-library config extension

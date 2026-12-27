@@ -14,6 +14,7 @@ Invalid arguments exit with status 2; command execution failures exit with statu
 
 | Command | Purpose |
 | --- | --- |
+| `acme map [--config PATH] [--all] [--details] [--module NAME]` | Show the configured factory's main inputs, modules and outputs without contacting GitHub. |
 | `acme init [--config PATH]` | Prepare an unmanaged repository from an approved config (agent modules off) and write `factory/managed-files.json`. |
 | `acme render --output DIR [--config PATH] [--compiled-inputs DIR]` | Render the deterministic file inventory into a new or empty directory without modifying the checkout. |
 | `acme sync [--check] [--config PATH] [--compiled-inputs DIR]` | Apply or verify managed files in the current checkout and update `factory/managed-files.json`. |
@@ -22,6 +23,31 @@ Invalid arguments exit with status 2; command execution failures exit with statu
 | `acme doctor [--fix] [--config PATH] [--compiled-inputs DIR]` | Run read-only checks against local assets and GitHub settings using authenticated `gh`. Pass `--fix` with owner approval to repair supported remote drift. |
 
 Each command reads `factory/factory.toml` by default, operates on the current working directory, and validates its supported inputs before writing. The CLI does not install tools or merge PRs. Sync and release preparation run their fixed external validation commands.
+
+## Read the factory map
+
+Run `acme map` to see one row per enabled module, grouped by stage. Read each
+row across, not as a sequence of steps that automatically trigger one another.
+For example, Intake can triage an issue but cannot assign a builder:
+
+```text
+  INPUT                        MODULE                     OUTPUT
+  New issue by admin         → Intake           [agent] → Triage
+  Owner adds ready-for-agent → Build-cloud      [agent] → Copilot assignment
+  PR + required checks       → Merge            [human] → Merged change
+```
+
+`[auto]` marks other automation. `--all` includes disabled and omitted modules
+as `[off]`. `--details` adds the implementation, trigger, declared gate,
+capabilities and selected tool requirements. Use `acme map --module build_cloud`
+to focus on one module by its config name. Use `--config PATH` to inspect
+another config, even outside a checkout. Set `NO_COLOR=1` to disable terminal
+colors. Redirected output is always plain text.
+
+The map uses local configuration and the running binary's bundled manifests.
+It needs no compiled workflows, matching installed version or external tools.
+An enabled module can be staged or have its workflow off. The map does not
+verify GitHub settings, execution or results. Use `acme doctor` for drift checks.
 
 ## Modules and implementations
 
