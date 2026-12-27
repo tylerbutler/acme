@@ -378,7 +378,7 @@ fn validate_tree(directory: &Path) -> Result<(), SyncError> {
     Ok(())
 }
 
-pub(super) fn directory_entries(directory: &Path) -> Result<Vec<std::path::PathBuf>, SyncError> {
+pub fn directory_entries(directory: &Path) -> Result<Vec<std::path::PathBuf>, SyncError> {
     check_directories(directory)?;
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,

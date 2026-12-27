@@ -955,6 +955,43 @@ fn project_packaging_settings_are_not_mirrored_or_restricted_to_old_acme_schema(
 }
 
 #[test]
+fn inferred_binaries_keep_custom_publishers_in_cli_mode() {
+    for target in ["src/bin/tool.rs", "src/bin/tool/main.rs"] {
+        let project = Project::new();
+        fs::remove_file(project.0.join("src/main.rs")).unwrap();
+        project.write("src/lib.rs", "pub fn answer() -> u32 { 42 }\n");
+        project.write(target, "fn main() {}\n");
+        project.write(
+            "dist-workspace.toml",
+            &STARTER.replace(
+                "installers = []",
+                "installers = []\npublish-jobs = [\"./project-publisher\"]",
+            ),
+        );
+        project.render(&config()).unwrap();
+        sync_repository(&config(), &project.0, false).unwrap();
+        let snapshot: serde_json::Value = serde_json::from_slice(
+            &fs::read(project.0.join("factory/external-files.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            snapshot["tools"][0]["generation_options"],
+            serde_json::json!(["generate", "--mode", "ci"])
+        );
+        assert!(
+            snapshot["tools"][0]["inputs"]
+                .get(".github/workflows/project-publisher.yml")
+                .is_none()
+        );
+        assert!(
+            sync_repository(&config(), &project.0, true)
+                .unwrap()
+                .is_clean()
+        );
+    }
+}
+
+#[test]
 fn homebrew_uses_standard_settings_and_requires_a_compatible_host_phase() {
     for (settings, valid) in [
         (

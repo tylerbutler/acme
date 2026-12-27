@@ -92,7 +92,7 @@ fn selected(
     if config.modules.release.enabled()
         && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
     {
-        release::external_tool(config, |path| {
+        release::external_tool(config, &release::inferred_binary_sources(root)?, |path| {
             if let Some(bytes) = settings.get(path) {
                 return Ok(Some(bytes.clone()));
             }

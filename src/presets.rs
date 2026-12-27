@@ -8,6 +8,7 @@ use std::path::Path;
 mod existing_cli;
 mod library;
 pub use existing_cli::{preflight_existing_cli, preflight_existing_cli_with_settings};
+pub use library::directory_entries;
 pub use library::{
     LibraryInputs, preflight_library, preflight_library_with_settings,
     validate_cargo_config_with_settings,

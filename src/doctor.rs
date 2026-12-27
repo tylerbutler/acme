@@ -744,7 +744,10 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
     let resources: Vec<_> = plan
         .outputs
         .into_iter()
-        .filter(|output| output.module == crate::render::resources::OWNER)
+        .filter(|output| {
+            output.module == crate::render::resources::OWNER
+                || output.path == crate::render::resources::CHOOSER
+        })
         .collect();
     check_library_assets(root, &resources, Preset::RustCli, None, report);
     if config.modules.ci.enabled() {

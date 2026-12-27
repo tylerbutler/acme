@@ -805,6 +805,41 @@ impl Drop for AgentFixture {
 }
 
 #[test]
+fn generated_rust_doctor_checks_module_owned_chooser_policy() {
+    let mut config = agent_config();
+    config.modules.intake.disable();
+    config.modules.build_cloud.disable();
+    config
+        .modules
+        .issue_forms
+        .as_mut()
+        .unwrap()
+        .blank_issues_enabled = Some(true);
+    for contents in [
+        Some("blank_issues_enabled: true\n"),
+        Some("blank_issues_enabled: false\n"),
+        None,
+    ] {
+        let fixture = AgentFixture::new(&config);
+        let chooser = fixture.root.join(".github/ISSUE_TEMPLATE/config.yml");
+        if let Some(contents) = contents {
+            fs::write(&chooser, contents).unwrap();
+        } else {
+            fs::remove_file(&chooser).unwrap();
+        }
+        let github = FakeGitHub::matching();
+        let report = run_doctor(&config, &fixture.root, &github);
+        assert_eq!(
+            check(&report, "local.asset._github_issue_template_config_yml").passed,
+            contents == Some("blank_issues_enabled: true\n"),
+            "{report}"
+        );
+        assert!(github.writes.borrow().is_empty());
+        assert_eq!(fs::read_to_string(&chooser).ok().as_deref(), contents);
+    }
+}
+
+#[test]
 fn enabled_agents_require_reviewed_compiled_inputs_without_implicit_compilation() {
     let config = agent_config();
     let report = run_doctor(

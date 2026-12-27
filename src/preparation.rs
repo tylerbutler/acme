@@ -242,7 +242,26 @@ fn capture_external_base(
     protected: &mut ProtectedFiles,
     config: &FactoryConfig,
 ) -> Result<Vec<u8>, SyncError> {
-    let definition = release::external_tool(config, |path| tracked(root, revision, path))?;
+    let sources = git(
+        root,
+        &[
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            revision,
+            "--",
+            "src/bin",
+        ],
+    )?;
+    let sources: Vec<_> = std::str::from_utf8(&sources)
+        .map_err(error)?
+        .split('\0')
+        .filter(|path| release::is_inferred_binary_source(path))
+        .map(str::to_owned)
+        .collect();
+    let definition =
+        release::external_tool(config, &sources, |path| tracked(root, revision, path))?;
     let approved_record = tracked(root, revision, external::RECORD)?.ok_or_else(|| {
         error("missing trusted factory/external-files.json; run ordinary acme sync first")
     })?;
@@ -345,7 +364,10 @@ fn prepare_release_with_tools(
         }
         protected.insert(path, Some(bytes));
     }
-    let definition = release::external_tool(config, |path| read_regular(&root.join(path)))?;
+    let definition =
+        release::external_tool(config, &release::inferred_binary_sources(&root)?, |path| {
+            read_regular(&root.join(path))
+        })?;
     let approved_record = capture_external_base(&root, &revision, &mut protected, config)?;
     let before_cargo = tracked(&root, &revision, "Cargo.toml")?
         .ok_or_else(|| error("missing trusted Cargo.toml"))?;
