@@ -420,7 +420,7 @@ struct Toolchain {
     profile: Option<String>,
 }
 
-fn validate_toolchain(
+pub(super) fn validate_toolchain(
     root: &Path,
     msrv: (u64, u64),
     settings: &BTreeMap<String, Vec<u8>>,

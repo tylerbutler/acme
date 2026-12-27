@@ -20,6 +20,7 @@ pub mod labels;
 pub mod manifest;
 pub mod preparation;
 mod presets;
+mod project_inputs;
 mod release;
 pub(crate) mod release_intent;
 pub mod render;

@@ -56,17 +56,19 @@ fn validate_manifest(root: &Path, manifest: &Value) -> Result<(), SyncError> {
         return Err(error("Rust CLI MSRV must be at least 1.85"));
     }
     validate_manifest_dependencies(manifest)?;
-    validate_binary_targets(root, manifest, package)?;
+    if binary_target_paths(root, manifest, package)?.is_empty() {
+        return Err(error("Rust CLI requires at least one binary target"));
+    }
     validate_library_target(root, manifest)?;
     validate_build_script(root, package)?;
     Ok(())
 }
 
-fn validate_binary_targets(
+pub(super) fn binary_target_paths(
     root: &Path,
     manifest: &Value,
     package: &toml::Table,
-) -> Result<(), SyncError> {
+) -> Result<Vec<std::path::PathBuf>, SyncError> {
     let discover = package.get("autobins").map_or(Ok(true), |value| {
         value
             .as_bool()
@@ -153,10 +155,10 @@ fn validate_binary_targets(
             validate_required_features(target, &features)?;
         }
     }
-    if targets.is_empty() {
-        return Err(error("Rust CLI requires at least one binary target"));
-    }
-    Ok(())
+    Ok(targets
+        .into_values()
+        .map(std::path::PathBuf::from)
+        .collect())
 }
 
 fn validate_library_target(root: &Path, manifest: &Value) -> Result<(), SyncError> {

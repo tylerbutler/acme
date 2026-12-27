@@ -28,6 +28,31 @@ pub fn read_with_settings<'a>(
     Ok(crate::render::read_regular(&root.join(path))?.map(Cow::Owned))
 }
 
+pub fn preflight_native_rust_with_settings(
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<(bool, Vec<std::path::PathBuf>, LibraryInputs), crate::render::SyncError> {
+    let root = crate::render::checked_root(root, "Rust project")?;
+    let manifest = library::read_toml(&root, "Cargo.toml", settings)?;
+    let package = manifest
+        .get("package")
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| library::error("Cargo.toml requires a root package"))?;
+    library::literal(package, "name")?;
+    let binaries = existing_cli::binary_target_paths(&root, &manifest, package)?;
+    let has_library = manifest.get("lib").is_some()
+        || package.get("autolib").and_then(toml::Value::as_bool) != Some(false)
+            && crate::render::read_regular(&root.join("src/lib.rs"))?.is_some();
+    let inputs = if binaries.is_empty() {
+        preflight_library_with_settings(&root, settings)?
+    } else {
+        preflight_existing_cli_with_settings(&root, settings)?;
+        let msrv = library::version(library::literal(package, "rust-version")?)?;
+        library::validate_toolchain(&root, msrv, settings)?
+    };
+    Ok((has_library, binaries, inputs))
+}
+
 pub const LIBRARY_COMMANDS: [&str; 4] = [
     "cargo fmt --all -- --check",
     "cargo clippy --locked --all-targets --all-features -- -D warnings",
