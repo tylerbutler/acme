@@ -46,38 +46,42 @@ colors. Redirected output is always plain text.
 
 The map uses local configuration and the running binary's bundled manifests.
 It needs no compiled workflows, matching installed version or external tools.
-An enabled module can be staged or have its workflow off. The map does not
-verify GitHub settings, execution or results. Use `acme doctor` for drift checks.
+The map does not verify GitHub settings, workflow activation, execution or
+results. Use `acme doctor` for drift checks.
 
 ## Modules and implementations
 
-This catalog describes current `main` (see [version prerequisites](docs/adoption.md#start-with-a-supported-binary-and-project)). Configure modules under `[acme.modules]`. Each module declares the labels it uses; Acme combines them into one factory-owned `.github/labels.yml`. Forms are independently selected, and merge requires the `ruleset` capability.
+This catalog describes the schema-2 source contract, not this repository's
+installed schema-1 factory. Use a supporting released binary or an explicitly
+reviewed source build; see [migration](docs/adoption.md#manual-migration-from-schema-1-to-2).
+Configure modules under `[acme.modules]`. Each module declares its labels;
+Acme combines them into one factory-owned `.github/labels.yml`. Forms are
+independent, and Merge consumes CI's declared checks.
 
 | Responsibility | Selection | Owned files or boundary |
 | --- | --- | --- |
 | CI | `ci`: `management = "generated"` (Rust) or `"existing"` (Rust, Gleam) | Generated: `.github/workflows/ci.yml`, `.github/actions/setup-rust/action.yml`. Existing: no CI files. |
+| Tool pins | Optional `toolchain`: `implementation = "mise"` | Supported selected-tool keys in root `mise.toml` or `.mise.toml`; never Rust's primary toolchain or the whole file. |
 | Issue intake | `intake`: bundled Copilot `gh-aw` workflow | `.github/workflows/intake.{md,lock.yml}`. Declares its labels; does not require forms. |
-| Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`. Declares its static labels. |
-| Issue management | Optional `issue_management`, requires `approved-spec` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
-| Spec and build auth | `spec`: `enabled = true`, fixed human stage | No generated files. A human defines scope under [build routes](AGENTS.md#build-routes). |
+| Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`; optional module-local chooser policy. Declares its static labels. |
+| Issue management | Optional `issue_management` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
-| Review and merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`. Human review and merge at L3 autonomy. |
+| Review and merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
 | Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). |
-| Release execution | Optional `release` (Rust CLI): `implementation = "cargo_dist"` with `.cargo_dist` options | Acme handoff, check and status workflows plus `.github/acme/release.py`. Project-owned cargo-dist config selects packaging; cargo-dist generates its publisher. `automatic_handoff_enabled` defaults off and does not disable manual cargo-dist releases ([setup and migration](docs/adoption.md#publish-github-releases)). |
-| Deferred modules | `review`, `holdout`, `build_local`, `ops` | Unimplemented stubs; keep them disabled. Automatic dispatch remains paused. |
+| Release execution | Optional `release`: `"cargo_dist"`, `"rust_coordinated"` or `"trellis_hex"` | Acme handoff/check/status workflows and `.github/acme/release.py`. Native publishers own their outputs. Cargo-dist uses the fixed `release` label and validated human-merged handoff; other variants retain their options and qualification boundaries. |
 
-Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) and the [SDLC module proposal](docs/sdlc-factory-module-proposal.md) for module contracts.
+Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. Unsupported module stubs are absent; automatic dispatch remains paused. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
 
 Identical label definitions coalesce; conflicts fail before writes. There is no
-selectable labels module. Omitted forms are disabled. Optional
-`[acme.github.issue_forms]` with `blank_issues_enabled = false` (or `true`)
-independently selects the factory-owned chooser policy. See the
-[resource migration](docs/adoption.md#migrate-label-and-form-packaging).
+selectable labels module. Omitted forms are disabled. Set
+`acme.modules.issue_forms.blank_issues_enabled` to `false` or `true` to
+select the module-owned chooser policy. Enabled forms with that setting
+omitted emit forms but no chooser file.
 
 ### Issue management
 
-Choose an open `tracking` issue in `acme.repository` for reports. Enable the
-human spec provider. Labels come from the selected modules. Spec needs no Intake.
+Choose an open `tracking` issue in `acme.repository` for reports.
+Labels come from the selected modules; no phantom Spec provider is required.
 Built-in manifests own dependency edges; project `needs`, `provides` and `gate`
 overrides are forbidden. Build-cloud is optional.
 For example, in the approved factory config:
@@ -107,39 +111,52 @@ before use. The Rust CLI never runs Copilot.
 
 Acme reads the case-sensitive `[acme]` table in `factory/factory.toml` (or `--config PATH`) and validates the document against [`schema/factory.schema.json`](schema/factory.schema.json). Other root keys belong to other tools; Acme preserves them and does not rewrite or migrate the file.
 
-The current source requires integer `acme.schema_version = 1` before decoding
-owned settings. Schema 0 and mixed layouts fail with manual migration guidance;
+The current source requires integer `acme.schema_version = 2` before decoding
+owned settings and a concrete root `acme.version`. Schema 0/1 and mixed layouts fail with manual migration guidance;
 there is no compatibility reader or automatic rewrite. See the
-[manual migration guide](docs/adoption.md#proposed-migration-from-schema-0-to-1)
-and the [no-agent v1 fixture](tests/fixtures/factory-v1-no-agents.toml).
-This repository's installed `factory/factory.toml` remains schema 0 on its
-approved released binary until a separate released-version factory upgrade.
+[manual migration guide](docs/adoption.md#manual-migration-from-schema-1-to-2)
+and the [no-agent v2 fixture](tests/fixtures/factory-v2-no-agents.toml).
+This repository's installed `factory/factory.toml` remains schema 1 on released
+Acme v0.13.0 until a separate released-version factory upgrade. That tag does
+not support schema 2; equal source and released version strings do not prove
+feature compatibility.
 
 Omit an off module or declare only `enabled = false`. Other disabled settings
 must form a complete, locally valid retained configuration. They supply no
 capabilities, compiler requirements, secret checks or outputs. Enabled Intake
 and Build-cloud each require a module-local `.engine` with `provider = "copilot"`
-and `inference_token_secret`, plus an explicit approved AI budget. Build-cloud
-also requires `engine.builder_model` and `assignment_token_secret`; these secret
+and `inference_token_secret`, plus its own explicit positive
+`max_ai_credits_per_run`. No cap defaults or shared allowance are inferred.
+Build-cloud also requires module-level `builder_model` and `assignment_token_secret`; these secret
 names may differ. No global engines or compiler pin belong in project config.
+Global profile/language/autonomy/solo, budget/risk/bootstrap, staging and
+workflow/assignment-switch fields are not accepted. Native project files and
+module implementations supply the relevant project inputs.
 
 Optional `[acme.github.repository]` and `[acme.github.ruleset]` tables declare repository and branch-ruleset expectations for read-only `doctor` checks ([spec 0025](docs/specs/0025-configurable-repo-and-ruleset-settings.md)). Acme writes the managed ruleset fixture to `.github/rulesets/main.json` even if the configured ruleset name differs.
 
-## Supported presets
+## Native projects and CI
 
-### Rust CLI and library presets
+### Rust projects
 
-Acme supports single-package Rust 2024 projects across `init`, `render`, `sync`, `compile`, and read-only `doctor` ([spec 0014](docs/specs/0014-rust-library-preset.md), [spec 0018](docs/specs/0018-existing-rust-cli-compatibility.md)). Preflight rejects Cargo workspaces, custom `.cargo/config` files, and path dependencies.
-
-- **CLI (`profile = "cli"`, `languages = ["rust"]`)**: requires MSRV >= 1.85, a version-4 `Cargo.lock` for locked commands or existing CI, and at least one binary target. Preflight allows companion libraries and unexecuted build scripts.
-- **Library (`profile = "library"`, `languages = ["rust"]`)**: requires a library target (`src/lib.rs` or `[lib]`), a valid `Cargo.lock` for locked commands, and no binary targets or root build scripts.
+Acme reads native Cargo targets and `rust-toolchain.toml`, not a global profile
+or language list. Single-package Rust CLI and library projects are supported
+across `init`, `render`, `sync`, `compile`, and read-only `doctor`.
+Generated CI retains supported CLI/library layouts, including mixed library
+and binary targets, without implicitly enabling publication. Locked steps
+require a valid Cargo.lock, and generated Rust CI requires an exact native
+primary channel with `rustfmt` and `clippy`. There is no fallback channel.
+Existing-CI and publication validators retain their separate, narrower
+project contracts, including their edition/MSRV/target requirements.
+Preflight rejects unsupported workspaces, custom Cargo configuration and path
+dependencies.
 
 Select CI ownership through `acme.modules.ci.management`:
 
-- **`"generated"` (default)**: requires an explicit `implementation = "rust"` for these presets and renders `.github/workflows/ci.yml` and `.github/actions/setup-rust/action.yml`. Optional Rust inputs belong in `.rust`, such as `.rust.msrv`. CLI configs accept bounded `cargo fmt`, `check`, `build`, `test`, and `clippy` commands. Library configs require a pinned `rust-toolchain.toml` channel with `rustfmt` and `clippy`, `required_checks = ["CI"]`, and the four standard checks (`cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked --all-features`, `cargo doc --locked --no-deps --all-features`).
-- **`"existing"`**: requires one or more distinct `required_checks`, empty `commands` and `step_names`, and no generated implementation or options. Acme writes those check contexts into `.github/rulesets/main.json` and leaves authored CI files untouched.
+- **`"generated"` (default)**: selects `implementation = "rust"` for Rust projects and renders `.github/workflows/ci.yml` and `.github/actions/setup-rust/action.yml`. Ordered `steps = [{ name = "Tests", command = "cargo test --locked --all-features" }]` replaces parallel command/name arrays. Optional Rust inputs belong in `.rust`, such as `.rust.msrv`. The generated implementation declares the fixed `CI` context; projects approve their own supported steps.
+- **`"existing"`**: declares one or more distinct `checks`, with no generated implementation, options or placeholder step arrays. Merge and ruleset/doctor checks consume those exact contexts, while Acme leaves authored CI files untouched.
 
-CI `required_checks` is the only ordered status identity list. Bare `"CI"`
+CI's declared checks are the only ordered status identity list. Bare `"CI"`
 binds App ID `15368`; other bare contexts accept any integration. A detailed
 entry such as `{ context = "CI", integration_id = 15368 }` binds a positive
 App ID; omitting its ID accepts any integration. Duplicate contexts are invalid.
@@ -148,7 +165,10 @@ Switching a synced project from `generated` to `existing` CI requires a manual o
 
 ### Gleam library with existing CI
 
-Configure `acme.profile = "library"`, `acme.languages = ["gleam"]`, and `acme.modules.ci.management = "existing"` with distinct `required_checks` and empty `commands` and `step_names` ([spec 0024](docs/specs/0024-gleam-library-existing-ci.md)). Acme does not support generated Gleam CI or Gleam CLI projects.
+Select `acme.modules.ci.management = "existing"` with distinct `checks` for
+a native Gleam library ([spec 0024](docs/specs/0024-gleam-library-existing-ci.md)).
+Do not add global language/profile fields or empty generated arrays.
+Acme does not add general generated Gleam CI or Gleam CLI support.
 
 Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` files at the checkout root and needs no Rust inputs. Acme owns no CI files in this preset, and `doctor` reports workflow structure and execution as `UNVERIFIED`.
 
@@ -158,11 +178,20 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 
 `acme sync` records owned files in `factory/managed-files.json` (format 1 for whole files, format 2 when managed settings exist). Run `acme sync --check` to preview file and setting changes without writing; it exits nonzero on output or metadata drift.
 
-`init` and `sync` restore [managed TOML settings](docs/adoption.md#manage-individual-toml-settings) without taking ownership of the whole file. Module manifests own the exact supported tool versions: Changie 1.27.0, Trellis 1.9.0 and cargo-dist 0.34.0. Select a release-intent implementation, not a version override. The cargo-dist integration requires `dist-workspace.toml` and fixes `cargo-dist-version` and `dispatch-releases` there. It also pins `tools.cargo-dist` in an existing root mise file. Other packaging choices stay with the project.
+`init` and `sync` restore managed TOML keys without owning the whole file.
+Module manifests require Changie 1.27.0, Trellis 1.9.0 and cargo-dist 0.34.0.
+Optional `modules.toolchain` with `implementation = "mise"` manages selected
+supported pins and may create a missing `mise.toml`; no required pins means
+no empty file. Omission/disable leaves native pins project-owned but validates
+active consumers. Disabling verifies owned pin values, removes only their
+ownership metadata and preserves native bytes and comments; modified or
+missing pins require a manual handoff. Existing release-owned Mise claims
+transfer only after path/value/record validation. Release keeps its publishing
+keys in `dist-workspace.toml`; other packaging choices stay with the project.
 
 - First sync adopts existing files on exact byte match.
 - Sync verifies each owned file's recorded hash before updating or removing it, recreates missing owned files, and removes unmodified recorded outputs when you disable a module.
-- Outside bootstrap mode, `render` and `sync` require `acme.toolchain.acme.version` (without a `v` prefix) to match the running binary.
+- `render`, `init` and `sync` require root `acme.version` (without a `v` prefix) to match the running binary. There is no bootstrap exemption. Root-aware render validates planned native settings without editing the checkout.
 - Sync rejects symlinks, non-regular targets, and malformed records before writing. It stages replacements in sibling files, renames them into place, and writes `factory/managed-files.json` last. It provides no rollback on I/O failure and no concurrent-writer protection; resolve partial changes by hand before retrying.
 
 See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rules and [spec 0005](docs/specs/0005-m4-init-template-contract.md) for `acme init`.
@@ -171,7 +200,20 @@ See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rule
 
 Modules can declare external tools and their input/output paths without taking ownership of those files. The cargo-dist release integration is the first supported case. Ordinary `acme sync` requires cargo-dist `0.34.0` on `PATH`, runs `dist --version` and `dist generate --mode ci --check`, and records the validated input/output SHA-256 hashes in `factory/external-files.json`. It does not install tools or regenerate their files. After changing external inputs, run the pinned generator, then sync and review both the external changes and the updated record.
 
-When Changie release intent and cargo-dist execution are both enabled, generated release preparation records the snapshot after version/lockfile updates and any project preparation command, before creating the release PR. Normal generated release PRs need no manual sync. The narrow `prepare-release` command checks the trusted Git HEAD baseline and permits only configured manifest version changes and lockfile updates; it rejects other protected drift. It requires a matching non-bootstrap Acme pin and an existing validated baseline, but no compiled agent inputs. See [release setup](docs/adoption.md#publish-github-releases).
+Changie uses project-owned `.changie.yaml` replacements through native batch
+and merge, not Acme version-file lists or arbitrary preparation hooks. Its
+optional `pr_title_template` belongs directly to `modules.release_intent`.
+Trellis titles remain in native `tools.trellis.release.title_format`; an Acme
+title override is rejected. Applicable Cargo.lock refresh is fixed and
+version-only. Native replacements cannot authorize nonversion Cargo,
+dependency, protected-file or ownership-record changes.
+
+When Changie and cargo-dist execution are both enabled, release preparation
+records the validated snapshot after native version/lockfile updates and before
+creating the PR. Normal generated release PRs need no manual sync. The narrow
+`prepare-release` command validates the trusted Git HEAD baseline and rejects
+other protected drift. It requires matching root `acme.version` and an existing
+validated baseline, but no compiled agent inputs.
 
 `sync --check` and `doctor` verify the recorded tool version, generation options and file hashes without invoking external tools or refreshing the record. Missing or stale snapshots fail verification. Release handoff checks the snapshot from the exact approved release commit, not the current checkout. CI still runs cargo-dist's generation check and non-publishing plan. Hashes detect drift from a validated snapshot; they do not prove generator authenticity.
 
@@ -195,7 +237,7 @@ Compilation requires local `gh-aw` `v1.4.8`, `actionlint` >= `1.7.12`, and Git >
 Selected agent manifests own the exact `gh-aw = "=1.4.8"` requirement.
 Commands with no selected agents need no compiler. Explicit empty compilation
 uses the two bundled agent manifests' common requirement. Format-2 compilation
-records bind typed v1 settings and cannot reuse schema-0 review records;
+records bind typed schema-2 settings and cannot reuse schema-0/1 review records;
 foreign data, comments and source paths do not affect that binding.
 
 ## Development
@@ -205,22 +247,28 @@ foreign data, comments and source paths do not affect that binding.
 ```sh
 just build
 just check
-cargo run -- doctor --config /path/to/approved-v1.toml
-cargo run -- doctor --config /path/to/approved-v1.toml --compiled-inputs /tmp/acme-agent-review
+cargo run -- doctor --config /path/to/approved-v2.toml
+cargo run -- doctor --config /path/to/approved-v2.toml --compiled-inputs /tmp/acme-agent-review
 ```
 
-`just check` runs `rustfmt`, Clippy, config and schema sync checks, and Rust and Python tests. Two optional proof targets run additional local verification:
+`just check` runs release/installed-factory checks, `rustfmt`, Clippy, config and schema sync checks, and Rust and Python tests. Two optional proof targets run additional local verification:
 
-- `just prove-compilation`: verifies `gh-aw` compilation repeatability and model-role separation (requires local `gh-aw` `v1.4.8` and `actionlint`).
-- `ACME_GH_AW_ACTIONS=/path/to/gh-aw-actions just prove-event-gates`: runs compiled workflow gate scripts against fake GitHub state using `github/gh-aw-actions` at `77d9990c6365a3aec005be071518ac236abafce5` and Node.js. `test_missing_issue_scope_blocks_assignment` fails because prompt instructions enforce issue scope while deterministic guards do not.
+- `just prove-compilation`: verifies actual `gh-aw` repeatability, model-role separation, and compile→render→sync→toolchain-disable lifecycle (requires local `gh-aw` `v1.4.8` and `actionlint`).
+- `ACME_GH_AW_ACTIONS=/path/to/gh-aw-actions just prove-event-gates`: runs source-v2 compiled guard scripts against fake GitHub state using `github/gh-aw-actions` at `77d9990c6365a3aec005be071518ac236abafce5` and Node.js. `test_missing_issue_scope_blocks_assignment` remains an expected failure: scope is owner/builder guidance, not a deterministic assignment gate. It is a qualification gap, not a proved restriction.
 
 ### Doctor checks and limits
 
-`acme doctor` runs read-only checks against local assets, compiled agent inputs (if supplied), and GitHub repository settings, workflows, variables, and secret-name presence. It does not read secret values, verify token scopes, run CI, enforce path-author policy or model separation, or inspect authored CI workflows. Uncheckable areas (such as authored CI execution or unmodeled `[acme.github]` ruleset parameters) report as `UNVERIFIED`.
+`acme doctor` runs read-only checks against local assets, native prerequisites,
+compiled agent inputs (if supplied), GitHub repository settings/workflows, and
+secret-name presence. It does not check retired source workflow-gate variables.
+Installed schema-1 workflows and their operational gates remain unchanged.
+It does not read secret values, verify token scopes, run CI, enforce path-author
+policy or model separation, or prove authored CI execution. Uncheckable areas
+report as `UNVERIFIED`.
 
 With CI and merge disabled, read-only `doctor` checks the labels required by selected modules and independently selected issue forms without requiring project manifests, CI files, or a ruleset. It skips the label API when no labels are required and still checks repository settings and Actions defaults.
 
-With explicit owner approval and repository-administration `gh` access, `acme doctor --fix` repairs required labels, the `main` ruleset, repository merge settings, and Actions defaults, then re-verifies fresh state. It never deletes live labels. It stops on the first failed write without rollback and does not provision secrets or change workflow activation. `--fix` supports generated-CI Rust CLI configs; it rejects library presets, non-Rust configs, existing-CI mode, configurable repository/ruleset settings, `release_intent`, and `release` before contacting GitHub. A policy-only `[acme.github.issue_forms]` table does not expand that repair scope.
+With explicit owner approval and repository-administration `gh` access, `acme doctor --fix` repairs required labels, the `main` ruleset, repository merge settings, and Actions defaults, then re-verifies fresh state. It never deletes live labels. It stops on the first failed write without rollback and does not provision secrets or change workflow activation. `--fix` retains its generated-CI Rust CLI boundary; it rejects native library projects, unsupported project kinds, existing CI, configurable repository/ruleset settings, `release_intent`, and `release` before contacting GitHub. Module-local chooser policy does not expand repair scope.
 
 ## Documentation
 

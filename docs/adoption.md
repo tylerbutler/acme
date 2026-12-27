@@ -52,6 +52,23 @@ supporting binary's concrete version and declare the exact authored contexts.
 Generated CI instead selects an implementation and ordered step objects;
 it declares its standard `CI` check automatically.
 
+For a supported native Rust project, replace the existing-CI section with:
+
+```toml
+[acme.modules.ci]
+enabled = true
+implementation = "rust"
+steps = [
+  { name = "Format", command = "cargo fmt --all -- --check" },
+  { name = "Tests", command = "cargo test --locked --all-features" },
+]
+```
+
+Keep the root and Merge sections from the complete example above. Approve
+the steps for the actual project and supply its exact native
+`rust-toolchain.toml` channel and required components. Mixed library/binary
+targets do not require a global profile or select a publisher.
+
 Remove global profile/language/autonomy/solo, toolchain/budget/risk/bootstrap
 tables and unsupported module placeholders. Keep native Rust/Gleam/package
 inputs and repository safety instructions. Remove the standalone Spec module;
@@ -62,6 +79,36 @@ Move Build-cloud's builder model to its module table and remove staging,
 workflow/assignment switches, token-status and fixed limit/timing metadata.
 Freshly compile and review selected bundled agent workflows; old review
 records are not reusable.
+
+For example, add these module sections to an otherwise valid config:
+
+```toml
+[acme.modules.intake]
+enabled = true
+
+[acme.modules.intake.engine]
+provider = "copilot"
+inference_token_secret = "INTAKE_INFERENCE"
+max_ai_credits_per_run = 5000
+
+[acme.modules.build_cloud]
+enabled = true
+builder_model = "gpt-5.3-codex"
+assignment_token_secret = "BUILD_ASSIGNMENT"
+
+[acme.modules.build_cloud.engine]
+provider = "copilot"
+inference_token_secret = "BUILD_INFERENCE"
+max_ai_credits_per_run = 5000
+```
+
+Each cap is an independent explicit input, not a shared budget or a default.
+Secret names are references, not credentials. Supply the selected modules'
+authored prerequisites and compile their source into a fresh review directory
+before render/sync. Owner, ready-label, eligibility and safe-output restrictions
+remain; removing source variable gates does not authorize activation or paid
+runs. The runtime proof retains an expected failure for missing issue scope:
+the owner and builder must still verify bounded scope.
 
 For native pin management, opt in with:
 
@@ -82,6 +129,25 @@ Remove Merge's auto-merge flag. For Changie, move replacements into native
 Keep Trellis titles in its native configuration. Cargo-dist selection needs
 no empty options table or handoff/label flags; its validated handoff uses the
 fixed `release` label. Preserve meaningful other release variants.
+
+The Changie and cargo-dist selection is now:
+
+```toml
+[acme.modules.release_intent]
+enabled = true
+implementation = "changie"
+pr_title_template = "chore: release {version}"
+
+[acme.modules.release]
+enabled = true
+implementation = "cargo_dist"
+```
+
+These are module sections, not a complete publishing setup. Keep trusted native
+Changie replacements, cargo-dist configuration, generated publisher outputs
+and validated external snapshots. Applicable Cargo.lock refresh is fixed;
+native replacements do not authorize nonversion or protected-file changes.
+Removing Acme integration does not disable native publishers or remote runs.
 
 Review the complete change set and ownership transitions with the supporting
 binary. Do not enable workflows, change remote variables, provision credentials
