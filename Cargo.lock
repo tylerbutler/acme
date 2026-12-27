@@ -11,6 +11,7 @@ dependencies = [
  "insta",
  "jsonschema",
  "schemars",
+ "sealmap-mermaid",
  "semver",
  "serde",
  "serde_json",
@@ -764,6 +765,12 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "sealmap-mermaid"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05844d2c39aad7da7544c7fd774dcad4fbd5f214fbc02cbf40991f1c0e7bde36"
 
 [[package]]
 name = "semver"

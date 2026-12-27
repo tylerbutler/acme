@@ -1,3 +1,6 @@
+mod mermaid;
+
+use crate::cli::MapFormat;
 use acme::config::{CiImplementation, CiManagement, ModulesConfig, ReleaseImplementation};
 use acme::manifest::ModuleMap;
 use acme::{FactoryConfig, ModuleManifest};
@@ -23,13 +26,72 @@ const LAYOUT: &[(&str, &str, &str)] = &[
     ("Operations", "ops", "Ops"),
 ];
 
-pub fn run(path: &Path, all: bool, details: bool, module: Option<&str>) -> Result<(), String> {
+struct Entry<'a> {
+    group: &'static str,
+    label: &'static str,
+    key: String,
+    active: Option<(&'a ModuleManifest, Row)>,
+}
+
+pub fn run(
+    path: &Path,
+    format: MapFormat,
+    all: bool,
+    details: bool,
+    module: Option<&str>,
+) -> Result<(), String> {
     let config = FactoryConfig::load(path).map_err(|error| error.to_string())?;
     let manifests = acme::render::configured_modules(&config).map_err(|error| error.to_string())?;
+    let mut entries = Vec::new();
+    for &(group, name, label) in LAYOUT {
+        let key = match name {
+            "github-release-execution" => "release".to_owned(),
+            _ => name.replace('-', "_"),
+        };
+        if module.is_some_and(|filter| {
+            filter != name && !filter.replace([' ', '-'], "_").eq_ignore_ascii_case(&key)
+        }) {
+            continue;
+        }
+        let active = match manifests.iter().find(|manifest| manifest.name == name) {
+            Some(manifest) => Some((manifest, Row::new(&config.modules, manifest)?)),
+            None if all || module.is_some() => None,
+            None => continue,
+        };
+        entries.push(Entry {
+            group,
+            label,
+            key,
+            active,
+        });
+    }
+    if let Some(name) = module
+        && entries.is_empty()
+    {
+        return Err(format!(
+            "unknown module {name:?}; use acme map --all to list modules"
+        ));
+    }
+    let details = details || module.is_some();
+    match format {
+        MapFormat::Text => {
+            let count = manifests.iter().filter(|m| m.name != "ruleset").count();
+            print!("{}", text(&config, &entries, count, details)?);
+        }
+        MapFormat::Mermaid => print!("{}", mermaid::render(&entries, details, module.is_some())),
+    }
+    Ok(())
+}
+
+fn text(
+    config: &FactoryConfig,
+    entries: &[Entry<'_>],
+    count: usize,
+    details: bool,
+) -> Result<String, String> {
     let color = io::stdout().is_terminal()
         && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
         && std::env::var_os("TERM").is_none_or(|value| value != "dumb");
-    let count = manifests.iter().filter(|m| m.name != "ruleset").count();
     let languages = config
         .languages
         .iter()
@@ -52,30 +114,20 @@ pub fn run(path: &Path, all: bool, details: bool, module: Option<&str>) -> Resul
         if count == 1 { "" } else { "s" }
     );
     let mut section = "";
-    for &(group, name, label) in LAYOUT {
-        let key = label.to_ascii_lowercase().replace([' ', '-'], "_");
-        if module.is_some_and(|filter| {
-            filter != name && !filter.replace([' ', '-'], "_").eq_ignore_ascii_case(&key)
-        }) {
-            continue;
-        }
-        let manifest = manifests.iter().find(|manifest| manifest.name == name);
-        if manifest.is_none() && !all && module.is_none() {
-            continue;
-        }
+    for entry in entries {
+        let label = entry.label;
         if section.is_empty() {
             let _ = writeln!(text, "\n  {:29}{:27}OUTPUT", "INPUT", "MODULE");
         }
-        if section != group {
-            section = group;
+        if section != entry.group {
+            section = entry.group;
             let _ = writeln!(text, "\n{section}");
         }
-        if let Some(manifest) = manifest {
-            let row = Row::new(&config.modules, manifest)?;
+        if let Some((manifest, row)) = &entry.active {
             row.write(&mut text, label, color);
-            if details || module.is_some() {
-                row.write_details(&mut text, manifest, &key);
-                for (tool, version) in acme::manifest::resolve_dependencies(&config, [manifest])? {
+            if details {
+                row.write_details(&mut text, manifest, &entry.key);
+                for (tool, version) in acme::manifest::resolve_dependencies(config, [*manifest])? {
                     let _ = writeln!(text, "    Tool: {tool} ={version}");
                 }
             }
@@ -88,15 +140,8 @@ pub fn run(path: &Path, all: bool, details: bool, module: Option<&str>) -> Resul
             let _ = writeln!(text, "{style}  {:29}{label:17}[off]{style:#}", "-");
         }
     }
-    if let Some(name) = module
-        && section.is_empty()
-    {
-        return Err(format!(
-            "unknown module {name:?}; use acme map --all to list modules"
-        ));
-    }
-    print!("{text}\nConfigured state · Not verified against GitHub\n");
-    Ok(())
+    text.push_str("\nConfigured state · Not verified against GitHub\n");
+    Ok(text)
 }
 
 enum Actor {
@@ -120,6 +165,14 @@ struct Row {
     output: String,
     trigger: String,
     actor: Actor,
+    handoff: Handoff,
+}
+
+enum Handoff {
+    Active,
+    Inactive(&'static str),
+    ManualIntent,
+    ReleaseRevision,
 }
 
 impl Row {
@@ -137,6 +190,7 @@ impl Row {
             output: output.clone(),
             trigger: trigger.clone(),
             actor: Actor::Automation("GitHub"),
+            handoff: Handoff::Active,
         };
         match manifest.name.as_str() {
             "spec" | "merge" => row.actor = Actor::Human,
@@ -165,7 +219,7 @@ impl Row {
                 row.actor = Actor::Copilot;
                 row.agent_state(build.workflow_enabled, build.staged);
                 if !build.assignment_enabled {
-                    row.output = "Assignment off".into();
+                    row.pause("Assignment off");
                     row.trigger.push_str(" (assignment off)");
                 }
             }
@@ -193,6 +247,7 @@ impl Row {
                     row.input = "Trellis changes".into();
                     if trellis.base_branch != "main" {
                         row.trigger = format!("Manual run on {}", trellis.base_branch);
+                        row.handoff = Handoff::ManualIntent;
                     }
                 } else {
                     row.actor = Actor::Automation("Changie");
@@ -207,12 +262,17 @@ impl Row {
     fn agent_state(&mut self, enabled: bool, staged: bool) {
         if staged {
             self.trigger.push_str(" (staged)");
-            self.output = "Staged only".into();
+            self.pause("Staged only");
         }
         if !enabled {
             self.trigger.push_str(" (workflow off)");
-            self.output = "Workflow off".into();
+            self.pause("Workflow off");
         }
+    }
+
+    fn pause(&mut self, reason: &'static str) {
+        self.output = reason.into();
+        self.handoff = Handoff::Inactive(reason);
     }
 
     fn release(&mut self, modules: &ModulesConfig) {
@@ -221,6 +281,7 @@ impl Row {
                 self.actor = Actor::Automation("cargo-dist");
                 if !modules.release.automatic_handoff_enabled() {
                     self.output.push_str(" off");
+                    self.handoff = Handoff::Inactive("Automatic handoff off");
                 }
             }
             ReleaseImplementation::RustCoordinated => {
@@ -229,6 +290,7 @@ impl Row {
             }
             ReleaseImplementation::TrellisHex => {
                 self.actor = Actor::Automation("Trellis Hex");
+                self.handoff = Handoff::ReleaseRevision;
                 self.input = "Release revision".into();
                 self.trigger = "Push to main or manual run".into();
                 self.output = "Hex publication".into();
