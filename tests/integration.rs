@@ -22,6 +22,8 @@ fn help_works_without_repository_config_or_tools() {
             Some("map"),
             &[
                 "--config <PATH>",
+                "--format <FORMAT>",
+                "mermaid",
                 "--module <NAME>",
                 "--all",
                 "--details",

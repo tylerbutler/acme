@@ -1,0 +1,3 @@
+kind: Added
+body: Use `acme map --format mermaid` to draw configured handoffs in Markdown. Add `--details` for triggers and gates or `--module NAME` to focus on one module.
+time: 2026-12-26T19:18:01.933667951-08:00
