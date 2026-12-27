@@ -7,6 +7,89 @@ use std::path::Path;
 const CHANGIE_CONFIG: &str = ".changie.yaml";
 pub const MISE_CONFIGS: [&str; 2] = [".mise.toml", "mise.toml"];
 
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct NativeChangieConfig {
+    #[serde(default)]
+    replacements: Vec<NativeChangieReplacement>,
+    #[serde(default)]
+    projects: Vec<serde_yaml_ng::Value>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct NativeChangieReplacement {
+    path: String,
+    find: String,
+    replace: String,
+}
+
+impl NativeChangieConfig {
+    pub(crate) fn replaces_cargo(&self) -> bool {
+        self.replacements
+            .iter()
+            .any(|replacement| replacement.path == "Cargo.toml")
+    }
+}
+
+pub(crate) fn load_native_changie(
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<NativeChangieConfig, String> {
+    let bytes = read_with_settings(root, CHANGIE_CONFIG, settings)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("missing required regular file {CHANGIE_CONFIG}"))?;
+    let native: NativeChangieConfig = serde_yaml_ng::from_slice(&bytes)
+        .map_err(|_| format!("{CHANGIE_CONFIG} must contain a native Changie YAML mapping"))?;
+    if !native.projects.is_empty() {
+        return Err(
+            "Acme release preparation does not support project-scoped Changie replacements".into(),
+        );
+    }
+    for replacement in &native.replacements {
+        let path = &replacement.path;
+        if path.is_empty()
+            || path.contains(['\\', ':', '*', '?', '[', ']'])
+            || path.chars().any(char::is_control)
+            || path.split('/').any(|part| {
+                part.is_empty() || matches!(part, "." | "..") || part.eq_ignore_ascii_case(".git")
+            })
+            || path.starts_with(".github/")
+            || matches!(
+                path.as_str(),
+                ".changie.yaml"
+                    | "factory/factory.toml"
+                    | "factory/managed-files.json"
+                    | "factory/external-files.json"
+            )
+        {
+            return Err(
+                "Acme release preparation requires safe literal relative replacement paths, outside protected factory files".into(),
+            );
+        }
+        if replacement.find.is_empty() || replacement.replace.is_empty() {
+            return Err(
+                "native Changie replacements require nonempty find and replace strings".into(),
+            );
+        }
+        let bytes = read_regular(&root.join(path))
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("missing native replacement file {path}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = std::fs::metadata(root.join(path)).map_err(|error| error.to_string())?;
+            if metadata.nlink() != 1 {
+                return Err(format!(
+                    "native replacement file {path} has hardlink aliases"
+                ));
+            }
+        }
+        if std::str::from_utf8(&bytes).is_err() {
+            return Err(format!("native replacement file {path} must contain UTF-8"));
+        }
+    }
+    Ok(native)
+}
+
 pub fn preflight(config: &FactoryConfig, root: &Path) -> Result<(), String> {
     preflight_with_settings(config, root, &BTreeMap::new())
 }
@@ -213,6 +296,143 @@ fn is_pinned_rust_channel(channel: &str) -> bool {
 pub fn is_exact_tool_version(version: &str) -> bool {
     let version = version.strip_prefix('v').unwrap_or(version);
     semver::Version::parse(version).is_ok()
+}
+
+#[cfg(test)]
+mod native_tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct Root(PathBuf);
+
+    impl Root {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "acme-native-changie-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("Cargo.toml"), "[package]\nversion = \"0.1.0\"\n").unwrap();
+            Self(path)
+        }
+
+        fn replacement(&self, path: &str) {
+            fs::write(
+                self.0.join(".changie.yaml"),
+                format!(
+                    "changesDir: .changes\nunreleasedDir: unreleased\nchangelogPath: CHANGELOG.md\nversionExt: md\nreplacements:\n  - path: {path}\n\
+                     \x20   find: '^version = \".*\"$'\n\
+                     \x20   replace: 'version = \"{{{{.VersionNoPrefix}}}}\"'\n"
+                ),
+            )
+            .unwrap();
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn native_changie_replacements_need_no_acme_version_files() {
+        let root = Root::new();
+        root.replacement("Cargo.toml");
+        let before = fs::read(root.0.join(".changie.yaml")).unwrap();
+        let native = load_native_changie(&root.0, &BTreeMap::new()).unwrap();
+        assert!(native.replaces_cargo());
+        assert_eq!(fs::read(root.0.join(".changie.yaml")).unwrap(), before);
+    }
+
+    #[test]
+    fn native_changie_requires_safe_regular_replacement_inputs() {
+        let root = Root::new();
+        for path in [
+            "../Cargo.toml",
+            "/tmp/Cargo.toml",
+            "missing.toml",
+            "Cargo*.toml",
+        ] {
+            root.replacement(path);
+            assert!(
+                load_native_changie(&root.0, &BTreeMap::new()).is_err(),
+                "{path}"
+            );
+        }
+        fs::write(root.0.join(".changie.yaml"), "replacements: [").unwrap();
+        assert!(load_native_changie(&root.0, &BTreeMap::new()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_changie_rejects_symlink_targets() {
+        let root = Root::new();
+        root.replacement("Cargo.toml");
+        fs::rename(root.0.join("Cargo.toml"), root.0.join("native.toml")).unwrap();
+        std::os::unix::fs::symlink("native.toml", root.0.join("Cargo.toml")).unwrap();
+        assert!(load_native_changie(&root.0, &BTreeMap::new()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_changie_rejects_hardlink_targets() {
+        let root = Root::new();
+        root.replacement("Cargo.toml");
+        fs::hard_link(root.0.join("Cargo.toml"), root.0.join("other.toml")).unwrap();
+        assert!(load_native_changie(&root.0, &BTreeMap::new()).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires the exact manifest-pinned Changie executable"]
+    fn native_merge_updates_cargo_without_acme_version_files() {
+        use std::process::Command;
+        let root = Root::new();
+        let version = Command::new("changie").arg("--version").output().unwrap();
+        assert!(version.status.success());
+        assert_eq!(
+            String::from_utf8(version.stdout).unwrap().trim(),
+            format!(
+                "changie version v{}",
+                crate::manifest::builtin_version("release_intent", "changie")
+            )
+        );
+        let init = Command::new("changie")
+            .arg("init")
+            .current_dir(&root.0)
+            .output()
+            .unwrap();
+        assert!(
+            init.status.success(),
+            "{}",
+            String::from_utf8_lossy(&init.stderr)
+        );
+        root.replacement("Cargo.toml");
+        fs::write(
+            root.0.join(".changes/v0.2.0.md"),
+            "## v0.2.0\n\nNative release.\n",
+        )
+        .unwrap();
+        load_native_changie(&root.0, &BTreeMap::new()).unwrap();
+        let merge = Command::new("changie")
+            .arg("merge")
+            .current_dir(&root.0)
+            .output()
+            .unwrap();
+        assert!(
+            merge.status.success(),
+            "{}",
+            String::from_utf8_lossy(&merge.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(root.0.join("Cargo.toml")).unwrap(),
+            "[package]\nversion = \"0.2.0\"\n"
+        );
+    }
 }
 
 #[cfg(test)]

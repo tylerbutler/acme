@@ -136,6 +136,87 @@ fn version_changes(
     Ok(prepared)
 }
 
+fn validate_native_cargo_version_changes(
+    before: &[u8],
+    after: &[u8],
+    native: &release_intent::NativeChangieConfig,
+) -> Result<toml::Value, SyncError> {
+    let original = document(before, "Cargo.toml")?;
+    let prepared = document(after, "Cargo.toml")?;
+    let old = original
+        .get("package")
+        .and_then(|package| package.get("version"))
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| error("Cargo.toml requires a literal package.version"))?;
+    let new = prepared
+        .get("package")
+        .and_then(|package| package.get("version"))
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| error("Cargo.toml requires a literal package.version"))?;
+    semver::Version::parse(new)
+        .map_err(|_| error("prepared package.version must be exact SemVer"))?;
+    if old != new && !native.replaces_cargo() {
+        return Err(error(
+            "Cargo.toml version changed without a native Changie replacement",
+        ));
+    }
+    let mut normalized = prepared.clone();
+    normalized["package"]["version"] = old.into();
+    if original != normalized {
+        return Err(error(
+            "Cargo.toml changed outside its native package version",
+        ));
+    }
+    Ok(prepared)
+}
+
+#[cfg(test)]
+mod native_version_tests {
+    use super::*;
+
+    fn native() -> crate::release_intent::NativeChangieConfig {
+        serde_yaml_ng::from_str(
+            "replacements:\n  - path: Cargo.toml\n    find: version\n    replace: '{{.VersionNoPrefix}}'\n",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn native_version_changes_accept_only_the_package_version() {
+        let original = b"[package]\nname = \"native\"\nversion = \"0.1.0\"\n";
+        let prepared = b"[package]\nname = \"native\"\nversion = \"0.2.0\"\n";
+        let cargo = validate_native_cargo_version_changes(original, prepared, &native()).unwrap();
+        assert_eq!(cargo["package"]["version"].as_str(), Some("0.2.0"));
+    }
+
+    #[test]
+    fn native_replacements_cannot_authorize_nonversion_changes() {
+        let original = b"[package]\nname = \"native\"\nversion = \"0.1.0\"\n";
+        for prepared in [
+            b"[package]\nname = \"other\"\nversion = \"0.2.0\"\n".as_slice(),
+            b"[package]\nname = \"native\"\nversion = \"0.2.0\"\n[dependencies]\nunapproved = \"1\"\n",
+            b"[package]\nname = \"native\"\nversion = \"not-a-version\"\n",
+        ] {
+            assert!(
+                validate_native_cargo_version_changes(original, prepared, &native()).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn native_version_change_requires_the_native_cargo_replacement() {
+        let native = serde_yaml_ng::from_str("changesDir: .changes\n").unwrap();
+        assert!(
+            validate_native_cargo_version_changes(
+                b"[package]\nversion = \"0.1.0\"\n",
+                b"[package]\nversion = \"0.2.0\"\n",
+                &native,
+            )
+            .is_err()
+        );
+    }
+}
+
 fn lock_root<'a>(lock: &'a mut toml::Value, name: &str) -> Result<&'a mut toml::Value, SyncError> {
     let packages = lock
         .get_mut("package")
