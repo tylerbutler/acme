@@ -163,11 +163,11 @@ impl Row {
             "build_cloud" => {
                 let build = modules.build_cloud.active().expect("selected build_cloud");
                 row.actor = Actor::Copilot;
+                row.agent_state(build.workflow_enabled, build.staged);
                 if !build.assignment_enabled {
                     row.output = "Assignment off".into();
                     row.trigger.push_str(" (assignment off)");
                 }
-                row.agent_state(build.workflow_enabled, build.staged);
             }
             "ci" if modules.ci.management() == CiManagement::Existing => {
                 row.actor = Actor::Automation("Existing CI");

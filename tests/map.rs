@@ -195,6 +195,31 @@ fn configured_agent_inputs_and_gates_follow_the_selected_settings() {
 }
 
 #[test]
+fn disabled_assignment_takes_precedence_over_staging() {
+    let mut config = FactoryConfig::from_toml(FULL).unwrap();
+    let build = config.modules.build_cloud.as_mut().unwrap();
+    build.staged = true;
+    build.assignment_enabled = false;
+    let text = map(&shared_config::document(&config), &[]);
+    let row = text
+        .lines()
+        .find(|line| line.contains("Build-cloud"))
+        .unwrap();
+    assert!(row.contains("Assignment off"), "{row}");
+}
+
+#[test]
+fn inspecting_bootstrap_selection_does_not_authorize_release_preparation() {
+    let mut config = FactoryConfig::from_toml(FULL).unwrap();
+    config.toolchain.acme.bootstrap = true;
+    config.toolchain.acme.version = "HEAD".into();
+    let text = map(&shared_config::document(&config), &[]);
+    assert!(text.contains("Changie") && text.contains("cargo-dist"));
+    let error = acme::render::build_render_plan(&config).unwrap_err();
+    assert!(error.to_string().contains("non-bootstrap"));
+}
+
+#[test]
 fn invalid_config_missing_provider_and_unknown_module_fail_without_partial_output() {
     let mut config = FactoryConfig::from_toml(FULL).unwrap();
     config.modules.spec.disable();

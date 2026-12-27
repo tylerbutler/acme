@@ -813,30 +813,17 @@ fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanErro
             ));
         }
     }
-    let acme = &config.toolchain.acme;
-    if acme.bootstrap
-        && config.modules.release.enabled()
-        && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
-        && config
-            .modules
-            .release_intent
-            .as_ref()
-            .is_some_and(|module| {
-                module.enabled
-                    && module.implementation()
-                        == crate::config::ReleaseIntentImplementation::Changie
-            })
-    {
-        return Err(RenderPlanError(
-            "cargo-dist release preparation requires a concrete non-bootstrap Acme pin".into(),
-        ));
-    }
     Ok(())
 }
 
 pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     validate_module_settings(config)?;
     let acme = &config.toolchain.acme;
+    if acme.bootstrap && release_preparation_enabled(config) {
+        return Err(RenderPlanError(
+            "cargo-dist release preparation requires a concrete non-bootstrap Acme pin".into(),
+        ));
+    }
     if !acme.bootstrap && acme.version != env!("CARGO_PKG_VERSION") {
         return Err(RenderPlanError(format!(
             "acme.toolchain.acme.version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
