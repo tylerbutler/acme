@@ -137,6 +137,7 @@ fn migrate_toolchain_pin_records(
     let mut native = None;
     for claim in old {
         if !MISE_CONFIGS.contains(&claim.path.as_str())
+            || mode == MiseManagement::Managed && claim.owner == "toolchain"
             || !matches!(
                 claim.owner.as_str(),
                 "release_intent" | "release" | "toolchain"
@@ -197,6 +198,7 @@ fn required(root: &Path, path: &str) -> Result<Vec<u8>, SyncError> {
 }
 
 fn module_claims(
+    config: &FactoryConfig,
     root: &Path,
     init: bool,
     versions: &BTreeMap<String, semver::Version>,
@@ -208,48 +210,23 @@ fn module_claims(
             .ok_or_else(|| SyncError(format!("missing resolved dependency {tool}")))
     };
     let mut claims = Vec::new();
-    let mut mise_path = None;
-    for name in ["changie", "trellis"]
-        .into_iter()
-        .filter(|name| versions.contains_key(*name))
-    {
-        let (path, doc) =
-            crate::release_intent::read_mise(root, &BTreeMap::new()).map_err(SyncError)?;
-        mise_path = Some(path);
-        let version = version(name)?;
-        let key = if name == "trellis" && doc.get("tools").and_then(|v| v.get(TRELLIS)).is_some() {
-            if doc["tools"].get(name).is_some() {
-                return Err(SyncError(
-                    "mise config must not define both trellis tool identifiers".into(),
-                ));
+    if config.modules.toolchain.enabled() {
+        let mise =
+            crate::toolchain::plan_mise(root, crate::toolchain::MiseManagement::Managed, versions)?;
+        if let Some(path) = mise.path {
+            for (key, version) in mise.pins {
+                let name = if key == TRELLIS { "trellis" } else { &key };
+                claims.push(Claim {
+                    owner: "toolchain".into(),
+                    setting: Some(name.into()),
+                    path: path.clone(),
+                    key: vec!["tools".into(), key],
+                    last_value: version.to_string().into(),
+                });
             }
-            TRELLIS
-        } else {
-            name
-        };
-        claims.push(Claim {
-            owner: "release_intent".into(),
-            setting: Some(name.into()),
-            path: path.into(),
-            key: vec!["tools".into(), key.into()],
-            last_value: version.into(),
-        });
+        }
     }
     if versions.contains_key("cargo-dist") {
-        if mise_path.is_none() {
-            mise_path = crate::release_intent::read_optional_mise(root, &BTreeMap::new())
-                .map_err(SyncError)?
-                .map(|(path, _)| path);
-        }
-        if let Some(path) = mise_path {
-            claims.push(Claim {
-                owner: "release".into(),
-                setting: Some("cargo-dist".into()),
-                path: path.into(),
-                key: vec!["tools".into(), "cargo-dist".into()],
-                last_value: Value::from(version("cargo-dist")?),
-            });
-        }
         if read_regular(&root.join(DIST))?.is_none() {
             let cargo = required(root, CARGO)?;
             let doc = document(
@@ -417,8 +394,18 @@ pub fn plan(
     init_source: Option<&Path>,
     versions: &BTreeMap<String, semver::Version>,
 ) -> Result<Plan, SyncError> {
-    let mut claims = module_claims(root, init_source.is_some(), versions)?;
+    let mode = if config.modules.toolchain.enabled() {
+        crate::toolchain::MiseManagement::Managed
+    } else {
+        crate::toolchain::MiseManagement::Unmanaged
+    };
+    let migrated = migrate_toolchain_pin_records(root, old, mode)?;
+    let mut claims = module_claims(config, root, init_source.is_some(), versions)?;
     let verify = add_project_claims(config, &mut claims)?;
+    if mode == crate::toolchain::MiseManagement::Unmanaged {
+        reject_relinquished_overlaps(old, &claims, &verify)?;
+    }
+    let old = migrated.as_slice();
     let mut plan = Plan::default();
     let paths: BTreeSet<_> = claims.iter().chain(old).map(|c| c.path.as_str()).collect();
     let mut names = BTreeSet::new();
@@ -426,33 +413,18 @@ pub fn plan(
     let active = source.and_then(|p| p.canonicalize().ok());
     for path in paths {
         let file = root.join(path);
-        if !names.insert(path.to_lowercase())
-            || whole.iter().any(|name| name.eq_ignore_ascii_case(path))
-            || source == Some(file.as_path())
-            || active
-                .as_ref()
-                .is_some_and(|p| file.canonicalize().as_ref().is_ok_and(|f| f == p))
-        {
-            return Err(SyncError(format!(
-                "conflicting setting ownership at {path}"
-            )));
-        }
-        let before = read_regular(&file)?;
-        #[cfg(unix)]
-        if before.is_some() {
-            use std::os::unix::fs::MetadataExt;
-            let metadata = file
-                .metadata()
-                .map_err(|e| SyncError(format!("{path}: {e}")))?;
-            if metadata.nlink() > 1 {
-                return Err(SyncError(format!(
-                    "alternate names for setting file {path}"
-                )));
-            }
-        }
+        let before = setting_input(&file, path, &mut names, whole, source, active.as_deref())?;
         let mut text = match &before {
             Some(bytes) => String::from_utf8(bytes.clone())
                 .map_err(|_| SyncError(format!("invalid UTF-8 in {path}")))?,
+            None if MISE_CONFIGS.contains(&path)
+                && config.modules.toolchain.enabled()
+                && claims
+                    .iter()
+                    .any(|claim| claim.path == path && claim.owner == "toolchain") =>
+            {
+                String::new()
+            }
             None if path == DIST
                 && init_source.is_some()
                 && claims
@@ -512,7 +484,70 @@ pub fn plan(
             plan.after.insert(path.into(), text.into_bytes());
         }
     }
+    crate::toolchain::plan_mise_with_settings(
+        root,
+        crate::toolchain::MiseManagement::Unmanaged,
+        versions,
+        &plan.after,
+    )?;
     Ok(plan)
+}
+
+fn reject_relinquished_overlaps(
+    old: &[Claim],
+    claims: &[Claim],
+    verify: &Targets,
+) -> Result<(), SyncError> {
+    for pin in old
+        .iter()
+        .filter(|claim| claim.owner != "project" && MISE_CONFIGS.contains(&claim.path.as_str()))
+    {
+        if claims.iter().any(|claim| {
+            claim.owner == "project"
+                && !verify.contains(&(claim.path.clone(), claim.key.clone()))
+                && claim.path == pin.path
+                && (claim.key.starts_with(&pin.key) || pin.key.starts_with(&claim.key))
+        }) {
+            return Err(SyncError(format!(
+                "project setting overlaps relinquished pin {}:{:?}; complete a separate ownership handoff before managing this pin",
+                pin.path, pin.key
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn setting_input(
+    file: &Path,
+    path: &str,
+    names: &mut BTreeSet<String>,
+    whole: &BTreeSet<String>,
+    source: Option<&Path>,
+    active: Option<&Path>,
+) -> Result<Option<Vec<u8>>, SyncError> {
+    if !names.insert(path.to_lowercase())
+        || whole.iter().any(|name| name.eq_ignore_ascii_case(path))
+        || source == Some(file)
+        || active.is_some_and(|p| file.canonicalize().as_ref().is_ok_and(|f| f == p))
+    {
+        return Err(SyncError(format!(
+            "conflicting setting ownership at {path}"
+        )));
+    }
+    let before = read_regular(file)?;
+    #[cfg(unix)]
+    if before.is_some() {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file
+            .metadata()
+            .map_err(|e| SyncError(format!("{path}: {e}")))?;
+        if metadata.nlink() > 1 {
+            return Err(SyncError(format!(
+                "alternate names for setting file {path}"
+            )));
+        }
+    }
+    Ok(before)
 }
 
 #[cfg(test)]
@@ -618,6 +653,42 @@ mod toolchain_tests {
         assert!(
             migrate_toolchain_pin_records(&root.0, &records, MiseManagement::Unmanaged).is_err()
         );
+    }
+
+    #[test]
+    fn toolchain_disable_rejects_overlapping_project_pin_claims() {
+        let root = Root::new();
+        let source = "# Keep native pins and comments\n[tools]\nchangie = \"1.27.0\"\n";
+        fs::write(root.0.join("mise.toml"), source).unwrap();
+        for (key, value) in [
+            ("tools.changie", "'1.27.0'"),
+            ("tools", "{ changie = '1.27.0' }"),
+        ] {
+            let config = FactoryConfig::from_toml(&format!(
+                "[acme]\nschema_version = 2\nversion = '{}'\nrepository = 'owner/project'\n\
+                 [acme.modules]\n[[acme.settings]]\nfile = 'mise.toml'\nkey = '{key}'\nmode = 'managed'\nvalue = {value}\n",
+                env!("CARGO_PKG_VERSION")
+            )).unwrap();
+            let error = plan(
+                &config,
+                &root.0,
+                &[pin("toolchain")],
+                &BTreeSet::new(),
+                None,
+                &BTreeMap::new(),
+            )
+            .err()
+            .expect("project pin claim must require a separate handoff")
+            .to_string();
+            assert!(
+                error.contains("overlap") && error.contains("handoff"),
+                "{error}"
+            );
+            assert_eq!(
+                fs::read_to_string(root.0.join("mise.toml")).unwrap(),
+                source
+            );
+        }
     }
 
     #[test]

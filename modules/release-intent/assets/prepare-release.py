@@ -40,18 +40,20 @@ def read_document(root, relative):
 def approved_pins(root, config_path):
     try:
         config = read_document(root, config_path)["acme"]
-        if type(config["schema_version"]) is not int or config["schema_version"] != 1:
-            raise CheckError("acme.schema_version must be 1; follow the manual migration guide")
-        pin = config["toolchain"]["acme"]
-        bootstrap, version = pin["bootstrap"], pin["version"]
-        if set(pin) != {"bootstrap", "version"}:
-            raise CheckError("acme.toolchain.acme accepts only bootstrap and version")
+        if type(config["schema_version"]) is not int or config["schema_version"] != 2:
+            raise CheckError("acme.schema_version must be 2; follow the manual migration guide")
+        if set(config) - {"schema_version", "version", "repository", "modules",
+                          "coordinator", "github", "settings"}:
+            raise CheckError("unknown acme settings; follow the schema-2 migration guide")
+        version = config["version"]
         channel = read_document(root, "rust-toolchain.toml")["toolchain"]["channel"]
     except (KeyError, TypeError) as error:
-        raise CheckError("missing or invalid Acme v1 pin or Rust channel") from error
-    if bootstrap is not False:
-        raise CheckError("release preparation checks do not support bootstrap mode")
+        raise CheckError("missing or invalid Acme root version or Rust channel") from error
     if not isinstance(version, str) or not VERSION.fullmatch(version):
+        raise CheckError("requires a concrete released Acme pin")
+    prerelease = version.split("+", 1)[0].partition("-")[2]
+    if any(part.isdigit() and len(part) > 1 and part.startswith("0")
+           for part in prerelease.split(".")):
         raise CheckError("requires a concrete released Acme pin")
     if not isinstance(channel, str) or not CHANNEL.fullmatch(channel):
         raise CheckError("requires a pinned stable Rust channel")

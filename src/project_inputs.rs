@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
-pub(crate) struct RustProjectInputs {
+pub struct RustProjectInputs {
     pub has_library: bool,
     pub binary_targets: Vec<PathBuf>,
     pub toolchain: LibraryInputs,
 }
 
-pub(crate) fn read_rust_project_inputs(
+pub fn read_rust_project_inputs(
     root: &Path,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<RustProjectInputs, SyncError> {
@@ -24,14 +24,14 @@ pub(crate) fn read_rust_project_inputs(
     })
 }
 
-pub(crate) fn preflight_rust_ci(
+pub fn preflight_rust_ci(
     root: &Path,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<RustProjectInputs, SyncError> {
     read_rust_project_inputs(root, settings)
 }
 
-pub(crate) fn preflight_gleam_ci(
+pub fn preflight_gleam_ci(
     root: &Path,
     implementation: CiImplementation,
     settings: &BTreeMap<String, Vec<u8>>,
@@ -101,8 +101,79 @@ mod tests {
     }
 
     #[test]
+    fn mixed_rust_inputs_preserve_inferred_library_examples() {
+        let project = Project::rust(true);
+        let manifest = project.0.join("Cargo.toml");
+        let contents = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            manifest,
+            format!("{contents}\n[[example]]\nname = \"demo\"\n"),
+        )
+        .unwrap();
+        fs::create_dir(project.0.join("examples")).unwrap();
+        fs::write(project.0.join("examples/demo.rs"), "fn main() {}\n").unwrap();
+        let inputs = preflight_rust_ci(&project.0, &BTreeMap::new()).unwrap();
+        assert!(inputs.has_library);
+        assert_eq!(inputs.binary_targets, vec![PathBuf::from("src/main.rs")]);
+    }
+
+    #[test]
+    fn generated_rust_cli_leaves_cargo_compatibility_to_cargo() {
+        let project = Project::rust(true);
+        fs::remove_file(project.0.join("src/lib.rs")).unwrap();
+        fs::remove_file(project.0.join("Cargo.lock")).unwrap();
+        fs::write(
+            project.0.join("Cargo.toml"),
+            "[package]\nname = \"native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        let inputs = preflight_rust_ci(&project.0, &BTreeMap::new()).unwrap();
+        assert!(!inputs.has_library);
+        assert_eq!(inputs.binary_targets, vec![PathBuf::from("src/main.rs")]);
+        assert_eq!(inputs.toolchain.channel, "1.90");
+    }
+
+    #[test]
+    fn generated_rust_ci_preserves_explicit_library_targets() {
+        let project = Project::rust(false);
+        fs::rename(
+            project.0.join("src/lib.rs"),
+            project.0.join("src/native.rs"),
+        )
+        .unwrap();
+        fs::write(
+            project.0.join("Cargo.toml"),
+            "[package]\nname = \"native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [lib]\npath = \"src/native.rs\"\n",
+        )
+        .unwrap();
+        let inputs = preflight_rust_ci(&project.0, &BTreeMap::new()).unwrap();
+        assert!(inputs.has_library);
+        assert!(inputs.binary_targets.is_empty());
+    }
+
+    #[test]
     fn rust_ci_uses_native_toolchain_without_fallback() {
         let project = Project::rust(true);
+        fs::remove_file(project.0.join("rust-toolchain.toml")).unwrap();
+        let error = preflight_rust_ci(&project.0, &BTreeMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("rust-toolchain.toml"), "{error}");
+    }
+
+    #[test]
+    fn library_inferred_targets_keep_the_missing_toolchain_diagnostic() {
+        let project = Project::rust(false);
+        let manifest = project.0.join("Cargo.toml");
+        let contents = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            manifest,
+            format!("{contents}\n[[example]]\nname = \"demo\"\n"),
+        )
+        .unwrap();
+        fs::create_dir(project.0.join("examples")).unwrap();
+        fs::write(project.0.join("examples/demo.rs"), "fn main() {}\n").unwrap();
         fs::remove_file(project.0.join("rust-toolchain.toml")).unwrap();
         let error = preflight_rust_ci(&project.0, &BTreeMap::new())
             .unwrap_err()

@@ -51,18 +51,19 @@ pub(super) fn outputs(
             inputs: TemplateInputs::Labels { labels },
         });
     }
-    if let Some(policy) = config
-        .github
-        .as_ref()
-        .and_then(|github| github.issue_forms.as_ref())
+    if let Some(blank_issues_enabled) = config
+        .modules
+        .issue_forms
+        .active()
+        .and_then(|forms| forms.blank_issues_enabled)
     {
         outputs.push(PlannedOutput {
             tool_versions: tool_versions.clone(),
-            module: OWNER.into(),
+            module: "issue-forms".into(),
             path: CHOOSER,
             template: b"",
             inputs: TemplateInputs::IssueFormPolicy {
-                blank_issues_enabled: policy.blank_issues_enabled,
+                blank_issues_enabled,
             },
         });
     }

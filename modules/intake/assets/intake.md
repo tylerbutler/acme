@@ -4,7 +4,6 @@ on:
   issues:
     types: [opened]
   roles: [admin]
-if: vars.ACME_AGENT_WORKFLOWS_ENABLED == 'true'
 permissions:
   contents: read
   issues: read
@@ -38,7 +37,6 @@ safe-outputs:
       id: copilot
       env:
         GH_AW_MODEL_FALLBACK: ${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'auto' }}
-  staged: false
   add-labels:
     allowed: [needs-spec, bug, idea]
     max: 1

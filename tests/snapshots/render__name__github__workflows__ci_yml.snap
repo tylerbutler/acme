@@ -1,0 +1,6 @@
+---
+source: tests/render.rs
+expression: bytes.to_vec()
+extension: txt
+snapshot_kind: binary
+---

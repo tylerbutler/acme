@@ -5,6 +5,7 @@ use acme::{ConfigError, FactoryConfig, config::factory_schema};
 use serde_json::Value;
 
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
+const EXISTING: &str = include_str!("fixtures/factory-v2-no-agents.toml");
 
 #[test]
 fn form_policy_and_retired_label_selection_agree_with_the_schema() {
@@ -14,7 +15,7 @@ fn form_policy_and_retired_label_selection_agree_with_the_schema() {
         ("blank_issues_enabled = false", true),
         ("blank_issues_enabled = 'false'", false),
         ("blank_issues_enabled = 0", false),
-        ("", false),
+        ("", true),
         ("blank_issues_enabled = false\nunknown = true", false),
     ] {
         let input = FACTORY.replace("blank_issues_enabled = false", replacement);
@@ -96,12 +97,17 @@ fn release_intent_uses_module_pins_and_rejects_retired_settings() {
         (
             "changie",
             "trellis",
-            "version_files = ['Cargo.toml:package.version']",
+            "pr_title_template = 'chore: release {version}'",
         ),
         ("trellis", "changie", "release_mode = 'hex'"),
     ] {
         let base = format!(
-            "{FACTORY}\n[acme.modules.release_intent]\nenabled = true\nimplementation = '{tool}'\n[acme.modules.release_intent.{tool}]\n{fields}"
+            "{FACTORY}\n[acme.modules.release_intent]\nenabled = true\nimplementation = '{tool}'\n{}{fields}",
+            if tool == "trellis" {
+                "[acme.modules.release_intent.trellis]\n"
+            } else {
+                ""
+            }
         );
         FactoryConfig::from_toml(&base).unwrap();
         assert!(validator.is_valid(&toml::from_str::<Value>(&base).unwrap()));
@@ -127,72 +133,6 @@ fn release_intent_uses_module_pins_and_rejects_retired_settings() {
                 "{setting}"
             );
         }
-    }
-}
-
-#[test]
-fn bootstrap_metadata_is_optional_but_present_tables_remain_strict() {
-    let schema = serde_json::to_value(factory_schema()).unwrap();
-    let validator = jsonschema::validator_for(&schema).unwrap();
-    let original: toml::Value = toml::from_str(FACTORY).unwrap();
-    let metadata = original["acme"]["bootstrap"].clone();
-
-    for present in [true, false] {
-        let mut document = original.clone();
-        if !present {
-            document["acme"].as_table_mut().unwrap().remove("bootstrap");
-        }
-        let input = toml::to_string(&document).unwrap();
-        let config = FactoryConfig::from_toml(&input).unwrap();
-        assert!(validator.is_valid(&serde_json::to_value(&document).unwrap()));
-        assert_eq!(config.bootstrap.is_some(), present);
-        let serialized = serde_json::to_value(&config).unwrap();
-        if present {
-            assert_eq!(
-                serialized["bootstrap"],
-                serde_json::to_value(&metadata).unwrap()
-            );
-        } else {
-            assert!(serialized.get("bootstrap").is_none());
-            assert!(
-                toml::from_str::<toml::Value>(&toml::to_string(&config).unwrap())
-                    .unwrap()
-                    .get("bootstrap")
-                    .is_none()
-            );
-        }
-    }
-
-    let mut invalid = vec![toml::Value::Table(toml::Table::new()), false.into()];
-    for (field, wrong_type) in [
-        ("milestone", false.into()),
-        ("golden_source", false.into()),
-        ("live_loop_verified", "true".into()),
-        ("deferred", "later".into()),
-        ("deferred", toml::Value::Array(vec![1.into()])),
-    ] {
-        let mut partial = metadata.clone();
-        partial.as_table_mut().unwrap().remove(field);
-        invalid.push(partial);
-        let mut wrong = metadata.clone();
-        wrong[field] = wrong_type;
-        invalid.push(wrong);
-    }
-    let mut unknown = metadata;
-    unknown
-        .as_table_mut()
-        .unwrap()
-        .insert("unknown".into(), true.into());
-    invalid.push(unknown);
-    for metadata in invalid {
-        let mut document = original.clone();
-        document["acme"]["bootstrap"] = metadata;
-        let input = toml::to_string(&document).unwrap();
-        assert!(FactoryConfig::from_toml(&input).is_err(), "{input}");
-        assert!(
-            !validator.is_valid(&serde_json::to_value(&document).unwrap()),
-            "{input}"
-        );
     }
 }
 
@@ -252,35 +192,14 @@ fn release_fields_are_optional_typed_and_deny_unknown_in_rust_and_schema() {
     }
     let selected = FACTORY.replace(
         "[acme.modules.release]\nenabled = false",
-        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release\"",
+        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"",
     );
-    for (profile, languages) in [
-        ("cli", vec!["rust"]),
-        ("library", vec!["rust"]),
-        ("cli", vec!["rust", "rust"]),
-        ("cli", vec!["gleam"]),
-        ("cli", vec![]),
-    ] {
-        let mut input: toml::Value = toml::from_str(&selected).unwrap();
-        input["acme"]["profile"] = toml::Value::String(profile.into());
-        input["acme"]["languages"] = toml::Value::Array(
-            languages
-                .into_iter()
-                .map(|language| toml::Value::String(language.into()))
-                .collect(),
-        );
-        assert_schema_and_rust_agree(&schema, &toml::to_string(&input).unwrap());
-    }
-    let with_bypass = selected.replace(
-        "[acme.bootstrap]",
-        "[acme.github.ruleset]\nbypass_actors = [{ actor_type = \"Team\", actor_id = 1, bypass_mode = \"always\" }]\n\n[acme.bootstrap]",
+    let with_bypass = format!(
+        "{selected}\n[acme.github.ruleset]\nbypass_actors = [{{ actor_type = \"Team\", actor_id = 1, bypass_mode = \"always\" }}]\n"
     );
     assert_schema_and_rust_agree(&schema, &with_bypass);
     assert!(FactoryConfig::from_toml(&with_bypass).is_err());
-    let with_empty_bypass = selected.replace(
-        "[acme.bootstrap]",
-        "[acme.github.ruleset]\nbypass_actors = []\n\n[acme.bootstrap]",
-    );
+    let with_empty_bypass = format!("{selected}\n[acme.github.ruleset]\nbypass_actors = []\n");
     assert_schema_and_rust_agree(&schema, &with_empty_bypass);
     assert!(FactoryConfig::from_toml(&with_empty_bypass).is_ok());
 }
@@ -379,24 +298,23 @@ fn github_settings_are_optional_but_their_optional_values_are_not_nullable() {
 fn schema_and_rust_reject_the_same_parsed_toml_contract_errors() {
     let schema = serde_json::to_value(factory_schema()).expect("schema should serialize");
 
-    let coordinator = FACTORY.replace(
-        "[acme.bootstrap]",
-        "[acme.coordinator]\nautomatic_dispatch = true\nmax_active_tasks = 2\nmax_assignments_per_reconciliation = 1\nmax_attempts = 3\n\n[acme.bootstrap]",
+    let coordinator = format!(
+        "{FACTORY}\n[acme.coordinator]\nautomatic_dispatch = true\nmax_active_tasks = 2\nmax_assignments_per_reconciliation = 1\nmax_attempts = 3\n"
     );
     assert_schema_and_rust_agree(&schema, &coordinator);
 
-    let unsupported_version = FACTORY.replace("schema_version = 1", "schema_version = 0");
+    let unsupported_version = FACTORY.replace("schema_version = 2", "schema_version = 0");
     assert_schema_and_rust_agree(&schema, &unsupported_version);
     assert!(FactoryConfig::from_toml(&unsupported_version).is_err());
 
     let unknown_nested_field = FACTORY.replace(
-        "[acme.modules.review]\nenabled = false",
-        "[acme.modules.review]\nenabled = false\nunknown = true",
+        "[acme.modules.issue_forms]\nenabled = true",
+        "[acme.modules.issue_forms]\nenabled = true\nunknown = true",
     );
     assert_schema_and_rust_agree(&schema, &unknown_nested_field);
     assert!(FactoryConfig::from_toml(&unknown_nested_field).is_err());
 
-    let wrong_type = FACTORY.replace("solo = true", "solo = \"true\"");
+    let wrong_type = FACTORY.replace("repository = \"tylerbutler/acme\"", "repository = true");
     assert_schema_and_rust_agree(&schema, &wrong_type);
     assert!(FactoryConfig::from_toml(&wrong_type).is_err());
 
@@ -491,18 +409,15 @@ fn github_string_schema_matches_rust_unicode_edges_and_limits_integer_ids() {
         ("main\u{2028}suffix", true),
     ] {
         let name = toml::Value::String(name.to_owned());
-        let input = FACTORY.replace(
-            "[acme.bootstrap]",
-            &format!("[acme.github.ruleset]\nname = {name}\n\n[acme.bootstrap]"),
-        );
+        let input = format!("{FACTORY}\n[acme.github.ruleset]\nname = {name}\n");
         assert_schema_and_rust_agree(&schema, &input);
         assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid, "{name}");
     }
 
     let maximum = shared_config::with_settings(
-        FACTORY,
+        EXISTING,
         &format!(
-            "[acme.modules.ci]\nrequired_checks = [{{ context = \"CI\", integration_id = {} }}]\n[acme.github.ruleset]\nbypass_actors = [{{ actor_type = \"Integration\", actor_id = {}, bypass_mode = \"pull_request\" }}]",
+            "[acme.modules.ci]\nchecks = [{{ context = \"CI\", integration_id = {} }}]\n[acme.github.ruleset]\nbypass_actors = [{{ actor_type = \"Integration\", actor_id = {}, bypass_mode = \"pull_request\" }}]",
             i64::MAX,
             i64::MAX
         ),
@@ -510,17 +425,16 @@ fn github_string_schema_matches_rust_unicode_edges_and_limits_integer_ids() {
     assert_schema_and_rust_agree(&schema, &maximum);
     assert!(FactoryConfig::from_toml(&maximum).is_ok());
 
-    let zero_actor_id = FACTORY.replace(
-        "[acme.bootstrap]",
-        "[acme.github.ruleset]\nbypass_actors = [{ actor_type = \"Integration\", actor_id = 0, bypass_mode = \"pull_request\" }]\n\n[acme.bootstrap]",
+    let zero_actor_id = format!(
+        "{FACTORY}\n[acme.github.ruleset]\nbypass_actors = [{{ actor_type = \"Integration\", actor_id = 0, bypass_mode = \"pull_request\" }}]\n"
     );
     assert_schema_and_rust_agree(&schema, &zero_actor_id);
     assert!(FactoryConfig::from_toml(&zero_actor_id).is_err());
 
     let validator = jsonschema::validator_for(&schema).unwrap();
     let mut overflow_integration_id =
-        serde_json::to_value(toml::from_str::<toml::Value>(FACTORY).unwrap()).unwrap();
-    overflow_integration_id["acme"]["modules"]["ci"]["required_checks"] = serde_json::json!([
+        serde_json::to_value(toml::from_str::<toml::Value>(EXISTING).unwrap()).unwrap();
+    overflow_integration_id["acme"]["modules"]["ci"]["checks"] = serde_json::json!([
         {
             "context": "CI",
             "integration_id": 9_223_372_036_854_775_808u64
@@ -570,12 +484,9 @@ fn github_name_schema_matches_rust_for_every_unicode_whitespace_and_control_char
             (format!("name{character}"), false),
             (format!("na{character}me"), !character.is_control()),
         ] {
-            let input = FACTORY.replace(
-                "[acme.bootstrap]",
-                &format!(
-                    "[acme.github.ruleset]\nname = {}\n\n[acme.bootstrap]",
-                    toml::Value::String(name.clone())
-                ),
+            let input = format!(
+                "{FACTORY}\n[acme.github.ruleset]\nname = {}\n",
+                toml::Value::String(name.clone())
             );
             let config_valid = FactoryConfig::from_toml(&input).is_ok();
             let raw: toml::Value = toml::from_str(&input).unwrap();
@@ -604,18 +515,22 @@ fn malformed_toml_remains_a_toml_parser_error() {
 fn ci_step_names_are_required_strings_in_rust_and_schema() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
-    raw["acme"]["modules"]["ci"]
+    raw["acme"]["modules"]["ci"]["steps"]
+        .as_array_mut()
+        .unwrap()[0]
         .as_table_mut()
         .unwrap()
-        .remove("step_names");
+        .remove("name");
     let missing = toml::to_string(&raw).unwrap();
     assert_schema_and_rust_agree(&schema, &missing);
     assert!(FactoryConfig::from_toml(&missing).is_err());
 
-    raw["acme"]["modules"]["ci"].as_table_mut().unwrap().insert(
-        "step_names".to_owned(),
-        toml::Value::Array(vec![toml::Value::Integer(1)]),
-    );
+    raw["acme"]["modules"]["ci"]["steps"]
+        .as_array_mut()
+        .unwrap()[0]
+        .as_table_mut()
+        .unwrap()
+        .insert("name".into(), toml::Value::Integer(1));
     let wrong_type = toml::to_string(&raw).unwrap();
     assert_schema_and_rust_agree(&schema, &wrong_type);
     assert!(FactoryConfig::from_toml(&wrong_type).is_err());
@@ -634,8 +549,8 @@ fn ci_management_is_optional_and_typed_in_rust_and_schema() {
         if mode.as_str() == Some("existing") {
             let ci = raw["acme"]["modules"]["ci"].as_table_mut().unwrap();
             ci.remove("implementation");
-            ci.insert("commands".into(), Vec::<String>::new().into());
-            ci.insert("step_names".into(), Vec::<String>::new().into());
+            ci.remove("steps");
+            ci.insert("checks".into(), vec!["CI"].into());
         }
         raw["acme"]["modules"]["ci"]
             .as_table_mut()
@@ -656,15 +571,13 @@ fn ci_management_is_optional_and_typed_in_rust_and_schema() {
 }
 
 #[test]
-fn schema_accepts_open_gleam_profile_strings_and_strict_nested_fields() {
+fn existing_ci_requires_explicit_checks_and_rejects_unknown_fields() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     let mut raw: toml::Value = toml::from_str(FACTORY).unwrap();
-    raw["acme"]["profile"] = "library".into();
-    raw["acme"]["languages"] = toml::Value::Array(vec!["gleam".into()]);
     let ci = raw["acme"]["modules"]["ci"].as_table_mut().unwrap();
     ci.remove("implementation");
-    ci.insert("commands".into(), Vec::<String>::new().into());
-    ci.insert("step_names".into(), Vec::<String>::new().into());
+    ci.remove("steps");
+    ci.insert("checks".into(), vec!["CI"].into());
     raw["acme"]["modules"]["ci"]
         .as_table_mut()
         .unwrap()
@@ -770,7 +683,6 @@ fn optional_models_preserve_omission_types_and_length_limits() {
             .build_cloud
             .as_ref()
             .unwrap()
-            .engine
             .builder_model
             .as_str(),
         "gpt-6.1-sol"
@@ -837,7 +749,7 @@ fn schema_and_rust_reject_acme_version_and_nested_contract_errors() {
     for version in ["-1", "'0'", "0", "false"] {
         let input = format!(
             "schema_version = 1\n{}",
-            FACTORY.replace("schema_version = 1", &format!("schema_version = {version}"))
+            FACTORY.replace("schema_version = 2", &format!("schema_version = {version}"))
         );
         assert_schema_and_rust_agree(&schema, &input);
         assert!(FactoryConfig::from_toml(&input).is_err());
@@ -846,7 +758,7 @@ fn schema_and_rust_reject_acme_version_and_nested_contract_errors() {
     for input in [
         format!(
             "schema_version = 1\n{}",
-            FACTORY.replace("schema_version = 1\n", "")
+            FACTORY.replace("schema_version = 2\n", "")
         ),
         FACTORY.replace("[acme]", "[acme]\nunknown = true"),
         FACTORY.replace("[acme.modules.ci]", "[acme.modules.ci]\nenabeld = true"),

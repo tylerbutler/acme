@@ -374,7 +374,14 @@ pub(crate) fn prepare(
     }
     let before = read_regular(&root.join(RECORD))?;
     if let Some(bytes) = &before {
-        parse_previous(bytes, &definition, config.profile == "library")?;
+        parse_previous(
+            bytes,
+            &definition,
+            definition
+                .generation_options
+                .iter()
+                .any(|argument| argument == "--tag"),
+        )?;
     }
     let planned = |path: &str| {
         settings.get(path).filter(|_| {

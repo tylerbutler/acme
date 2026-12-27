@@ -403,7 +403,7 @@ fn retirement_declarations_do_not_enter_render_plans() {
         "../../../tests/fixtures/factory-no-release.toml"
     ))
     .unwrap();
-    config.toolchain.acme.version = env!("CARGO_PKG_VERSION").to_owned();
+    config.version = env!("CARGO_PKG_VERSION").to_owned();
     let original = build_render_plan(&config).unwrap();
     let mut catalog = builtin_modules().to_vec();
     catalog[0].retired_paths = &[OLD];

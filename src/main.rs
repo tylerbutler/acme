@@ -54,7 +54,7 @@ fn doctor(config_path: &Path, compiled_inputs: Option<&Path>, fix: bool) -> Resu
     let root =
         env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
     let report = if fix {
-        let checkout = if supports_doctor_fix(&config) {
+        let checkout = if supports_doctor_fix(&config, &root) {
             checkout_repository(&root)?
         } else {
             None

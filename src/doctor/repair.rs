@@ -44,8 +44,13 @@ pub fn run_doctor_fix(
 }
 
 #[must_use]
-pub fn supports_doctor_fix(config: &FactoryConfig) -> bool {
+pub fn supports_doctor_fix(config: &FactoryConfig, root: &Path) -> bool {
     unsupported_fix_reason(config).is_none()
+        && crate::render::validate_config(config).is_ok()
+        && matches!(
+            crate::presets::preflight_ci_with_settings(config, root, &BTreeMap::new()),
+            Ok((crate::presets::Preset::RustCli, _))
+        )
 }
 
 /// Apply only existing settings repairs, then check fresh state with the same review inputs.
@@ -64,6 +69,26 @@ pub fn run_doctor_fix_with_compiled_inputs(
     if let Some(reason) = unsupported_fix_reason(config) {
         plan_failure(&mut report, reason);
         return report;
+    }
+    let native = crate::render::validate_config(config)
+        .map_err(|error| error.to_string())
+        .and_then(|_| {
+            crate::presets::preflight_ci_with_settings(config, root, &BTreeMap::new())
+                .map_err(|error| error.to_string())
+        });
+    match native {
+        Ok((crate::presets::Preset::RustCli, _)) => {}
+        Ok(_) => {
+            plan_failure(
+                &mut report,
+                "doctor --fix supports only generated Rust CI with supported binary targets; apply reviewed changes to library or non-Rust projects manually.",
+            );
+            return report;
+        }
+        Err(error) => {
+            plan_failure(&mut report, &error);
+            return report;
+        }
     }
     if split_repository(&config.repository).is_none()
         || checkout.is_some_and(|repository| !repository.eq_ignore_ascii_case(&config.repository))
@@ -167,12 +192,16 @@ fn unsupported_fix_reason(config: &FactoryConfig) -> Option<&'static str> {
             "doctor --fix does not support configurable repository or ruleset settings; run read-only acme doctor and apply reviewed settings changes manually.",
         );
     }
-    if config.profile == "library"
-        || config.languages != ["rust"]
-        || config.modules.ci.management() == crate::config::CiManagement::Existing
+    if !config.modules.ci.enabled()
+        || config
+            .modules
+            .ci
+            .as_ref()
+            .and_then(crate::config::CiModuleConfig::implementation)
+            != Some(crate::config::CiImplementation::Rust)
     {
         return Some(
-            "doctor --fix does not support library presets, non-Rust configs, or existing CI mode; run read-only acme doctor and apply reviewed settings changes manually.",
+            "doctor --fix requires enabled generated Rust CI; run read-only acme doctor and apply reviewed settings changes manually.",
         );
     }
     None

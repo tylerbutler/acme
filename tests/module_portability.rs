@@ -4,6 +4,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "support/config_document.rs"]
+mod config_document;
+#[path = "support/native_project.rs"]
+mod native_project;
+
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -34,8 +39,7 @@ fn base_document() -> toml::Value {
         .as_table_mut()
         .unwrap()
         .remove("issue_forms");
-    doc["acme"]["toolchain"]["acme"]["bootstrap"] = false.into();
-    doc["acme"]["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
+    doc["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
     doc["acme"]["modules"]["intake"]["enabled"] = false.into();
     doc["acme"]["modules"]["build_cloud"]["enabled"] = false.into();
     doc
@@ -68,7 +72,7 @@ fn retired_labels_selection_requires_explicit_migration() {
 #[test]
 fn forms_render_without_intake_or_implicit_chooser_policy() {
     let mut doc = base_document();
-    for module in ["ci", "merge", "spec"] {
+    for module in ["ci", "merge"] {
         doc["acme"]["modules"][module]["enabled"] = false.into();
     }
     insert_key(
@@ -96,17 +100,17 @@ fn forms_render_without_intake_or_implicit_chooser_policy() {
 }
 
 #[test]
-fn chooser_policy_can_exist_without_any_form_or_agent() {
+fn chooser_policy_belongs_to_enabled_issue_forms() {
     for blank_issues_enabled in [false, true] {
         let mut doc = base_document();
-        for module in ["ci", "merge", "spec"] {
+        for module in ["ci", "merge"] {
             doc["acme"]["modules"][module]["enabled"] = false.into();
         }
         insert_key(
-            &mut doc["acme"],
-            "github",
+            &mut doc["acme"]["modules"],
+            "issue_forms",
             toml::from_str::<toml::Value>(&format!(
-                "[issue_forms]\nblank_issues_enabled = {blank_issues_enabled}"
+                "enabled = true\nblank_issues_enabled = {blank_issues_enabled}"
             ))
             .unwrap(),
         );
@@ -118,15 +122,15 @@ fn chooser_policy_can_exist_without_any_form_or_agent() {
             fs::read_to_string(dest.0.join(".github/ISSUE_TEMPLATE/config.yml")).unwrap(),
             format!("blank_issues_enabled: {blank_issues_enabled}\n")
         );
-        assert!(!dest.0.join(".github/ISSUE_TEMPLATE/bug.yml").exists());
-        assert!(!dest.0.join(".github/labels.yml").exists());
+        assert!(dest.0.join(".github/ISSUE_TEMPLATE/bug.yml").exists());
+        assert!(dest.0.join(".github/labels.yml").exists());
     }
 }
 
 #[test]
 fn intake_sources_do_not_require_forms() {
     let mut doc = base_document();
-    for module in ["ci", "merge", "spec"] {
+    for module in ["ci", "merge"] {
         doc["acme"]["modules"][module]["enabled"] = false.into();
     }
     doc["acme"]["modules"]["intake"]["enabled"] = true.into();
@@ -154,24 +158,12 @@ fn intake_sources_do_not_require_forms() {
 }
 
 #[test]
-fn configured_release_label_cannot_override_a_form_label() {
-    let mut config =
-        FactoryConfig::from_toml(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
-    config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
-    let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
-        &mut config.modules.release.as_mut().unwrap().settings
-    else {
-        panic!("cargo-dist fixture required");
-    };
-    cargo_dist.release_label = "bug".to_owned().try_into().unwrap();
-    let error = build_render_plan(&config)
-        .map(|_| ())
-        .expect_err("a conflicting release label must fail")
-        .to_string();
-    assert!(
-        error.contains("bug") && error.contains("conflict"),
-        "{error}"
+fn retired_release_label_override_is_rejected() {
+    let input = include_str!("fixtures/factory-cargo-dist.toml").replace(
+        "implementation = \"cargo_dist\"",
+        "implementation = \"cargo_dist\"\nrelease_label = \"bug\"",
     );
+    assert!(FactoryConfig::from_toml(&input).is_err());
 }
 
 #[test]
@@ -244,7 +236,8 @@ fn issue_management_is_opt_in_and_scoped_to_each_repository() {
         doc["acme"]["modules"]["issue_management"]["enabled"] = false.into();
         sync_repository(&parse(&doc), &root.0, false).unwrap();
         assert!(!workflow.exists() && !tools.join("issue_management/executor.py").exists());
-        assert!(tools.join("unrelated").exists() && root.0.join(".github/labels.yml").exists());
+        assert!(tools.join("unrelated").exists());
+        assert!(!root.0.join(".github/labels.yml").exists());
     }
 }
 
@@ -270,24 +263,13 @@ fn issue_management_rejects_unsafe_bindings_and_missing_providers() {
     let mut config = parse(&doc).unwrap();
     config.repository = "../other".into();
     assert!(build_render_plan(&config).is_err());
-    let mut invalid = doc.clone();
-    invalid["acme"]["modules"]["spec"]["enabled"] = false.into();
-    assert!(build_render_plan(&parse(&invalid).unwrap()).is_err());
+    assert!(build_render_plan(&parse(&doc).unwrap()).is_ok());
 }
 
 #[test]
 fn independent_issue_forms_without_intake_or_cargo_inputs() {
     let mut doc = base_document();
-    doc["acme"]["profile"] = "library".into();
-    doc["acme"]["languages"] = vec!["gleam"].into();
     doc["acme"]["modules"]["ci"]["enabled"] = false.into();
-    insert_key(&mut doc["acme"]["modules"]["ci"], "management", "existing");
-    doc["acme"]["modules"]["ci"]
-        .as_table_mut()
-        .unwrap()
-        .remove("implementation");
-    doc["acme"]["modules"]["ci"]["commands"] = Vec::<String>::new().into();
-    doc["acme"]["modules"]["ci"]["step_names"] = Vec::<String>::new().into();
     doc["acme"]["modules"]["merge"]["enabled"] = false.into();
     insert_key(
         &mut doc["acme"]["modules"],
@@ -335,7 +317,7 @@ fn omitted_forms_do_not_follow_intake_enablement() {
 #[test]
 fn form_references_must_have_label_declarations() {
     let mut doc = base_document();
-    for module in ["ci", "merge", "spec"] {
+    for module in ["ci", "merge"] {
         doc["acme"]["modules"][module]["enabled"] = false.into();
     }
     insert_key(
@@ -361,17 +343,12 @@ fn form_references_must_have_label_declarations() {
 }
 
 #[test]
-fn slice_a_accepts_multi_language_gleam_and_rust_metadata() {
+fn existing_ci_accepts_explicit_contexts_without_language_metadata() {
     let mut doc = base_document();
-    doc["acme"]["profile"] = "library".into();
-    doc["acme"]["languages"] = vec!["gleam", "rust"].into();
-    insert_key(&mut doc["acme"]["modules"]["ci"], "management", "existing");
-    doc["acme"]["modules"]["ci"]
-        .as_table_mut()
-        .unwrap()
-        .remove("implementation");
-    doc["acme"]["modules"]["ci"]["commands"] = Vec::<String>::new().into();
-    doc["acme"]["modules"]["ci"]["step_names"] = Vec::<String>::new().into();
+    config_document::existing(
+        &mut doc["acme"]["modules"]["ci"],
+        vec!["Authored / test"].into(),
+    );
     let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
     let plan = build_render_plan(&config).unwrap();
     assert!(plan.modules.iter().any(|m| m.name == "ruleset"));
@@ -404,6 +381,7 @@ fn slice_b_rust_ci_supports_msrv_and_project_checks() {
 
     let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
     let repo = TempDir::new("rust-msrv-repo");
+    native_project::rust_cli(&repo.0);
     let dest = TempDir::new("rust-msrv-dest");
     render_to_directory_with_compiled_inputs(&config, &repo.0, &dest.0, None).unwrap();
 
@@ -428,13 +406,15 @@ fn slice_b_rust_ci_supports_msrv_and_project_checks() {
 fn slice_c_gleam_ci_renders_separate_otp_and_node_matrices_non_cartesian() {
     // Review Focus 2: tty's 3 OTP and 5 Node versions must be separate jobs (8 cells, not 15).
     let mut doc = base_document();
-    doc["acme"]["profile"] = "library".into();
-    doc["acme"]["languages"] = vec!["gleam"].into();
     insert_key(&mut doc["acme"]["modules"]["ci"], "management", "generated");
     insert_key(&mut doc["acme"]["modules"]["ci"], "implementation", "gleam");
-    doc["acme"]["modules"]["ci"]["commands"] =
-        vec!["gleam format --check src test", "gleam check"].into();
-    doc["acme"]["modules"]["ci"]["step_names"] = vec!["Format", "Check"].into();
+    config_document::steps(
+        &mut doc["acme"]["modules"]["ci"],
+        &[
+            ("Format", "gleam format --check src test"),
+            ("Check", "gleam check"),
+        ],
+    );
     insert_key(
         &mut doc["acme"]["modules"]["ci"],
         "gleam",
@@ -521,8 +501,6 @@ fn slice_c_gleam_ci_renders_separate_otp_and_node_matrices_non_cartesian() {
 fn slice_c_trellis_workspace_and_slate_reusable_workflow_ci() {
     // Lattice: trellis_workspace
     let mut lattice = base_document();
-    lattice["acme"]["profile"] = "library".into();
-    lattice["acme"]["languages"] = vec!["gleam"].into();
     insert_key(
         &mut lattice["acme"]["modules"]["ci"],
         "management",
@@ -541,9 +519,10 @@ fn slice_c_trellis_workspace_and_slate_reusable_workflow_ci() {
             node_versions = ["24"]
         },
     );
-    lattice["acme"]["modules"]["ci"]["commands"] =
-        vec!["trellis run -- gleam format --check src test"].into();
-    lattice["acme"]["modules"]["ci"]["step_names"] = vec!["Format"].into();
+    config_document::steps(
+        &mut lattice["acme"]["modules"]["ci"],
+        &[("Format", "trellis run -- gleam format --check src test")],
+    );
     let lattice_config = FactoryConfig::from_toml(&toml::to_string(&lattice).unwrap()).unwrap();
 
     let lattice_repo = TempDir::new("lattice-repo");
@@ -582,8 +561,6 @@ fn slice_c_trellis_workspace_and_slate_reusable_workflow_ci() {
 
     // Slate: mixed gleam + rust with local reusable workflow call
     let mut slate = base_document();
-    slate["acme"]["profile"] = "library".into();
-    slate["acme"]["languages"] = vec!["gleam", "rust"].into();
     insert_key(
         &mut slate["acme"]["modules"]["ci"],
         "management",
@@ -594,8 +571,10 @@ fn slice_c_trellis_workspace_and_slate_reusable_workflow_ci() {
         "implementation",
         "gleam",
     );
-    slate["acme"]["modules"]["ci"]["commands"] = vec!["gleam check"].into();
-    slate["acme"]["modules"]["ci"]["step_names"] = vec!["Check"].into();
+    config_document::steps(
+        &mut slate["acme"]["modules"]["ci"],
+        &[("Check", "gleam check")],
+    );
     insert_key(
         &mut slate["acme"]["modules"]["ci"],
         "workflows",
@@ -673,41 +652,15 @@ fn slice_bc_rejects_unsafe_msrv_workflow_paths_and_expressions() {
 }
 
 #[test]
-fn slice_d_changie_prepare_command_renders_post_batch_and_rejects_unsafe() {
+fn changie_uses_native_preparation_and_rejects_retired_hooks() {
     let mut doc = base_document();
-    let changie = toml::Value::Table(
-        [
-            (
-                "version_files".to_owned(),
-                toml::Value::Array(vec![toml::Value::String("Cargo.toml:cargo".to_owned())]),
-            ),
-            ("update_cargo_lock".to_owned(), toml::Value::Boolean(true)),
-            (
-                "prepare_command".to_owned(),
-                toml::Value::String("just sync-version".to_owned()),
-            ),
-        ]
-        .into_iter()
-        .collect(),
-    );
-    let release_intent = toml::Value::Table(
-        [
-            ("enabled".to_owned(), toml::Value::Boolean(true)),
-            (
-                "implementation".to_owned(),
-                toml::Value::String("changie".to_owned()),
-            ),
-            ("changie".to_owned(), changie),
-        ]
-        .into_iter()
-        .collect(),
-    );
+    doc["acme"]["modules"]["ci"]["enabled"] = false.into();
+    doc["acme"]["modules"]["merge"]["enabled"] = false.into();
     insert_key(
         &mut doc["acme"]["modules"],
         "release_intent",
-        release_intent,
+        toml::from_str::<toml::Value>("enabled = true\nimplementation = 'changie'").unwrap(),
     );
-
     let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
     let repo = TempDir::new("changie-prepare-repo");
     fs::write(repo.0.join(".changie.yaml"), "changesDir: .changes\n").unwrap();
@@ -726,42 +679,24 @@ fn slice_d_changie_prepare_command_renders_post_batch_and_rejects_unsafe() {
     render_to_directory_with_compiled_inputs(&config, &repo.0, &dest.0, None).unwrap();
 
     let workflow = fs::read_to_string(dest.0.join(".github/workflows/release-intent.yml")).unwrap();
-    assert!(
-        workflow.contains("post-batch-command: cargo update --workspace && just sync-version"),
-        "{workflow}"
+    assert!(workflow.contains("cargo update --workspace"), "{workflow}");
+    assert!(!workflow.contains("version-files:"));
+    insert_key(
+        &mut doc["acme"]["modules"]["release_intent"],
+        "prepare_command",
+        "just sync-version",
     );
-
-    // Without update_cargo_lock, only prepare_command is rendered.
-    doc["acme"]["modules"]["release_intent"]["changie"]["update_cargo_lock"] = false.into();
-    let config_no_lock = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
-    let dest_no_lock = TempDir::new("changie-prepare-nolock-dest");
-    render_to_directory_with_compiled_inputs(&config_no_lock, &repo.0, &dest_no_lock.0, None)
-        .unwrap();
-    let workflow_no_lock =
-        fs::read_to_string(dest_no_lock.0.join(".github/workflows/release-intent.yml")).unwrap();
-    assert!(
-        workflow_no_lock.contains("post-batch-command: just sync-version"),
-        "{workflow_no_lock}"
-    );
-
-    // Reject unsafe expressions and control characters.
-    doc["acme"]["modules"]["release_intent"]["changie"]["prepare_command"] =
-        "echo ${{ secrets.TOKEN }}".into();
-    assert!(FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).is_err());
-
-    doc["acme"]["modules"]["release_intent"]["changie"]["prepare_command"] =
-        "just sync\nrm -rf /".into();
     assert!(FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).is_err());
 }
 
 #[test]
 fn slice_d_trellis_release_intent_works_for_workspace_and_mixed_native_repos() {
     let mut doc = base_document();
-    doc["acme"]["profile"] = "library".into();
-    doc["acme"]["languages"] = vec!["gleam", "rust"].into();
     insert_key(&mut doc["acme"]["modules"]["ci"], "implementation", "gleam");
-    doc["acme"]["modules"]["ci"]["commands"] = vec!["gleam check"].into();
-    doc["acme"]["modules"]["ci"]["step_names"] = vec!["Check"].into();
+    config_document::steps(
+        &mut doc["acme"]["modules"]["ci"],
+        &[("Check", "gleam check")],
+    );
     doc["acme"]["modules"]["intake"]["enabled"] = false.into();
     let trellis = toml::Value::Table(
         std::iter::once((
@@ -811,19 +746,7 @@ fn slice_d_trellis_release_intent_works_for_workspace_and_mixed_native_repos() {
 fn slice_e_rust_coordinated_renders_crates_io_and_post_publish_and_rejects_invalid() {
     // tiny-update-check: Rust library, crates.io only
     let mut lib_doc = base_document();
-    lib_doc["acme"]["profile"] = "library".into();
-    lib_doc["acme"]["languages"] = vec!["rust"].into();
-    insert_key(
-        &mut lib_doc["acme"]["modules"]["ci"],
-        "management",
-        "existing",
-    );
-    lib_doc["acme"]["modules"]["ci"]
-        .as_table_mut()
-        .unwrap()
-        .remove("implementation");
-    lib_doc["acme"]["modules"]["ci"]["commands"] = Vec::<String>::new().into();
-    lib_doc["acme"]["modules"]["ci"]["step_names"] = Vec::<String>::new().into();
+    config_document::existing(&mut lib_doc["acme"]["modules"]["ci"], vec!["CI"].into());
     lib_doc["acme"]["modules"]["intake"]["enabled"] = false.into();
     let mut release = toml::Table::new();
     release.insert("enabled".to_owned(), toml::Value::Boolean(true));
@@ -912,6 +835,7 @@ fn slice_e_rust_coordinated_cli_with_post_publish_and_invalid_rejections() {
     );
     let cli_config = FactoryConfig::from_toml(&toml::to_string(&cli_doc).unwrap()).unwrap();
     let cli_repo = TempDir::new("trellis-release-repo");
+    native_project::rust_cli(&cli_repo.0);
     fs::create_dir_all(cli_repo.0.join(".github/workflows")).unwrap();
     fs::write(
         cli_repo.0.join(".github/workflows/publish-npm.yml"),
@@ -930,7 +854,7 @@ fn slice_e_rust_coordinated_cli_with_post_publish_and_invalid_rejections() {
     .unwrap();
     fs::write(
         cli_repo.0.join("rust-toolchain.toml"),
-        "[toolchain]\nchannel = \"1.85\"\n",
+        "[toolchain]\nchannel = \"1.85\"\ncomponents = ['rustfmt', 'clippy']\n",
     )
     .unwrap();
     fs::write(cli_repo.0.join("dist-workspace.toml"), "[workspace]\n").unwrap();
@@ -979,15 +903,15 @@ fn slice_e_rust_coordinated_cli_with_post_publish_and_invalid_rejections() {
 #[test]
 fn slice_f_trellis_hex_single_and_workspace_renders_and_preflights() {
     let mut doc = base_document();
-    doc["acme"]["profile"] = "library".into();
-    doc["acme"]["languages"] = vec!["gleam"].into();
     insert_key(
         &mut doc["acme"]["modules"]["ci"],
         "implementation",
         "trellis_workspace",
     );
-    doc["acme"]["modules"]["ci"]["commands"] = vec!["trellis check"].into();
-    doc["acme"]["modules"]["ci"]["step_names"] = vec!["Check"].into();
+    config_document::steps(
+        &mut doc["acme"]["modules"]["ci"],
+        &[("Check", "trellis check")],
+    );
     doc["acme"]["modules"]["intake"]["enabled"] = false.into();
     let mut release = toml::Table::new();
     release.insert("enabled".to_owned(), toml::Value::Boolean(true));
@@ -1038,11 +962,11 @@ fn slice_f_trellis_hex_single_and_workspace_renders_and_preflights() {
 #[test]
 fn slice_g_slate_native_qualification_and_sbom_recovery_renders_and_preflights() {
     let mut doc = base_document();
-    doc["acme"]["profile"] = "library".into();
-    doc["acme"]["languages"] = vec!["gleam", "rust"].into();
     insert_key(&mut doc["acme"]["modules"]["ci"], "implementation", "gleam");
-    doc["acme"]["modules"]["ci"]["commands"] = vec!["gleam check"].into();
-    doc["acme"]["modules"]["ci"]["step_names"] = vec!["Check"].into();
+    config_document::steps(
+        &mut doc["acme"]["modules"]["ci"],
+        &[("Check", "gleam check")],
+    );
     doc["acme"]["modules"]["intake"]["enabled"] = false.into();
     let mut release = toml::Table::new();
     release.insert("enabled".to_owned(), toml::Value::Boolean(true));

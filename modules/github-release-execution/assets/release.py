@@ -27,6 +27,11 @@ TARGETS = (
 )
 SHA = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+ACME_VERSION = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
 CANDIDATE = re.compile(
     r"acme-release/pr-([1-9][0-9]*)/((?:[A-Za-z0-9_-]+-)?v[0-9]+\.[0-9]+\.[0-9]+)/"
     r"run-([1-9][0-9]*)-attempt-([1-9][0-9]*)")
@@ -214,29 +219,27 @@ def tree_file(root, revision, name):
 def active_settings(document):
     config = document.get("acme")
     require(isinstance(config, dict), "acme must be a table")
-    require(type(config.get("schema_version")) is int and config["schema_version"] == 1,
-            "acme.schema_version must be 1; follow the manual migration guide")
-    release = config.get("modules", {}).get("release", {})
-    for settings in (release, release.get("cargo_dist", {})):
-        for field in ("publication_enabled", "dist_config", "targets", "binary", "include"):
-            require(field not in settings, f"retired {field}: remove it from Acme configuration; use project-owned dist settings")
+    require(type(config.get("schema_version")) is int and config["schema_version"] == 2,
+            "acme.schema_version must be 2; follow the manual migration guide")
+    require(set(config) <= {"schema_version", "version", "repository", "modules",
+                            "coordinator", "github", "settings"},
+            "unknown acme settings; follow the schema-2 migration guide")
+    pin = config.get("version")
+    require(isinstance(pin, str) and ACME_VERSION.fullmatch(pin),
+            "acme.version requires a concrete release pin")
+    prerelease = pin.split("+", 1)[0].partition("-")[2]
+    require(all(not part.isdigit() or len(part) == 1 or not part.startswith("0")
+                for part in prerelease.split(".")),
+            "acme.version requires a concrete SemVer release pin")
+    modules = config.get("modules")
+    require(isinstance(modules, dict), "acme.modules must be a table")
+    release = modules.get("release")
+    require(isinstance(release, dict), "acme.modules.release must be a table")
     require(release.get("enabled") is True and release.get("implementation") == "cargo_dist",
             "configuration does not select cargo-dist release integration")
-    require(set(release) <= {"enabled", "implementation", "cargo_dist"},
-            "acme.modules.release accepts only the selected cargo_dist table")
-    release = release.get("cargo_dist")
-    require(isinstance(release, dict), "acme.modules.release.cargo_dist is required")
-    require(set(release) <= {"release_label", "automatic_handoff_enabled"},
-            "acme.modules.release.cargo_dist contains unknown fields")
-    require(type(release.get("automatic_handoff_enabled", False)) is bool,
-            "automatic_handoff_enabled must be a boolean")
-    label = release.get("release_label")
-    require(isinstance(label, str) and label.strip() == label and label,
-            "a literal release label is required")
-    project = config
-    require(project.get("profile") in ("cli", "library") and project.get("languages") == ["rust"],
-            "release integration requires one Rust CLI or library project")
-    return config, label, release
+    require(set(release) <= {"enabled", "implementation"},
+            "acme.modules.release accepts only enabled and implementation for cargo_dist")
+    return config, "release", release
 
 
 def repository_name(config):
@@ -620,9 +623,6 @@ def current_settings(api, repository, config_path):
     data = base64.b64decode("".join(content["content"].split()), validate=True)
     config, label, release = active_settings(tomllib.loads(data.decode()))
     require(repository_name(config) == repository, "current policy repository differs")
-    require(release.get("automatic_handoff_enabled", False) is True,
-            "Acme automatic handoff is disabled in current default-branch policy; "
-            "direct manual cargo-dist releases remain independent")
     return repo, label, sha
 
 
@@ -655,7 +655,7 @@ def validate(api, root, repository, pr_number, config_path, run_id, historical=F
         _, label, _ = active_settings(tree_file(root, pr.get("merge_commit_sha", ""), config_path))
     if not any(isinstance(item.get("name"), str) and item["name"].casefold() == label.casefold()
                for item in pr.get("labels", [])):
-        return {"release": False, "reason": "PR does not carry the configured release label"}
+        return {"release": False, "reason": "PR does not carry the release label"}
     require(pr.get("merged") is True and pr.get("state") == "closed",
             "release candidate is not a merged PR")
     require(pr.get("base", {}).get("repo", {}).get("id") == repo["id"]
@@ -681,11 +681,7 @@ def validate(api, root, repository, pr_number, config_path, run_id, historical=F
     authored, merged_label, release = active_settings(tree_file(root, revision, config_path))
     require(repository_name(authored) == repository and merged_label == label,
             "merged release provider differs from current selection")
-    require(release.get("automatic_handoff_enabled", False) is True,
-            "Acme automatic handoff is disabled in approved merged-release configuration")
     dist = revision_dist(root, revision)
-    require((authored["profile"] == "library") == dist["library"],
-            "merged release profile differs from Cargo targets")
     verify_external(root, revision)
     inputs = release_inputs(root, revision, dist)
     version = dist["package"].get("version")

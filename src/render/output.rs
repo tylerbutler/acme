@@ -22,29 +22,18 @@ impl fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
-/// Render M2-only CLI configurations; library presets, enabled agents, and enabled release-intent need root-aware APIs.
+/// Render independent M2 assets. Use root-aware APIs for native settings, CI, agents, and releases.
 pub fn render_to_directory(config: &FactoryConfig, destination: &Path) -> Result<(), RenderError> {
-    if let Ok(preset @ (Preset::RustLibrary | Preset::GleamLibrary | Preset::Mixed)) =
-        crate::presets::select(config)
-    {
-        let name = match preset {
-            Preset::RustLibrary => "Rust",
-            Preset::GleamLibrary => "Gleam",
-            Preset::Mixed => "Mixed-language",
-            Preset::RustCli => unreachable!(),
-        };
-        return Err(RenderError(format!(
-            "{name} library rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
-        )));
-    }
-    if config
-        .modules
-        .release_intent
-        .as_ref()
-        .is_some_and(|module| module.enabled)
+    if config.modules.ci.enabled()
+        || config.modules.toolchain.enabled()
+        || config.modules.release.enabled()
+        || config.modules.release_intent.enabled()
+        || config.modules.intake.enabled()
+        || config.modules.build_cloud.enabled()
+        || !config.settings.is_empty()
     {
         return Err(RenderError(
-            "enabled release_intent rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
+            "native rendering requires an explicit repository root; use render_to_directory_with_compiled_inputs"
                 .to_owned(),
         ));
     }
@@ -62,13 +51,14 @@ pub fn render_to_directory_with_compiled_inputs(
     destination: &Path,
     compiled_inputs: Option<&Path>,
 ) -> Result<(), RenderError> {
-    let plan = final_byte_plan(
-        config,
-        repository,
-        compiled_inputs,
-        &std::collections::BTreeMap::new(),
-    )
-    .map_err(|error| RenderError(error.to_string()))?;
+    let repository = super::checked_root(repository, "render")
+        .map_err(|error| RenderError(error.to_string()))?;
+    crate::release::ownership_handoff(config, &repository)
+        .map_err(|error| RenderError(error.to_string()))?;
+    let settings = super::sync::settings_for_render(config, &repository)
+        .map_err(|error| RenderError(error.to_string()))?;
+    let plan = final_byte_plan(config, &repository, compiled_inputs, &settings.after)
+        .map_err(|error| RenderError(error.to_string()))?;
     let destination =
         std::path::absolute(destination).map_err(|error| io_error(destination, &error))?;
     if destination
@@ -1161,11 +1151,10 @@ fn ci_substitutions(
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
     let (toolchain, components) = match preset {
-        Preset::RustCli => ("1.85".to_owned(), "rustfmt,clippy".to_owned()),
-        Preset::RustLibrary => {
+        Preset::RustCli | Preset::RustLibrary => {
             let inputs = library_inputs.ok_or_else(|| {
                 RenderError(
-                    "Rust library generated CI requires captured project toolchain inputs"
+                    "Rust generated CI requires captured native project toolchain inputs"
                         .to_owned(),
                 )
             })?;
@@ -1341,11 +1330,10 @@ fn append_rust_ci_jobs(
     rust_cache: &str,
 ) -> Result<(), RenderError> {
     let (toolchain, components) = match preset {
-        Preset::RustCli => ("1.85".to_owned(), "rustfmt,clippy".to_owned()),
-        Preset::RustLibrary => {
+        Preset::RustCli | Preset::RustLibrary => {
             let inputs = library_inputs.ok_or_else(|| {
                 RenderError(
-                    "Rust library generated CI requires captured project toolchain inputs"
+                    "Rust generated CI requires captured native project toolchain inputs"
                         .to_owned(),
                 )
             })?;
@@ -1637,32 +1625,15 @@ fn release_intent_substitutions(
     ];
     match config.implementation() {
         crate::config::ReleaseIntentImplementation::Changie => {
-            let changie = config.changie().ok_or_else(|| {
-                RenderError("Changie release intent requires a changie table".to_owned())
+            let title = config.pr_title_template().ok_or_else(|| {
+                RenderError("Changie release intent requires its module title".to_owned())
             })?;
             values.extend([
                 ("BASE_BRANCH", yaml_scalar("main")),
-                (
-                    "MISSING_HINT",
-                    yaml_scalar(changie.missing_entry_hint.as_deref().unwrap_or("")),
-                ),
-                ("PR_TITLE_TEMPLATE", yaml_scalar(&changie.pr_title_template)),
-                (
-                    "VERSION_FILES",
-                    changie
-                        .version_files
-                        .iter()
-                        .map(|path| format!("            {path}"))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
+                ("PR_TITLE_TEMPLATE", yaml_scalar(title)),
                 (
                     "LOCK_REFRESH",
-                    changie_post_batch_command(
-                        changie,
-                        prepare_external,
-                        preparation_config_argument,
-                    ),
+                    changie_post_batch_command(prepare_external, preparation_config_argument),
                 ),
             ]);
         }
@@ -1687,45 +1658,16 @@ fn release_intent_substitutions(
     Ok(values)
 }
 
-fn changie_post_batch_command(
-    changie: &crate::config::ChangieReleaseIntentConfig,
-    prepare_external: bool,
-    preparation_config_argument: &str,
-) -> String {
+fn changie_post_batch_command(prepare_external: bool, preparation_config_argument: &str) -> String {
+    let mut command = "test ! -L Cargo.toml && test ! -L Cargo.lock && { if test -f Cargo.toml && test -f Cargo.lock; then cargo update --workspace; fi; }".to_owned();
     if prepare_external {
-        let mut commands = Vec::new();
-        if changie.update_cargo_lock {
-            commands.push("cargo update --workspace".to_owned());
-        }
-        if let Some(command) = &changie.prepare_command {
-            // A separate Bash process preserves failure checks inside an AND list.
-            commands.push(format!(
-                "bash -e -o pipefail -c {}",
-                shell_argument(command)
-            ));
-        }
-        commands.push(format!(
-            "\"$ACME_PREPARATION_BIN\" prepare-release{preparation_config_argument}"
-        ));
-        return format!(
-            "\n          post-batch-command: {}",
-            yaml_scalar(&commands.join(" && "))
-        );
+        write!(
+            command,
+            " && \"$ACME_PREPARATION_BIN\" prepare-release{preparation_config_argument}"
+        )
+        .expect("write to string");
     }
-    match (
-        changie.update_cargo_lock,
-        changie.prepare_command.as_deref(),
-    ) {
-        (true, None) => "\n          post-batch-command: cargo update --workspace".to_owned(),
-        (false, None) => String::new(),
-        (true, Some(command)) => format!(
-            "\n          post-batch-command: {}",
-            yaml_scalar(&format!("cargo update --workspace && {command}"))
-        ),
-        (false, Some(command)) => {
-            format!("\n          post-batch-command: {}", yaml_scalar(command))
-        }
-    }
+    format!("\n          post-batch-command: {}", yaml_scalar(&command))
 }
 
 fn shell_argument(value: &str) -> String {

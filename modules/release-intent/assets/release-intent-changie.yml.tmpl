@@ -95,8 +95,6 @@ jobs:
         with:
           version: auto
           changie-version: ${{ steps.trusted-version.outputs.action-version }}
-          version-files: |
-@@ACME_VERSION_FILES@@
           pr-title-template: @@ACME_PR_TITLE_TEMPLATE@@
           base: main
           branch-template: release/next

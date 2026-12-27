@@ -20,6 +20,8 @@ pub use compiled::{
     CompileError, CompiledAgentOutput, ValidatedCompiledInputs, compile_agent_workflows,
     validate_compiled_inputs,
 };
+pub(crate) use init::validate_manifest as validate_native_manifest;
+pub(crate) use init::validate_package as validate_native_package;
 pub use output::{RenderError, render_to_directory, render_to_directory_with_compiled_inputs};
 pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
@@ -149,7 +151,7 @@ pub(crate) fn m2_byte_plan(
     root: &Path,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<BytePlan, RenderPlanError> {
-    let preset = validate_config(config)?;
+    validate_config(config)?;
     let plan = build_render_plan_for_root(config, root)?;
     let removed_references = crate::release::ownership_handoff(config, root)
         .map_err(|error| RenderPlanError(error.to_string()))?;
@@ -159,54 +161,9 @@ pub(crate) fn m2_byte_plan(
     }
     crate::release_intent::preflight_with_settings(config, root, settings)
         .map_err(RenderPlanError)?;
-    let library_inputs = if config.modules.ci.enabled() {
-        match preset {
-            Preset::RustLibrary => Some(
-                crate::presets::preflight_library_with_settings(root, settings)
-                    .map_err(|error| RenderPlanError(error.to_string()))?,
-            ),
-            Preset::GleamLibrary => {
-                if config.modules.ci.management() == CiManagement::Generated {
-                    crate::presets::preflight_gleam_generated_with_settings(
-                        root,
-                        config.modules.ci.effective_implementation(),
-                        settings,
-                    )
-                    .map_err(|error| RenderPlanError(error.to_string()))?;
-                } else {
-                    crate::presets::preflight_gleam_with_settings(root, settings)
-                        .map_err(|error| RenderPlanError(error.to_string()))?;
-                }
-                None
-            }
-            Preset::Mixed => {
-                crate::presets::preflight_mixed_with_settings(
-                    root,
-                    &config.languages,
-                    config.modules.ci.management(),
-                    settings,
-                )
-                .map_err(|error| RenderPlanError(error.to_string()))?;
-                if config.modules.ci.management() == CiManagement::Generated {
-                    crate::presets::preflight_gleam_generated_with_settings(
-                        root,
-                        config.modules.ci.effective_implementation(),
-                        settings,
-                    )
-                    .map_err(|error| RenderPlanError(error.to_string()))?;
-                }
-                None
-            }
-            Preset::RustCli if config.modules.ci.management() == CiManagement::Existing => {
-                crate::presets::preflight_existing_cli_with_settings(root, settings)
-                    .map_err(|error| RenderPlanError(error.to_string()))?;
-                None
-            }
-            Preset::RustCli => None,
-        }
-    } else {
-        None
-    };
+    let (preset, library_inputs) =
+        crate::presets::preflight_ci_with_settings(config, root, settings)
+            .map_err(|error| RenderPlanError(error.to_string()))?;
     let bytes = m2_byte_plan_with_inputs(&plan, preset, library_inputs.as_ref())?;
     if let Some(ci) = bytes
         .outputs
@@ -369,11 +326,7 @@ pub(crate) fn build_render_plan_for_root(
     Ok(plan)
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CiStep {
-    pub name: String,
-    pub command: String,
-}
+pub use crate::config::CiStep;
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct RenderPlanError(pub(crate) String);
@@ -394,7 +347,7 @@ mod tool_dependency_tests {
         let mut config =
             FactoryConfig::from_toml(include_str!("../tests/fixtures/factory-cargo-dist.toml"))
                 .unwrap();
-        config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
+        config.version = env!("CARGO_PKG_VERSION").into();
         config.modules.release.disable();
         let mut catalog = builtin_modules().to_vec();
         let ci = catalog
@@ -461,8 +414,7 @@ mod tool_dependency_tests {
         let mut config =
             FactoryConfig::from_toml(include_str!("../tests/fixtures/factory-cargo-dist.toml"))
                 .unwrap();
-        config.toolchain.acme.bootstrap = false;
-        config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
+        config.version = env!("CARGO_PKG_VERSION").into();
         let mut catalog = builtin_modules().to_vec();
         for module in &mut catalog {
             module.manifest_toml = Box::leak(
@@ -474,7 +426,11 @@ mod tool_dependency_tests {
             );
         }
         let plan = build_render_plan_with_catalog(&config, &catalog).unwrap();
-        let bytes = m2_byte_plan_with_inputs(&plan, Preset::RustCli, None).unwrap();
+        let inputs = crate::presets::LibraryInputs {
+            channel: "1.89".into(),
+            components: vec!["rustfmt".into(), "clippy".into()],
+        };
+        let bytes = m2_byte_plan_with_inputs(&plan, Preset::RustCli, Some(&inputs)).unwrap();
         let helper = bytes
             .outputs
             .iter()
@@ -670,19 +626,7 @@ fn plan_with_catalog(
         &tool_versions,
     )?);
     plan.outputs.sort_by_key(|output| output.path);
-    validate_paths(
-        &plan.outputs,
-        &plan.modules,
-        config.modules.ci.management(),
-        config.modules.ci.effective_implementation(),
-        config
-            .modules
-            .release
-            .rust_coordinated()
-            .and_then(|cfg| cfg.cargo_dist),
-        config.modules.release.implementation(),
-        release_preparation_enabled(config),
-    )?;
+    validate_paths(&plan.outputs, &plan.modules, config)?;
     resources::validate_forms(&plan.outputs)?;
     Ok(plan)
 }
@@ -740,6 +684,11 @@ fn module_enabled(
     manifest: &ModuleManifest,
 ) -> Result<bool, RenderPlanError> {
     let (binding, gate, enabled) = match manifest.name.as_str() {
+        "toolchain" => (
+            ConfigBinding::ModuleSection("modules.toolchain"),
+            "enabled-toolchain",
+            config.modules.toolchain.enabled(),
+        ),
         "ci" => (
             ConfigBinding::ModuleSection("modules.ci"),
             "required-status-check",
@@ -818,16 +767,10 @@ fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanErro
 
 pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     validate_module_settings(config)?;
-    let acme = &config.toolchain.acme;
-    if acme.bootstrap && release_preparation_enabled(config) {
-        return Err(RenderPlanError(
-            "cargo-dist release preparation requires a concrete non-bootstrap Acme pin".into(),
-        ));
-    }
-    if !acme.bootstrap && acme.version != env!("CARGO_PKG_VERSION") {
+    if config.version != env!("CARGO_PKG_VERSION") {
         return Err(RenderPlanError(format!(
-            "acme.toolchain.acme.version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
-            acme.version,
+            "acme.version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
+            config.version,
             env!("CARGO_PKG_VERSION"),
             env!("CARGO_PKG_VERSION"),
             env!("CARGO_PKG_VERSION"),
@@ -842,14 +785,12 @@ fn external_stages(config: &FactoryConfig) -> Result<Vec<ModuleManifest>, Render
         ("build_cloud", modules.build_cloud.enabled()),
         ("intake", modules.intake.enabled()),
         ("merge", modules.merge.enabled()),
-        ("spec", modules.spec.enabled()),
     ]
     .into_iter()
     .map(|(name, enabled)| {
         let source = match name {
             "intake" => include_str!("../modules/intake/module.toml"),
             "build_cloud" => include_str!("../modules/build-cloud/module.toml"),
-            "spec" => include_str!("../modules/spec/module.toml"),
             "merge" => include_str!("../modules/merge/module.toml"),
             _ => unreachable!(),
         };
@@ -930,7 +871,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     let release_label = modules
         .release
         .enabled()
-        .then(|| modules.release.release_label().cloned())
+        .then(|| modules.release.release_label())
         .flatten();
     match path {
         ".github/workflows/issue-management.yml"
@@ -992,7 +933,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                     preparation_acme_version: (release_label.is_some()
                         && intent.implementation()
                             == crate::config::ReleaseIntentImplementation::Changie)
-                        .then(|| config.toolchain.acme.version.clone()),
+                        .then(|| config.version.clone()),
                     config: intent,
                     release_label,
                 }
@@ -1013,17 +954,9 @@ fn ci_template_inputs(config: &FactoryConfig) -> TemplateInputs {
             command: "python3 .github/acme/release.py check-snapshot".to_owned(),
         });
     }
-    steps.extend(
-        ci.step_names()
-            .iter()
-            .zip(ci.commands())
-            .map(|(name, command)| CiStep {
-                name: name.clone(),
-                command: command.clone(),
-            }),
-    );
+    steps.extend_from_slice(ci.steps());
     TemplateInputs::Ci {
-        required_check: ci.required_checks()[0].to_string(),
+        required_check: ci.declared_checks()[0].to_string(),
         preparation_config_path: release_preparation_enabled(config)
             .then(|| "factory/factory.toml".to_owned()),
         steps,
@@ -1063,7 +996,6 @@ fn release_template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs
                     repository: config.repository.clone(),
                     label: release
                         .release_label()
-                        .cloned()
                         .expect("validated enabled release label"),
                 }
             } else {
@@ -1106,25 +1038,24 @@ fn validate_output_paths<'a>(
 fn validate_paths(
     outputs: &[PlannedOutput],
     selected_modules: &[ModuleManifest],
-    ci_management: CiManagement,
-    ci_implementation: CiImplementation,
-    release_dist_config: Option<crate::config::ReleaseDistConfig>,
-    release_implementation: Option<ReleaseImplementation>,
-    release_preparation: bool,
+    config: &FactoryConfig,
 ) -> Result<(), RenderPlanError> {
+    let ci_management = config.modules.ci.management();
+    let ci_implementation = config.modules.ci.effective_implementation();
+    let release_dist_config = config
+        .modules
+        .release
+        .rust_coordinated()
+        .and_then(|cfg| cfg.cargo_dist);
+    let release_implementation = config.modules.release.implementation();
+    let release_preparation = release_preparation_enabled(config);
+    let chooser = config
+        .modules
+        .issue_forms
+        .active()
+        .is_some_and(|forms| forms.blank_issues_enabled.is_some());
     validate_output_paths(outputs.iter().map(|output| output.path))?;
-    let mut inventory = BTreeMap::new();
-    for path in resources::PATHS {
-        inventory.insert(path, resources::OWNER.to_owned());
-    }
-    for module in builtin_modules() {
-        let manifest = module
-            .manifest()
-            .map_err(|error| RenderPlanError(error.to_string()))?;
-        for asset in module.assets {
-            inventory.insert(asset.output_path, manifest.name.clone());
-        }
-    }
+    let inventory = m2_inventory()?;
     for output in outputs {
         if inventory.get(output.path) != Some(&output.module) {
             return Err(RenderPlanError(format!(
@@ -1134,6 +1065,14 @@ fn validate_paths(
         }
     }
     for (path, owner) in inventory {
+        if path == ".github/ISSUE_TEMPLATE/config.yml" && !chooser {
+            if outputs.iter().any(|output| output.path == path) {
+                return Err(RenderPlanError(
+                    "issue chooser policy is not configured".into(),
+                ));
+            }
+            continue;
+        }
         if path == ".github/acme/prepare-release.py" && !release_preparation {
             continue;
         }
@@ -1186,6 +1125,29 @@ fn validate_paths(
         }
     }
     Ok(())
+}
+
+fn m2_inventory() -> Result<BTreeMap<&'static str, String>, RenderPlanError> {
+    let mut inventory = BTreeMap::new();
+    for path in resources::PATHS {
+        inventory.insert(
+            path,
+            if path == ".github/ISSUE_TEMPLATE/config.yml" {
+                "issue-forms".to_owned()
+            } else {
+                resources::OWNER.to_owned()
+            },
+        );
+    }
+    for module in builtin_modules() {
+        let manifest = module
+            .manifest()
+            .map_err(|error| RenderPlanError(error.to_string()))?;
+        for asset in module.assets {
+            inventory.insert(asset.output_path, manifest.name.clone());
+        }
+    }
+    Ok(inventory)
 }
 
 #[cfg(test)]

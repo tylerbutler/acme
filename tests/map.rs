@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const FULL: &str = include_str!("fixtures/factory-cargo-dist.toml");
-const EXISTING: &str = include_str!("fixtures/factory-v1-no-agents.toml");
+const EXISTING: &str = include_str!("fixtures/factory-v2-no-agents.toml");
 
 fn run(source: &str, args: &[&str]) -> Output {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -55,14 +55,14 @@ fn overview_groups_selected_inputs_and_outputs_without_internal_providers() {
     let rows: Vec<_> = text.lines().filter(|line| line.contains('→')).collect();
     assert_eq!(rows.len(), 8, "{text}");
     for (row, parts) in rows.iter().zip([
+        ["Selected module", "Toolchain", "native Mise pins"],
         ["Contributor", "Issue forms", "New issue"],
         ["admin", "Intake", "Triage"],
-        ["Issue", "Spec", "scope"],
         ["ready-for-agent", "Build-cloud", "assignment"],
         ["PR", "CI", "Check results"],
         ["checks", "Merge", "Merged"],
         ["fragments", "Release intent", "Release PR"],
-        ["Merged release PR", "Release", "handoff off"],
+        ["Merged release PR", "Release", "handoff"],
     ]) {
         let cells: Vec<_> = row.split('→').collect();
         assert_eq!(cells.len(), 3);
@@ -125,7 +125,7 @@ fn module_focus_shows_trigger_and_prerequisites_not_other_modules_or_secrets() {
         "Copilot",
         "ready-for-agent",
         "owner-ready-for-agent",
-        "approved-spec, ci",
+        "ci",
         "gh-aw",
     ] {
         assert!(text.contains(detail), "{text}");
@@ -137,13 +137,7 @@ fn module_focus_shows_trigger_and_prerequisites_not_other_modules_or_secrets() {
 
 #[test]
 fn details_show_only_the_selected_release_tools_and_handoff() {
-    let mut config = FactoryConfig::from_toml(FULL).unwrap();
-    let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
-        &mut config.modules.release.as_mut().unwrap().settings
-    else {
-        panic!("expected the cargo-dist fixture");
-    };
-    cargo_dist.automatic_handoff_enabled = true;
+    let config = FactoryConfig::from_toml(FULL).unwrap();
     let text = map(&shared_config::document(&config), &["--details"]);
     assert!(text.contains("changie ="));
     assert!(text.contains("cargo-dist ="));
@@ -159,15 +153,7 @@ fn disabled_retained_and_absent_modules_do_not_supply_active_settings() {
     let source = shared_config::document(&config);
     let text = map(&source, &["--all", "--details"]);
     assert!(text.contains("6 modules enabled"));
-    for name in [
-        "Build-cloud",
-        "Intake",
-        "Issue management",
-        "Review",
-        "Holdout",
-        "Build-local",
-        "Ops",
-    ] {
+    for name in ["Build-cloud", "Intake", "Issue management"] {
         assert!(
             text.lines()
                 .any(|line| line.contains(name) && line.contains("[off]")),
@@ -185,47 +171,42 @@ fn configured_agent_inputs_and_gates_follow_the_selected_settings() {
     let mut config = FactoryConfig::from_toml(FULL).unwrap();
     let intake = config.modules.intake.as_mut().unwrap();
     intake.roles = vec!["write".into()];
-    intake.staged = true;
-    intake.workflow_enabled = false;
     let text = map(&shared_config::document(&config), &["--module", "intake"]);
     assert!(text.contains("write"));
     assert!(!text.contains("admin"));
-    assert!(text.contains("staged"));
-    assert!(text.contains("workflow off"));
+    assert!(!text.contains("staged"));
+    assert!(!text.contains("workflow off"));
 }
 
 #[test]
-fn disabled_assignment_takes_precedence_over_staging() {
-    let mut config = FactoryConfig::from_toml(FULL).unwrap();
-    let build = config.modules.build_cloud.as_mut().unwrap();
-    build.staged = true;
-    build.assignment_enabled = false;
+fn selected_build_cloud_reports_its_assignment_contract() {
+    let config = FactoryConfig::from_toml(FULL).unwrap();
     let text = map(&shared_config::document(&config), &[]);
     let row = text
         .lines()
         .find(|line| line.contains("Build-cloud"))
         .unwrap();
-    assert!(row.contains("Assignment off"), "{row}");
+    assert!(row.contains("assignment"), "{row}");
+    assert!(!row.contains(" off"), "{row}");
 }
 
 #[test]
-fn inspecting_bootstrap_selection_does_not_authorize_release_preparation() {
+fn inspecting_another_version_does_not_authorize_rendering() {
     let mut config = FactoryConfig::from_toml(FULL).unwrap();
-    config.toolchain.acme.bootstrap = true;
-    config.toolchain.acme.version = "HEAD".into();
+    config.version = "999.0.0".into();
     let text = map(&shared_config::document(&config), &[]);
     assert!(text.contains("Changie") && text.contains("cargo-dist"));
     let error = acme::render::build_render_plan(&config).unwrap_err();
-    assert!(error.to_string().contains("non-bootstrap"));
+    assert!(error.to_string().contains("matching running"), "{error}");
 }
 
 #[test]
 fn invalid_config_missing_provider_and_unknown_module_fail_without_partial_output() {
     let mut config = FactoryConfig::from_toml(FULL).unwrap();
-    config.modules.spec.disable();
+    config.modules.ci.disable();
     for (output, reason) in [
         (run("invalid", &[]), "invalid TOML"),
-        (run(&shared_config::document(&config), &[]), "approved-spec"),
+        (run(&shared_config::document(&config), &[]), "CI"),
         (run(FULL, &["--module", "typo"]), "typo"),
     ] {
         assert!(!output.status.success());

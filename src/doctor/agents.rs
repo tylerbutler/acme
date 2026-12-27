@@ -5,7 +5,7 @@ use crate::render::{
     ValidatedCompiledInputs, build_agent_source_plan, read_regular, validate_compiled_inputs,
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 const REVIEW: &str =
@@ -45,7 +45,6 @@ pub(super) fn check_local(
         REVIEW,
     );
     if let Ok(plan) = &plan {
-        check_activation_config(config, report);
         for output in &plan.outputs {
             compare_asset(root, output.path, &output.contents, report);
         }
@@ -77,61 +76,6 @@ pub(super) fn check_local(
         validated.as_ref().and_then(|result| result.as_ref().ok()),
         report,
     );
-}
-
-fn check_activation_config(config: &FactoryConfig, report: &mut DoctorReport) {
-    if config.modules.intake.enabled() {
-        push(
-            report,
-            "local.agent.intake.activation-config",
-            true,
-            "report approved configuration; exact source-byte checks are separate",
-            format!(
-                "workflow_enabled={}; effective source gate={}; staged={}",
-                config.modules.intake.as_ref().unwrap().workflow_enabled,
-                config.modules.intake.as_ref().unwrap().workflow_enabled,
-                config.modules.intake.as_ref().unwrap().staged
-            ),
-            CONSENT,
-        );
-    }
-    if config.modules.build_cloud.enabled() {
-        push(
-            report,
-            "local.agent.build-cloud.activation-config",
-            true,
-            "report approved configuration; exact source-byte checks are separate",
-            format!(
-                "workflow_enabled={}; assignment_enabled={}; effective source gate={}; staged={}",
-                config
-                    .modules
-                    .build_cloud
-                    .as_ref()
-                    .unwrap()
-                    .workflow_enabled,
-                config
-                    .modules
-                    .build_cloud
-                    .as_ref()
-                    .unwrap()
-                    .assignment_enabled,
-                config
-                    .modules
-                    .build_cloud
-                    .as_ref()
-                    .unwrap()
-                    .workflow_enabled
-                    && config
-                        .modules
-                        .build_cloud
-                        .as_ref()
-                        .unwrap()
-                        .assignment_enabled,
-                config.modules.build_cloud.as_ref().unwrap().staged
-            ),
-            CONSENT,
-        );
-    }
 }
 
 fn check_models(
@@ -212,7 +156,6 @@ fn check_models(
                     .build_cloud
                     .as_ref()
                     .unwrap()
-                    .engine
                     .builder_model
                     .as_str(),
             );
@@ -298,25 +241,14 @@ pub(super) fn check_remote(
     if !intake.enabled() && !build.enabled() {
         return;
     }
-    for (name, enabled, active) in [
-        (
-            "intake",
-            intake.enabled(),
-            intake
-                .active()
-                .is_some_and(|module| module.workflow_enabled),
-        ),
-        (
-            "build-cloud",
-            build.enabled(),
-            build.active().is_some_and(|module| module.workflow_enabled),
-        ),
+    for (name, enabled) in [
+        ("intake", intake.enabled()),
+        ("build-cloud", build.enabled()),
     ] {
         if enabled {
-            check_workflow(github, prefix, name, active, report);
+            check_workflow(github, prefix, name, true, report);
         }
     }
-    check_variables(config, github, prefix, report);
     check_secrets(config, github, prefix, report);
 }
 
@@ -367,117 +299,6 @@ fn check_workflow(
             .unwrap_or("invalid or ambiguous workflow state response"),
         CONSENT,
     );
-}
-
-fn check_variables(
-    config: &FactoryConfig,
-    github: &impl GitHubTransport,
-    prefix: &str,
-    report: &mut DoctorReport,
-) {
-    let id = "github.agent.variables";
-    let pages = match github.get(&format!("{prefix}/actions/variables?per_page=100")) {
-        Ok(pages) => pages,
-        Err(error) => {
-            api_failure(report, id, error);
-            return;
-        }
-    };
-    let Some(variables) = variable_values(&pages) else {
-        push(
-            report,
-            id,
-            false,
-            "complete paginated variable metadata",
-            "invalid, incomplete or ambiguous variable response",
-            CONSENT,
-        );
-        return;
-    };
-    push(
-        report,
-        id,
-        true,
-        "complete paginated variable metadata",
-        "validated complete paginated variable metadata",
-        CONSENT,
-    );
-    check_variable(
-        &variables,
-        "ACME_AGENT_WORKFLOWS_ENABLED",
-        config.modules.intake.enabled() && config.modules.intake.as_ref().unwrap().workflow_enabled
-            || config.modules.build_cloud.enabled()
-                && config
-                    .modules
-                    .build_cloud
-                    .as_ref()
-                    .unwrap()
-                    .workflow_enabled,
-        report,
-    );
-    if config.modules.build_cloud.enabled() {
-        check_variable(
-            &variables,
-            "ACME_CLOUD_ASSIGNMENT_ENABLED",
-            config
-                .modules
-                .build_cloud
-                .as_ref()
-                .unwrap()
-                .assignment_enabled,
-            report,
-        );
-    }
-}
-
-fn check_variable(
-    variables: &BTreeMap<String, &str>,
-    name: &str,
-    enabled: bool,
-    report: &mut DoctorReport,
-) {
-    let value = variables.get(name).copied();
-    let passed = if enabled {
-        value == Some("true")
-    } else {
-        matches!(value, None | Some("false"))
-    };
-    push(
-        report,
-        &format!("github.agent.variable.{name}"),
-        passed,
-        if enabled { "true" } else { "false or absent" },
-        match value {
-            Some("true") => "true",
-            Some("false") => "false",
-            Some(_) => "unexpected variable value",
-            None => "absent; workflow gate is off",
-        },
-        CONSENT,
-    );
-}
-
-fn variable_values(pages: &[Value]) -> Option<BTreeMap<String, &str>> {
-    let total = pages.first()?.get("total_count")?.as_u64()?;
-    let mut variables = BTreeMap::new();
-    for page in pages {
-        if page.get("total_count")?.as_u64()? != total {
-            return None;
-        }
-        for variable in page.get("variables")?.as_array()? {
-            let name = variable.get("name")?.as_str()?;
-            let value = variable.get("value")?.as_str()?;
-            if name.is_empty()
-                || !name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-                || variables.insert(name.to_ascii_uppercase(), value).is_some()
-            {
-                return None;
-            }
-        }
-    }
-    (u64::try_from(variables.len()).ok()? == total).then_some(variables)
 }
 
 fn check_secrets(

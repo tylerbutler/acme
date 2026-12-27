@@ -1,6 +1,6 @@
 use super::{RenderPlanError, build_render_plan, dependency_order};
 use crate::agent_catalog::{AgentModule, AgentOwnedPath, AgentPathKind, agent_modules};
-use crate::presets::{self, Preset};
+use crate::presets;
 use crate::{FactoryConfig, ModuleManifest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -150,63 +150,13 @@ fn compiler_version<'a>(
 }
 
 fn preflight_agent_ci(config: &FactoryConfig, repository: &Path) -> Result<(), RenderPlanError> {
-    if !config.modules.ci.enabled() {
-        return Ok(());
-    }
-    match presets::select(config)? {
-        Preset::RustLibrary => {
-            presets::preflight_library(repository)
-                .map_err(|source| RenderPlanError(source.to_string()))?;
-        }
-        Preset::GleamLibrary => {
-            if config.modules.ci.management() == crate::config::CiManagement::Generated {
-                presets::preflight_gleam_generated(
-                    repository,
-                    config.modules.ci.effective_implementation(),
-                )
-                .map_err(|source| RenderPlanError(source.to_string()))?;
-            } else {
-                presets::preflight_gleam(repository)
-                    .map_err(|source| RenderPlanError(source.to_string()))?;
-            }
-        }
-        Preset::Mixed => {
-            presets::preflight_mixed(
-                repository,
-                &config.languages,
-                config.modules.ci.management(),
-            )
-            .map_err(|source| RenderPlanError(source.to_string()))?;
-            if config.modules.ci.management() == crate::config::CiManagement::Generated {
-                presets::preflight_gleam_generated(
-                    repository,
-                    config.modules.ci.effective_implementation(),
-                )
-                .map_err(|source| RenderPlanError(source.to_string()))?;
-            }
-        }
-        Preset::RustCli
-            if config.modules.ci.management() == crate::config::CiManagement::Existing =>
-        {
-            presets::preflight_existing_cli(repository)
-                .map_err(|source| RenderPlanError(source.to_string()))?;
-        }
-        Preset::RustCli => {}
-    }
+    presets::preflight_ci_with_settings(config, repository, &BTreeMap::new())
+        .map_err(|source| RenderPlanError(source.to_string()))?;
     Ok(())
 }
 
 fn validate_agent_config(config: &FactoryConfig) -> Result<(), RenderPlanError> {
-    config.validate_agent_settings().map_err(RenderPlanError)?;
-    if !config.modules.intake.enabled() && !config.modules.build_cloud.enabled() {
-        return Ok(());
-    }
-    if config.autonomy != "L3" || config.modules.review.enabled() {
-        return Err(error(
-            "agent sources require L3 autonomy and disabled review",
-        ));
-    }
-    Ok(())
+    config.validate_agent_settings().map_err(RenderPlanError)
 }
 
 fn read_authored(root: &Path, relative: &str) -> Result<String, RenderPlanError> {
@@ -277,7 +227,7 @@ fn render_workflow(
     let mut source = std::str::from_utf8(template)
         .map_err(|source| error(format!("bundled agent source is not UTF-8: {source}")))?
         .to_owned();
-    let (controller, detection, token, staged, enabled) = match module {
+    let engine = match module {
         AgentModule::Intake => {
             let intake = config.modules.intake.as_ref().unwrap();
             if intake.roles != ["admin"] {
@@ -287,26 +237,17 @@ fn render_workflow(
                     &format!("  roles: {}\n", json(&intake.roles)?),
                 )?;
             }
-            (
-                &intake.engine.controller_model,
-                &intake.engine.detection_model,
-                &intake.engine.inference_token_secret,
-                intake.staged,
-                intake.workflow_enabled,
-            )
+            &intake.engine
         }
         AgentModule::BuildCloud => {
             render_build_inputs(config, &mut source, example_type)?;
             let build = config.modules.build_cloud.as_ref().unwrap();
-            (
-                &build.engine.controller_model,
-                &build.engine.detection_model,
-                &build.engine.inference_token_secret,
-                build.staged,
-                build.workflow_enabled && build.assignment_enabled,
-            )
+            &build.engine
         }
     };
+    let controller = &engine.controller_model;
+    let detection = &engine.detection_model;
+    let token = &engine.inference_token_secret;
     replace(
         &mut source,
         "    COPILOT_GITHUB_TOKEN: ${{ secrets.GH_PAT }}\n",
@@ -315,28 +256,8 @@ fn render_workflow(
     replace(
         &mut source,
         "max-ai-credits: 5000\n",
-        &format!(
-            "max-ai-credits: {}\n",
-            config.budget.as_ref().unwrap().max_ai_credits_per_run
-        ),
+        &format!("max-ai-credits: {}\n", engine.max_ai_credits_per_run),
     )?;
-    replace(
-        &mut source,
-        "  staged: false\n",
-        &format!("  staged: {staged}\n"),
-    )?;
-    if !enabled {
-        match module {
-            AgentModule::Intake => replace(
-                &mut source,
-                "if: vars.ACME_AGENT_WORKFLOWS_ENABLED",
-                "if: false && vars.ACME_AGENT_WORKFLOWS_ENABLED",
-            )?,
-            AgentModule::BuildCloud => {
-                replace(&mut source, "if: >-\n", "if: >-\n  false &&\n")?;
-            }
-        }
-    }
     if let Some(model) = controller {
         replace(
             &mut source,
@@ -375,7 +296,6 @@ fn render_build_inputs(
         .build_cloud
         .as_ref()
         .unwrap()
-        .engine
         .builder_model
         .as_str();
     if builder != "gpt-6.1-sol" {
@@ -396,14 +316,6 @@ fn render_build_inputs(
                 .as_ref()
                 .unwrap()
                 .assignment_token_secret
-        ),
-    )?;
-    replace(
-        source,
-        "under 59 minutes",
-        &format!(
-            "under {} minutes",
-            config.modules.build_cloud.as_ref().unwrap().target_minutes
         ),
     )?;
     replace(

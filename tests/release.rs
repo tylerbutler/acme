@@ -59,29 +59,16 @@ fn sync_repository(
 fn config() -> FactoryConfig {
     let document = FACTORY.replace(
         "[acme.modules.release]\nenabled = false",
-        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"",
+        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"",
     );
     let mut config = FactoryConfig::from_toml(&document).unwrap();
-    config.toolchain.acme.bootstrap = false;
-    config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
+    config.version = env!("CARGO_PKG_VERSION").into();
     config.modules.intake.disable();
-    config.modules.spec.disable();
     config.modules.build_cloud.disable();
-    config.modules.intake.as_mut().unwrap().workflow_enabled = false;
-    config
-        .modules
-        .build_cloud
-        .as_mut()
-        .unwrap()
-        .workflow_enabled = false;
-    config
-        .modules
-        .build_cloud
-        .as_mut()
-        .unwrap()
-        .assignment_enabled = false;
-    *config.modules.ci.as_mut().unwrap().commands_mut() = vec!["cargo test --locked".into()];
-    *config.modules.ci.as_mut().unwrap().step_names_mut() = vec!["Tests".into()];
+    ci_fixture::steps(
+        config.modules.ci.as_mut().unwrap(),
+        &[("Tests", "cargo test --locked")],
+    );
     config
 }
 
@@ -102,7 +89,10 @@ impl Project {
             "Cargo.lock",
             "version = 4\n[[package]]\nname = \"demo\"\nversion = \"1.2.3\"\n",
         );
-        project.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.85\"\n");
+        project.write(
+            "rust-toolchain.toml",
+            "[toolchain]\nchannel = \"1.85\"\ncomponents = [\"rustfmt\", \"clippy\"]\n",
+        );
         project.write("LICENSE", "Reviewed license\n");
         project.write(
             "CHANGELOG.md",
@@ -163,17 +153,18 @@ fn library_project() -> (Project, FactoryConfig) {
     );
     project.write(".github/workflows/publish-crate.yml", "name: Publish crate\non:\n  workflow_call:\n    inputs:\n      plan:\n        type: string\n        required: true\njobs:\n  publish:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cargo publish --locked\n");
     let mut config = config();
-    config.profile = "library".into();
-    *config.modules.ci.as_mut().unwrap().commands_mut() = [
-        "cargo fmt --all -- --check",
-        "cargo clippy --locked --all-targets --all-features -- -D warnings",
-        "cargo test --locked --all-features",
-        "cargo doc --locked --no-deps --all-features",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    *config.modules.ci.as_mut().unwrap().step_names_mut() =
-        vec!["Fmt".into(), "Clippy".into(), "Test".into(), "Docs".into()];
+    ci_fixture::steps(
+        config.modules.ci.as_mut().unwrap(),
+        &[
+            ("Fmt", "cargo fmt --all -- --check"),
+            (
+                "Clippy",
+                "cargo clippy --locked --all-targets --all-features -- -D warnings",
+            ),
+            ("Test", "cargo test --locked --all-features"),
+            ("Docs", "cargo doc --locked --no-deps --all-features"),
+        ],
+    );
     (project, config)
 }
 
@@ -414,7 +405,7 @@ fn inventory_contains_only_acme_integration_and_disable_preserves_project_files(
             .exists()
     );
     sync_repository(&config, &project.0, false).unwrap();
-    assert!(!project.0.join("mise.toml").exists());
+    assert!(project.0.join("mise.toml").exists());
     assert!(!project.0.join(".mise.toml").exists());
     assert!(
         sync_repository(&config, &project.0, true)
@@ -631,7 +622,8 @@ fn sync_restores_fixed_settings_in_the_workspace() {
                 .replace("dispatch-releases = true", "dispatch-releases = false")
         };
         project.write(path, &drift);
-        assert!(project.render(&config).is_err());
+        project.render(&config).unwrap();
+        assert_eq!(fs::read_to_string(project.0.join(path)).unwrap(), drift);
         sync_repository(&config, &project.0, false).unwrap();
         let repaired: toml::Value =
             toml::from_str(&fs::read_to_string(project.0.join(path)).unwrap()).unwrap();
@@ -1105,9 +1097,10 @@ fn disable_rejects_retained_configured_ci_references() {
         };
         match kind {
             "command" => {
-                ci.step_names.push("Retained check".into());
-                ci.commands
-                    .push("python3 .github/acme/release.py check".into());
+                ci.steps.push(acme::config::CiStep {
+                    name: "Retained check".into(),
+                    command: "python3 .github/acme/release.py check".into(),
+                });
             }
             "project-check" => {
                 ci.project_checks.push(acme::config::CiProjectCheck {
@@ -1153,14 +1146,12 @@ fn implementation_switch_requires_handoff_of_authored_snapshot_commands() {
                 acme::config::CiManagement::Existing,
             );
 
-            config.modules.ci.as_mut().unwrap().commands_mut().clear();
-            config.modules.ci.as_mut().unwrap().step_names_mut().clear();
             project.write(
                 ci,
                 "run: python3 '.github/acme/release.py' check-snapshot\n",
             );
         } else {
-            config.modules.ci.as_mut().unwrap().commands_mut()[0] = command.into();
+            config.modules.ci.as_mut().unwrap().steps_mut().unwrap()[0].command = command.into();
         }
         sync_repository(&config, &project.0, false).unwrap();
         let helper = project.0.join(".github/acme/release.py");
@@ -1188,7 +1179,8 @@ fn implementation_switch_requires_handoff_of_authored_snapshot_commands() {
         if existing {
             project.write(ci, "run: cargo test --locked\n");
         } else {
-            config.modules.ci.as_mut().unwrap().commands_mut()[0] = "cargo test --locked".into();
+            config.modules.ci.as_mut().unwrap().steps_mut().unwrap()[0].command =
+                "cargo test --locked".into();
         }
         sync_repository(&config, &project.0, false).unwrap();
         assert!(
@@ -1554,74 +1546,61 @@ fn doctor_reports_static_effective_policy_and_unverified_remote_homebrew_access(
         if selected {
             project.write("dist-workspace.toml", &STARTER.replace("installers = []", "installers = [\"homebrew\"]\ntap = \"owner/homebrew-tap\"\npublish-jobs = [\"homebrew\"]"));
         }
-        let mut config = config();
+        let config = config();
         sync_repository(&config, &project.0, false).unwrap();
         project.write(".github/workflows/release.yml", "# This file was autogenerated by dist: https://axodotdev.github.io/cargo-dist\non:\n  workflow_dispatch:\njobs:\n  plan:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7\n");
-        for enabled in [false, true] {
-            let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
-                &mut config.modules.release.as_mut().unwrap().settings
-            else {
-                panic!("cargo-dist fixture required");
-            };
-            cargo_dist.automatic_handoff_enabled = enabled;
-            let report = acme::run_doctor(&config, &project.0, &Unavailable);
-            let dist = report
+        let report = acme::run_doctor(&config, &project.0, &Unavailable);
+        let dist = report
+            .checks
+            .iter()
+            .find(|check| check.id == "release.dist")
+            .unwrap();
+        assert!(
+            dist.passed
+                && dist.observed.contains("dist-workspace.toml")
+                && dist.observed.contains("0.34.0")
+        );
+        let state = report
+            .checks
+            .iter()
+            .find(|check| check.id == "release.handoff")
+            .unwrap();
+        assert!(state.passed && state.observed.contains("configured handoff contract"));
+        assert!(state.observed.contains("live execution is not verified"));
+        assert!(
+            report
+                .unverified
+                .iter()
+                .any(|check| check.id == "release.generation"
+                    && check.detail.contains("contents: write"))
+        );
+        assert_eq!(
+            report
+                .unverified
+                .iter()
+                .any(|check| check.id == "github.release.homebrew-secret"),
+            selected
+        );
+        assert_eq!(
+            report
+                .unverified
+                .iter()
+                .any(|check| check.id == "github.release.homebrew-permissions"),
+            selected
+        );
+        assert!(
+            report
+                .unverified
+                .iter()
+                .any(|check| check.id == "github.release.repository")
+        );
+        assert!(
+            report
                 .checks
                 .iter()
-                .find(|check| check.id == "release.dist")
-                .unwrap();
-            assert!(
-                dist.passed
-                    && dist.observed.contains("dist-workspace.toml")
-                    && dist.observed.contains("0.34.0")
-            );
-            let state = report
-                .checks
-                .iter()
-                .find(|check| check.id == "release.automatic-handoff")
-                .unwrap();
-            assert!(
-                state.passed
-                    && state
-                        .observed
-                        .contains(if enabled { "ACTIVE" } else { "inactive" })
-            );
-            assert!(state.observed.contains("manual cargo-dist"));
-            assert!(
-                report
-                    .unverified
-                    .iter()
-                    .any(|check| check.id == "release.generation"
-                        && check.detail.contains("contents: write"))
-            );
-            assert_eq!(
-                report
-                    .unverified
-                    .iter()
-                    .any(|check| check.id == "github.release.homebrew-secret"),
-                selected
-            );
-            assert_eq!(
-                report
-                    .unverified
-                    .iter()
-                    .any(|check| check.id == "github.release.homebrew-permissions"),
-                selected
-            );
-            assert!(
-                report
-                    .unverified
-                    .iter()
-                    .any(|check| check.id == "github.release.repository")
-            );
-            assert!(
-                report
-                    .checks
-                    .iter()
-                    .filter(|check| check.id.starts_with("local.release"))
-                    .all(|check| check.passed),
-                "{report}"
-            );
-        }
+                .filter(|check| check.id.starts_with("local.release"))
+                .all(|check| check.passed),
+            "{report}"
+        );
     }
 }

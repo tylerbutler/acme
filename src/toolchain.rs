@@ -5,21 +5,30 @@ use std::path::Path;
 const TRELLIS: &str = "github:tylerbutler/trellis";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum MiseManagement {
+pub enum MiseManagement {
     Managed,
     Unmanaged,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct MisePlan {
+pub struct MisePlan {
     pub path: Option<String>,
     pub pins: BTreeMap<String, semver::Version>,
 }
 
-pub(crate) fn plan_mise(
+pub fn plan_mise(
     root: &Path,
     mode: MiseManagement,
     requirements: &BTreeMap<String, semver::Version>,
+) -> Result<MisePlan, SyncError> {
+    plan_mise_with_settings(root, mode, requirements, &BTreeMap::new())
+}
+
+pub fn plan_mise_with_settings(
+    root: &Path,
+    mode: MiseManagement,
+    requirements: &BTreeMap<String, semver::Version>,
+    settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<MisePlan, SyncError> {
     let requirements: BTreeMap<_, _> = requirements
         .iter()
@@ -29,19 +38,19 @@ pub(crate) fn plan_mise(
         return Ok(MisePlan::default());
     }
     let root = checked_root(root, "toolchain")?;
-    let native =
-        crate::release_intent::read_optional_mise(&root, &BTreeMap::new()).map_err(SyncError)?;
+    let native = crate::release_intent::read_optional_mise(&root, settings).map_err(SyncError)?;
     let (path, document) = match native {
         Some((path, document)) => {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
-                if root
-                    .join(path)
-                    .metadata()
-                    .map_err(|error| SyncError(format!("{path}: {error}")))?
-                    .nlink()
-                    > 1
+                if crate::render::read_regular(&root.join(path))?.is_some()
+                    && root
+                        .join(path)
+                        .metadata()
+                        .map_err(|error| SyncError(format!("{path}: {error}")))?
+                        .nlink()
+                        > 1
                 {
                     return Err(SyncError(format!(
                         "alternate names for setting file {path}"

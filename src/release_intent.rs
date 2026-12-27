@@ -8,7 +8,7 @@ const CHANGIE_CONFIG: &str = ".changie.yaml";
 pub const MISE_CONFIGS: [&str; 2] = [".mise.toml", "mise.toml"];
 
 #[derive(Debug, serde::Deserialize)]
-pub(crate) struct NativeChangieConfig {
+pub struct NativeChangieConfig {
     #[serde(default)]
     replacements: Vec<NativeChangieReplacement>,
     #[serde(default)]
@@ -30,14 +30,21 @@ impl NativeChangieConfig {
     }
 }
 
-pub(crate) fn load_native_changie(
+pub fn load_native_changie(
     root: &Path,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<NativeChangieConfig, String> {
     let bytes = read_with_settings(root, CHANGIE_CONFIG, settings)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("missing required regular file {CHANGIE_CONFIG}"))?;
-    let native: NativeChangieConfig = serde_yaml_ng::from_slice(&bytes)
+    let document: serde_yaml_ng::Value = serde_yaml_ng::from_slice(&bytes)
+        .map_err(|_| format!("{CHANGIE_CONFIG} must contain a native Changie YAML mapping"))?;
+    if !document.is_mapping() {
+        return Err(format!(
+            "{CHANGIE_CONFIG} must contain a native Changie YAML mapping"
+        ));
+    }
+    let native: NativeChangieConfig = serde_yaml_ng::from_value(document)
         .map_err(|_| format!("{CHANGIE_CONFIG} must contain a native Changie YAML mapping"))?;
     if !native.projects.is_empty() {
         return Err(
@@ -115,41 +122,32 @@ pub fn preflight_with_settings(
 }
 
 fn preflight_changie(
-    module: &crate::config::ReleaseIntentModuleConfig,
+    _module: &crate::config::ReleaseIntentModuleConfig,
     root: &Path,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
-    let changie = module
-        .changie()
-        .ok_or_else(|| "Changie release intent requires a changie table".to_owned())?;
-    require_text_file(root, CHANGIE_CONFIG, true)?;
-    for version_file in &changie.version_files {
-        let path = version_file
-            .split_once(':')
-            .map(|(path, _)| path)
-            .ok_or_else(|| format!("invalid Changie version file {version_file:?}"))?;
-        require_text_file(root, path, false)?;
-    }
-    if changie.update_cargo_lock {
-        require_text_file(root, "Cargo.toml", false)?;
-        let rust_toolchain = read_toml(root, "rust-toolchain.toml", settings)?;
-        let channel = rust_toolchain
+    load_native_changie(root, settings)?;
+    let (_, mise) = read_mise(root, settings)?;
+    exact_tool_version(&mise, "changie")?;
+    if read_with_settings(root, "Cargo.toml", settings)
+        .map_err(|error| error.to_string())?
+        .is_some()
+        && read_regular(&root.join("Cargo.lock"))
+            .map_err(|error| error.to_string())?
+            .is_some()
+    {
+        let rust = read_toml(root, "rust-toolchain.toml", settings)?;
+        let channel = rust
             .get("toolchain")
-            .and_then(toml::Value::as_table)
             .and_then(|toolchain| toolchain.get("channel"))
-            .and_then(toml::Value::as_str)
-            .ok_or_else(|| {
-                "rust-toolchain.toml must contain a pinned [toolchain].channel".to_owned()
-            })?;
-        if !is_pinned_rust_channel(channel) {
+            .and_then(toml::Value::as_str);
+        if !channel.is_some_and(is_pinned_rust_channel) {
             return Err(
-                "rust-toolchain.toml [toolchain].channel must be an exact pinned version"
-                    .to_owned(),
+                "rust-toolchain.toml must specify an exact pinned version for Cargo.lock refresh"
+                    .into(),
             );
         }
     }
-    let (_, mise) = read_mise(root, settings)?;
-    exact_tool_version(&mise, "changie")?;
     Ok(())
 }
 
@@ -230,26 +228,6 @@ fn read_toml(
         .ok_or_else(|| format!("missing required regular file {path}"))?;
     let text = std::str::from_utf8(&bytes).map_err(|_| format!("{path} must be valid UTF-8"))?;
     toml::from_str(text).map_err(|_| format!("{path} must be valid UTF-8 TOML"))
-}
-
-fn require_text_file(root: &Path, path: &str, nonempty: bool) -> Result<(), String> {
-    let bytes = read_regular(&root.join(path))
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| {
-            let mut message = format!("missing required regular file {path}");
-            if path == CHANGIE_CONFIG {
-                message.push_str(
-                    ". Back up any existing CHANGELOG.md first: Changie may overwrite it even \
-                     without --force. Then run `changie init` at the project root and retry.",
-                );
-            }
-            message
-        })?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| format!("{path} must be valid UTF-8"))?;
-    if nonempty && text.trim().is_empty() {
-        return Err(format!("{path} must not be empty"));
-    }
-    Ok(())
 }
 
 fn exact_tool_version(document: &toml::Value, name: &str) -> Result<(), String> {
@@ -471,7 +449,7 @@ mod tests {
     }
 
     #[test]
-    fn changie_lock_refresh_accepts_two_component_rust_toolchain_pin() {
+    fn changie_preflight_uses_native_tools_without_an_acme_backend_table() {
         let project = Project::new();
         project.write(".changie.yaml", "changesDir: .changes\n");
         project.write("Cargo.toml", "[package]\nversion = \"1.0.0\"\n");
@@ -481,10 +459,7 @@ mod tests {
             "{FACTORY}\n\
              [acme.modules.release_intent]\n\
              enabled = true\n\
-             implementation = \"changie\"\n\
-             [acme.modules.release_intent.changie]\n\
-             version_files = [\"Cargo.toml:package.version\"]\n\
-             update_cargo_lock = true\n"
+             implementation = \"changie\"\n"
         ))
         .unwrap();
 

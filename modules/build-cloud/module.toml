@@ -1,5 +1,5 @@
 name = "build_cloud"
-needs = ["approved-spec", "ci"]
+needs = ["ci"]
 provides = ["draft-pr"]
 gate = "owner-ready-for-agent"
 
@@ -35,3 +35,8 @@ description = "Coordinates work; not an agent build task"
 name = "in-progress"
 color = "1D76DB"
 description = "An approved task is being built"
+
+[[labels]]
+name = "blocked"
+color = "B60205"
+description = "A human decision or prerequisite is missing"

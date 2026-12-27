@@ -1,0 +1,14 @@
+[acme]
+schema_version = 2
+version = "0.12.0"
+repository = "owner/project"
+
+[acme.modules.ci]
+enabled = true
+management = "existing"
+checks = ["CI"]
+
+[acme.modules.merge]
+enabled = true
+required_approvals = 0
+require_extra_approval_for_unattributed_changes = false
