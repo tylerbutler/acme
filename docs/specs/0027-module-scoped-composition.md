@@ -1,5 +1,20 @@
 # Module-scoped composition and compatibility contract
 
+## Schema 2 amendment
+
+The owner-approved [#374](https://github.com/tylerbutler/acme/issues/374)
+amendment at `430ed943f22c5f8ca967cb2631aa2b99f15ec58f` is defined in
+[spec 0035](0035-factory-config-v1.md#schema-2-amendment).
+For schema 2, native prerequisites belong to consuming implementations,
+not global language/profile settings. Remove the standalone Spec module
+and artificial `approved-spec` graph edges without removing issue-level
+authorization checks. Build-cloud supplies the `blocked` label.
+Issue forms own their optional chooser policy and output; omitted policy
+produces no chooser. Validate old factory-owned chooser bytes before transfer.
+Other ownership, label-conflict, native-tooling and rollout boundaries remain.
+The historical schema-0/1 compatibility provisions below do not apply to
+the breaking schema-2 format.
+
 **Status: proposed for human review. Specification only; implementation requires
 explicit owner authorization.**
 

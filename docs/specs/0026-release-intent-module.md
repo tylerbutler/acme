@@ -1,5 +1,20 @@
 # Built-in release intent: Changie and Trellis
 
+## Schema 2 amendment
+
+For the owner-approved [#374](https://github.com/tylerbutler/acme/issues/374)
+amendment at `430ed943f22c5f8ca967cb2631aa2b99f15ec58f`, follow
+[spec 0035](0035-factory-config-v1.md#schema-2-amendment).
+Remove the Changie settings table and duplicate version-file/lock-refresh/hook
+options. Native project-owned `.changie.yaml` replacements drive batching
+and merging; Acme retains protected version-only preparation and fixed applicable
+Cargo.lock consistency. Changie's PR title is a module-level literal template.
+Trellis titles remain solely in native `tools.trellis.release.title_format`,
+not another Acme field or a post-preparation editing job.
+Optional toolchain management owns native tool pins; requirements and trusted-base
+checks still apply without it. Other Trellis options, external snapshots,
+App credentials and native publisher boundaries remain unchanged.
+
 **Status: proposed for human review. Specification only; no implementation,
 workflow activation, target adoption or publication approval.**
 

@@ -12,11 +12,85 @@ Read the [onboarding evidence and release boundaries](onboarding-research.md)
 for the December 2026 rehearsal's conclusions and limits. Track follow-up work
 in [#233](https://github.com/tylerbutler/acme/issues/233).
 
-The current source reads schema 1 only. Follow the
-[manual migration](#proposed-migration-from-schema-0-to-1) when upgrading a
-schema-0 project. This repository's installed factory uses schema 1 and released
+The schema-2 source contract is defined in
+[spec 0035](specs/0035-factory-config-v1.md#schema-2-amendment). Follow the
+[schema-2 migration](#manual-migration-from-schema-1-to-2) only with a supporting
+released binary or an explicitly reviewed source build.
+This repository's installed factory uses schema 1 and released
 Acme v0.13.0 after the [onboarding rehearsal](https://github.com/tylerbutler/acme/pull/358)
 and a separate released-version upgrade.
+
+## Manual migration from schema 1 to 2
+
+Schema 2 is a breaking input contract, not an automatic migration.
+Leave an installed schema-1 factory on its approved released version until a
+separate supported-version upgrade. Never copy unreleased bundled assets into
+the installed checkout or edit ownership hashes to accept them.
+
+A minimal no-agent config for authored CI is:
+
+```toml
+[acme]
+schema_version = 2
+version = "0.13.0"
+repository = "YOUR_OWNER/YOUR_REPO"
+
+[acme.modules.ci]
+enabled = true
+management = "existing"
+checks = ["Lint", "Tests"]
+
+[acme.modules.merge]
+enabled = true
+required_approvals = 0
+require_extra_approval_for_unattributed_changes = false
+```
+
+The version illustrates a matching reviewed source binary; it does not claim
+that the v0.13.0 tag supports schema 2. Set `acme.version` to the actual
+supporting binary's concrete version and declare the exact authored contexts.
+Generated CI instead selects an implementation and ordered step objects;
+it declares its standard `CI` check automatically.
+
+Remove global profile/language/autonomy/solo, toolchain/budget/risk/bootstrap
+tables and unsupported module placeholders. Keep native Rust/Gleam/package
+inputs and repository safety instructions. Remove the standalone Spec module;
+real issue authorization and prerequisite checks remain.
+
+Put an explicit positive credit cap inside each selected agent engine.
+Move Build-cloud's builder model to its module table and remove staging,
+workflow/assignment switches, token-status and fixed limit/timing metadata.
+Freshly compile and review selected bundled agent workflows; old review
+records are not reusable.
+
+For native pin management, opt in with:
+
+```toml
+[acme.modules.toolchain]
+enabled = true
+implementation = "mise"
+```
+
+Otherwise native pins stay project-owned but must satisfy selected consumers.
+Disabling management verifies recorded pins, relinquishes only metadata and
+leaves native file bytes unchanged. Modified/missing owned pins require
+handoff. Enabled management may create a missing `mise.toml`.
+
+Move chooser policy under issue forms, or omit it for no chooser output.
+Remove Merge's auto-merge flag. For Changie, move replacements into native
+`.changie.yaml` and keep any Acme PR title at release-intent module level.
+Keep Trellis titles in its native configuration. Cargo-dist selection needs
+no empty options table or handoff/label flags; its validated handoff uses the
+fixed `release` label. Preserve meaningful other release variants.
+
+Review the complete change set and ownership transitions with the supporting
+binary. Do not enable workflows, change remote variables, provision credentials
+or publish as part of this local config migration.
+
+## Historical schema-1 adoption guidance
+
+The examples below describe the prior schema-1 contract. Use the schema-2
+migration above with the new source; do not mix layouts.
 
 ## Start with a supported binary and project
 
