@@ -3,6 +3,30 @@ use acme::{ManifestError, ModuleManifest};
 const CI_MANIFEST: &str = include_str!("../modules/ci/module.toml");
 
 #[test]
+fn map_metadata_is_optional_and_requires_three_single_line_descriptions() {
+    let base = "name = 'sample'\nneeds = []\nprovides = []\ngate = 'example'\n";
+    let fields = "input = 'Issue'\noutput = 'Triage'\ntrigger = 'Opened'";
+    let original = ModuleManifest::from_toml(base).unwrap();
+    let described = ModuleManifest::from_toml(&format!("{base}[map]\n{fields}")).unwrap();
+    assert_eq!(original.needs, described.needs);
+    assert_eq!(original.provides, described.provides);
+    assert_eq!(original.gate, described.gate);
+    assert!(
+        ModuleManifest::from_toml(&format!("{base}map = ['Issue', 'Triage', 'Opened']")).is_err()
+    );
+
+    for invalid in [
+        fields.replace("'Issue'", "'  '"),
+        fields.replace("'Triage'", "\"one\\ntwo\""),
+        fields.replace("'Opened'", "false"),
+        fields.replace("trigger = 'Opened'", ""),
+        format!("{fields}\nextra = 'unknown'"),
+    ] {
+        assert!(ModuleManifest::from_toml(&format!("{base}[map]\n{invalid}")).is_err());
+    }
+}
+
+#[test]
 fn consuming_agent_manifests_require_an_exact_compiler_pin() {
     let config =
         acme::FactoryConfig::from_toml(include_str!("fixtures/factory-no-release.toml")).unwrap();

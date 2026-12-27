@@ -3,6 +3,11 @@ needs = []
 provides = ["triaged-issue"]
 gate = "issue-form"
 
+[map]
+input = "New issue"
+output = "Triage"
+trigger = "Issue opened by an allowed role"
+
 [dependencies]
 gh-aw = "=1.4.8"
 

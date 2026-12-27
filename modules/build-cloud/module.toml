@@ -3,6 +3,11 @@ needs = ["approved-spec", "ci"]
 provides = ["draft-pr"]
 gate = "owner-ready-for-agent"
 
+[map]
+input = "Owner adds ready-for-agent"
+output = "Copilot assignment"
+trigger = "Owner applies ready-for-agent to an eligible issue"
+
 [dependencies]
 gh-aw = "=1.4.8"
 

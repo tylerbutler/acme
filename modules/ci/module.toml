@@ -2,3 +2,8 @@ name = "ci"
 needs = []
 provides = ["ci"]
 gate = "required-status-check"
+
+[map]
+input = "PR or push to main"
+output = "Check results"
+trigger = "Pull request, merge group or push to main"

@@ -3,6 +3,11 @@ needs = ["approved-spec"]
 provides = ["issue-management"]
 gate = "enabled-issue-management"
 
+[map]
+input = "Open issues and specs"
+output = "Triage report"
+trigger = "Manual run"
+
 [[labels]]
 name = "tracking"
 color = "5319E7"

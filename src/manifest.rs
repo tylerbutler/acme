@@ -12,8 +12,17 @@ pub struct ModuleManifest {
     pub needs: Vec<String>,
     pub provides: Vec<String>,
     pub gate: String,
+    pub map: Option<ModuleMap>,
     pub labels: Vec<LabelDefinition>,
     pub dependencies: BTreeMap<String, semver::Version>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleMap {
+    pub input: String,
+    pub output: String,
+    pub trigger: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -55,6 +64,8 @@ struct RawModuleManifest {
     needs: Vec<String>,
     provides: Vec<String>,
     gate: String,
+    // Serde also accepts positional arrays for structs. Require a named table here.
+    map: Option<toml::Table>,
     #[serde(default)]
     labels: Vec<LabelDefinition>,
     #[serde(default)]
@@ -192,6 +203,11 @@ impl ModuleManifest {
             needs: parsed.needs,
             provides: parsed.provides,
             gate: parsed.gate,
+            map: parsed
+                .map
+                .map(toml::Table::try_into)
+                .transpose()
+                .map_err(ManifestError::Parse)?,
             labels: parsed.labels,
             dependencies,
         };
@@ -209,6 +225,20 @@ impl ModuleManifest {
         for (field, values) in [("needs", &self.needs), ("provides", &self.provides)] {
             if values.iter().any(|value| value.trim().is_empty()) {
                 return Err(ManifestError::EmptyValue(field));
+            }
+        }
+        if let Some(map) = &self.map {
+            for (field, value) in [
+                ("map.input", &map.input),
+                ("map.output", &map.output),
+                ("map.trigger", &map.trigger),
+            ] {
+                if value.trim().is_empty()
+                    || value.contains(char::is_control)
+                    || value.contains(['\u{2028}', '\u{2029}'])
+                {
+                    return Err(ManifestError::InvalidMap(field));
+                }
             }
         }
         for label in &self.labels {
@@ -233,6 +263,7 @@ pub enum ManifestError {
     },
     Parse(toml::de::Error),
     EmptyValue(&'static str),
+    InvalidMap(&'static str),
     InvalidLabel {
         module: String,
         label: String,
@@ -259,6 +290,12 @@ impl fmt::Display for ManifestError {
             Self::EmptyValue(field) => {
                 write!(f, "module manifest field {field} must not be empty")
             }
+            Self::InvalidMap(field) => {
+                write!(
+                    f,
+                    "module manifest field {field} must be nonblank single-line text"
+                )
+            }
             Self::InvalidLabel {
                 module,
                 label,
@@ -283,7 +320,10 @@ impl Error for ManifestError {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Parse(source) => Some(source),
-            Self::EmptyValue(_) | Self::InvalidLabel { .. } | Self::Dependency { .. } => None,
+            Self::EmptyValue(_)
+            | Self::InvalidMap(_)
+            | Self::InvalidLabel { .. }
+            | Self::Dependency { .. } => None,
         }
     }
 }

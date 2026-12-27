@@ -3,6 +3,11 @@ needs = []
 provides = ["release-intent"]
 gate = "enabled-release-intent"
 
+[map]
+input = "Changie fragments"
+output = "Release PR"
+trigger = "Push to main or manual run"
+
 [dependencies]
 changie = "=1.27.0"
 trellis = "=1.9.0"

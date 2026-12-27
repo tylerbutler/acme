@@ -3,6 +3,11 @@ needs = []
 provides = ["approved-spec"]
 gate = "owner-ready-for-agent"
 
+[map]
+input = "Issue needing scope"
+output = "Approved scope"
+trigger = "Human defines or approves the work"
+
 [[labels]]
 name = "needs-spec"
 color = "D4C5F9"
