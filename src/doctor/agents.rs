@@ -1,9 +1,8 @@
 use super::{DoctorReport, GitHubTransport, api_failure, push, single_object, stable_path};
 use crate::FactoryConfig;
-use crate::agent_catalog::AgentPathKind;
-use crate::render::{
-    ValidatedCompiledInputs, build_agent_source_plan, read_regular, validate_compiled_inputs,
-};
+use crate::agent_catalog::workflow::environment_selection;
+use crate::agent_catalog::{AgentModuleDefinition, AgentPathKind, agent_modules};
+use crate::render::{ValidatedCompiledInputs, read_regular};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -18,22 +17,30 @@ pub(super) fn check_local(
     compiled_inputs: Option<&Path>,
     report: &mut DoctorReport,
 ) {
-    if !config.modules.intake.enabled() && !config.modules.build_cloud.enabled() {
+    check_local_with_modules(config, root, compiled_inputs, report, agent_modules());
+}
+
+pub fn check_local_with_modules(
+    config: &FactoryConfig,
+    root: &Path,
+    compiled_inputs: Option<&Path>,
+    report: &mut DoctorReport,
+    modules: &[AgentModuleDefinition],
+) {
+    if !modules.iter().any(|module| module.enabled(config)) {
         return;
     }
     // Validate the root and authored files before the source planner reads them.
-    let prerequisites = if config.modules.build_cloud.enabled() {
-        &["AGENTS.md", "commit-types.json"][..]
-    } else {
-        &["AGENTS.md"][..]
-    };
-    let safe = prerequisites
+    let safe = modules
         .iter()
+        .filter(|module| module.enabled(config))
+        .flat_map(|module| module.authored_prerequisites)
         .all(|path| matches!(read_regular(&root.join(path)), Ok(Some(_))));
     let plan = if safe {
-        build_agent_source_plan(config, root).map_err(|error| error.to_string())
+        crate::render::agent_sources::build_agent_source_plan_with_modules(config, root, modules)
+            .map_err(|error| error.to_string())
     } else {
-        Err("authored prerequisites are missing, unreadable or unsafe; require regular AGENTS.md and, for Build-cloud, commit-types.json".to_owned())
+        Err("authored prerequisites are missing, unreadable or unsafe; require regular files declared by enabled agent modules".to_owned())
     };
     push(
         report,
@@ -49,8 +56,11 @@ pub(super) fn check_local(
             compare_asset(root, output.path, &output.contents, report);
         }
     }
-    let validated =
-        compiled_inputs.map(|directory| validate_compiled_inputs(config, root, directory));
+    let validated = compiled_inputs.map(|directory| {
+        crate::render::compiled::validate_compiled_inputs_with_modules(
+            config, root, directory, modules,
+        )
+    });
     let observed = match &validated {
         None => "compiled inputs were not supplied".to_owned(),
         Some(Ok(_)) => "validated reviewed input inventory and captured bytes".to_owned(),
@@ -75,6 +85,7 @@ pub(super) fn check_local(
         config,
         validated.as_ref().and_then(|result| result.as_ref().ok()),
         report,
+        modules,
     );
 }
 
@@ -82,40 +93,15 @@ fn check_models(
     config: &FactoryConfig,
     validated: Option<&ValidatedCompiledInputs>,
     report: &mut DoctorReport,
+    modules: &[AgentModuleDefinition],
 ) {
-    for (name, enabled, controller, detection) in [
-        (
-            "intake",
-            config.modules.intake.enabled(),
-            config
-                .modules
-                .intake
-                .active()
-                .and_then(|intake| intake.engine.controller_model.as_ref()),
-            config
-                .modules
-                .intake
-                .active()
-                .and_then(|intake| intake.engine.detection_model.as_ref()),
-        ),
-        (
-            "build-cloud",
-            config.modules.build_cloud.enabled(),
-            config
-                .modules
-                .build_cloud
-                .active()
-                .and_then(|build| build.engine.controller_model.as_ref()),
-            config
-                .modules
-                .build_cloud
-                .active()
-                .and_then(|build| build.engine.detection_model.as_ref()),
-        ),
-    ] {
-        if !enabled {
+    for module in modules {
+        let Some(settings) = (module.settings)(config) else {
             continue;
-        }
+        };
+        let name = module.workflow_name;
+        let controller = settings.engine.controller_model.as_ref();
+        let detection = settings.engine.detection_model.as_ref();
         for (role, model) in [("controller", controller), ("detection", detection)] {
             information(
                 report,
@@ -147,23 +133,17 @@ fn check_models(
             &format!("agent.models.{name}.detection.runtime-fallback"),
             fallback.unwrap_or("unavailable; no validated runtime fallback"),
         );
-        if name == "build-cloud" {
+        for model in settings.extra_models {
             information(
                 report,
-                "agent.models.build-cloud.builder.configured",
-                config
-                    .modules
-                    .build_cloud
-                    .as_ref()
-                    .unwrap()
-                    .builder_model
-                    .as_str(),
+                &format!("agent.models.{name}.{}.configured", model.role),
+                model.configured.as_str(),
             );
-            let builder = lock.and_then(builder_selection);
+            let selection = lock.and_then(model.runtime_selection);
             information(
                 report,
-                "agent.models.build-cloud.builder.runtime-selection",
-                builder
+                &format!("agent.models.{name}.{}.runtime-selection", model.role),
+                selection
                     .as_deref()
                     .unwrap_or("unavailable; no validated assignment model selection"),
             );
@@ -174,28 +154,6 @@ fn check_models(
             "observed usage evidence unavailable; serving model unknown for every role; model separation is not verified",
         );
     }
-}
-
-fn builder_selection(lock: &str) -> Option<String> {
-    let encoded = environment_selection(lock, "safe_outputs", "GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG")?;
-    let decoded: String = serde_json::from_str(encoded).ok()?;
-    let handler: Value = serde_json::from_str(&decoded).ok()?;
-    handler["assign_to_agent"]["model"]
-        .as_str()
-        .map(str::to_owned)
-}
-
-fn environment_selection<'a>(lock: &'a str, job: &str, variable: &str) -> Option<&'a str> {
-    let (_, body) = lock.split_once(&format!("\n  {job}:\n"))?;
-    let prefix = format!("{variable}: ");
-    let mut values = body
-        .lines()
-        .take_while(|line| {
-            !line.starts_with("  ") || line.as_bytes().get(2).is_none_or(u8::is_ascii_whitespace)
-        })
-        .filter_map(|line| line.trim().strip_prefix(&prefix));
-    let value = values.next()?;
-    values.next().is_none().then_some(value)
 }
 
 fn information(report: &mut DoctorReport, id: &str, observed: &str) {
@@ -236,20 +194,25 @@ pub(super) fn check_remote(
     prefix: &str,
     report: &mut DoctorReport,
 ) {
-    let intake = &config.modules.intake;
-    let build = &config.modules.build_cloud;
-    if !intake.enabled() && !build.enabled() {
+    check_remote_with_modules(config, github, prefix, report, agent_modules());
+}
+
+pub fn check_remote_with_modules(
+    config: &FactoryConfig,
+    github: &impl GitHubTransport,
+    prefix: &str,
+    report: &mut DoctorReport,
+    modules: &[AgentModuleDefinition],
+) {
+    if !modules.iter().any(|module| module.enabled(config)) {
         return;
     }
-    for (name, enabled) in [
-        ("intake", intake.enabled()),
-        ("build-cloud", build.enabled()),
-    ] {
-        if enabled {
-            check_workflow(github, prefix, name, true, report);
+    for module in modules {
+        if module.enabled(config) {
+            check_workflow(github, prefix, module.workflow_name, true, report);
         }
     }
-    check_secrets(config, github, prefix, report);
+    check_secrets(config, github, prefix, report, modules);
 }
 
 fn check_workflow(
@@ -306,6 +269,7 @@ fn check_secrets(
     github: &impl GitHubTransport,
     prefix: &str,
     report: &mut DoctorReport,
+    modules: &[AgentModuleDefinition],
 ) {
     let id = "github.agent.secret-names";
     let pages = match github.get(&format!("{prefix}/actions/secrets?per_page=100")) {
@@ -334,40 +298,14 @@ fn check_secrets(
         format!("{names:?}; presence does not verify scopes or assignment capability"),
         CONSENT,
     );
-    let mut required = Vec::new();
-    if config.modules.intake.enabled() {
-        required.push((
-            "intake.inference",
-            &config
-                .modules
-                .intake
-                .as_ref()
-                .unwrap()
-                .engine
-                .inference_token_secret,
-        ));
-    }
-    if config.modules.build_cloud.enabled() {
-        required.push((
-            "build-cloud.inference",
-            &config
-                .modules
-                .build_cloud
-                .as_ref()
-                .unwrap()
-                .engine
-                .inference_token_secret,
-        ));
-        required.push((
-            "build-cloud.assignment",
-            &config
-                .modules
-                .build_cloud
-                .as_ref()
-                .unwrap()
-                .assignment_token_secret,
-        ));
-    }
+    let required = modules
+        .iter()
+        .filter_map(|module| (module.settings)(config).map(|settings| (module, settings)))
+        .flat_map(|(module, settings)| {
+            std::iter::once(("inference", settings.engine.inference_token_secret.as_str()))
+                .chain(settings.extra_secrets)
+                .map(move |(role, name)| (format!("{}.{role}", module.workflow_name), name))
+        });
     for (role, name) in required {
         let present = names.contains(&name.to_ascii_uppercase());
         push(

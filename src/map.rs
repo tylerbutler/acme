@@ -10,16 +10,14 @@ use std::io::{self, IsTerminal};
 use std::path::Path;
 
 // Use the order of work, not the order in which the planner resolves dependencies.
-const LAYOUT: &[(&str, &str, &str)] = &[
-    ("Tools", "toolchain", "Toolchain"),
-    ("Issues", "issue-forms", "Issue forms"),
-    ("Issues", "intake", "Intake"),
-    ("Issues", "issue-management", "Issue management"),
-    ("Issues", "build_cloud", "Build-cloud"),
-    ("Development", "ci", "CI"),
-    ("Development", "merge", "Merge"),
-    ("Release", "release_intent", "Release intent"),
-    ("Release", "github-release-execution", "Release"),
+const LAYOUT: &[(usize, &str, &str, &str)] = &[
+    (0, "Tools", "toolchain", "Toolchain"),
+    (10, "Issues", "issue-forms", "Issue forms"),
+    (30, "Issues", "issue-management", "Issue management"),
+    (50, "Development", "ci", "CI"),
+    (60, "Development", "merge", "Merge"),
+    (70, "Release", "release_intent", "Release intent"),
+    (80, "Release", "github-release-execution", "Release"),
 ];
 
 struct Entry<'a> {
@@ -39,7 +37,17 @@ pub fn run(
     let config = FactoryConfig::load(path).map_err(|error| error.to_string())?;
     let manifests = acme::render::configured_modules(&config).map_err(|error| error.to_string())?;
     let mut entries = Vec::new();
-    for &(group, name, label) in LAYOUT {
+    let mut layout = LAYOUT.to_vec();
+    layout.extend(acme::agent_catalog::agent_modules().iter().map(|module| {
+        (
+            module.map.order,
+            module.map.group,
+            module.module.name(),
+            module.map.label,
+        )
+    }));
+    layout.sort_by_key(|&(order, _, name, _)| (order, name));
+    for (_, group, name, label) in layout {
         let key = match name {
             "github-release-execution" => "release".to_owned(),
             _ => name.replace('-', "_"),
@@ -50,7 +58,7 @@ pub fn run(
             continue;
         }
         let active = match manifests.iter().find(|manifest| manifest.name == name) {
-            Some(manifest) => Some((manifest, Row::new(&config.modules, manifest)?)),
+            Some(manifest) => Some((manifest, Row::new(&config, manifest)?)),
             None if all || module.is_some() => None,
             None => continue,
         };
@@ -156,7 +164,8 @@ enum Handoff {
 }
 
 impl Row {
-    fn new(modules: &ModulesConfig, manifest: &ModuleManifest) -> Result<Self, String> {
+    fn new(config: &FactoryConfig, manifest: &ModuleManifest) -> Result<Self, String> {
+        let modules = &config.modules;
         let ModuleMap {
             input,
             output,
@@ -172,6 +181,22 @@ impl Row {
             actor: Actor::Automation("GitHub"),
             handoff: Handoff::Active,
         };
+        if let Some(module) = acme::agent_catalog::agent_modules()
+            .iter()
+            .find(|module| module.module.name() == manifest.name)
+        {
+            let mut map = ModuleMap {
+                input: row.input,
+                output: row.output,
+                trigger: row.trigger,
+            };
+            (module.map.configure)(config, &mut map);
+            row.input = map.input;
+            row.output = map.output;
+            row.trigger = map.trigger;
+            row.actor = Actor::Copilot;
+            return Ok(row);
+        }
         match manifest.name.as_str() {
             "toolchain" => row.actor = Actor::Automation("Mise"),
             "merge" => row.actor = Actor::Human,
@@ -184,18 +209,6 @@ impl Row {
                 {
                     row.trigger.push_str(" or weekly schedule");
                 }
-            }
-            "intake" => {
-                let intake = modules.intake.active().expect("selected intake");
-                row.actor = Actor::Copilot;
-                let roles = intake.roles.join(", ");
-                if intake.roles.len() == 1 {
-                    row.input = format!("{input} by {roles}");
-                }
-                let _ = write!(row.trigger, ": {roles}");
-            }
-            "build_cloud" => {
-                row.actor = Actor::Copilot;
             }
             "ci" if modules.ci.management() == CiManagement::Existing => {
                 row.actor = Actor::Automation("Existing CI");

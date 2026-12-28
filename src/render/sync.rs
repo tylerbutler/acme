@@ -1,8 +1,5 @@
-use super::{
-    BytePlan, CiManagement, build_render_plan_for_root, final_byte_plan, init,
-    m2_byte_plan_with_inputs,
-};
-use crate::agent_catalog::agent_modules;
+use super::{BytePlan, CiManagement, build_render_plan_for_root, init, m2_byte_plan_with_inputs};
+use crate::agent_catalog::{AgentModuleDefinition, agent_modules};
 use crate::presets::{self, LibraryInputs, Preset};
 use crate::settings::{self, Claim};
 use crate::{FactoryConfig, builtin_modules};
@@ -147,14 +144,26 @@ pub fn sync_repository_with_tools(
     compiled_inputs: Option<&Path>,
     tools: &impl crate::external::ExternalToolRunner,
 ) -> Result<SyncReport, SyncError> {
+    sync_repository_with_modules(config, root, check, compiled_inputs, tools, agent_modules())
+}
+
+pub(super) fn sync_repository_with_modules(
+    config: &FactoryConfig,
+    root: &Path,
+    check: bool,
+    compiled_inputs: Option<&Path>,
+    tools: &impl crate::external::ExternalToolRunner,
+    agents: &[AgentModuleDefinition],
+) -> Result<SyncReport, SyncError> {
     let root = checked_root(root, "sync")?;
     crate::release::ownership_handoff(config, &root)?;
-    let inventory = OwnershipInventory::builtin()?;
+    let inventory = OwnershipInventory::from_modules(builtin_modules(), agents)?;
     reject_existing_ci_handoff(config, &root, &inventory)?;
     reject_existing_release_dist_handoff(config, &root, &inventory)?;
-    let settings = plan_settings(config, &root, &inventory, None)?;
-    let plan = final_byte_plan(config, &root, compiled_inputs, &settings.after)
-        .map_err(|error| SyncError(error.to_string()))?;
+    let settings = plan_settings_with_agents(config, &root, &inventory, None, agents)?;
+    let plan =
+        super::final_byte_plan_with_agents(config, &root, compiled_inputs, &settings.after, agents)
+            .map_err(|error| SyncError(error.to_string()))?;
     let mut changes = BTreeMap::new();
     if let Some(record) = crate::external::prepare(config, &root, check, tools, &settings.after)
         .map_err(|error| settings_error(error, &settings))?
@@ -196,8 +205,19 @@ fn plan_settings(
     inventory: &OwnershipInventory,
     init_source: Option<&Path>,
 ) -> Result<settings::Plan, SyncError> {
+    plan_settings_with_agents(config, root, inventory, init_source, agent_modules())
+}
+
+fn plan_settings_with_agents(
+    config: &FactoryConfig,
+    root: &Path,
+    inventory: &OwnershipInventory,
+    init_source: Option<&Path>,
+    agents: &[AgentModuleDefinition],
+) -> Result<settings::Plan, SyncError> {
     let old = inventory.read_record(read_regular(&root.join(RECORD))?.as_deref())?;
-    let plan = super::build_render_plan(config).map_err(|e| SyncError(e.to_string()))?;
+    let plan = super::build_render_plan_with_agents(config, builtin_modules(), agents)
+        .map_err(|e| SyncError(e.to_string()))?;
     if old.settings.is_empty() && config.settings.is_empty() && plan.tool_versions.is_empty() {
         return Ok(settings::Plan::default());
     }
@@ -622,6 +642,8 @@ impl OwnershipInventory {
         modules: &[crate::BuiltinModule],
         agents: &[crate::agent_catalog::AgentModuleDefinition],
     ) -> Result<Self, SyncError> {
+        crate::agent_catalog::validate(agents, modules)
+            .map_err(|error| SyncError(error.to_string()))?;
         let mut current = vec![
             (
                 super::resources::LABELS.into(),
