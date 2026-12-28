@@ -149,8 +149,8 @@ independent, and Merge consumes CI's declared checks.
 | Issue management | Optional `issue_management` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Review and merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
-| Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). |
-| Release execution | Optional `release`: `"cargo_dist"`, `"rust_coordinated"` or `"trellis_hex"` | Acme handoff/check/status workflows and `.github/acme/release.py`. Native publishers own their outputs. Cargo-dist uses the fixed `release` label and validated human-merged handoff; other variants retain their options and qualification boundaries. |
+| Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). Trellis generates its own workflows; Acme owns none ([spec 0032](docs/specs/0032-trellis-release-execution.md)). |
+| Release execution | Optional `release`: `"cargo_dist"`, `"rust_coordinated"` or `"trellis"` | Acme handoff/check/status workflows and `.github/acme/release.py`. Native publishers own their outputs. Cargo-dist uses the fixed `release` label and validated human-merged handoff; other variants retain their options and qualification boundaries. |
 
 Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. Unsupported module stubs are absent; automatic dispatch remains paused. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
 
@@ -261,7 +261,7 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 `acme sync` records owned files in `factory/managed-files.json` (format 1 for whole files, format 2 when managed settings exist). Run `acme sync --check` to preview file and setting changes without writing; it exits nonzero on output or metadata drift.
 
 `init` and `sync` restore managed TOML keys without owning the whole file.
-Module manifests require Changie 1.27.0, Trellis 1.9.0 and cargo-dist 0.34.0.
+Module manifests require Changie 1.27.0, Trellis 1.11.0 and cargo-dist 0.34.0.
 Optional `modules.toolchain` with `implementation = "mise"` manages selected
 supported pins and may create a missing `mise.toml`; no required pins means
 no empty file. Omission/disable leaves native pins project-owned but validates
@@ -280,7 +280,7 @@ See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rule
 
 ### External-tool outputs
 
-Modules can declare external tools and their input/output paths without taking ownership of those files. The cargo-dist release integration is the first supported case. Ordinary `acme sync` requires cargo-dist `0.34.0` on `PATH`, runs `dist --version` and `dist generate --mode ci --check`, and records the validated input/output SHA-256 hashes in `factory/external-files.json`. It does not install tools or regenerate their files. After changing external inputs, run the pinned generator, then sync and review both the external changes and the updated record.
+Modules can declare external tools and their input/output paths without taking ownership of those files. The cargo-dist and [Trellis](docs/adoption.md#trellis-releases) release integrations use this. For cargo-dist, ordinary `acme sync` requires cargo-dist `0.34.0` on `PATH`, runs `dist --version` and `dist generate --mode ci --check`, and records the validated input/output SHA-256 hashes in `factory/external-files.json`. It does not install tools or regenerate their files. After changing external inputs, run the pinned generator, then sync and review both the external changes and the updated record.
 
 Changie uses project-owned `.changie.yaml` replacements through native batch
 and merge, not Acme version-file lists or arbitrary preparation hooks. Its

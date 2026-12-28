@@ -3,7 +3,7 @@ use crate::FactoryConfig;
 use crate::config::{
     BypassActorConfig, BypassActorType, BypassMode, CiImplementation, CiProjectCheck,
     CiReusableWorkflowCall, GleamCiConfig, RequiredStatusCheckConfig, RulesetTargetRef,
-    RustCoordinatedReleaseConfig, TrellisHexReleaseConfig,
+    RustCoordinatedReleaseConfig,
 };
 use crate::presets::{LibraryInputs, Preset};
 use std::fmt::{self, Write as _};
@@ -110,7 +110,7 @@ pub(super) fn render_output(
     }
     let substitutions = output_substitutions(output, preset, library_inputs)?;
     let pin_substitutions = crate::action_pins::substitutions().map_err(RenderError)?;
-    let template_bytes = resolve_template_bytes(output);
+    let template_bytes = output.template;
     let template = std::str::from_utf8(template_bytes)
         .map_err(|error| RenderError(format!("invalid template for {}: {error}", output.path)))?;
     let template = template.replace("\r\n", "\n").replace('\r', "\n");
@@ -182,16 +182,6 @@ fn render_specialized_output(
                 output.path
             ))),
         },
-        TemplateInputs::ReleaseTrellisHex { repository, config } => match output.path {
-            ".github/workflows/acme-release.yml" => {
-                Ok(Some(render_trellis_hex_workflow(repository, config)?))
-            }
-            ".github/acme/release.py" => Ok(Some(render_trellis_hex_helper(repository, config))),
-            _ => Err(RenderError(format!(
-                "unexpected path {} for trellis_hex release",
-                output.path
-            ))),
-        },
         TemplateInputs::ReleaseDist {
             binary,
             include,
@@ -230,39 +220,6 @@ fn render_specialized_output(
             )?))
         }
         _ => Ok(None),
-    }
-}
-
-fn resolve_template_bytes(output: &PlannedOutput) -> &[u8] {
-    match (&output.inputs, output.path) {
-        (
-            TemplateInputs::ReleaseIntent {
-                config:
-                    crate::config::ReleaseIntentModuleConfig {
-                        settings: crate::config::ReleaseIntentSettings::Trellis { .. },
-                        ..
-                    },
-                ..
-            },
-            ".github/workflows/changelog-check.yml",
-        ) => {
-            &include_bytes!("../../modules/release-intent/assets/changelog-check-trellis.yml.tmpl")
-                [..]
-        }
-        (
-            TemplateInputs::ReleaseIntent {
-                config:
-                    crate::config::ReleaseIntentModuleConfig {
-                        settings: crate::config::ReleaseIntentSettings::Trellis { .. },
-                        ..
-                    },
-                ..
-            },
-            ".github/workflows/release-intent.yml",
-        ) => {
-            &include_bytes!("../../modules/release-intent/assets/release-intent-trellis.yml.tmpl")[..]
-        }
-        _ => output.template,
     }
 }
 
@@ -613,336 +570,6 @@ if __name__ == "__main__":
     raise SystemExit(main())
 "#;
 
-fn render_trellis_hex_workflow(
-    repository: &str,
-    config: &TrellisHexReleaseConfig,
-) -> Result<Vec<u8>, RenderError> {
-    let pins = crate::action_pins::substitutions().map_err(RenderError)?;
-    let checkout = action_pin(pins, "PIN_ACTIONS_CHECKOUT")?;
-    let mise = action_pin(pins, "PIN_JDX_MISE_ACTION")?;
-    let app_token = action_pin(pins, "PIN_ACTIONS_CREATE_GITHUB_APP_TOKEN")?;
-
-    let mut yaml = String::from(
-        "name: Release\n\non:\n  workflow_dispatch:\n  push:\n    branches:\n      - main\n\npermissions:\n  contents: write\n  pull-requests: write\n\njobs:\n",
-    );
-    if let Some(qualify) = config.qualification_workflow.as_deref() {
-        let _ = writeln!(yaml, "  qualify:");
-        let _ = writeln!(yaml, "    name: Qualify release commit");
-        let _ = writeln!(yaml, "    uses: {qualify}");
-        let _ = writeln!(yaml, "    with:");
-        let _ = writeln!(yaml, "      commit_sha: ${{{{ github.sha }}}}");
-        let _ = writeln!(yaml);
-    }
-
-    let _ = writeln!(yaml, "  publish:");
-    let _ = writeln!(yaml, "    name: Publish Trellis Hex release");
-    if config.qualification_workflow.is_some() {
-        let _ = writeln!(yaml, "    needs: [qualify]");
-    }
-    let _ = writeln!(yaml, "    runs-on: ubuntu-latest");
-    let _ = writeln!(yaml, "    steps:");
-    let _ = writeln!(yaml, "      - uses: {checkout}");
-    let _ = writeln!(yaml, "        with:");
-    let _ = writeln!(yaml, "          ref: ${{{{ github.sha }}}}");
-    let _ = writeln!(yaml, "      - id: app-token");
-    let _ = writeln!(yaml, "        uses: {app_token}");
-    let _ = writeln!(yaml, "        with:");
-    let _ = writeln!(
-        yaml,
-        "          app-id: ${{{{ secrets.{} }}}}",
-        config.app_id_secret
-    );
-    let _ = writeln!(
-        yaml,
-        "          private-key: ${{{{ secrets.{} }}}}",
-        config.app_private_key_secret
-    );
-    let _ = writeln!(yaml, "      - uses: {mise}");
-    let _ = writeln!(yaml, "      - name: Execute Trellis Hex release");
-    let _ = writeln!(yaml, "        env:");
-    let _ = writeln!(
-        yaml,
-        "          ACME_REPOSITORY: {}",
-        yaml_scalar(repository)
-    );
-    let _ = writeln!(yaml, "          ACME_COMMIT_SHA: ${{{{ github.sha }}}}");
-    let _ = writeln!(
-        yaml,
-        "          HEX_API_KEY: ${{{{ secrets.{} }}}}",
-        config.hex_api_key_secret
-    );
-    let _ = writeln!(
-        yaml,
-        "          GITHUB_TOKEN: ${{{{ steps.app-token.outputs.token }}}}"
-    );
-    let _ = writeln!(yaml, "        run: python3 .github/acme/release.py");
-
-    Ok(yaml.into_bytes())
-}
-
-fn render_trellis_hex_helper(repository: &str, config: &TrellisHexReleaseConfig) -> Vec<u8> {
-    let workspace = if config.workspace { "True" } else { "False" };
-    let lockfile_refresh = if config.lockfile_refresh {
-        "True"
-    } else {
-        "False"
-    };
-    let require_sbom = if config.require_sbom_attestation {
-        "True"
-    } else {
-        "False"
-    };
-    let repo_json = json_string(repository);
-    let mut script = format!(
-        r#"#!/usr/bin/env python3
-"""Managed Trellis/Hex release helper generated by acme."""
-
-from __future__ import annotations
-
-import hashlib
-import json
-import os
-import subprocess
-import sys
-import tomllib
-import urllib.error
-import urllib.request
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Protocol
-
-REPOSITORY = {repo_json}
-WORKSPACE = {workspace}
-LOCKFILE_REFRESH = {lockfile_refresh}
-REQUIRE_SBOM_ATTESTATION = {require_sbom}
-"#
-    );
-    script.push_str(TRELLIS_HEX_HELPER_BODY);
-    script.into_bytes()
-}
-
-const TRELLIS_HEX_HELPER_BODY: &str = r#"
-
-
-class ReleaseError(RuntimeError):
-    """Fail closed when tags, dependencies, checksums, or SBOM attestations conflict."""
-
-
-@dataclass(frozen=True)
-class WorkspacePackage:
-    name: str
-    version: str
-    dependencies: tuple[str, ...] = ()
-
-
-class HexReleaseAdapter(Protocol):
-    def get_tag_sha(self, tag: str) -> str | None: ...
-    def create_tag(self, tag: str, commit_sha: str) -> None: ...
-    def hex_version_exists(self, package: str, version: str) -> bool: ...
-    def publish_hex(self, package: str, version: str) -> None: ...
-    def github_release_exists(self, tag: str) -> bool: ...
-    def create_github_release(self, tag: str, commit_sha: str) -> None: ...
-    def refresh_lockfile_pr(self, commit_sha: str) -> bool: ...
-
-
-class SubprocessHexReleaseAdapter:
-    """Execute git, Hex, Trellis, and GitHub Release operations via CLI tools."""
-
-    def _run(self, cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(cmd, check=check, text=True, capture_output=True)
-
-    def get_tag_sha(self, tag: str) -> str | None:
-        res = self._run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}"], check=False)
-        return res.stdout.strip() if res.returncode == 0 else None
-
-    def create_tag(self, tag: str, commit_sha: str) -> None:
-        self._run(["git", "tag", "-a", tag, commit_sha, "-m", f"Release {tag}"])
-        self._run(["git", "push", "origin", f"refs/tags/{tag}"])
-
-    def hex_version_exists(self, package: str, version: str) -> bool:
-        req = urllib.request.Request(
-            f"https://hex.pm/api/packages/{package}/releases/{version}",
-            headers={"User-Agent": f"acme-release ({REPOSITORY})"},
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                return resp.status == 200
-        except urllib.error.HTTPError as err:
-            if err.code == 404:
-                return False
-            raise ReleaseError(f"hex.pm lookup failed for {package}@{version}: HTTP {err.code}") from err
-
-    def publish_hex(self, package: str, version: str) -> None:
-        if not os.environ.get("HEX_API_KEY"):
-            raise ReleaseError("HEX_API_KEY is required to publish to Hex")
-        if WORKSPACE:
-            self._run(["trellis", "release", "publish", "--package", package])
-        else:
-            self._run(["gleam", "publish", "--yes"])
-
-    def github_release_exists(self, tag: str) -> bool:
-        res = self._run(["gh", "release", "view", tag], check=False)
-        return res.returncode == 0
-
-    def create_github_release(self, tag: str, commit_sha: str) -> None:
-        self._run(["gh", "release", "create", tag, "--target", commit_sha, "--generate-notes"])
-
-    def refresh_lockfile_pr(self, commit_sha: str) -> bool:
-        res = self._run(["trellis", "lockfile", "refresh-pr", "--commit", commit_sha], check=False)
-        return res.returncode == 0
-
-
-def topological_order(packages: list[WorkspacePackage]) -> list[WorkspacePackage]:
-    """Order workspace packages so dependencies always publish before dependents."""
-    by_name = {pkg.name: pkg for pkg in packages}
-    visited: set[str] = set()
-    visiting: set[str] = set()
-    ordered: list[WorkspacePackage] = []
-
-    def visit(pkg_name: str) -> None:
-        if pkg_name in visited:
-            return
-        if pkg_name in visiting:
-            raise ReleaseError(f"dependency cycle involving {pkg_name}")
-        visiting.add(pkg_name)
-        pkg = by_name[pkg_name]
-        for dep in pkg.dependencies:
-            if dep in by_name:
-                visit(dep)
-        visiting.remove(pkg_name)
-        visited.add(pkg_name)
-        ordered.append(pkg)
-
-    for pkg in packages:
-        visit(pkg.name)
-    return ordered
-
-
-def execute_trellis_hex_release(
-    *,
-    packages: list[WorkspacePackage],
-    commit_sha: str,
-    adapter: HexReleaseAdapter,
-    workspace: bool = WORKSPACE,
-    lockfile_refresh: bool = LOCKFILE_REFRESH,
-    max_lockfile_attempts: int = 3,
-) -> list[str]:
-    """Publish single or workspace Hex packages with per-package tags and retry resumption."""
-    ordered = topological_order(packages) if workspace else packages
-    actions: list[str] = []
-
-    for pkg in ordered:
-        tag = f"{pkg.name}/v{pkg.version}" if workspace else f"v{pkg.version}"
-        existing_sha = adapter.get_tag_sha(tag)
-        if existing_sha is not None and existing_sha != commit_sha:
-            raise ReleaseError(
-                f"tag {tag} points to {existing_sha}, refusing to publish {commit_sha}"
-            )
-        if adapter.hex_version_exists(pkg.name, pkg.version):
-            actions.append(f"hex-skip:{pkg.name}@{pkg.version}")
-        else:
-            adapter.publish_hex(pkg.name, pkg.version)
-            actions.append(f"hex-publish:{pkg.name}@{pkg.version}")
-        if existing_sha is None:
-            adapter.create_tag(tag, commit_sha)
-            actions.append(f"tag:{tag}")
-        else:
-            actions.append(f"tag-verified:{tag}")
-        if adapter.github_release_exists(tag):
-            actions.append(f"release-verified:{tag}")
-        else:
-            adapter.create_github_release(tag, commit_sha)
-            actions.append(f"release:{tag}")
-
-    if lockfile_refresh:
-        for attempt in range(1, max_lockfile_attempts + 1):
-            if adapter.refresh_lockfile_pr(commit_sha):
-                actions.append(f"lockfile-refresh:attempt-{attempt}")
-                break
-        else:
-            raise ReleaseError("lockfile refresh PR failed after max retries")
-
-    return actions
-
-
-def verify_native_qualification_and_sbom(
-    *,
-    merge_commit_sha: str,
-    qualified_commit_sha: str,
-    archive_bytes: bytes,
-    expected_archive_sha256: str,
-    sbom_bytes: bytes | None,
-    expected_sbom_sha256: str | None,
-    original_sbom_attestation_verified: bool,
-    require_sbom_attestation: bool = REQUIRE_SBOM_ATTESTATION,
-) -> str:
-    """Verify exact commit, checksums, and original SBOM attestation without fabricating new SBOMs."""
-    if merge_commit_sha != qualified_commit_sha:
-        raise ReleaseError(
-            f"qualified commit {qualified_commit_sha} does not match merge commit {merge_commit_sha}"
-        )
-    actual_archive_sha = hashlib.sha256(archive_bytes).hexdigest()
-    if actual_archive_sha != expected_archive_sha256:
-        raise ReleaseError("native archive SHA-256 mismatch")
-    if require_sbom_attestation:
-        if sbom_bytes is None or expected_sbom_sha256 is None:
-            raise ReleaseError("missing original SBOM artifact for required attestation")
-        actual_sbom_sha = hashlib.sha256(sbom_bytes).hexdigest()
-        if actual_sbom_sha != expected_sbom_sha256:
-            raise ReleaseError("original SBOM SHA-256 mismatch")
-        if not original_sbom_attestation_verified:
-            raise ReleaseError(
-                "original SBOM attestation is unverified; refusing to fabricate a replacement SBOM"
-            )
-    return actual_archive_sha
-
-
-def load_packages(root: Path) -> list[WorkspacePackage]:
-    if not WORKSPACE:
-        manifest = tomllib.loads((root / "gleam.toml").read_text(encoding="utf-8"))
-        name = manifest.get("name")
-        version = manifest.get("version")
-        if not isinstance(name, str) or not isinstance(version, str):
-            raise ReleaseError("gleam.toml must declare literal name and version")
-        return [WorkspacePackage(name=name, version=version)]
-    packages: list[WorkspacePackage] = []
-    for path in sorted(root.glob("**/gleam.toml")):
-        if ".git" in path.parts or "build" in path.parts:
-            continue
-        manifest = tomllib.loads(path.read_text(encoding="utf-8"))
-        name = manifest.get("name")
-        version = manifest.get("version")
-        deps = tuple(sorted((manifest.get("dependencies") or {}).keys()))
-        if isinstance(name, str) and isinstance(version, str):
-            packages.append(WorkspacePackage(name=name, version=version, dependencies=deps))
-    if not packages:
-        raise ReleaseError("no Gleam workspace packages found")
-    return packages
-
-
-def main() -> int:
-    commit_sha = os.environ.get("ACME_COMMIT_SHA", "").strip()
-    if not commit_sha:
-        print("missing ACME_COMMIT_SHA", file=sys.stderr)
-        return 1
-    try:
-        packages = load_packages(Path.cwd())
-        actions = execute_trellis_hex_release(
-            packages=packages,
-            commit_sha=commit_sha,
-            adapter=SubprocessHexReleaseAdapter(),
-        )
-    except (OSError, subprocess.CalledProcessError, ReleaseError) as err:
-        print(f"release failed: {err}", file=sys.stderr)
-        return 1
-    print(json.dumps({"repository": REPOSITORY, "commit_sha": commit_sha, "actions": actions}))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-"#;
-
 fn render_release_dist(
     template: &[u8],
     binary: &str,
@@ -1004,7 +631,6 @@ fn output_substitutions(
         | TemplateInputs::IssueFormPolicy { .. }
         | TemplateInputs::Release { .. }
         | TemplateInputs::ReleaseCoordinated { .. }
-        | TemplateInputs::ReleaseTrellisHex { .. }
         | TemplateInputs::ReleaseDist { .. } => Ok(Vec::new()),
         TemplateInputs::ReleaseCheck => {
             Ok(vec![("DIST_VERSION", tool_version(output, "cargo-dist")?)])
@@ -1075,11 +701,7 @@ fn output_substitutions(
                 preparation_acme_version.is_some(),
                 &config_argument,
             )?;
-            let tool = match config.implementation() {
-                crate::config::ReleaseIntentImplementation::Changie => "changie",
-                crate::config::ReleaseIntentImplementation::Trellis => "trellis",
-            };
-            values.push(("TOOL_VERSION", tool_version(output, tool)?));
+            values.push(("TOOL_VERSION", tool_version(output, "changie")?));
             let snapshot_setup = preparation_setup(
                 output,
                 preparation_acme_version.as_deref(),
@@ -1610,52 +1232,33 @@ fn release_intent_substitutions(
     prepare_external: bool,
     preparation_config_argument: &str,
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
-    let runs_on = match config.runs_on {
+    let crate::config::ReleaseIntentSettings::Changie {
+        app_id_secret,
+        app_private_key_secret,
+        runs_on,
+        pr_title_template,
+    } = &config.settings
+    else {
+        return Err(RenderError(
+            "Trellis generates its own release-intent workflows".to_owned(),
+        ));
+    };
+    let runs_on = match runs_on {
         crate::config::ReleaseRunner::Ubuntu2604 => "ubuntu-26.04",
         crate::config::ReleaseRunner::Ubuntu2404 => "ubuntu-24.04",
         crate::config::ReleaseRunner::Ubuntu2204 => "ubuntu-22.04",
     };
-    let mut values = vec![
+    Ok(vec![
         ("RUNS_ON", yaml_scalar(runs_on)),
-        ("APP_ID_SECRET", config.app_id_secret.clone()),
+        ("APP_ID_SECRET", app_id_secret.clone()),
+        ("APP_PRIVATE_KEY_SECRET", app_private_key_secret.clone()),
+        ("BASE_BRANCH", yaml_scalar("main")),
+        ("PR_TITLE_TEMPLATE", yaml_scalar(pr_title_template)),
         (
-            "APP_PRIVATE_KEY_SECRET",
-            config.app_private_key_secret.clone(),
+            "LOCK_REFRESH",
+            changie_post_batch_command(prepare_external, preparation_config_argument),
         ),
-    ];
-    match config.implementation() {
-        crate::config::ReleaseIntentImplementation::Changie => {
-            let title = config.pr_title_template().ok_or_else(|| {
-                RenderError("Changie release intent requires its module title".to_owned())
-            })?;
-            values.extend([
-                ("BASE_BRANCH", yaml_scalar("main")),
-                ("PR_TITLE_TEMPLATE", yaml_scalar(title)),
-                (
-                    "LOCK_REFRESH",
-                    changie_post_batch_command(prepare_external, preparation_config_argument),
-                ),
-            ]);
-        }
-        crate::config::ReleaseIntentImplementation::Trellis => {
-            let trellis = config.trellis().ok_or_else(|| {
-                RenderError("Trellis release intent requires a trellis table".to_owned())
-            })?;
-            values.extend([
-                ("BASE_BRANCH", yaml_scalar(&trellis.base_branch)),
-                ("RELEASE_BRANCH", yaml_scalar(&trellis.release_branch)),
-                (
-                    "RELEASE_MODE",
-                    yaml_scalar(match trellis.release_mode {
-                        crate::config::TrellisReleaseMode::Hex => "hex",
-                        crate::config::TrellisReleaseMode::GitOnly => "git_only",
-                        crate::config::TrellisReleaseMode::Mixed => "mixed",
-                    }),
-                ),
-            ]);
-        }
-    }
-    Ok(values)
+    ])
 }
 
 fn changie_post_batch_command(prepare_external: bool, preparation_config_argument: &str) -> String {

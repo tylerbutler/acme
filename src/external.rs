@@ -1,7 +1,7 @@
 //! Verify external outputs without taking file ownership.
 use crate::config::ReleaseImplementation;
 use crate::render::{SyncError, check_directories, read_regular};
-use crate::{FactoryConfig, release};
+use crate::{FactoryConfig, release, trellis};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -108,11 +108,11 @@ fn hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-fn file_hash(path: &str, bytes: &[u8]) -> Result<String, SyncError> {
+fn file_hash(path: &str, bytes: &[u8]) -> Result<String, String> {
     if bytes.windows(2).any(|pair| pair == b"\r\n") {
-        return Err(error(format!(
+        return Err(format!(
             "LF line endings required for {path}; set `text eol=lf` for snapshot paths in .gitattributes and convert existing CRLF files before sync"
-        )));
+        ));
     }
     Ok(hash(bytes))
 }
@@ -123,8 +123,32 @@ pub(crate) fn snapshot(root: &Path, definition: &ToolDefinition) -> Result<Recor
 
 pub(crate) fn snapshot_from(
     definition: &ToolDefinition,
-    mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>, SyncError>,
+    read: impl FnMut(&str) -> Result<Option<Vec<u8>>, SyncError>,
 ) -> Result<Record, SyncError> {
+    snapshot_tools(std::slice::from_ref(definition), read, |message| {
+        error(message)
+    })
+}
+
+pub(crate) fn snapshot_tools(
+    definitions: &[ToolDefinition],
+    mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>, SyncError>,
+    error: impl Fn(String) -> SyncError,
+) -> Result<Record, SyncError> {
+    Ok(Record {
+        format_version: 1,
+        tools: definitions
+            .iter()
+            .map(|definition| tool_snapshot(definition, &mut read, &error))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+fn tool_snapshot(
+    definition: &ToolDefinition,
+    mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>, SyncError>,
+    error: impl Fn(String) -> SyncError,
+) -> Result<ToolRecord, SyncError> {
     let inputs = definition
         .inputs
         .iter()
@@ -132,7 +156,7 @@ pub(crate) fn snapshot_from(
             Ok((
                 path.clone(),
                 read(path)?
-                    .map(|bytes| file_hash(path, &bytes))
+                    .map(|bytes| file_hash(path, &bytes).map_err(&error))
                     .transpose()?,
             ))
         })
@@ -144,19 +168,16 @@ pub(crate) fn snapshot_from(
             let bytes = read(path)?
                 .filter(|bytes| !bytes.is_empty())
                 .ok_or_else(|| error(format!("missing or empty external output: {path}")))?;
-            Ok((path.clone(), file_hash(path, &bytes)?))
+            Ok((path.clone(), file_hash(path, &bytes).map_err(&error)?))
         })
         .collect::<Result<_, SyncError>>()?;
-    Ok(Record {
-        format_version: 1,
-        tools: vec![ToolRecord {
-            module: definition.module.into(),
-            tool: definition.tool.into(),
-            version: definition.version.into(),
-            generation_options: definition.generation_options.clone(),
-            inputs,
-            outputs,
-        }],
+    Ok(ToolRecord {
+        module: definition.module.into(),
+        tool: definition.tool.into(),
+        version: definition.version.into(),
+        generation_options: definition.generation_options.clone(),
+        inputs,
+        outputs,
     })
 }
 
@@ -203,6 +224,10 @@ pub(crate) fn parse(bytes: &[u8], definition: &ToolDefinition) -> Result<Record,
 }
 
 pub(crate) fn verify(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+    let trellis = trellis::definitions(config);
+    if !trellis.is_empty() {
+        return trellis::verify(root, &trellis);
+    }
     let Some(definition) = selected(config, root, &BTreeMap::new())? else {
         return Ok(());
     };
@@ -358,6 +383,34 @@ fn parse_previous(
     Ok(())
 }
 
+/// Check the tool version and its generated files. Do not write files.
+pub(crate) fn run_checks(
+    root: &Path,
+    definition: &ToolDefinition,
+    tools: &impl ExternalToolRunner,
+) -> Result<(), String> {
+    let version = tools.run(root, definition.executable, &["--version"])?;
+    // Trellis adds its Git revision after the version.
+    if !String::from_utf8_lossy(&version)
+        .split_whitespace()
+        .take(2)
+        .eq([definition.tool, definition.version])
+    {
+        return Err(format!(
+            "requires {} {}",
+            definition.tool, definition.version
+        ));
+    }
+    let mut arguments: Vec<_> = definition
+        .generation_options
+        .iter()
+        .map(String::as_str)
+        .collect();
+    arguments.push("--check");
+    tools.run(root, definition.executable, &arguments)?;
+    Ok(())
+}
+
 pub(crate) fn prepare(
     config: &FactoryConfig,
     root: &Path,
@@ -365,13 +418,17 @@ pub(crate) fn prepare(
     tools: &impl ExternalToolRunner,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Option<PendingRecord>, SyncError> {
-    let Some(definition) = selected(config, root, settings)? else {
-        return Ok(None);
-    };
+    let trellis = trellis::definitions(config);
+    if !check && !trellis.is_empty() {
+        return trellis::prepare(root, &trellis, tools).map(Some);
+    }
     if check {
         verify(config, root)?;
         return Ok(None);
     }
+    let Some(definition) = selected(config, root, settings)? else {
+        return Ok(None);
+    };
     let before = read_regular(&root.join(RECORD))?;
     if let Some(bytes) = &before {
         parse_previous(
@@ -416,26 +473,7 @@ pub(crate) fn prepare(
     } else {
         (root, &original)
     };
-    let version = tools
-        .run(tool_root, definition.executable, &["--version"])
-        .map_err(error)?;
-    if String::from_utf8_lossy(&version).trim()
-        != format!("{} {}", definition.tool, definition.version)
-    {
-        return Err(error(format!(
-            "requires {} {}",
-            definition.tool, definition.version
-        )));
-    }
-    let mut arguments: Vec<_> = definition
-        .generation_options
-        .iter()
-        .map(String::as_str)
-        .collect();
-    arguments.push("--check");
-    tools
-        .run(tool_root, definition.executable, &arguments)
-        .map_err(error)?;
+    run_checks(tool_root, &definition, tools).map_err(error)?;
     if *captured != snapshot(tool_root, &definition)?
         || (scratch.is_some() && original != snapshot(root, &definition)?)
     {

@@ -148,17 +148,14 @@ fn implementation_selection_ignores_alternatives_and_requires_the_selected_decla
     assert_eq!(resolved["changie"].to_string(), "1.27.0");
     assert!(!resolved.contains_key("trellis"));
     config.modules.release_intent.as_mut().unwrap().settings =
-        acme::config::ReleaseIntentSettings::Trellis {
-            trellis: serde_json::from_value(serde_json::json!({"release_mode": "git_only"}))
-                .unwrap(),
-        };
+        acme::config::ReleaseIntentSettings::Trellis {};
     config.modules.release.as_mut().unwrap().settings =
         acme::config::ReleaseSettings::RustCoordinated {
             rust_coordinated: serde_json::from_value(serde_json::json!({})).unwrap(),
         };
     let resolved = acme::manifest::resolve_dependencies(&config, [&intent, &release]).unwrap();
     assert_eq!(resolved.len(), 1);
-    assert_eq!(resolved["trellis"].to_string(), "1.9.0");
+    assert_eq!(resolved["trellis"].to_string(), "1.11.0");
     let mut missing = intent;
     missing.dependencies.remove("trellis");
     let error = acme::manifest::resolve_dependencies(&config, [&missing]).unwrap_err();

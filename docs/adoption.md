@@ -455,10 +455,9 @@ secret-name presence, not token scope or serving-model identity.
 
 Add release intent without replacing an existing publisher. First check that
 no other automation writes the same release branch or the two owned workflow
-paths. Acme uses `release/next` for Changie and defaults to `release/pending`
-for Trellis. Keep one release-PR writer.
+paths. Acme uses `release/next`. Keep one release-PR writer.
 
-In the complete baseline config, add **one** of these alternatives:
+For Changie, add this to the complete baseline config:
 
 ```toml
 [acme.modules.release_intent]
@@ -484,22 +483,7 @@ With `update_cargo_lock = true`, the release workflow runs the fixed
 `cargo update --workspace` command; review its proposed dependency changes.
 Set it false if lock refresh belongs to another reviewed step.
 
-For a supported Gleam library that already uses Trellis:
-
-```toml
-[acme.modules.release_intent]
-enabled = true
-implementation = "trellis"
-
-[acme.modules.release_intent.trellis]
-release_mode = "git_only"
-```
-
-Author `[tools.trellis]` and the native changelog settings in `gleam.toml`.
-Acme manages the module-declared Trellis version, initially `1.9.0`, in the single root mise config under either
-`tools.trellis` or `tools."github:tylerbutler/trellis"`, not both.
-Other supported modes are `hex` and `mixed`. These select the intent tool's
-release mode; preparation does not publish.
+For a Gleam project that uses Trellis, see [Trellis releases](#trellis-releases).
 
 When migrating from project-selected tool versions, remove the entire
 `[acme.modules.release_intent.settings]` table, even if its version already
@@ -514,11 +498,11 @@ pin fails before the intent tool is installed or run. A pin only in the
 PR head cannot satisfy that check. Future tool upgrades require a reviewed
 Acme manifest change, compatibility evidence and a new Acme version.
 
-Both alternatives own the selected pin, `.github/workflows/changelog-check.yml` and
-`.github/workflows/release-intent.yml`. They leave other tool settings, fragments,
+The module owns the selected pin, `.github/workflows/changelog-check.yml` and
+`.github/workflows/release-intent.yml`. It leaves other tool settings, fragments,
 version files and release-execution workflows project-owned. Local preflight
 checks files and pins without running release tools, validating all changelog
-semantics or migrating one implementation's inputs.
+semantics or migrating the tool's inputs.
 
 Use the same render/check/review/sync flow as above. If agent modules are also
 enabled, compile fresh inputs and include `--compiled-inputs` in consumers.
@@ -780,6 +764,47 @@ separate project-owned publishing paths. See
 [Spec 0020](specs/0020-github-release-execution.md) for full inputs,
 permissions, activation handoff and assurance limits.
 
+### Trellis releases
+
+Trellis generates the workflows; Acme checks and records them
+([spec 0032](specs/0032-trellis-release-execution.md)). You need Trellis 1.11.0
+or later.
+
+1. Pin `"github:tylerbutler/trellis"` in the root mise config.
+2. Select the workflows in `gleam.toml`:
+
+   ```toml
+   [tools.trellis.ci]
+   workflows = ["pr", "release"]
+   ```
+
+3. Enable the two modules in the factory config. They take no other settings:
+
+   ```toml
+   [acme.modules.release_intent]
+   enabled = true
+   implementation = "trellis"
+
+   [acme.modules.release]
+   enabled = true
+   implementation = "trellis"
+   ```
+
+4. Run `trellis ci generate`, review the workflows, then run `acme sync`.
+   After you change the Trellis settings, do this step again.
+5. Remove any other workflow that publishes the project.
+6. Add the repository secrets `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY`.
+   Projects that publish to Hex also need `HEXPM_API_KEY`. `acme doctor`
+   checks the names.
+
+A project whose packages are all `git_only` needs no Hex key. To use one module,
+list only its workflows: `pr` and `prepare` for `release_intent`, or `publish`
+for `release`. The required check for pull requests is `Trellis`.
+
+To move from `trellis_hex` or `[acme.modules.release_intent.trellis]`, remove
+those tables and follow the steps above. Sync deletes the old Acme workflows if
+nobody edited them.
+
 ### Rust library with an existing native publisher
 
 A single Rust library can select the same `cargo_dist` module with
@@ -902,8 +927,8 @@ keys; never keep both spellings. The v1 reader rejects mixed layouts.
 | Generated CI with implicit Rust, `modules.ci.msrv` | Set `implementation = "rust"` explicitly and move `msrv` to `modules.ci.rust.msrv`. Keep common steps, checks and workflow calls on CI. |
 | `modules.ci.gleam` | Keep for `gleam`; move the matrix to `.trellis_workspace` for that implementation. Existing CI has neither a selector nor generated options; retain empty `commands` and `step_names`. |
 | `modules.release.implementation = "cargo-dist"` | Use `"cargo_dist"` and move `release_label` and `automatic_handoff_enabled` into `modules.release.cargo_dist`. Preserve the reviewed flag; omission means false. Do not rename the external tool or move project packaging into Acme. |
-| Coordinated release `modules.release.binary` and `.include` | Move both under `.rust_coordinated` only for `cargo_dist = "generated"`. Do not add `targets` or `dist_config`. Keep `.trellis_hex` separate. |
-| `modules.release_intent` | Retain the common fields and only the selected `.changie` or `.trellis` table. Keep release App names and native tool settings; do not add a `.settings` table. |
+| Coordinated release `modules.release.binary` and `.include` | Move both under `.rust_coordinated` only for `cargo_dist = "generated"`. Do not add `targets` or `dist_config`. |
+| `modules.release_intent` | Retain the common fields and only the selected `.changie` table. Keep release App names and native tool settings; do not add a `.settings` table. |
 
 For example, these **partial** Build-cloud tables show two different roles.
 The other required fields are in [example C](specs/0035-factory-config-v1.md#example-c-build-cloud-without-intake).

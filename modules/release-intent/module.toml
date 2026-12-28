@@ -10,4 +10,4 @@ trigger = "Push to main or manual run"
 
 [dependencies]
 changie = "=1.27.0"
-trellis = "=1.9.0"
+trellis = "=1.11.0"

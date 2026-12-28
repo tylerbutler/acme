@@ -1,6 +1,8 @@
 use super::{DoctorReport, GitHubTransport, UnverifiedCheck, push};
 use crate::FactoryConfig;
-use crate::config::ReleaseIntentModuleConfig;
+use crate::config::{
+    ReleaseIntentImplementation, ReleaseIntentModuleConfig, ReleaseIntentSettings,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -64,9 +66,8 @@ pub(super) fn check_local(config: &FactoryConfig, root: &Path, report: &mut Doct
     report.unverified.extend([
         UnverifiedCheck {
             id: "unverified.release-intent.authored-semantics".to_owned(),
-            detail:
-                "Changie/Trellis authored configuration semantics are not executed or verified."
-                    .to_owned(),
+            detail: "Changie authored configuration semantics are not executed or verified."
+                .to_owned(),
         },
         UnverifiedCheck {
             id: "unverified.release-intent.comment-delivery".to_owned(),
@@ -97,7 +98,38 @@ pub(super) fn check_remote(
     let Some(module) = enabled(config) else {
         return;
     };
+    let ReleaseIntentSettings::Changie {
+        app_id_secret,
+        app_private_key_secret,
+        ..
+    } = &module.settings
+    else {
+        return;
+    };
     let id = "github.release-intent.secret-names";
+    let Some(names) = repository_secrets(github, prefix, id, report) else {
+        return;
+    };
+    for (field, name) in [
+        ("app-id", app_id_secret),
+        ("app-private-key", app_private_key_secret),
+    ] {
+        push_secret(
+            report,
+            &format!("github.release-intent.secret.{field}"),
+            &names,
+            name,
+        );
+    }
+}
+
+/// Read repository secret names. Report a failure when GitHub does not list them.
+pub(super) fn repository_secrets(
+    github: &impl GitHubTransport,
+    prefix: &str,
+    id: &str,
+    report: &mut DoctorReport,
+) -> Option<BTreeSet<String>> {
     let endpoint = format!("{prefix}/actions/secrets?per_page=100");
     let pages = match github.get(&endpoint) {
         Ok(pages) => pages,
@@ -109,10 +141,11 @@ pub(super) fn check_remote(
                     error.description()
                 ),
             });
-            return;
+            return None;
         }
     };
-    let Some(names) = secret_names(&pages) else {
+    let names = secret_names(&pages);
+    if names.is_none() {
         push(
             report,
             id,
@@ -121,26 +154,29 @@ pub(super) fn check_remote(
             "invalid, incomplete or ambiguous secret-name response",
             "Grant repository Secrets: read access and retry doctor; values are never read.",
         );
-        return;
-    };
-    for (field, name) in [
-        ("app-id", module.app_id_secret.as_str()),
-        ("app-private-key", module.app_private_key_secret.as_str()),
-    ] {
-        let present = names.contains(&name.to_ascii_uppercase());
-        push(
-            report,
-            &format!("github.release-intent.secret.{field}"),
-            present,
-            format!("configured repository secret name {name} is present"),
-            if present {
-                "name is present; App scope and permissions remain unverified"
-            } else {
-                "configured repository secret name is absent"
-            },
-            "Add the configured repository secret name without exposing its value.",
-        );
     }
+    names
+}
+
+pub(super) fn push_secret(
+    report: &mut DoctorReport,
+    id: &str,
+    names: &BTreeSet<String>,
+    name: &str,
+) {
+    let present = names.contains(&name.to_ascii_uppercase());
+    push(
+        report,
+        id,
+        present,
+        format!("configured repository secret name {name} is present"),
+        if present {
+            "name is present; App scope and permissions remain unverified"
+        } else {
+            "configured repository secret name is absent"
+        },
+        "Add the configured repository secret name without exposing its value.",
+    );
 }
 
 fn enabled(config: &FactoryConfig) -> Option<&ReleaseIntentModuleConfig> {
@@ -149,6 +185,7 @@ fn enabled(config: &FactoryConfig) -> Option<&ReleaseIntentModuleConfig> {
         .release_intent
         .as_ref()
         .filter(|module| module.enabled)
+        .filter(|module| module.implementation() == ReleaseIntentImplementation::Changie)
 }
 
 fn expected_release_intent_workflows(

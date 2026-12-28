@@ -326,8 +326,9 @@ pub fn preflight_with_settings(
         Some(ReleaseImplementation::RustCoordinated) => {
             return preflight_rust_coordinated(config, &inputs);
         }
-        Some(ReleaseImplementation::TrellisHex) => {
-            return preflight_trellis_hex(config, &inputs);
+        Some(ReleaseImplementation::Trellis) => {
+            return crate::release_intent::preflight_trellis(&root, settings)
+                .map_err(|message| error(&message));
         }
         Some(ReleaseImplementation::CargoDist) | None => {}
     }
@@ -448,49 +449,6 @@ fn preflight_rust_coordinated(
     }
     if inputs.required("CHANGELOG.md")?.is_empty() {
         return Err(error("changelog must be nonempty"));
-    }
-    Ok(())
-}
-
-fn preflight_trellis_hex(config: &FactoryConfig, inputs: &Inputs<'_>) -> Result<(), SyncError> {
-    let hex = config
-        .modules
-        .release
-        .trellis_hex()
-        .ok_or_else(|| error("trellis_hex requires a trellis_hex table"))?;
-    let gleam = inputs.document("gleam.toml")?;
-    if !gleam
-        .get("tools")
-        .and_then(Value::as_table)
-        .and_then(|tools| tools.get("trellis"))
-        .is_some_and(Value::is_table)
-    {
-        return Err(error("gleam.toml requires a [tools.trellis] table"));
-    }
-    let mut mise_count = 0usize;
-    let mut has_trellis = false;
-    for path in [".mise.toml", "mise.toml"] {
-        if inputs.read(path)?.is_some() {
-            let mise = inputs.document(path)?;
-            if mise
-                .get("tools")
-                .and_then(Value::as_table)
-                .and_then(|tools| tools.get("trellis"))
-                .and_then(Value::as_str)
-                .is_some_and(|version| !version.trim().is_empty())
-            {
-                has_trellis = true;
-            }
-            mise_count += 1;
-        }
-    }
-    if mise_count != 1 || !has_trellis {
-        return Err(error(
-            "trellis_hex requires exactly one root mise.toml or .mise.toml with pinned [tools].trellis",
-        ));
-    }
-    if let Some(workflow) = hex.qualification_workflow.as_deref() {
-        inputs.required(workflow.trim_start_matches("./"))?;
     }
     Ok(())
 }
@@ -805,6 +763,8 @@ pub fn ownership_handoff(
     }
     let cargo_dist = config.modules.release.enabled()
         && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist);
+    let trellis = crate::trellis::selected(config, "github-release-execution");
+    let owns_assets = config.modules.release.enabled() && !trellis;
     let mut removed_references = Vec::new();
     if !cargo_dist {
         if owned_integration.contains(".github/workflows/acme-release-check.yml") {
@@ -815,14 +775,12 @@ pub fn ownership_handoff(
         }
     }
     // The cargo-dist workflows identify a provider change. The new helper has a different command interface.
-    if (!config.modules.release.enabled() || !removed_references.is_empty())
+    if (!owns_assets || !removed_references.is_empty())
         && owned_integration.contains(".github/acme/release.py")
     {
         removed_references.push(".github/acme/release.py");
     }
-    if !config.modules.release.enabled()
-        && owned_integration.contains(".github/workflows/acme-release.yml")
-    {
+    if !owns_assets && owned_integration.contains(".github/workflows/acme-release.yml") {
         removed_references.push("acme-release");
     }
     check_removed_release_references(root, &owned_integration, managed_ci, &removed_references)?;

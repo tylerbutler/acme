@@ -10,6 +10,7 @@ trigger = "Human merges a qualifying release PR"
 
 [dependencies]
 cargo-dist = "=0.34.0"
+trellis = "=1.11.0"
 
 [[labels]]
 name = "release"

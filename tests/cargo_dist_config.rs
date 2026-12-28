@@ -75,7 +75,7 @@ fn cargo_dist_handoff_setting_rejects_wrong_types_and_other_implementations() {
     for settings in [
         "enabled = false\nautomatic_handoff_enabled = true",
         "enabled = false\nimplementation = \"rust_coordinated\"\nautomatic_handoff_enabled = true",
-        "enabled = false\nimplementation = \"trellis_hex\"\nautomatic_handoff_enabled = true",
+        "enabled = false\nimplementation = \"trellis\"\nautomatic_handoff_enabled = true",
         "enabled = false\nimplementation = \"cargo_dist\"\nautomatic_handoff_enabled = \"false\"",
     ] {
         assert_parser_and_schema(&release_document(settings), false);

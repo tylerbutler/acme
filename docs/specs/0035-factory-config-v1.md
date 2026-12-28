@@ -413,7 +413,8 @@ operation does not select a module or create a project tool claim.
   of `modules.issue_forms.enabled`. GitHub auto-merge availability does not
   grant merge permission.
 - Configured `modules.release` requires exactly one implementation and its
-  same-named table. Use `cargo_dist`, `rust_coordinated` or `trellis_hex`.
+  same-named table. Use `cargo_dist` or `rust_coordinated`.
+  [Spec 0032](0032-trellis-release-execution.md) adds `trellis`, without a table.
   Only `.cargo_dist` takes required `release_label` and optional
   `automatic_handoff_enabled` (false by default). Keep cargo-dist's project
   files external. In `.rust_coordinated`, require `binary` and nonempty
@@ -422,7 +423,7 @@ operation does not select a module or create a project tool claim.
   fields, `targets`, `dist_config` or `publication_enabled`. Preserve
   profile, publication, secret, workflow and bypass restrictions.
 - Configured `modules.release_intent` keeps its common fields and exactly
-  the selected `.changie` or `.trellis` table. Keep tool pins in manifests
+  the selected `.changie` table. Keep tool pins in manifests
   and native settings in their existing ownership model. Snake case applies
   to Acme implementation names, not the external `cargo-dist` command,
   manifest keys, workflow identifiers, or GitHub values.

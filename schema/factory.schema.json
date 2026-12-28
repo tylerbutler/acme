@@ -891,32 +891,8 @@
     "ReleaseIntentModuleConfig": {
       "type": "object",
       "properties": {
-        "app_id_secret": {
-          "type": "string",
-          "default": "RELEASE_APP_ID",
-          "not": {
-            "pattern": "^GITHUB_"
-          },
-          "pattern": "^[A-Z][A-Z0-9_]*$"
-        },
-        "app_private_key_secret": {
-          "type": "string",
-          "default": "RELEASE_APP_PRIVATE_KEY",
-          "not": {
-            "pattern": "^GITHUB_"
-          },
-          "pattern": "^[A-Z][A-Z0-9_]*$"
-        },
         "enabled": {
           "type": "boolean"
-        },
-        "runs_on": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ReleaseRunner"
-            }
-          ],
-          "default": "ubuntu-24.04"
         }
       },
       "oneOf": [
@@ -970,47 +946,20 @@
           ]
         },
         {
+          "description": "Trellis reads its settings from `gleam.toml`.",
           "type": "object",
           "properties": {
-            "app_id_secret": {
-              "type": "string",
-              "default": "RELEASE_APP_ID",
-              "not": {
-                "pattern": "^GITHUB_"
-              },
-              "pattern": "^[A-Z][A-Z0-9_]*$"
-            },
-            "app_private_key_secret": {
-              "type": "string",
-              "default": "RELEASE_APP_PRIVATE_KEY",
-              "not": {
-                "pattern": "^GITHUB_"
-              },
-              "pattern": "^[A-Z][A-Z0-9_]*$"
-            },
             "enabled": {
               "type": "boolean"
             },
             "implementation": {
               "type": "string",
               "const": "trellis"
-            },
-            "runs_on": {
-              "allOf": [
-                {
-                  "$ref": "#/definitions/ReleaseRunner"
-                }
-              ],
-              "default": "ubuntu-24.04"
-            },
-            "trellis": {
-              "$ref": "#/definitions/TrellisReleaseIntentConfig"
             }
           },
           "additionalProperties": false,
           "required": [
-            "implementation",
-            "trellis"
+            "implementation"
           ]
         }
       ],
@@ -1063,6 +1012,7 @@
           ]
         },
         {
+          "description": "Trellis reads its settings from `gleam.toml`.",
           "type": "object",
           "properties": {
             "enabled": {
@@ -1070,16 +1020,12 @@
             },
             "implementation": {
               "type": "string",
-              "const": "trellis_hex"
-            },
-            "trellis_hex": {
-              "$ref": "#/definitions/TrellisHexReleaseConfig"
+              "const": "trellis"
             }
           },
           "additionalProperties": false,
           "required": [
-            "implementation",
-            "trellis_hex"
+            "implementation"
           ]
         }
       ],
@@ -1093,12 +1039,6 @@
         "ubuntu-26.04",
         "ubuntu-24.04",
         "ubuntu-22.04"
-      ]
-    },
-    "ReleaseVersionSource": {
-      "type": "string",
-      "enum": [
-        "mise"
       ]
     },
     "RepositoryRole": {
@@ -1385,115 +1325,6 @@
         "enabled",
         "implementation",
         "steps"
-      ]
-    },
-    "TrellisHexReleaseConfig": {
-      "type": "object",
-      "properties": {
-        "app_id_secret": {
-          "type": "string",
-          "default": "RELEASE_APP_ID",
-          "not": {
-            "pattern": "^GITHUB_"
-          },
-          "pattern": "^[A-Z][A-Z0-9_]*$"
-        },
-        "app_private_key_secret": {
-          "type": "string",
-          "default": "RELEASE_APP_PRIVATE_KEY",
-          "not": {
-            "pattern": "^GITHUB_"
-          },
-          "pattern": "^[A-Z][A-Z0-9_]*$"
-        },
-        "hex_api_key_secret": {
-          "type": "string",
-          "default": "HEX_API_KEY",
-          "not": {
-            "pattern": "^GITHUB_"
-          },
-          "pattern": "^[A-Z][A-Z0-9_]*$"
-        },
-        "lockfile_refresh": {
-          "type": "boolean",
-          "default": false
-        },
-        "qualification_workflow": {
-          "type": "string"
-        },
-        "require_sbom_attestation": {
-          "type": "boolean",
-          "default": false
-        },
-        "workspace": {
-          "type": "boolean",
-          "default": false
-        }
-      },
-      "additionalProperties": false
-    },
-    "TrellisReleaseIntentConfig": {
-      "type": "object",
-      "properties": {
-        "base_branch": {
-          "type": "string",
-          "default": "main",
-          "not": {
-            "anyOf": [
-              {
-                "const": "@"
-              },
-              {
-                "pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))"
-              },
-              {
-                "pattern": "\\$\\{\\{"
-              }
-            ]
-          },
-          "pattern": "^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$"
-        },
-        "release_branch": {
-          "type": "string",
-          "default": "release/pending",
-          "not": {
-            "anyOf": [
-              {
-                "const": "@"
-              },
-              {
-                "pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))"
-              },
-              {
-                "pattern": "\\$\\{\\{"
-              }
-            ]
-          },
-          "pattern": "^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$"
-        },
-        "release_mode": {
-          "$ref": "#/definitions/TrellisReleaseMode"
-        },
-        "version_source": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ReleaseVersionSource"
-            }
-          ],
-          "default": "mise"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "release_mode"
-      ]
-    },
-    "TrellisReleaseMode": {
-      "type": "string",
-      "enum": [
-        "hex",
-        "git_only",
-        "mixed"
       ]
     },
     "WeeklySchedule": {

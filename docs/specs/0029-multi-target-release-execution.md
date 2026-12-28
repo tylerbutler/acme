@@ -1,23 +1,15 @@
-# Coordinated Rust and Hex releases
+# Coordinated Rust releases
 
 **Status: proposed for human review. Implementation needs owner approval.**
 
-The reconciliation tracked in
-[#292](https://github.com/tylerbutler/acme/issues/292) makes
-[spec 0032](0032-trellis-release-execution.md) the canonical proposed Trellis
-execution contract. It replaces this document's conflicting Trellis
-configuration, SBOM, permission and recovery requirements. The Rust contract
-below is unchanged. This documentation change does not implement the
-replacement or unblock [#273](https://github.com/tylerbutler/acme/issues/273).
+**Trellis:** [spec 0032](0032-trellis-release-execution.md) defines Trellis
+releases. This spec covers only `rust_coordinated`.
 
 ## Goal
 
 Extend the built-in `release` module (`github-release-execution`) to support:
 
 - Rust releases to several destinations through `rust_coordinated`.
-- Trellis releases under the unified `trellis` contract in spec 0032,
-  replacing the implemented legacy `trellis_hex` interface through an explicit
-  migration.
 
 The `cargo-dist` implementation follows
 [spec 0020's ownership amendment](0020-github-release-execution.md#proposed-cargo-dist-ownership-and-acme-integration-amendment-review-only).
@@ -32,8 +24,7 @@ Neither documentation amendment changes the currently installed binary.
 owns `dist-workspace.toml` when
 `rust_coordinated.cargo_dist = "generated"`. The `cargo-dist` implementation
 does not own cargo-dist config or generated files; it additionally owns
-separate Acme check and status workflows. The prospective Trellis implementation
-owns only its caller workflow, as specified by spec 0032.
+separate Acme check and status workflows.
 
 Set `implementation` to one of these values:
 
@@ -58,68 +49,12 @@ Set `implementation` to one of these values:
      configured; create or update the GitHub Release; then call
      `post_publish_workflow` if configured. Reject a tag at another commit.
      Skip crate publication if that exact version already exists on crates.io.
-3. `"trellis"`: the proposed canonical integration under spec 0032, including
-   `git_only`, `hex`, `mixed`, workspace recovery and native qualification.
-   Trellis-native configuration remains project-owned; Acme renders caller
-   workflows and tracks validated native-input hashes. Do not silently accept
-   or convert the legacy `trellis_hex` name or table in the replacement.
-
-The former `trellis_hex` table and its historical requirements are preserved
-in the [pre-reconciliation revision](https://github.com/tylerbutler/acme/blob/c81367ca43047d5ae60242b98ad225e9c9312032/docs/specs/0029-multi-target-release-execution.md).
-They remain useful migration evidence, not a second proposed execution
-contract.
 
 ## Approved release commit
 
 Resolve the approved release PR's `merge_commit_sha`. Use that exact commit for
 checkouts, tags, artifacts and publication calls. Do not substitute current
 branch `HEAD`.
-
-## Hex SBOM evidence
-
-Follow [spec 0032's SBOM contract](0032-trellis-release-execution.md#hex-sbom-evidence).
-Selecting `sbom_package` requires the full generation, verification,
-attestation and attachment path. An empty selection disables that path.
-There is no independent `require_sbom_attestation` switch.
-
-This explicitly replaces the former promise that disabling attestation
-preserves SBOM generation, checks, attachments and caller permissions.
-Migration must disclose that change; do not describe the two interfaces as
-behaviorally identical. The initial required-attestation pilot remains one
-root Hex package, not general workspace or native attestation qualification.
-
-### Single-package pilot
-
-Use the canonical pilot limits, exact tools, original SBOM bytes and native
-`trellis.publish/1` evidence in spec 0032. A matching published package proves
-content equality, not exclusive uploader identity or CI build provenance.
-Trellis 1.9.0 being released does not establish hosted qualification.
-
-### Events and reruns
-
-Publish only from a trusted closed, merged release PR. Manual dispatch belongs
-to preparation, not publication. Retain the approved merge and original
-evidence on recovery; follow
-[the canonical recovery rules](0032-trellis-release-execution.md#recovery-and-migration).
-
-### Publish, verify and finish
-
-The shared runtime owns publication, package/SBOM verification, signing and
-finalization. Trellis owns native publication retries; Acme adds no alternate
-publisher or verification runtime. Required signing must succeed before tags,
-release assets and completion. A failed post-publication step does not roll
-back Hex or prove release completion.
-
-### Recovery and migration
-
-The receipt-chain requirement is replaced by recovery using retained original
-publisher outputs and the original SBOM artifact. Signing can repeat after
-verification. Lost or expired evidence stops automatic recovery; rerunning a
-publisher that returns `skipped` cannot manufacture `matched` evidence.
-
-Retire the old direct-publishing helper only through spec 0032's explicit
-ownership handoff. Preserve edited-file conflicts and authored publishers.
-Do not delete project-owned configuration or imply a snapshot owns it.
 
 ## Failures and retries
 
@@ -130,19 +65,6 @@ The Rust responses remain:
 | Existing tag points to a commit other than `merge_commit_sha` | Reject before any publish or release write. Do not move or delete the tag. |
 | Exact crate version exists on crates.io; `cargo-dist` or a later step failed | Skip crate publication. Resume the remaining destinations for the same `merge_commit_sha`. |
 
-For Trellis, use the canonical retry/recovery contract in spec 0032. Preserve
-workspace partial-release and lockfile-follow-up recovery without treating an
-already-public package as new SBOM signing evidence. A timeout, lost response,
-unknown outcome or later matching download does not authorize another upload.
-
-## Native qualification (`slate`)
-
-Preserve the existing qualified revision, archive digest and original SBOM
-digest/bytes checks under
-[spec 0032's native qualification contract](0032-trellis-release-execution.md#workspace-and-native-qualification).
-The unified baseline must not drop native or workspace behavior merely
-because the initial required-attestation pilot is narrower.
-
 ## Preflight, permissions and doctor
 
 - For `rust_coordinated`, check `Cargo.toml`, `CHANGELOG.md` and any configured
@@ -151,10 +73,6 @@ because the initial required-attestation pilot is narrower.
 - Keep `doctor` read-only. Check owned release files, action pins and configured
   secret names. Report hosted publication and qualification runs as `UNVERIFIED`.
 - `doctor --fix` must reject `rust_coordinated` before contacting GitHub.
-- Trellis preflight, external snapshots, expanded reusable-caller permissions
-  and read-only doctor behavior are defined only in spec 0032. No static
-  result proves effective hosted permissions, artifact retention or release
-  execution.
 
 ## Acceptance criteria
 
@@ -163,30 +81,6 @@ because the initial required-attestation pilot is narrower.
 2. `rust_coordinated` renders deterministic `acme-release.yml` and `release.py`.
    It enforces destination order, skips published crates on retry, rejects tags
    at another commit, and passes `tag` and `commit_sha` to `post_publish_workflow`.
-3. Canonical Trellis workspace acceptance preserves dependency order, package
-   tags, partial-release recovery and failed lockfile-PR recovery.
-4. Canonical native qualification rejects wrong/stale `qualified_sha`,
-   changed archive or original SBOM bytes and failed qualification. Recovery
-   stays at the original revision.
-5. Switching release implementations preserves ownership and edited-file
+3. Switching release implementations preserves ownership and edited-file
    conflict checks. Do not leave two active publishers (Review Focus 5).
-6. Spec 0032 replaces the previous Trellis SBOM content-evidence criterion.
-   Different archive timestamps or member order do not imply different
-   package content; only the required native and independent evidence permits
-   signing.
-7. Spec 0032 defines the native-tool validation and boundary evidence required
-   for malformed or conflicting package/SBOM inputs. No Acme-owned archive
-   parser or success-shaped fallback substitutes for those checks.
-8. Spec 0032 replaces the former SBOM opt-out and caller-permission promises.
-   Required signing failure, cancellation or skipping blocks completion.
-9. Spec 0032 replaces custom receipt-chain recovery with retained-evidence
-   recovery and fail-closed behavior on evidence loss. Do not claim exactly-once
-   signing or recovery through a full publisher rerun.
-10. Existing Rust fixtures stay unchanged. Do not add generic hooks or weaken
-    workspace/native qualification. Hosted signing and cross-job permissions
-    remain unverified until separately qualified.
-
-The old criteria 6-10 cited by #273 must not be used as if their conflicting
-policy still governed the unified implementation. That issue needs a
-separately approved scope revision or replacement tasks after reconciliation;
-this authoring change does not assign or unblock it.
+4. Existing Rust fixtures stay unchanged. Do not add generic hooks.
