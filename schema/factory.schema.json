@@ -1081,6 +1081,26 @@
             "implementation",
             "trellis_hex"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "implementation": {
+              "type": "string",
+              "const": "trellis"
+            },
+            "trellis": {
+              "$ref": "#/definitions/TrellisReleaseConfig"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "implementation",
+            "trellis"
+          ]
         }
       ],
       "required": [
@@ -1431,6 +1451,188 @@
         }
       },
       "additionalProperties": false
+    },
+    "TrellisReleaseConfig": {
+      "type": "object",
+      "properties": {
+        "adopt_legacy_tags": {
+          "type": "boolean",
+          "default": false
+        },
+        "app_id_secret": {
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "app_private_key_secret": {
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "base_branch": {
+          "type": "string",
+          "default": "main",
+          "not": {
+            "anyOf": [
+              {
+                "const": "@"
+              },
+              {
+                "pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))"
+              },
+              {
+                "pattern": "\\$\\{\\{"
+              }
+            ]
+          },
+          "pattern": "^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$"
+        },
+        "hex_api_key_secret": {
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "lockfile_refresh": {
+          "type": "boolean",
+          "default": false
+        },
+        "publication_token_secret": {
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "qualification_workflow": {
+          "type": "string",
+          "not": {
+            "anyOf": [
+              {
+                "pattern": "\\.\\."
+              },
+              {
+                "enum": [
+                  "./.github/workflows/acme-release.yml",
+                  "./.github/workflows/release-intent.yml",
+                  "./.github/workflows/changelog-check.yml"
+                ]
+              }
+            ]
+          },
+          "pattern": "^\\./\\.github/workflows/[A-Za-z0-9_-][A-Za-z0-9._-]*\\.yml$"
+        },
+        "release_branch": {
+          "type": "string",
+          "default": "release/pending",
+          "not": {
+            "anyOf": [
+              {
+                "const": "@"
+              },
+              {
+                "pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))"
+              },
+              {
+                "pattern": "\\$\\{\\{"
+              }
+            ]
+          },
+          "pattern": "^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$"
+        },
+        "release_mode": {
+          "$ref": "#/definitions/TrellisReleaseMode"
+        },
+        "runs_on": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReleaseRunner"
+            }
+          ],
+          "default": "ubuntu-24.04"
+        },
+        "sbom_package": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "required": [
+              "hex_api_key_secret"
+            ]
+          },
+          "if": {
+            "properties": {
+              "release_mode": {
+                "const": "git_only"
+              }
+            },
+            "required": [
+              "release_mode"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "hex_api_key_secret"
+              ]
+            }
+          }
+        },
+        {
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "app_id_secret"
+                  ]
+                },
+                {
+                  "required": [
+                    "app_private_key_secret"
+                  ]
+                }
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "lockfile_refresh": {
+                "const": true
+              }
+            },
+            "required": [
+              "lockfile_refresh"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "sbom_package"
+            ]
+          },
+          "then": {
+            "properties": {
+              "release_mode": {
+                "const": "hex"
+              }
+            }
+          }
+        }
+      ],
+      "required": [
+        "release_mode"
+      ]
     },
     "TrellisReleaseIntentConfig": {
       "type": "object",

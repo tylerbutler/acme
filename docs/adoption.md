@@ -535,6 +535,70 @@ The owner must approve live runs and check coexistence with the publisher.
 See the [release-intent contract](specs/0026-release-intent-module.md)
 for configuration and workflow permission details.
 
+## Canonical Trellis execution: local foundations only
+
+The canonical `release` implementation named `trellis` is not yet a working
+publisher. This source revision adds its typed configuration and static
+snapshot foundations under [#377](https://github.com/tylerbutler/acme/issues/377).
+It does not establish a supporting released Acme/Trellis version pair.
+Do not use it to replace a publisher or activate release automation.
+
+A disabled definition can be reviewed without native files or credentials:
+
+```toml
+[acme.modules.release]
+enabled = false
+implementation = "trellis"
+
+[acme.modules.release.trellis]
+release_mode = "git_only"
+```
+
+Enabled canonical render, init, sync and doctor stop before writes or GitHub
+requests. They explain the missing qualified caller integration. Existing
+`trellis_hex` remains available during this staged implementation; it is not
+an alias for `trellis`, and it is not a git-only workaround.
+
+The canonical table selects `git_only`, `hex` or `mixed`. Git-only rejects
+`hex_api_key_secret`; Hex and mixed require an explicit secret name.
+Preparation App names stay in `release_intent`. Execution App names apply only
+when `lockfile_refresh = true`, with planned defaults of `RELEASE_APP_ID` and
+`RELEASE_APP_PRIVATE_KEY`. When both modules are enabled, Trellis intent and
+execution must agree on effective mode, base branch and release branch.
+
+Native `[tools.trellis]` lifecycle, member, tag and changelog settings stay
+project-owned. The static provider reads root `gleam.toml` and exactly one
+root mise file without running Trellis, mise, Gleam or project commands.
+Required tool pins are exact SemVer strings or tables containing only
+`version`; short and qualified Trellis/licence_audit identifiers cannot coexist.
+This limited parse does not validate the native graph or qualify a runtime.
+
+The future input-only baseline uses format 2 of `factory/external-files.json`,
+with `validation_kind = "acme-trellis-integration-v1"`, no generated outputs,
+and hashes for `.mise.toml`, `gleam.toml`, `manifest.toml` and `mise.toml`.
+An absent optional file is recorded as `null`. The internal recording path
+validates captured bytes and checks a second read; verification never refreshes
+hashes. These inputs and metadata do not become managed-file ownership.
+Public sync cannot create this baseline until the caller integration ships.
+Cargo-dist's format-1 baseline is unchanged.
+
+Migration must wait for the qualified replacement. Plan to replace the
+`trellis_hex` table with `trellis`, remove its `workspace` switch in favor of
+native member discovery, and replace `require_sbom_attestation` with explicit
+`sbom_package` selection only for a qualified root Hex pilot. Do not copy
+legacy helper files into the new design, remove edited owned files, or edit
+ownership hashes. Before switching, resolve incomplete releases and retain
+exactly one publisher. Authored CI and publishers need a reviewed handoff.
+
+[#378](https://github.com/tylerbutler/acme/issues/378) tracks runtime composition
+and validated pre-commit snapshot refresh;
+[#379](https://github.com/tylerbutler/acme/issues/379) tracks callers and the
+complete migration after prerequisite merges.
+[#380](https://github.com/tylerbutler/acme/issues/380) tracks the released
+version pair, App prerequisites, trusted-base pin sequencing and complete
+git-only onboarding example. These are prerequisites, not capabilities
+established by this source change. See [spec 0032](specs/0032-trellis-release-execution.md).
+
 ## Manage individual TOML settings
 
 Use `[[acme.settings]]` for additional keys in existing project files:

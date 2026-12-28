@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod trellis;
+
 pub(crate) const RECORD: &str = "factory/external-files.json";
 
 /// Run a module's fixed tool command without installing tools.
@@ -203,6 +205,9 @@ pub(crate) fn parse(bytes: &[u8], definition: &ToolDefinition) -> Result<Record,
 }
 
 pub(crate) fn verify(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
+    if let Some(trellis) = canonical_trellis(config) {
+        return trellis::verify(trellis, root);
+    }
     let Some(definition) = selected(config, root, &BTreeMap::new())? else {
         return Ok(());
     };
@@ -358,6 +363,15 @@ fn parse_previous(
     Ok(())
 }
 
+fn canonical_trellis(config: &FactoryConfig) -> Option<&crate::config::TrellisReleaseConfig> {
+    config
+        .modules
+        .release
+        .as_ref()
+        .filter(|module| module.enabled)
+        .and_then(crate::config::ReleaseModuleConfig::trellis)
+}
+
 pub(crate) fn prepare(
     config: &FactoryConfig,
     root: &Path,
@@ -365,6 +379,9 @@ pub(crate) fn prepare(
     tools: &impl ExternalToolRunner,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Option<PendingRecord>, SyncError> {
+    if let Some(trellis) = canonical_trellis(config) {
+        return trellis::prepare(trellis, root, check, settings);
+    }
     let Some(definition) = selected(config, root, settings)? else {
         return Ok(None);
     };
@@ -372,6 +389,7 @@ pub(crate) fn prepare(
         verify(config, root)?;
         return Ok(None);
     }
+
     let before = read_regular(&root.join(RECORD))?;
     if let Some(bytes) = &before {
         parse_previous(

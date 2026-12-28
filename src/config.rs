@@ -10,6 +10,7 @@ mod ci;
 mod constraints;
 mod schema;
 mod selection;
+mod trellis;
 pub use ci::{
     CiModuleConfig, CiSettings, CiStep, ExistingCiConfig, ExistingCiManagement, GeneratedCiConfig,
     GeneratedCiManagement, GleamCiImplementation, GleamGeneratedCiConfig, RustCiImplementation,
@@ -20,6 +21,8 @@ use constraints::{
     coordinated_release_schema, coverage_schema, release_secret_schema, versions_schema,
 };
 pub use selection::{Module, ModuleSettings};
+pub use trellis::TrellisReleaseConfig;
+pub(crate) use trellis::execution_unavailable as trellis_execution_unavailable;
 
 #[derive(Debug, Eq, Serialize)]
 pub struct FactoryConfig {
@@ -301,6 +304,13 @@ impl FactoryConfig {
                 .validate()
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
         }
+        if let Some(release) = modules.release.as_ref().filter(|module| module.enabled) {
+            if let Some(trellis) = release.trellis() {
+                trellis
+                    .validate_connection(self)
+                    .map_err(ConfigError::InvalidRelease)?;
+            }
+        }
         Ok(())
     }
 }
@@ -374,6 +384,51 @@ fn reject_retired_release_settings(document: &toml::de::DeTable<'_>) -> Result<(
         .and_then(|table| table.get("release"))
         .and_then(|value| value.get_ref().as_table());
     if let Some(release) = release {
+        if release
+            .get("implementation")
+            .and_then(|value| value.get_ref().as_str())
+            == Some("trellis")
+        {
+            for field in [
+                "trellis_hex",
+                "release_mode",
+                "base_branch",
+                "release_branch",
+                "runs_on",
+                "hex_api_key_secret",
+                "publication_token_secret",
+                "adopt_legacy_tags",
+                "sbom_package",
+                "qualification_workflow",
+                "lockfile_refresh",
+                "app_id_secret",
+                "app_private_key_secret",
+                "workspace",
+                "require_sbom_attestation",
+            ] {
+                if release.contains_key(field) {
+                    return Err(ConfigError::Parse(serde::de::Error::custom(format!(
+                        "acme.modules.release.{field} is not a canonical Trellis field here; move integration settings into [acme.modules.release.trellis], replace trellis_hex rather than aliasing it, remove workspace in favor of native [tools.trellis], and replace require_sbom_attestation with qualified sbom_package selection"
+                    ))));
+                }
+            }
+        }
+        if let Some(trellis) = release.get("trellis").and_then(|v| v.get_ref().as_table()) {
+            for (field, guidance) in [
+                (
+                    "require_sbom_attestation",
+                    "release.trellis.require_sbom_attestation is retired; use sbom_package to select the complete qualified SBOM path",
+                ),
+                (
+                    "workspace",
+                    "release.trellis.workspace is retired; remove it; native [tools.trellis] owns member discovery",
+                ),
+            ] {
+                if trellis.contains_key(field) {
+                    return Err(ConfigError::InvalidRelease(guidance));
+                }
+            }
+        }
         for table in [
             Some(release),
             release
@@ -1489,6 +1544,9 @@ pub enum ReleaseSettings {
     TrellisHex {
         trellis_hex: TrellisHexReleaseConfig,
     },
+    Trellis {
+        trellis: TrellisReleaseConfig,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1533,6 +1591,7 @@ impl ReleaseModuleConfig {
             ReleaseSettings::CargoDist { .. } => ReleaseImplementation::CargoDist,
             ReleaseSettings::RustCoordinated { .. } => ReleaseImplementation::RustCoordinated,
             ReleaseSettings::TrellisHex { .. } => ReleaseImplementation::TrellisHex,
+            ReleaseSettings::Trellis { .. } => ReleaseImplementation::Trellis,
         }
     }
 
@@ -1553,6 +1612,14 @@ impl ReleaseModuleConfig {
     }
 
     #[must_use]
+    pub const fn trellis(&self) -> Option<&TrellisReleaseConfig> {
+        match &self.settings {
+            ReleaseSettings::Trellis { trellis } => Some(trellis),
+            _ => None,
+        }
+    }
+
+    #[must_use]
     pub fn effective_targets(&self) -> Vec<ReleaseTarget> {
         ReleaseTarget::ALL.to_vec()
     }
@@ -1562,6 +1629,7 @@ impl ReleaseModuleConfig {
             ReleaseImplementation::CargoDist => self.validate_cargo_dist(bypass_actors),
             ReleaseImplementation::RustCoordinated => self.validate_rust_coordinated(),
             ReleaseImplementation::TrellisHex => self.validate_trellis_hex(),
+            ReleaseImplementation::Trellis => self.trellis().expect("Trellis variant").validate(),
         }
     }
 
@@ -1713,6 +1781,8 @@ pub enum ReleaseImplementation {
     RustCoordinated,
     #[serde(rename = "trellis_hex")]
     TrellisHex,
+    #[serde(rename = "trellis")]
+    Trellis,
 }
 
 /// A Cargo binary target name used in generated cargo-dist configuration.

@@ -136,6 +136,21 @@ pub fn run_doctor_with_compiled_inputs(
     github: &impl GitHubTransport,
     compiled_inputs: Option<&Path>,
 ) -> DoctorReport {
+    if let Some(reason) = crate::config::trellis_execution_unavailable(config) {
+        let mut report = DoctorReport {
+            checks: Vec::new(),
+            unverified: Vec::new(),
+        };
+        push(
+            &mut report,
+            "local.release.trellis",
+            false,
+            "qualified canonical Trellis execution",
+            reason,
+            "Retain the existing publisher until spec 0032 task B ships.",
+        );
+        return report;
+    }
     run_checks(config, root, github, compiled_inputs, DoctorMode::ReadOnly)
 }
 

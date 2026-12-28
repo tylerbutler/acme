@@ -249,6 +249,13 @@ impl Row {
                 self.trigger = "Push to main or manual run".into();
                 self.output = "Hex publication".into();
             }
+            ReleaseImplementation::Trellis => {
+                self.actor = Actor::Automation("Trellis (unavailable)");
+                self.handoff = Handoff::ReleaseRevision;
+                self.input = "Approved release PR merge".into();
+                self.trigger = "Unavailable until qualified caller wiring".into();
+                self.output = "No publication".into();
+            }
         }
     }
 

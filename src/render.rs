@@ -738,6 +738,9 @@ fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanErro
     config
         .validate_local()
         .map_err(|error| RenderPlanError(error.to_string()))?;
+    if let Some(reason) = crate::config::trellis_execution_unavailable(config) {
+        return Err(RenderPlanError(reason.into()));
+    }
     if let Some(module) = config
         .modules
         .issue_management
@@ -985,6 +988,9 @@ fn release_template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs
                 .cloned()
                 .expect("validated trellis_hex config"),
         },
+        Some(ReleaseImplementation::Trellis) => {
+            unreachable!("enabled canonical Trellis is rejected before planning")
+        }
         Some(ReleaseImplementation::CargoDist) | None => {
             if matches!(
                 path,

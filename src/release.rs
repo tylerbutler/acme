@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 use toml::Value;
 
+pub mod trellis;
+
 pub fn dist_version() -> &'static str {
     crate::manifest::builtin_version("github-release-execution", "cargo-dist")
 }
@@ -328,6 +330,12 @@ pub fn preflight_with_settings(
         }
         Some(ReleaseImplementation::TrellisHex) => {
             return preflight_trellis_hex(config, &inputs);
+        }
+        Some(ReleaseImplementation::Trellis) => {
+            return Err(error(
+                crate::config::trellis_execution_unavailable(config)
+                    .unwrap_or("canonical Trellis execution is unavailable"),
+            ));
         }
         Some(ReleaseImplementation::CargoDist) | None => {}
     }
