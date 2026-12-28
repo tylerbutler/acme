@@ -1,14 +1,26 @@
-use crate::config::TrellisReleaseConfig;
+use crate::config::{TrellisReleaseConfig, validate_local_reusable_workflow};
 use crate::render::SyncError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use toml::Value;
 
-pub const INPUTS: [&str; 4] = [".mise.toml", "gleam.toml", "manifest.toml", "mise.toml"];
+pub const INPUTS: [&str; 6] = [
+    ".mise.toml",
+    ".tool-versions",
+    "gleam.toml",
+    "manifest.toml",
+    "mise.toml",
+    "trellis.toml",
+];
+pub const WORKFLOWS: [&str; 2] = [
+    ".github/workflows/trellis-pr.yml",
+    ".github/workflows/trellis-release.yml",
+];
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct Inputs {
     pub version: String,
     pub files: BTreeMap<String, Option<Vec<u8>>>,
+    pub workflow_paths: BTreeSet<String>,
 }
 
 pub fn error(message: impl std::fmt::Display) -> SyncError {
@@ -21,18 +33,21 @@ pub fn capture(
     config: &TrellisReleaseConfig,
     mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>, SyncError>,
 ) -> Result<Inputs, SyncError> {
-    let files = INPUTS
+    let mut files = INPUTS
         .into_iter()
         .map(|path| Ok((path.to_owned(), read(path)?)))
         .collect::<Result<BTreeMap<_, _>, SyncError>>()?;
+    for path in [".tool-versions", "trellis.toml"] {
+        if files[path].is_some() {
+            return Err(error(format!(
+                "{path} is unsupported; use root gleam.toml and exactly one root mise file"
+            )));
+        }
+    }
     let mut documents = BTreeMap::new();
     for (path, bytes) in &files {
         if let Some(bytes) = bytes {
-            if bytes.windows(2).any(|pair| pair == b"\r\n") {
-                return Err(error(format!("{path} requires LF line endings")));
-            }
-            let text = std::str::from_utf8(bytes)
-                .map_err(|_| error(format!("{path} must be UTF-8 TOML")))?;
+            let text = text(path, bytes)?;
             let document: Value =
                 toml::from_str(text).map_err(|_| error(format!("{path} must be valid TOML")))?;
             documents.insert(path.as_str(), document);
@@ -49,6 +64,7 @@ pub fn capture(
     {
         return Err(error("gleam.toml requires native [tools.trellis]"));
     }
+    let (workflow_paths, local_paths) = workflows(gleam)?;
     let ((Some(mise), None) | (None, Some(mise))) =
         (documents.get("mise.toml"), documents.get(".mise.toml"))
     else {
@@ -74,7 +90,75 @@ pub fn capture(
             return Err(error("sbom_package requires native root manifest.toml"));
         }
     }
-    Ok(Inputs { version, files })
+    for path in local_paths {
+        let bytes = read(&path)?
+            .filter(|bytes| !bytes.is_empty())
+            .ok_or_else(|| {
+                error(format!(
+                    "missing or empty native extension workflow: {path}"
+                ))
+            })?;
+        text(&path, &bytes)?;
+        files.insert(path, Some(bytes));
+    }
+    Ok(Inputs {
+        version,
+        files,
+        workflow_paths,
+    })
+}
+
+fn workflows(gleam: &Value) -> Result<(BTreeSet<String>, BTreeSet<String>), SyncError> {
+    let ci = gleam
+        .get("tools")
+        .and_then(|tools| tools.get("trellis"))
+        .and_then(|trellis| trellis.get("ci"))
+        .and_then(Value::as_table)
+        .ok_or_else(|| error("native [tools.trellis.ci] must configure workflows"))?;
+    let selected = ci
+        .get("workflows")
+        .and_then(Value::as_array)
+        .ok_or_else(|| error("native ci.workflows must be an array including release"))?;
+    let generated = selected
+        .iter()
+        .map(|workflow| match workflow.as_str() {
+            Some("pr") => Ok(WORKFLOWS[0].to_owned()),
+            Some("release") => Ok(WORKFLOWS[1].to_owned()),
+            _ => Err(error("native ci.workflows supports only pr and release")),
+        })
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    if !generated.contains(WORKFLOWS[1]) {
+        return Err(error(
+            "canonical release.trellis requires release in native ci.workflows",
+        ));
+    }
+    let mut local = BTreeSet::new();
+    for hook in ["qualify", "finalize"] {
+        if let Some(settings) = ci.get(hook) {
+            let workflow = settings
+                .get("workflow")
+                .and_then(Value::as_str)
+                .ok_or_else(|| error(format!("native ci.{hook} requires a local workflow")))?;
+            validate_local_reusable_workflow(workflow).map_err(error)?;
+            let path = workflow
+                .strip_prefix("./")
+                .expect("validated local workflow");
+            if WORKFLOWS.contains(&path) {
+                return Err(error(
+                    "native extension workflows must not be generated outputs",
+                ));
+            }
+            local.insert(path.to_owned());
+        }
+    }
+    Ok((generated, local))
+}
+
+pub fn text<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str, SyncError> {
+    if bytes.windows(2).any(|pair| pair == b"\r\n") {
+        return Err(error(format!("{path} requires LF line endings")));
+    }
+    std::str::from_utf8(bytes).map_err(|_| error(format!("{path} must be UTF-8 text")))
 }
 
 fn pin<'a>(
@@ -118,15 +202,17 @@ mod tests {
     pub(super) fn files() -> BTreeMap<String, Option<Vec<u8>>> {
         BTreeMap::from([
             (".mise.toml".into(), None),
+            (".tool-versions".into(), None),
             (
                 "gleam.toml".into(),
-                Some(b"name = \"demo\"\nversion = \"1.2.3\"\n[tools.trellis.publish.lifecycle]\ndefault = \"git_only\"\n".to_vec()),
+                Some(b"name = \"demo\"\nversion = \"1.2.3\"\n[tools.trellis.publish.lifecycle]\ndefault = \"git_only\"\n[tools.trellis.ci]\nworkflows = [\"pr\", \"release\"]\n".to_vec()),
             ),
             ("manifest.toml".into(), None),
             (
                 "mise.toml".into(),
                 Some(b"[tools]\n\"github:tylerbutler/trellis\" = \"1.9.1\"\n".to_vec()),
             ),
+            ("trellis.toml".into(), None),
         ])
     }
 
@@ -135,7 +221,81 @@ mod tests {
         let files = files();
         let inputs = capture(&config(), |path| Ok(files[path].clone())).unwrap();
         assert_eq!(inputs.version, "1.9.1");
-        assert_eq!(inputs.files, files);
+        for (path, bytes) in files {
+            assert_eq!(inputs.files[&path], bytes);
+        }
+    }
+
+    #[test]
+    fn capture_requires_explicit_native_release_generation() {
+        for settings in [
+            "",
+            "[tools.trellis.ci]\n",
+            "[tools.trellis.ci]\nworkflows = [\"pr\"]\n",
+            "[tools.trellis.ci]\nworkflows = [\"release\", \"custom\"]\n",
+            "[tools.trellis.ci]\nworkflows = \"release\"\n",
+        ] {
+            let mut files = files();
+            files.insert(
+                "gleam.toml".into(),
+                Some(format!("[tools.trellis]\n{settings}").into_bytes()),
+            );
+            assert!(
+                capture(&config(), |path| Ok(files.get(path).cloned().flatten())).is_err(),
+                "{settings}"
+            );
+        }
+    }
+
+    #[test]
+    fn alternate_native_configs_cannot_escape_the_snapshot_footprint() {
+        for path in [".tool-versions", "trellis.toml"] {
+            let mut files = files();
+            files.insert(path.into(), Some(b"# alternate native settings\n".to_vec()));
+            let result = capture(&config(), |path| Ok(files.get(path).cloned().flatten()));
+            assert!(result.is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn capture_tracks_local_qualification_and_finalization_inputs() {
+        let mut files = files();
+        files.insert("gleam.toml".into(), Some(b"[tools.trellis.ci]\nworkflows = [\"release\"]\n[tools.trellis.ci.qualify]\nworkflow = \"./.github/workflows/ci.yml\"\n[tools.trellis.ci.finalize]\nworkflow = \"./.github/workflows/finalize.yaml\"\n".to_vec()));
+        for path in [
+            ".github/workflows/ci.yml",
+            ".github/workflows/finalize.yaml",
+        ] {
+            files.insert(path.into(), Some(b"on: workflow_call\njobs: {}\n".to_vec()));
+        }
+        let captured = capture(&config(), |path| Ok(files.get(path).cloned().flatten())).unwrap();
+        assert_eq!(
+            captured.files.get(".github/workflows/ci.yml"),
+            Some(&Some(b"on: workflow_call\njobs: {}\n".to_vec()))
+        );
+        assert_eq!(
+            captured.files.get(".github/workflows/finalize.yaml"),
+            Some(&Some(b"on: workflow_call\njobs: {}\n".to_vec()))
+        );
+        assert_eq!(captured.files.get(".tool-versions"), Some(&None));
+        assert_eq!(captured.files.get("trellis.toml"), Some(&None));
+    }
+
+    #[test]
+    fn capture_rejects_missing_unsafe_and_generated_extension_inputs() {
+        for workflow in [
+            "./.github/workflows/missing.yml",
+            "./.github/workflows/../outside.yml",
+            "../outside.yml",
+            "./.github/workflows/trellis-pr.yml",
+            "./.github/workflows/trellis-release.yml",
+        ] {
+            let mut files = files();
+            files.insert("gleam.toml".into(), Some(format!("[tools.trellis.ci]\nworkflows = [\"release\"]\n[tools.trellis.ci.qualify]\nworkflow = \"{workflow}\"\n").into_bytes()));
+            assert!(
+                capture(&config(), |path| Ok(files.get(path).cloned().flatten())).is_err(),
+                "{workflow}"
+            );
+        }
     }
 
     #[test]
@@ -206,7 +366,7 @@ mod tests {
         let mut files = files();
         files.insert(
             "gleam.toml".into(),
-            Some(b"[tools.trellis.publish.lifecycle]\ndefault = \"hex\"\n".to_vec()),
+            Some(b"[tools.trellis.publish.lifecycle]\ndefault = \"hex\"\n[tools.trellis.ci]\nworkflows = [\"release\"]\n".to_vec()),
         );
         capture(&config(), |path| Ok(files[path].clone())).unwrap();
         for pin in ["gleam = \"latest\"", "erlang = \"^28.0.2\""] {
@@ -222,7 +382,6 @@ mod tests {
     fn sbom_selection_requires_all_static_tool_and_lockfile_inputs() {
         let mut files = files();
         let mut sbom = config();
-        sbom.hex_api_key_secret = Some("HEX_KEY".into());
         sbom.sbom_package = Some("demo".into());
         assert!(capture(&sbom, |path| Ok(files[path].clone())).is_err());
         files.insert(

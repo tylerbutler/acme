@@ -380,7 +380,7 @@ pub(crate) fn prepare(
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Option<PendingRecord>, SyncError> {
     if let Some(trellis) = canonical_trellis(config) {
-        return trellis::prepare(trellis, root, check, settings);
+        return trellis::prepare(trellis, root, check, tools, settings);
     }
     let Some(definition) = selected(config, root, settings)? else {
         return Ok(None);

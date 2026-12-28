@@ -305,9 +305,8 @@ impl FactoryConfig {
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
         }
         if let Some(release) = modules.release.as_ref().filter(|module| module.enabled) {
-            if let Some(trellis) = release.trellis() {
-                trellis
-                    .validate_connection(self)
+            if release.trellis().is_some() {
+                TrellisReleaseConfig::validate_connection(self)
                     .map_err(ConfigError::InvalidRelease)?;
             }
         }
@@ -418,24 +417,7 @@ fn reject_retired_release_settings(document: &toml::de::DeTable<'_>) -> Result<(
             }
         }
         if let Some(trellis) = release.get("trellis").and_then(|v| v.get_ref().as_table()) {
-            for (field, guidance) in [
-                (
-                    "release_mode",
-                    "release.trellis.release_mode is retired; remove it; native [tools.trellis.publish.lifecycle] settings determine package lifecycles",
-                ),
-                (
-                    "require_sbom_attestation",
-                    "release.trellis.require_sbom_attestation is retired; use sbom_package to select the complete qualified SBOM path",
-                ),
-                (
-                    "workspace",
-                    "release.trellis.workspace is retired; remove it; native [tools.trellis] owns member discovery",
-                ),
-            ] {
-                if trellis.contains_key(field) {
-                    return Err(ConfigError::InvalidRelease(guidance));
-                }
-            }
+            trellis::reject_retired_settings(trellis)?;
         }
         for table in [
             Some(release),

@@ -32,14 +32,7 @@ fn schema_accepts(settings: &Value) -> bool {
 fn canonical_settings_use_native_lifecycles_without_a_mode_field() {
     for (settings, value) in [
         ("", json!({})),
-        (
-            "hex_api_key_secret = \"HEX_KEY\"",
-            json!({"hex_api_key_secret": "HEX_KEY"}),
-        ),
-        (
-            "hex_api_key_secret = \"HEX_KEY\"\nsbom_package = \"demo\"",
-            json!({"hex_api_key_secret": "HEX_KEY", "sbom_package": "demo"}),
-        ),
+        ("sbom_package = \"demo\"", json!({"sbom_package": "demo"})),
     ] {
         FactoryConfig::from_toml(&document(false, settings)).unwrap();
         assert!(schema_accepts(&value));
@@ -56,34 +49,55 @@ fn canonical_settings_use_native_lifecycles_without_a_mode_field() {
         );
         assert!(!schema_accepts(&value));
     }
-    let settings = "sbom_package = \"demo\"";
-    assert!(FactoryConfig::from_toml(&document(false, settings)).is_err());
-    assert!(!schema_accepts(&json!({"sbom_package": "demo"})));
 }
 
 #[test]
 fn canonical_fields_reject_unsafe_and_unselected_integration_settings() {
     for (field, value) in [
-        ("base_branch", json!("bad..branch")),
-        ("runs_on", json!("ubuntu-latest")),
-        ("publication_token_secret", json!("GITHUB_TOKEN")),
-        ("qualification_workflow", json!("../custom.yml")),
-        (
-            "qualification_workflow",
-            json!("./.github/workflows/acme-release.yml"),
-        ),
+        ("sbom_package", json!("")),
+        ("sbom_package", json!("Demo")),
         ("sbom_package", json!("${{ secrets.KEY }}")),
         ("sbom_package", json!("demo\nother")),
-        ("app_id_secret", json!("RELEASE_APP_ID")),
         ("require_sbom_attestation", json!(true)),
         ("workspace", json!(true)),
     ] {
-        let mut settings = json!({"hex_api_key_secret": "HEX_KEY", "release_branch": "same"});
+        let mut settings = json!({});
         settings[field] = value;
         let text = toml::to_string(&settings).unwrap();
         assert!(
             FactoryConfig::from_toml(&document(false, &text)).is_err(),
             "{field}"
+        );
+        assert!(!schema_accepts(&settings), "{field}");
+    }
+}
+
+#[test]
+fn canonical_removed_native_overrides_have_specific_guidance() {
+    for (field, value) in [
+        ("base_branch", json!("main")),
+        ("release_branch", json!("release/pending")),
+        ("runs_on", json!("ubuntu-24.04")),
+        ("hex_api_key_secret", json!("HEX_KEY")),
+        ("publication_token_secret", json!("PUBLISH_TOKEN")),
+        ("adopt_legacy_tags", json!(false)),
+        (
+            "qualification_workflow",
+            json!("./.github/workflows/qualify.yml"),
+        ),
+        ("lockfile_refresh", json!(true)),
+        ("app_id_secret", json!("RELEASE_APP_ID")),
+        ("app_private_key_secret", json!("RELEASE_APP_PRIVATE_KEY")),
+    ] {
+        let settings = json!({field: value});
+        let text = toml::to_string(&settings).unwrap();
+        let error = FactoryConfig::from_toml(&document(false, &text))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(field), "{field}: {error}");
+        assert!(
+            error.contains("native") || error.contains("fixed") || error.contains("unsupported"),
+            "{field}: {error}"
         );
         assert!(!schema_accepts(&settings), "{field}");
     }
@@ -118,30 +132,32 @@ fn canonical_legacy_fields_have_migration_guidance() {
 }
 
 #[test]
-fn canonical_intent_connections_use_effective_settings_only_when_enabled() {
+fn native_pipeline_rejects_duplicate_intent_but_preserves_standalone_intent() {
     let input = format!(
         "{}\n[acme.modules.release_intent]\nenabled = true\nimplementation = \"trellis\"\n[acme.modules.release_intent.trellis]\nrelease_mode = \"git_only\"\n",
         document(true, "")
     );
     for mode in ["git_only", "hex", "mixed"] {
-        FactoryConfig::from_toml(&input.replace(
+        let input = input.replace(
             "release_mode = \"git_only\"",
             &format!("release_mode = \"{mode}\""),
-        ))
-        .unwrap();
-    }
-    for (field, value) in [("base_branch", "trunk"), ("release_branch", "release/next")] {
-        let mismatched = input.replace(
-            "[acme.modules.release_intent.trellis]\n",
-            &format!("[acme.modules.release_intent.trellis]\n{field} = \"{value}\"\n"),
         );
-        assert!(FactoryConfig::from_toml(&mismatched).is_err(), "{field}");
-        FactoryConfig::from_toml(&mismatched.replacen(
+        let error = FactoryConfig::from_toml(&input).unwrap_err().to_string();
+        assert!(
+            error.contains("release_intent") && error.contains("native"),
+            "{error}"
+        );
+        FactoryConfig::from_toml(&input.replacen(
             "enabled = true\nimplementation = \"trellis\"",
             "enabled = false\nimplementation = \"trellis\"",
             1,
         ))
         .unwrap();
+        let disabled_intent = input.replace(
+            "[acme.modules.release_intent]\nenabled = true",
+            "[acme.modules.release_intent]\nenabled = false",
+        );
+        FactoryConfig::from_toml(&disabled_intent).unwrap();
     }
 }
 
