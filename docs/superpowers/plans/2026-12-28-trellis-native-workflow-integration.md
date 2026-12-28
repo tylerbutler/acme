@@ -61,8 +61,20 @@ live-event revalidation and superseding-release checks are not prerequisites.
 Independently useful Trellis hardening can be considered separately.
 
 This decision does not waive evidence requirements, authorize live operations,
-or remove existing task dependencies. Task 1 must bring the affected specs
+or remove interface dependencies. Task 1 must bring the affected specs
 and issue scopes into agreement with this approved boundary.
+
+### Approved development-order amendment
+
+The owner approved this exact amendment against plan revision
+`ae8e0b6d8c912d0945de9590a9a8739931fe6dd6`, with original spec base
+`f6fc313e0deb0595bb4505cfb3bba742aef41bc2`: develop the approved recorder,
+#379 integration and strict-evidence tasks on dependent branches before
+their prerequisite PRs merge, and remove #379's development-blocking label.
+Scope and acceptance do not change. Required native contracts must be
+qualified before the affected execution becomes available. Human merge,
+supporting releases, activation and live operations retain their gates.
+This supersedes only merge-before-development ordering below.
 
 ## Global Constraints
 
@@ -194,7 +206,7 @@ the earlier module-template and stricter native-integration assumptions.
 | Preparation credentials | The trusted base-branch hook shares the App-bearing job and authenticated Git checkout | Accepted native trust model; document it accurately without claiming secretless isolation |
 | Original publication/SBOM evidence | `release handoff` rereads Hex metadata; it does not export the original `matched` report or original SBOM | Qualify a complete producer-to-finalizer contract; absent evidence blocks strict SBOM availability |
 | Verification primitive | [tylerbutler/trellis#241](https://github.com/tylerbutler/trellis/issues/241) requests read-only package/SBOM verification | Qualify the actual interface; if missing, use a bounded upstream primitive rather than an Acme archive parser |
-| Lockfile follow-up | No bounded App-authenticated post-publication lockfile-PR interface is supplied by these extensions | Preserve the baseline requirement and keep dependent work blocked; do not place App secrets in `ci.finalize` |
+| Lockfile follow-up | No bounded App-authenticated post-publication lockfile-PR interface is supplied by these extensions | Preserve the baseline requirement and keep affected execution unavailable until qualified; do not place App secrets in `ci.finalize` |
 | Hosted behavior | No reported run of generated workflows, including artifact downloads | Separate approved hosted qualification is required; offline tests are not hosted evidence |
 
 Do not silently reduce the approved workspace/native baseline to unblock the
@@ -522,8 +534,9 @@ glue, no duplicate release engine and no unapproved target changes.
 
 Execute one bounded issue/PR at a time after the corresponding authorization
 and prerequisites. Task 1 and U establish what later implementation may
-claim; they do not authorize bypassing blockers. Preserve #379/#380's current
-blocked status until their actual prerequisites are met.
+claim; they do not authorize bypassing native contract or operational gates.
+The development-order amendment permits removing #379's development block.
+Preserve #380's release/onboarding block until its prerequisites are met.
 
 For code tasks, use focused RED/GREEN checks before the normal complete
 `just check`. Use worktree-local Cargo output for full checks because Python

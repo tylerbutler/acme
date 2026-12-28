@@ -343,15 +343,19 @@ scopes, permissions, hosted execution, artifact retention or exclusive writers.
 
 The owner-approved amendment covers the revised bounded tasks below, not
 operational consent or automatic dispatch under later-spec rules.
-Preserve actual prerequisites and existing blocked labels.
+The owner approved dependent-branch development against the plan at
+`ae8e0b6d8c912d0945de9590a9a8739931fe6dd6`. Recorder, B and C development
+may proceed before prerequisite PRs merge. This permits removal of #379's
+development-blocking label; it does not qualify missing native contracts
+or authorize execution, human merge, release or activation.
 
 | Task | Bounded deliverable | Prerequisite |
 | --- | --- | --- |
 | U / #378 | Exact native generator/hooks/artifact/finalization qualification, source-addressed offline evidence and explicit gaps | Revised approved native-first scope; separately scoped upstream primitives |
 | A / #377, #381 | Minimal canonical config/schema, native input/output capture and checked external snapshots; canonical public execution unavailable | Approved amendment; preserve schema 2, legacy intent and Rust/cargo-dist behavior |
 | Recorder | Fixed metadata-only preparation with native ordering/failure evidence | A provider and verified native preparation interface; a separate task if outside #379 |
-| B / #379 | Native connection, thin Acme check/doctor adapters and safe legacy handoff, including baseline native/workspace/lockfile behavior | U and A implementation PRs human-merged; required native contracts verified |
-| C | Strict root-Hex evidence/signing/finalization qualification and recovery | B human-merged; actual producer/verifier interfaces and tool/action matrix |
+| B / #379 | Native connection, thin Acme check/doctor adapters and safe legacy handoff, including baseline native/workspace/lockfile behavior | A/U contracts and evidence; dependent-branch development may precede their merges; verify required native contracts before availability |
+| C | Strict root-Hex evidence/signing/finalization qualification and recovery | B contract and implementation; dependent-branch development may precede its merge; qualify actual producer/verifier interfaces and tool/action matrix before availability |
 | Onboarding / #380 | Released complete git-only path with authored CI and native configuration | Human-merged implementation and supporting Acme/Trellis releases |
 
 Acceptance requires Rust/schema agreement and explicit migration errors;
