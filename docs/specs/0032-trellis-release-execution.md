@@ -1,9 +1,47 @@
 # Trellis release execution for Gleam libraries
 
-**Status: proposed unified contract, reconciled in
-[#292](https://github.com/tylerbutler/acme/issues/292). Documentation only;
-no implementation or operational approval. Dependent implementation remains
-blocked by the compatibility and preparation-integration prerequisites below.**
+**Status: proposed unified workflow contract, with an owner-approved amendment
+and bounded local-foundations update in
+[#377](https://github.com/tylerbutler/acme/issues/377) /
+[#381](https://github.com/tylerbutler/acme/pull/381).
+Full workflow implementation and operational actions remain separately gated.**
+
+## Module-owned workflow amendment
+
+The owner approved the
+[accepted proposal](https://github.com/tylerbutler/acme/issues/377#issuecomment-8140800186)
+against default-branch `f6fc313e0deb0595bb4505cfb3bba742aef41bc2`
+and #381 head `b57e0d58f316665062637ab848486f2ab21520c8`.
+This amends specs 0026/0029/0032 and the bounded local foundations together.
+It replaces the shared Trellis reusable-workflow requirement and removes
+the new canonical execution `release_mode` field. It authorizes no later
+implementation task, target operation or activation.
+
+| Approach | Decision and tradeoff |
+| --- | --- |
+| Thin module-owned workflows using native Trellis commands and metadata | Selected: ship orchestration with Acme, avoid duplicate lifecycle configuration and design preparation/execution together |
+| Retain the shared reusable workflow and derive its mode input | Removes one user setting but retains a second integration API, cross-repository version coordination and two-caller compatibility work |
+| Copy the shared coordinator into Acme | Rejected: moves its complexity without reducing it and risks duplicating native publisher or verification mechanics |
+
+Acme owns GitHub orchestration, not a second implementation of Trellis.
+Native Trellis remains authoritative for member discovery, effective lifecycles,
+publication, tags and native retries. Reuse qualified SHA-pinned actions for
+small setup or signing steps where useful; do not retain the shared Trellis
+workflow as the orchestration layer.
+
+### Staged availability
+
+Task A / #381 changes only local configuration, snapshots, diagnostics and
+the matching contract. Canonical execution remains unavailable and fails
+before writes or GitHub requests. Existing `trellis_hex` execution stays
+available until the complete replacement and ownership handoff ship.
+
+The existing release-intent implementation still requires `release_mode` and
+uses the shared workflow during this stage. Retain its accepted configuration,
+rendered bytes and behavior. Remove that transitional field and caller together
+in task B; do not break working preparation to anticipate a future workflow.
+Canonical execution no longer compares that temporary mode. The rest of this
+spec describes the target workflow contract, not shipped task-A capability.
 
 ## Goal and boundary
 
@@ -14,16 +52,16 @@ legacy `trellis_hex` interface, while preserving that spec's Rust contract.
 [Release intent](0026-release-intent-module.md) prepares the release PR;
 execution publishes only after a human merges that PR.
 
-Use the shared `tylerbutler/actions` runtime for selection, publication,
-verification, signing, finalization and recovery. Trellis owns native release
-mechanics and publication retries. Acme renders deterministic caller workflows,
-validates their integration and tracks native configuration hashes. Acme does
-not become a second publisher or maintain a package-verification runtime.
+Use Acme module templates for release selection, job ordering, credential
+boundaries, status and recovery orchestration. Call pinned native Trellis
+commands for release preparation, publication and tagging. Acme tracks native
+configuration hashes; it does not become a second package publisher, copy
+Trellis's lifecycle logic or maintain an archive-verification runtime.
 
 Support the full baseline union: `git_only`, `hex`, `mixed`, workspace
 dependency ordering and partial recovery, lockfile-refresh follow-up, and
 native qualification. These are completion requirements, not claims that the
-current shared pin implements every path. Required SBOM attestation initially
+current native/action pins qualify every path. Required SBOM attestation initially
 remains a single-root Hex-package pilot.
 
 Use only profile/language/CI combinations supported by the existing release
@@ -38,12 +76,12 @@ spec 0029's `rust_coordinated` behavior and fixtures.
 | --- | --- | --- |
 | Native Trellis configuration and package manifests | Project | Read supported integration inputs; never render, adopt, rewrite or delete them |
 | Native lockfiles and mise tool pins | Project | Validate the required inputs and record their declared snapshot footprint |
-| `.github/workflows/acme-release.yml` | `github-release-execution` | Render the release caller; do not publish through custom steps |
+| `.github/workflows/acme-release.yml` | `github-release-execution` | Render native-command orchestration; do not implement another package uploader |
 | `.github/workflows/release-intent.yml` and `changelog-check.yml` | `release_intent` | Preserve spec 0026's separate preparation/check ownership |
 | `factory/external-files.json` | External validation metadata | Record or verify native-input hashes; never treat it as managed ownership |
 
 There are no Trellis-generated workflow files in this design. Trellis will
-not be expanded to provide a cargo-dist-style generator. Acme owns its caller
+not be expanded to provide a cargo-dist-style generator. Acme owns its workflow
 YAML, but the project owns the native configuration it calls. Unlike the Rust
 implementations, canonical Trellis owns no `.github/acme/release.py`.
 Disabling Acme leaves native files and the external snapshot intact.
@@ -54,11 +92,11 @@ and changelogs. Do not mirror those tables or copy Trellis's complete schema
 into factory config. The native Gleam backend uses root `gleam.toml`, which
 may describe a root package or contain only workspace configuration.
 
-The shared workflow's branches, coarse execution mode, caller runner, secret
-names, native qualification connection, lockfile-PR connection and SBOM
-selection are integration settings. They do not redefine member lifecycles
-or require new native Trellis configuration keys. Exact installed-tool pins
-remain in the project-owned root mise file.
+Branches, module-job runners, secret names, native qualification connections,
+lockfile-PR connections and SBOM selection are integration settings. There is
+no Acme execution-mode setting. These fields do not redefine member lifecycles
+or require new native Trellis keys. Exact installed-tool pins remain in the
+project-owned root mise file, subject to separately selected pin management.
 
 ## Configuration and validation
 
@@ -70,7 +108,6 @@ enabled = true
 implementation = "trellis"
 
 [acme.modules.release.trellis]
-release_mode = "hex"
 base_branch = "main"
 release_branch = "release/pending"
 runs_on = "ubuntu-24.04"
@@ -79,17 +116,21 @@ hex_api_key_secret = "HEXPM_API_KEY"
 
 For this definition:
 
-- `release_mode` is required and is exactly `git_only`, `hex` or `mixed`.
-  It selects the coordinator path, not a second package-lifecycle definition.
-  `git_only` skips Hex; `hex` and `mixed` publish native Hex members and then
-  tag releasable members. Workspace-only members are not published or tagged.
+- Reject `release_mode`; explain that native
+  `[tools.trellis.publish.lifecycle]` determines package lifecycles. A workspace
+  may contain `workspace`, `git_only` and `hex` members without an Acme mode.
 - `base_branch` defaults to `main`; `release_branch` defaults to
   `release/pending`. Require distinct valid Git branch names.
 - `runs_on` defaults to `ubuntu-24.04` and accepts `ubuntu-26.04`,
   `ubuntu-24.04` or `ubuntu-22.04`. It controls Acme-owned resolver/follow-up
-  jobs, not the shared runtime's fixed runner.
-- `hex_api_key_secret` is required for `hex` and `mixed`; reject it for
-  `git_only`. Do not silently change a migrating project's secret name.
+  jobs, including native-command jobs. Apply it separately to preparation
+  through the release-intent module's runner setting.
+- `hex_api_key_secret` is optional unless SBOM selection explicitly requires
+  Hex publication. It names the key to use when native resolution finds Hex
+  members; it is not an enablement switch. Before publication writes, require
+  the name and available credential for a native Hex plan. A git-only plan
+  uses no Hex credential even if a name is configured. Do not silently change
+  a migrating project's secret name.
 - `publication_token_secret` is optional and maps only to the callee's
   `publication_token`. Omission uses its workflow-token fallback.
 - `adopt_legacy_tags` defaults to `false`. Accept it only with a qualified
@@ -114,11 +155,11 @@ characters, newlines and `${{` in configurable strings. Treat values as data,
 not shell, YAML or expression source.
 
 When both modules are enabled, require Trellis release intent and compare
-their effective `base_branch`, `release_branch` and coordinator `release_mode`
-after defaults. Reject mismatches before writes. Do not inherit settings or
-secret values between modules. Native package rules remain authoritative.
+their effective `base_branch` and `release_branch` after defaults. Reject
+mismatches before writes. Do not inherit settings or secret values between
+modules. Native package rules remain authoritative.
 
-Keep schema version 0, strict unknown-field rejection and normalized config
+Keep schema version 2, strict unknown-field rejection and normalized config
 behavior. Update Rust/schema together in the later implementation. A disabled
 definition validates supplied fields but requires no enabled-only local
 inputs and selects no outputs, checks or config binding. Do not modify the
@@ -133,6 +174,10 @@ guidance. No alias, silent normalization or automatic config rewrite is
 provided. This rejection becomes effective only in the replacement binary,
 not by merging this document.
 
+Remove a draft canonical execution `release_mode` rather than moving it to a
+different Acme table. The transitional intent field remains accepted only
+until its coordinated workflow replacement described above.
+
 Move supported native settings to their native source; keep only the
 integration settings above in the matching factory table. Remove the legacy
 `workspace` switch rather than duplicating native member discovery. The
@@ -142,7 +187,7 @@ limits; it must not claim unchanged legacy Trellis bytes or behavior.
 Retain the `github-release-execution` ownership identity and hash-checked
 handoff. Remove an old, unedited owned publishing helper only as part of the
 approved migration; an edited helper blocks writes. Never delete or rewrite
-an authored publisher automatically. Before switching callers, resolve any
+an authored publisher automatically. before switching callers, resolve any
 incomplete release and verify that exactly one publisher will remain active.
 
 ## Owned workflow and execution
@@ -154,11 +199,12 @@ staged replacement and ownership metadata last. Recreate missing owned
 outputs; never adopt unowned lookalikes. No rollback or protection against
 concurrent checkout writers is promised.
 
-Pin the shared reusable workflow to one reviewed full 40-character commit
-SHA with a matching ratchet comment. Keep the pin in `action-pins.toml`;
-do not embed a moving ref or update live workflow pins in this authoring task.
+Keep orchestration in the bundled module templates, versioned with the Acme
+binary. Pin external actions to reviewed full 40-character commit SHAs with
+matching ratchet comments in `action-pins.toml`. Do not call the shared Trellis
+reusable workflow, use moving refs or update installed workflow pins here.
 
-The publication caller has only:
+The publication workflow has only:
 
 ```yaml
 on:
@@ -172,11 +218,22 @@ Do not add manual publication, push, tag-push, schedule, issue-comment,
 spec 0026's preparation workflow. Neither an actor nor an arbitrary
 `release_sha` is publication authorization.
 
-Use `phase: select`, required native qualification if selected, then
-`phase: publish` with the exact selected `release_sha`. Keep one immutable
-runtime revision and original merge identity throughout. Execution does not
-call `prepare`, `all` or custom `complete`; coordinator-owned `publish`
-includes its own required signing and finalization.
+Separate read-only release selection, required native qualification, native
+publication, isolated signing when selected, and finalization into explicit
+jobs. Carry the exact selected `release_sha` and original merge identity
+throughout. Execution never calls release-PR preparation. Call native
+`trellis publish --all-untagged` only when the resolved native plan contains
+Hex members; native tagging excludes workspace-only members.
+
+Resolve effective lifecycles using the pinned tool's
+`trellis list --json` output from the trusted base for preparation and from
+the exact approved merge for execution. Trellis v1.9.0 exposes
+[`trellis.list/1` package lifecycles](https://github.com/tylerbutler/trellis/blob/v1.9.0/src/json.rs#L365-L419).
+Validate the qualified metadata schema and fail on native errors or malformed
+output. Do not infer the result from a missing root key, the default alone,
+presence of a secret or a hand-written copy of native glob/member rules.
+Runtime resolution must validate required Gleam/Erlang pins and Hex credentials
+before publication writes. No Hex members means no Hex setup or credential use.
 
 Re-fetch trusted GitHub PR state. Require the closed event, a merged
 same-repository release PR with the configured head/base branches, a valid
@@ -186,29 +243,33 @@ causes no publication. Before publication writes, verify the external
 snapshot from tracked regular-file bytes at that exact approved merge,
 not from current main or the runner's unrelated checkout.
 
-### Reusable-workflow compatibility prerequisite
+### Native-tool and module-workflow qualification prerequisite
 
-The reviewed authoring candidate is
+The previous shared-runtime candidate was
 [`tylerbutler/actions@e00761127303f57a7d427f0a4a87b5a1618025ed`](https://github.com/tylerbutler/actions/blob/e00761127303f57a7d427f0a4a87b5a1618025ed/.github/workflows/trellis-release.yml),
 merged in [tylerbutler/actions#68](https://github.com/tylerbutler/actions/pull/68).
-It supports merged-PR publication, preparation-only dispatch, split phases,
-native qualification inputs and the SBOM path. Its
-[guidance](https://github.com/tylerbutler/actions/blob/e00761127303f57a7d427f0a4a87b5a1618025ed/README.md#trellis-release-reusable-workflow)
-still requires one coordinator trigger workflow per consumer.
+It is historical behavior evidence, not the new executor or a prerequisite
+that must be made compatible with two Acme callers. Do not copy its coordinator
+wholesale or treat its merge as module-workflow qualification.
 
-Acme deliberately retains two callers: preparation and execution. Shared
-repository-wide concurrency and status checks are necessary, not sufficient
-proof that this composition is supported. Before dependent implementation,
-qualify an immutable runtime revision and documented composition contract
-covering both callers, selection/qualification/publication interleavings,
-manual preparation, stale runs and pending/failed releases.
+Acme retains separate preparation and execution workflows. Qualify their shared
+repository-wide serialization and incomplete-release state handling, including
+selection/qualification/publication interleavings, manual preparation, stale
+runs and pending/failed releases. Moving orchestration does not remove these
+obligations. No generic lock service or dispatch machinery is authorized.
 
-Also qualify a fixed preparation interface that validates and records the
-external snapshot after native version changes but before the release-PR
-commit/update. The candidate's merge does not establish that interface.
-Do not bypass phase guards, use preparation to publish, add custom upload
-steps or claim that a Trellis generator is required. Any needed upstream
-workflow change has its own bounded task and authorization.
+Qualify exact native-tool versions, metadata schemas and command interfaces,
+plus each reused setup/verification/signing primitive. Also qualify a fixed
+preparation interface that validates and records the external snapshot after
+native version changes but before the release-PR commit/update. The v1.9.0
+`trellis release pr --prepare-command` interface is a candidate for a fixed
+Acme recording command, not permission for a configurable factory hook.
+Prove failure ordering, path restrictions and credential isolation before use.
+
+Missing primitives or native behavior are explicit blockers, not permission
+to implement another publisher or archive parser. Any required upstream change
+needs its own bounded task and authorization. Task U's former shared-runtime
+scope must be revised and approved; it does not become a completed prerequisite.
 
 ### Gate, permissions and conflicts
 
@@ -217,19 +278,19 @@ literal string `true` before execution selection, release checkout or
 credential use. Missing or any other value means inactive. Render and sync
 never set the variable or provision credentials.
 
-The candidate reusable workflow requires all callers, including preparation
-and non-SBOM callers, to declare `contents: write`, `actions: read`,
-`pull-requests: read`, `statuses: write`, `id-token: write` and
-`attestations: write`. GitHub checks the callee's ceiling even when its signer
-is skipped. This explicitly replaces the former unchanged/narrower caller
-permission promise. Only the isolated signer job requests OIDC/attestation
-write permissions; resolver, build and publication jobs do not.
+There is no shared-workflow permission ceiling. Set workflow permissions
+read-only and grant each job only its required permissions. Only the isolated,
+selected signer job requests `id-token: write` and `attestations: write`.
+Preparation and non-SBOM execution must not request signing permissions.
+Grant repository mutation/status permissions only to the jobs that need them;
+the preparation App separately needs contents and pull-request write access.
 
 Do not give write permissions to Acme's trusted input resolver. Pass the Hex
 key and optional publication token only to publication, App secrets only to
 preparation or the explicitly selected lockfile-PR follow-up, and no release
 secrets to native qualification jobs. Never use `secrets: inherit`.
-Hosted caller permission ceilings and job isolation remain unverified until
+Keep credentials out of native lifecycle resolution and snapshot validation.
+Hosted job permissions and isolation remain unverified until
 separately exercised.
 
 Reject overlapping managed owners or configured executors before writes.
@@ -249,12 +310,16 @@ Accept exactly one of `trellis` or `github:tylerbutler/trellis`, and, for
 SBOMs, `licence_audit` or `github:tylerbutler/licence_audit`. Exact pins may
 be literal strings or tables with a literal `version`. Reject dual
 identifiers, moving/ranged versions, paths and environment expressions.
-Hex/mixed requires Gleam and Erlang pins; SBOMs require licence_audit and a
-committed native root lockfile.
+Static preflight requires the Trellis pin and validates any supplied Gleam
+and Erlang pins. Explicit SBOM selection also requires Gleam, Erlang,
+licence_audit and a committed native root lockfile. With no SBOM selection,
+only native runtime resolution establishes whether Gleam/Erlang and a Hex key
+are required; missing optional pins do not prove a git-only workspace.
 
-The candidate SBOM runtime requires Trellis exactly `1.9.0`, supported Gleam
+The historical SBOM candidate used Trellis exactly `1.9.0`, supported Gleam
 `1.16.0`, `1.17.0`, `1.18.0`, `1.18.1`, `1.19.0`, `1.19.1` or `1.19.2`,
-and its qualified exact licence_audit pin. Availability of
+and its qualified exact licence_audit pin. This is candidate evidence, not an
+automatically qualified matrix for the new module templates. Availability of
 [Trellis v1.9.0](https://github.com/tylerbutler/trellis/releases/tag/v1.9.0)
 does not qualify a consumer. Use an explicitly reviewed version matrix for
 non-SBOM, workspace and native paths too; reject unsupported combinations.
@@ -270,7 +335,7 @@ tool configuration. Native validation owns graph/lifecycle semantics.
 
 Reuse the ownership separation of
 [spec 0020's external snapshot](0020-github-release-execution.md#approved-external-output-snapshot-amendment),
-not its cargo-dist generation check. Acme renders the caller workflow and
+not its cargo-dist generation check. Acme renders the module workflow and
 checks it through managed-file hashes; there is no external generated output
 to validate for Trellis.
 
@@ -328,16 +393,16 @@ guarantees: exact approved revision, qualified archive digest and unchanged
 original SBOM digest/bytes. Wrong/stale values or unsuccessful required jobs
 block publication.
 
-Map the qualified data to the shared runtime's same-run `package_artifact`,
-required target/job proofs and bounded overlay inventory. Validate immutable
-run/revision and digests before assembly; artifacts are data, not extension
-scripts to execute in a publisher. A separately reviewed change to an authored
-qualification producer may be needed. Do not silently discard its existing
-proofs or regenerate its SBOM. Qualification and recovery stay at the original
-approved revision.
+Carry qualified data through same-run artifacts, required target/job proofs
+and a bounded overlay inventory. Validate immutable run/revision and digests
+before assembly; artifacts are data, not extension scripts to execute in a
+publisher. Qualify the producer-to-module interface rather than assuming
+the old shared-workflow input names remain an API. A separately reviewed
+producer change may be needed. Do not discard existing proofs or regenerate
+the original SBOM. Qualification and recovery stay at the approved revision.
 
 Native and workspace feature parity, lockfile-follow-up credentials/order and
-the producer-to-shared-artifact mapping require explicit offline evidence.
+the producer-to-module-artifact mapping require explicit offline evidence.
 Do not advertise the full baseline or migrate existing users before those
 paths pass. General workspace, mixed-mode and native required-attestation
 qualification remain outside the initial SBOM pilot; reject those SBOM
@@ -350,11 +415,11 @@ attachment together. There is no independent attestation flag, separate public
 SBOM workflow or Acme archive-verifier helper. With no selection, skip the
 entire path; do not promise legacy unattested attachments remain.
 
-Start with one approved root Hex package in `hex` mode. Read its literal
-name/version at the approved merge. Match the configured selection and reject
-multiple eligible packages or unsupported source-bundle/adapter inputs before
-publication. The broader coordinator's support for a mode is not evidence
-that Acme's attestation pilot qualified it.
+Start with one approved root Hex package with a native `hex` lifecycle. Read
+its literal name/version at the approved merge. Match the configured selection
+and reject multiple eligible packages, mixed/workspace publication or
+unsupported source-bundle/adapter inputs before publication. Removing the Acme
+mode field does not broaden the qualified attestation pilot.
 
 Delegate reproducible CycloneDX generation and dependency/version/scope checks
 to pinned native licence_audit. Keep the original JSON bytes, including the
@@ -368,9 +433,9 @@ outcome, including `skipped`, `staged`, `blocked`, `failed`, `unknown` and
 unrecognized outcomes. A later public match does not resolve an uncertain
 write or prove exclusive uploader identity.
 
-The shared runtime independently downloads the public tarball, binds its
-whole-tarball digest to the native report/registry checks and compares the
-embedded SBOM with the original bytes. Different CI/archive timestamps or
+The module's qualified verification steps independently download the public
+tarball, bind its whole-tarball digest to the native report/registry checks
+and compare the embedded SBOM with the original bytes. Different CI/archive timestamps or
 member order are not themselves a failure; do not normalize an archive to
 invent build provenance. Use native, bounded parsing/streaming interfaces.
 Qualification must map malformed/truncated/duplicate/link/archive and size
@@ -426,12 +491,16 @@ another upload. Do not wrap the whole publisher command in workflow retries.
 
 ## Doctor, retries and assurance
 
-Doctor safely checks native inputs/pins, the external baseline, owned caller
+Doctor safely checks native inputs/pins, the external baseline, owned workflow
 bytes, action SHAs/ratchets, the execution gate and required secret names.
 Use read-only variable and paginated repository-secret-name APIs. A missing
 name fails its configured check; API denial/error is `UNVERIFIED`, not
 absence or success. Execution checks App names only when the lockfile-PR
 follow-up requires them; release intent checks its own preparation names.
+Without native execution, static doctor does not establish whether omitted
+Hex pins or credentials are sufficient for the effective package lifecycles.
+Report that runtime obligation as `UNVERIFIED`, not a successful git-only
+classification. Explicit SBOM selection still has its known static requirements.
 
 Doctor never reads secret values, runs native tools, updates snapshots,
 repairs remote state or activates workflows. `doctor --fix` rejects the
@@ -442,28 +511,30 @@ writers; report unavailable evidence explicitly.
 
 ## Bounded implementation and acceptance
 
-This reconciliation is documentation only. Specs 0026/0029/0032 retain
-separate implementation authorization; this amendment does not bring them
-under automatic merged-spec dispatch. #273's present non-goals exclude this
-unified implementation. Obtain an approved issue revision or new bounded
-tasks rather than assigning/unblocking it on the basis of this document.
+The approved #377 / #381 amendment covers only task A and this contract delta.
+Specs 0026/0029/0032 otherwise retain separate implementation authorization;
+this amendment does not bring them under automatic merged-spec dispatch.
+Obtain approved issue revisions for task U's new scope and later workflow work.
+Do not assign, unblock or expand #273 or other tasks from this document alone.
 
 | Task | Bounded deliverable | Prerequisite |
 | --- | --- | --- |
-| U: shared-runtime compatibility | Reviewed immutable two-caller/serialization contract and fixed pre-commit Acme snapshot-refresh interface, with offline interleaving/failure evidence | Separate authorization for any upstream change; existing one-trigger guidance must be resolved |
-| A: local integration and migration | Typed/schema integration table, explicit legacy errors, safe input-only snapshot recording/verification and ownership handoff | Settled contract; preserve Rust fixtures and cargo-dist format-1 behavior |
-| B: callers and preparation | Deterministic execution/preparation wiring, gate/secret isolation, validated preparation refresh, workspace/native and lockfile-follow-up parity, read-only doctor | U and A implementation PRs human-merged; required native producer contract verified |
-| C: SBOM offline qualification | Real shared-runtime command/gate fixtures for the root pilot, signing/finalization retries and evidence-loss refusal | B human-merged; reviewed exact tool/runtime matrix and native validation boundaries |
+| U: native/template qualification | Exact native metadata/command interfaces, two-workflow serialization/state contract and fixed pre-commit snapshot recording, with offline interleaving/failure evidence | Revise and approve #378's former shared-runtime scope; separate authorization for any upstream change |
+| A: local integration and migration | Mode-free execution table/schema, explicit legacy errors and safe input-only snapshots; retain transitional intent behavior and fail-closed canonical commands | Owner-approved #377 amendment; preserve Rust fixtures, cargo-dist format 1 and current schema 2 |
+| B: module workflows and preparation | Deterministic native-command workflows, remove transitional intent mode/shared caller, gate/secret isolation, snapshot preparation, workspace/native and lockfile parity, read-only doctor and actual ownership handoff | U and A human-merged; approved bounded scope and required native producer contract verified |
+| C: SBOM offline qualification | Real native/action command fixtures for the module's root pilot, signing/finalization retries and evidence-loss refusal | B human-merged; reviewed exact tool/action matrix, verification primitives and native validation boundaries |
 
 Each task needs its own bounded issue and authorization. A task may document a
-blocker rather than implementing a bypass. No current shared pin is asserted
-to have passed these Acme-specific prerequisites.
+blocker rather than implementing a bypass. No current native/action pin is
+asserted to have passed these Acme-specific prerequisites.
 
 Required acceptance evidence includes:
 
 1. Rust/schema agreement on new integration fields, disabled definitions,
-   modes, secret/branch/path/string validation, migration errors and matching
-   release-intent settings. Keep native settings out of factory schema.
+   obsolete-mode rejection, secret/branch/path/string validation, migration
+   errors and branch-only intent connections. Retain existing intent mode/caller
+   until B; then prove its coordinated removal. Keep native settings out of
+   factory schema and consume qualified native metadata at runtime.
 2. Deterministic selected inventory and safe ownership migration, including an
    edited legacy helper, unowned publishers, missing owned outputs and disable.
    Existing Rust fixture bytes and cargo-dist snapshots remain unchanged.
@@ -473,15 +544,16 @@ Required acceptance evidence includes:
 4. A root version bump with its validated snapshot in the same release PR;
    failed validation or unrelated drift prevents the update. Verify exact
    approved-merge bytes before publication, not current-checkout evidence.
-5. Actual caller/phase behavior for forks, unrelated/unmerged/stale release
-   PRs, superseding merges, missing gates, two-caller interleavings and
+5. Actual module-job behavior for forks, unrelated/unmerged/stale release
+   PRs, superseding merges, missing gates, two-workflow interleavings and
    incomplete releases. Test required job/target failures, original-revision
    workspace/native recovery and failed lockfile-PR recovery.
-6. Native-tool/shared-runtime SBOM evidence for identity, source/digest
+6. Native-tool/module-step SBOM evidence for identity, source/digest
    binding, exact embedded bytes, supported input limits and every report
    outcome. Wrong signer/subject/source/predicate or missing required signing
-   must prevent completion. Use the existing runtime harness with controlled
-   transports rather than a second policy interpreter.
+   must prevent completion. Exercise the actual shipped commands, actions and
+   helper logic with controlled transports, not a second policy interpreter
+   or copied coordinator.
 7. Repeated failed-job signing/finalization recovery with retained original
    evidence, plus refusal after evidence expiry, publisher rerun, uncertain
    acceptance or conflicts. Exercise bounded confirmed-non-write/docs-only
@@ -491,16 +563,17 @@ Required acceptance evidence includes:
    tests, actionlint for affected callers and `just check`; report gaps.
 
 Offline fixtures are not hosted signing or publication evidence. Separately
-qualify OIDC/attestation issuance, both caller permission ceilings, real
+qualify OIDC/attestation issuance, per-job permissions, real
 cross-job artifacts and each supported adoption path before rollout.
 
 ## Non-goals and human gates
 
-This authoring task changes no implementation, tests, schema, approved factory
-config, workflow pins or upstream repository. It does not add a Trellis
-generator, native config keys, arbitrary command/path hooks, new preset,
-generic execution extension, historical attestation backfill or second
-publisher.
+The approved #377 / #381 exception changes the bounded local foundations,
+tests, schema and related documentation only. It changes no approved factory
+config, installed assets, workflow pins or upstream repository. It does not
+add a Trellis generator, native config keys, arbitrary command/path hooks,
+new preset, generic execution extension, historical attestation backfill
+or second publisher.
 
 Human code review/merge, credential provisioning, target migration, workflow
 activation, paid/hosted qualification and live publication retain their

@@ -149,7 +149,7 @@ mod tests {
     use serde_json::json;
 
     fn config() -> TrellisReleaseConfig {
-        toml::from_str("release_mode = \"git_only\"").unwrap()
+        toml::from_str("").unwrap()
     }
 
     fn files() -> BTreeMap<String, Option<Vec<u8>>> {

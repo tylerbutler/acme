@@ -1545,9 +1545,6 @@
           },
           "pattern": "^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$"
         },
-        "release_mode": {
-          "$ref": "#/definitions/TrellisReleaseMode"
-        },
         "runs_on": {
           "allOf": [
             {
@@ -1563,30 +1560,6 @@
       },
       "additionalProperties": false,
       "allOf": [
-        {
-          "else": {
-            "required": [
-              "hex_api_key_secret"
-            ]
-          },
-          "if": {
-            "properties": {
-              "release_mode": {
-                "const": "git_only"
-              }
-            },
-            "required": [
-              "release_mode"
-            ]
-          },
-          "then": {
-            "not": {
-              "required": [
-                "hex_api_key_secret"
-              ]
-            }
-          }
-        },
         {
           "else": {
             "not": {
@@ -1622,16 +1595,11 @@
             ]
           },
           "then": {
-            "properties": {
-              "release_mode": {
-                "const": "hex"
-              }
-            }
+            "required": [
+              "hex_api_key_secret"
+            ]
           }
         }
-      ],
-      "required": [
-        "release_mode"
       ]
     },
     "TrellisReleaseIntentConfig": {

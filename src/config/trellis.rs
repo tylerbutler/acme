@@ -1,7 +1,7 @@
 use super::{
     FactoryConfig, ReleaseIntentImplementation, ReleaseRunner, Schema, SchemaGenerator,
-    TrellisReleaseMode, branch_schema, default_base_branch, default_release_branch,
-    release_secret_schema, validate_branch, validate_local_reusable_workflow, validate_secret_name,
+    branch_schema, default_base_branch, default_release_branch, release_secret_schema,
+    validate_branch, validate_local_reusable_workflow, validate_secret_name,
 };
 use schemars::{JsonSchema, json_schema};
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 #[schemars(transform = integration_schema)]
 pub struct TrellisReleaseConfig {
-    pub release_mode: TrellisReleaseMode,
     #[serde(default = "default_base_branch")]
     #[schemars(schema_with = "branch_schema")]
     pub base_branch: String,
@@ -66,19 +65,6 @@ impl TrellisReleaseConfig {
                 );
             }
         }
-        match self.release_mode {
-            TrellisReleaseMode::GitOnly if self.hex_api_key_secret.is_some() => {
-                return Err("release.trellis.hex_api_key_secret is not allowed in git_only mode");
-            }
-            TrellisReleaseMode::Hex | TrellisReleaseMode::Mixed
-                if self.hex_api_key_secret.is_none() =>
-            {
-                return Err(
-                    "release.trellis.hex_api_key_secret is required in hex and mixed modes",
-                );
-            }
-            _ => {}
-        }
         if !self.lockfile_refresh
             && (self.app_id_secret.is_some() || self.app_private_key_secret.is_some())
         {
@@ -87,9 +73,9 @@ impl TrellisReleaseConfig {
             );
         }
         if let Some(package) = &self.sbom_package {
-            if self.release_mode != TrellisReleaseMode::Hex || !valid_package(package) {
+            if self.hex_api_key_secret.is_none() || !valid_package(package) {
                 return Err(
-                    "release.trellis.sbom_package requires hex mode and a literal root Gleam package name; mixed/workspace attestation is not qualified",
+                    "release.trellis.sbom_package requires hex_api_key_secret and a literal root Gleam package name; native lifecycle and root-package qualification remain required",
                 );
             }
         }
@@ -115,12 +101,9 @@ impl TrellisReleaseConfig {
             );
         }
         let intent = intent.trellis().expect("Trellis intent variant");
-        if self.base_branch != intent.base_branch
-            || self.release_branch != intent.release_branch
-            || self.release_mode != intent.release_mode
-        {
+        if self.base_branch != intent.base_branch || self.release_branch != intent.release_branch {
             return Err(
-                "release.trellis and release_intent.trellis must match effective base_branch, release_branch and release_mode",
+                "release.trellis and release_intent.trellis must match effective base_branch and release_branch",
             );
         }
         Ok(())
@@ -134,7 +117,7 @@ pub fn execution_unavailable(config: &FactoryConfig) -> Option<&'static str> {
         .as_ref()
         .filter(|module| module.enabled && module.trellis().is_some())
         .map(|_| {
-            "canonical release.trellis execution is not available yet: spec 0032 task B requires human-merged runtime qualification (#378) and local foundations (#377); retain the existing publisher until the complete replacement ships; do not activate a second publisher"
+            "canonical release.trellis execution is not available yet: spec 0032 task B requires human-merged local foundations (#377) and native-tool/module-workflow qualification; retain the existing publisher until the complete replacement ships; do not activate a second publisher"
         })
 }
 
@@ -179,16 +162,12 @@ fn qualification_schema(_: &mut SchemaGenerator) -> Schema {
 
 fn integration_schema(schema: &mut Schema) {
     schema.insert("allOf".into(), serde_json::json!([{
-        "if": {"properties": {"release_mode": {"const": "git_only"}}, "required": ["release_mode"]},
-        "then": {"not": {"required": ["hex_api_key_secret"]}},
-        "else": {"required": ["hex_api_key_secret"]}
-    }, {
         "if": {"properties": {"lockfile_refresh": {"const": true}}, "required": ["lockfile_refresh"]},
         "else": {"not": {"anyOf": [
             {"required": ["app_id_secret"]}, {"required": ["app_private_key_secret"]}
         ]}}
     }, {
         "if": {"required": ["sbom_package"]},
-        "then": {"properties": {"release_mode": {"const": "hex"}}}
+        "then": {"required": ["hex_api_key_secret"]}
     }]));
 }

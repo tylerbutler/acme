@@ -10,6 +10,15 @@ configuration, SBOM, permission and recovery requirements. The Rust contract
 below is unchanged. This documentation change does not implement the
 replacement or unblock [#273](https://github.com/tylerbutler/acme/issues/273).
 
+The owner-approved
+[#377 amendment](https://github.com/tylerbutler/acme/issues/377#issuecomment-8140800186)
+against default-branch `f6fc313e0deb0595bb4505cfb3bba742aef41bc2`
+replaces the proposed shared Trellis runtime with module-owned orchestration
+and native lifecycle metadata. It covers the matching bounded local-foundation
+update in #381, not full workflow implementation or activation. Task A retains
+existing intent compatibility and fails closed for canonical execution.
+Follow spec 0032 for that staged boundary; the Rust contract remains unchanged.
+
 ## Goal
 
 Extend the built-in `release` module (`github-release-execution`) to support:
@@ -33,7 +42,7 @@ owns `dist-workspace.toml` when
 `rust_coordinated.cargo_dist = "generated"`. The `cargo-dist` implementation
 does not own cargo-dist config or generated files; it additionally owns
 separate Acme check and status workflows. The prospective Trellis implementation
-owns only its caller workflow, as specified by spec 0032.
+owns only its module workflow, as specified by spec 0032.
 
 Set `implementation` to one of these values:
 
@@ -60,7 +69,8 @@ Set `implementation` to one of these values:
      Skip crate publication if that exact version already exists on crates.io.
 3. `"trellis"`: the proposed canonical integration under spec 0032, including
    `git_only`, `hex`, `mixed`, workspace recovery and native qualification.
-   Trellis-native configuration remains project-owned; Acme renders caller
+   These describe native lifecycle combinations, not an Acme `release_mode`
+   field. Trellis-native configuration remains project-owned; Acme renders module
    workflows and tracks validated native-input hashes. Do not silently accept
    or convert the legacy `trellis_hex` name or table in the replacement.
 
@@ -104,9 +114,10 @@ evidence on recovery; follow
 
 ### Publish, verify and finish
 
-The shared runtime owns publication, package/SBOM verification, signing and
-finalization. Trellis owns native publication retries; Acme adds no alternate
-publisher or verification runtime. Required signing must succeed before tags,
+Acme's module workflow orchestrates pinned native publication, qualified
+package/SBOM verification steps, isolated signing and finalization. Trellis
+owns publication mechanics and retries; Acme adds no alternate package
+uploader or archive parser. Required signing must succeed before tags,
 release assets and completion. A failed post-publication step does not roll
 back Hex or prove release completion.
 
@@ -151,7 +162,7 @@ because the initial required-attestation pilot is narrower.
 - Keep `doctor` read-only. Check owned release files, action pins and configured
   secret names. Report hosted publication and qualification runs as `UNVERIFIED`.
 - `doctor --fix` must reject `rust_coordinated` before contacting GitHub.
-- Trellis preflight, external snapshots, expanded reusable-caller permissions
+- Trellis preflight, external snapshots, scoped module-job permissions
   and read-only doctor behavior are defined only in spec 0032. No static
   result proves effective hosted permissions, artifact retention or release
   execution.

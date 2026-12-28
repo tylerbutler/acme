@@ -29,39 +29,36 @@ fn schema_accepts(settings: &Value) -> bool {
 }
 
 #[test]
-fn canonical_modes_validate_without_inheriting_hex_credentials() {
+fn canonical_settings_use_native_lifecycles_without_a_mode_field() {
     for (settings, value) in [
+        ("", json!({})),
         (
-            "release_mode = \"git_only\"",
-            json!({"release_mode": "git_only"}),
+            "hex_api_key_secret = \"HEX_KEY\"",
+            json!({"hex_api_key_secret": "HEX_KEY"}),
         ),
         (
-            "release_mode = \"hex\"\nhex_api_key_secret = \"HEXPM_API_KEY\"",
-            json!({"release_mode": "hex", "hex_api_key_secret": "HEXPM_API_KEY"}),
-        ),
-        (
-            "release_mode = \"mixed\"\nhex_api_key_secret = \"HEX_KEY\"",
-            json!({"release_mode": "mixed", "hex_api_key_secret": "HEX_KEY"}),
+            "hex_api_key_secret = \"HEX_KEY\"\nsbom_package = \"demo\"",
+            json!({"hex_api_key_secret": "HEX_KEY", "sbom_package": "demo"}),
         ),
     ] {
         FactoryConfig::from_toml(&document(false, settings)).unwrap();
         assert!(schema_accepts(&value));
     }
-    for (settings, value) in [
-        ("release_mode = \"hex\"", json!({"release_mode": "hex"})),
-        ("release_mode = \"mixed\"", json!({"release_mode": "mixed"})),
-        (
-            "release_mode = \"git_only\"\nhex_api_key_secret = \"HEX_KEY\"",
-            json!({"release_mode": "git_only", "hex_api_key_secret": "HEX_KEY"}),
-        ),
-        (
-            "release_mode = \"unknown\"",
-            json!({"release_mode": "unknown"}),
-        ),
-    ] {
-        assert!(FactoryConfig::from_toml(&document(false, settings)).is_err());
+    for mode in ["git_only", "hex", "mixed", "unknown"] {
+        let value = json!({"release_mode": mode});
+        let settings = format!("release_mode = \"{mode}\"");
+        let error = FactoryConfig::from_toml(&document(false, &settings))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("release_mode") && error.contains("native"),
+            "{error}"
+        );
         assert!(!schema_accepts(&value));
     }
+    let settings = "sbom_package = \"demo\"";
+    assert!(FactoryConfig::from_toml(&document(false, settings)).is_err());
+    assert!(!schema_accepts(&json!({"sbom_package": "demo"})));
 }
 
 #[test]
@@ -81,7 +78,7 @@ fn canonical_fields_reject_unsafe_and_unselected_integration_settings() {
         ("require_sbom_attestation", json!(true)),
         ("workspace", json!(true)),
     ] {
-        let mut settings = json!({"release_mode": "git_only", "release_branch": "same"});
+        let mut settings = json!({"hex_api_key_secret": "HEX_KEY", "release_branch": "same"});
         settings[field] = value;
         let text = toml::to_string(&settings).unwrap();
         assert!(
@@ -94,12 +91,9 @@ fn canonical_fields_reject_unsafe_and_unselected_integration_settings() {
 
 #[test]
 fn canonical_legacy_fields_have_migration_guidance() {
-    let error = FactoryConfig::from_toml(&document(
-        false,
-        "release_mode = \"git_only\"\nrequire_sbom_attestation = true",
-    ))
-    .unwrap_err()
-    .to_string();
+    let error = FactoryConfig::from_toml(&document(false, "require_sbom_attestation = true"))
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("require_sbom_attestation"), "{error}");
     assert!(error.contains("sbom_package"), "{error}");
     for (field, value) in [
@@ -107,12 +101,15 @@ fn canonical_legacy_fields_have_migration_guidance() {
         ("require_sbom_attestation", "true"),
         ("trellis_hex", "{}"),
     ] {
-        let input = document(false, "release_mode = \"git_only\"").replace(
+        let input = document(false, "").replace(
             "[acme.modules.release.trellis]",
             &format!("{field} = {value}\n[acme.modules.release.trellis]"),
         );
         let error = FactoryConfig::from_toml(&input).unwrap_err().to_string();
         assert!(error.contains(field), "{error}");
+        if field == "release_mode" {
+            assert!(error.contains("native"), "{error}");
+        }
         assert!(
             error.contains("move") || error.contains("replace"),
             "{error}"
@@ -124,26 +121,20 @@ fn canonical_legacy_fields_have_migration_guidance() {
 fn canonical_intent_connections_use_effective_settings_only_when_enabled() {
     let input = format!(
         "{}\n[acme.modules.release_intent]\nenabled = true\nimplementation = \"trellis\"\n[acme.modules.release_intent.trellis]\nrelease_mode = \"git_only\"\n",
-        document(true, "release_mode = \"git_only\"")
+        document(true, "")
     );
-    FactoryConfig::from_toml(&input).unwrap();
-    for (field, value) in [
-        ("release_mode", "hex"),
-        ("base_branch", "trunk"),
-        ("release_branch", "release/next"),
-    ] {
+    for mode in ["git_only", "hex", "mixed"] {
+        FactoryConfig::from_toml(&input.replace(
+            "release_mode = \"git_only\"",
+            &format!("release_mode = \"{mode}\""),
+        ))
+        .unwrap();
+    }
+    for (field, value) in [("base_branch", "trunk"), ("release_branch", "release/next")] {
         let mismatched = input.replace(
-            "[acme.modules.release_intent.trellis]\nrelease_mode = \"git_only\"",
-            &format!("[acme.modules.release_intent.trellis]\nrelease_mode = \"{value}\""),
+            "[acme.modules.release_intent.trellis]\n",
+            &format!("[acme.modules.release_intent.trellis]\n{field} = \"{value}\"\n"),
         );
-        let mismatched = if field == "release_mode" {
-            mismatched
-        } else {
-            input.replace(
-                "[acme.modules.release_intent.trellis]\n",
-                &format!("[acme.modules.release_intent.trellis]\n{field} = \"{value}\"\n"),
-            )
-        };
         assert!(FactoryConfig::from_toml(&mismatched).is_err(), "{field}");
         FactoryConfig::from_toml(&mismatched.replacen(
             "enabled = true\nimplementation = \"trellis\"",
@@ -157,7 +148,7 @@ fn canonical_intent_connections_use_effective_settings_only_when_enabled() {
 #[test]
 fn disabled_canonical_definition_has_no_execution_inventory() {
     let input = format!(
-        "[acme]\nschema_version = 2\nversion = \"{}\"\nrepository = \"owner/demo\"\n[acme.modules.release]\nenabled = false\nimplementation = \"trellis\"\n[acme.modules.release.trellis]\nrelease_mode = \"git_only\"\n",
+        "[acme]\nschema_version = 2\nversion = \"{}\"\nrepository = \"owner/demo\"\n[acme.modules.release]\nenabled = false\nimplementation = \"trellis\"\n[acme.modules.release.trellis]\n",
         env!("CARGO_PKG_VERSION")
     );
     let config = FactoryConfig::from_toml(&input).unwrap();
@@ -179,7 +170,7 @@ fn canonical_commands_refuse_unqualified_execution_without_side_effects() {
     let root = std::env::temp_dir().join(format!("acme-trellis-commands-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     let input = format!(
-        "[acme]\nschema_version = 2\nversion = \"{}\"\nrepository = \"owner/demo\"\n[acme.modules.release]\nenabled = true\nimplementation = \"trellis\"\n[acme.modules.release.trellis]\nrelease_mode = \"git_only\"\n",
+        "[acme]\nschema_version = 2\nversion = \"{}\"\nrepository = \"owner/demo\"\n[acme.modules.release]\nenabled = true\nimplementation = \"trellis\"\n[acme.modules.release.trellis]\n",
         env!("CARGO_PKG_VERSION")
     );
     std::fs::write(root.join("approved.toml"), &input).unwrap();

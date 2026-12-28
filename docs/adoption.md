@@ -498,8 +498,11 @@ release_mode = "git_only"
 Author `[tools.trellis]` and the native changelog settings in `gleam.toml`.
 Acme manages the module-declared Trellis version, initially `1.9.0`, in the single root mise config under either
 `tools.trellis` or `tools."github:tylerbutler/trellis"`, not both.
-Other supported modes are `hex` and `mixed`. These select the intent tool's
-release mode; preparation does not publish.
+Other supported modes are `hex` and `mixed`. This is a temporary requirement
+of the existing shared preparation caller; preparation does not publish.
+The planned module-owned replacement will read native lifecycle metadata and
+remove this field together with that caller. Keep the field for current intent
+compatibility; it is not accepted by canonical execution.
 
 When migrating from project-selected tool versions, remove the entire
 `[acme.modules.release_intent.settings]` table, even if its version already
@@ -551,7 +554,6 @@ enabled = false
 implementation = "trellis"
 
 [acme.modules.release.trellis]
-release_mode = "git_only"
 ```
 
 Enabled canonical render, init, sync and doctor stop before writes or GitHub
@@ -559,19 +561,37 @@ requests. They explain the missing qualified caller integration. Existing
 `trellis_hex` remains available during this staged implementation; it is not
 an alias for `trellis`, and it is not a git-only workaround.
 
-The canonical table selects `git_only`, `hex` or `mixed`. Git-only rejects
-`hex_api_key_secret`; Hex and mixed require an explicit secret name.
+The canonical table has no `release_mode`. Configure native lifecycles in
+project-owned `gleam.toml`, for example:
+
+```toml
+[tools.trellis.publish.lifecycle]
+default = "git_only"
+```
+
+Future module workflows will consume pinned Trellis's resolved package
+metadata, not duplicate its member discovery, defaults or glob rules.
+`hex_api_key_secret` is an optional secret name, not a publication switch.
+Native Hex publication will require that name, its available credential and
+qualified Gleam/Erlang pins before publication writes. A native git-only plan
+uses no Hex credential. Explicit `sbom_package` requires a Hex secret name and
+the qualified single-root Hex pilot; it does not enable workspace attestation.
 Preparation App names stay in `release_intent`. Execution App names apply only
 when `lockfile_refresh = true`, with planned defaults of `RELEASE_APP_ID` and
 `RELEASE_APP_PRIVATE_KEY`. When both modules are enabled, Trellis intent and
-execution must agree on effective mode, base branch and release branch.
+execution must agree on effective base and release branches, not the
+transitional intent mode.
 
 Native `[tools.trellis]` lifecycle, member, tag and changelog settings stay
 project-owned. The static provider reads root `gleam.toml` and exactly one
 root mise file without running Trellis, mise, Gleam or project commands.
 Required tool pins are exact SemVer strings or tables containing only
 `version`; short and qualified Trellis/licence_audit identifiers cannot coexist.
-This limited parse does not validate the native graph or qualify a runtime.
+Static checks require the Trellis pin and validate supplied Gleam/Erlang pins.
+SBOM selection also requires Gleam, Erlang, licence_audit and root
+`manifest.toml`. Otherwise, static checks defer lifecycle-dependent requirements
+to the native workflow. Missing pins do not prove that no Hex packages exist.
+This limited parse does not validate the native graph or qualify a workflow.
 
 The future input-only baseline uses format 2 of `factory/external-files.json`,
 with `validation_kind = "acme-trellis-integration-v1"`, no generated outputs,
@@ -590,10 +610,14 @@ legacy helper files into the new design, remove edited owned files, or edit
 ownership hashes. Before switching, resolve incomplete releases and retain
 exactly one publisher. Authored CI and publishers need a reviewed handoff.
 
-[#378](https://github.com/tylerbutler/acme/issues/378) tracks runtime composition
-and validated pre-commit snapshot refresh;
-[#379](https://github.com/tylerbutler/acme/issues/379) tracks callers and the
-complete migration after prerequisite merges.
+The shared-runtime scope in
+[#378](https://github.com/tylerbutler/acme/issues/378) needs a separately approved
+revision for native-tool/template qualification, two-workflow serialization
+and validated pre-commit snapshot refresh. It is not a passed prerequisite.
+[#379](https://github.com/tylerbutler/acme/issues/379) remains blocked pending
+the required qualification and local-foundation merges; its module-workflow
+scope must be updated before implementation. That task will replace the
+existing intent caller and remove its mode field with the complete migration.
 [#380](https://github.com/tylerbutler/acme/issues/380) tracks the released
 version pair, App prerequisites, trusted-base pin sequencing and complete
 git-only onboarding example. These are prerequisites, not capabilities

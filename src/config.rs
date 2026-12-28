@@ -389,9 +389,13 @@ fn reject_retired_release_settings(document: &toml::de::DeTable<'_>) -> Result<(
             .and_then(|value| value.get_ref().as_str())
             == Some("trellis")
         {
+            if release.contains_key("release_mode") {
+                return Err(ConfigError::InvalidRelease(
+                    "release.release_mode is retired for canonical Trellis execution; remove it; native [tools.trellis.publish.lifecycle] settings determine package lifecycles",
+                ));
+            }
             for field in [
                 "trellis_hex",
-                "release_mode",
                 "base_branch",
                 "release_branch",
                 "runs_on",
@@ -415,6 +419,10 @@ fn reject_retired_release_settings(document: &toml::de::DeTable<'_>) -> Result<(
         }
         if let Some(trellis) = release.get("trellis").and_then(|v| v.get_ref().as_table()) {
             for (field, guidance) in [
+                (
+                    "release_mode",
+                    "release.trellis.release_mode is retired; remove it; native [tools.trellis.publish.lifecycle] settings determine package lifecycles",
+                ),
                 (
                     "require_sbom_attestation",
                     "release.trellis.require_sbom_attestation is retired; use sbom_package to select the complete qualified SBOM path",
