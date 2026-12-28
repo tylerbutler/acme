@@ -1,8 +1,9 @@
 # Trellis native workflow integration implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: After separate build approval,
-> use `subagent-driven-development` or `executing-plans` to implement this
-> plan task-by-task. Unchecked steps are planned work, not authorization.
+> **For agentic workers:** The owner approved this native-first boundary on
+> 2026-12-28. Use `subagent-driven-development` or `executing-plans` within the
+> approved bounded tasks. Unchecked steps are not evidence of completion;
+> existing task prerequisites and separate operational approvals still apply.
 
 **Goal:** Integrate Trellis-generated release workflows without maintaining
 another coordinator, duplicating native settings, or weakening Acme's
@@ -13,7 +14,8 @@ workflows, lifecycle resolution, publication, tagging and completion state.
 Acme validates the supported connection, records external inputs/outputs,
 provides its fixed snapshot recorder and checks, and performs a safe handoff
 from its legacy callers. Native extension points carry qualification and
-finalization; Acme does not patch generated YAML.
+finalization; Acme does not patch generated YAML. Thin Acme adapters are
+allowed where the native interfaces need integration glue.
 
 **Tech Stack:** Rust 2024, the repository's pinned toolchain, TOML,
 serde/schemars, GitHub Actions, mise, native Trellis commands and existing
@@ -25,12 +27,48 @@ Acme external-tool/snapshot infrastructure.
 [0029](../../specs/0029-multi-target-release-execution.md), reusing
 [0020's external-output boundary](../../specs/0020-github-release-execution.md#approved-external-output-snapshot-amendment).
 The checked-in contracts still describe Acme-owned Trellis orchestration.
-Task 1 must settle the replacement contract before its implementation.
+Task 1 must apply the approved replacement contract to those specs before
+the corresponding implementation.
+
+## Approved native-first boundary
+
+The owner approved the following replacement for the stricter activation,
+authorization and preparation-isolation assumptions in the original plan:
+
+- Trellis owns release behavior and native settings. Acme may supply thin
+  adapters through `prepare_command`, `ci.qualify` and `ci.finalize`.
+- A small Acme-owned workflow is acceptable when hooks cannot express a
+  necessary integration step. It calls native commands; it does not duplicate
+  lifecycle resolution, version planning, publication or completion state.
+- Do not add an install-time activation variable. Use normal native workflow
+  enablement, merged-release-PR handling and repository protections. Acme
+  does not require a separate live-PR reread or superseding-release ban.
+- Accept the documented native preparation trust model: the hook is trusted
+  base-branch code in an App-bearing job, not a secretless sandbox. Do not
+  require a separate bundle/submit protocol solely for stronger isolation.
+- Preserve exact-revision checks, snapshot validation and selected
+  SBOM/signing evidence requirements. Add a bounded upstream primitive only
+  for a demonstrated capability gap.
+
+The selected approach is native workflows with thin Acme adapters. A thin
+Acme workflow driver is a fallback when a required step cannot use the hooks;
+it costs additional orchestration maintenance. A second release coordinator
+and mandatory upstream Acme-specific policy are rejected.
+
+[tylerbutler/trellis#250](https://github.com/tylerbutler/trellis/pull/250)
+is withdrawn as unnecessary for this integration. Its activation variable,
+live-event revalidation and superseding-release checks are not prerequisites.
+Independently useful Trellis hardening can be considered separately.
+
+This decision does not waive evidence requirements, authorize live operations,
+or remove existing task dependencies. Task 1 must bring the affected specs
+and issue scopes into agreement with this approved boundary.
 
 ## Global Constraints
 
-- This is planning only. It does not amend a spec, expand #377/#381, assign
-  work, authorize upstream implementation or approve operational actions.
+- This records the approved design. It does not itself edit the governing
+  specs, assign additional work, complete prerequisites or approve operational
+  actions.
 - Keep `schema_version = 2`, strict Acme unknown-field rejection and the
   existing Rust/cargo-dist configuration, bytes and format-1 records.
 - Never render, adopt, patch, delete or claim ownership of Trellis-generated
@@ -72,23 +110,28 @@ Task 1 must settle the replacement contract before its implementation.
 | --- | --- |
 | Acme default-branch specs | `f6fc313e0deb0595bb4505cfb3bba742aef41bc2` |
 | Acme #381 | `cee3beeaec47d8a2e847b3bf186293da91c394f8`, open |
-| Trellis PR | [tylerbutler/trellis#248](https://github.com/tylerbutler/trellis/pull/248), open |
-| Reviewed Trellis head | `50ae38f87ce36afd1d7c4f8f6e4bbda01faa2466` |
+| Trellis PR | [tylerbutler/trellis#248](https://github.com/tylerbutler/trellis/pull/248), human-merged |
+| Native qualification baseline | `757ab40be083347835562e8ec28bab058f4a8b70`, the #248 merge |
 | Latest released Trellis observed | `v1.9.1`; it lacks these new interfaces |
 
 Use the complete Trellis SHA above for offline qualification. The expected
 `1.10.0` release is not a qualified release floor or an available production
-dependency. A build's package version alone does not identify this PR's
+dependency. A build's package version alone does not identify the native
 implementation. If upstream moves, review the delta and refresh affected
 evidence; do not silently substitute the new head.
 
+The original reviewed source was
+`50ae38f87ce36afd1d7c4f8f6e4bbda01faa2466`. The intervening changes include
+mise-owned tool installation and recovery documentation. Refresh qualification
+against the merged baseline; do not reuse old results as current evidence.
+
 The relevant immutable upstream sources are:
 
-- [Generator and extension wiring](https://github.com/tylerbutler/trellis/blob/50ae38f87ce36afd1d7c4f8f6e4bbda01faa2466/src/commands/ci_generate.rs).
-- [Release workflow](https://github.com/tylerbutler/trellis/blob/50ae38f87ce36afd1d7c4f8f6e4bbda01faa2466/src/commands/ci_generate/release.yml).
-- [Artifact inventory and overlay](https://github.com/tylerbutler/trellis/blob/50ae38f87ce36afd1d7c4f8f6e4bbda01faa2466/src/commands/ci_artifact.rs).
-- [Published-package handoff and finalization](https://github.com/tylerbutler/trellis/blob/50ae38f87ce36afd1d7c4f8f6e4bbda01faa2466/src/commands/release_finalize.rs).
-- [Extension, trust and recovery documentation](https://github.com/tylerbutler/trellis/blob/50ae38f87ce36afd1d7c4f8f6e4bbda01faa2466/website/src/content/docs/docs/ci.mdx).
+- [Generator and extension wiring](https://github.com/tylerbutler/trellis/blob/757ab40be083347835562e8ec28bab058f4a8b70/src/commands/ci_generate.rs).
+- [Release workflow](https://github.com/tylerbutler/trellis/blob/757ab40be083347835562e8ec28bab058f4a8b70/src/commands/ci_generate/release.yml).
+- [Artifact inventory and overlay](https://github.com/tylerbutler/trellis/blob/757ab40be083347835562e8ec28bab058f4a8b70/src/commands/ci_artifact.rs).
+- [Published-package handoff and finalization](https://github.com/tylerbutler/trellis/blob/757ab40be083347835562e8ec28bab058f4a8b70/src/commands/release_finalize.rs).
+- [Extension, trust and recovery documentation](https://github.com/tylerbutler/trellis/blob/757ab40be083347835562e8ec28bab058f4a8b70/website/src/content/docs/docs/ci.mdx).
 
 | Native interface | Meaning for Acme |
 | --- | --- |
@@ -106,14 +149,15 @@ Called workflows receive no inherited secrets. Their additional permissions
 are limited to requested `id-token: write`, `attestations: write` and
 `actions: read`. Publishing and tagging have separate credentials/jobs.
 
-## Proposed contract decisions
+## Contract amendment decisions
 
-These are the concrete planning direction to put into Task 1's amendment,
-not changes already covered by the earlier module-template approval.
+These are the approved decisions to apply in Task 1's amendment, replacing
+the earlier module-template and stricter native-integration assumptions.
 
 1. Use the native combined release workflow. Keep preparation and publication
    as distinct responsibilities/jobs, not a requirement for separate files.
-   Do not generate an Acme release coordinator.
+   Do not generate a second release coordinator. Thin Acme adapters or a
+   necessary thin workflow driver are allowed.
 2. Make the canonical `release` provider select the full native pipeline.
    Reject an enabled legacy `release_intent` alongside it rather than emitting
    a second preparation workflow. Preserve standalone legacy Trellis intent
@@ -129,11 +173,12 @@ not changes already covered by the earlier module-template approval.
    and runners. Existing custom values need an explicit migration or remain
    unsupported; do not pretend they can be passed through.
 5. Record native generated outputs as external files. Keep the existing
-   root-Gleam/root-mise preset boundary; do not add adapter, subdirectory or
-   `.tool-versions` support incidentally.
-6. Preserve current activation, credential and evidence requirements until
-   an explicit amendment changes them. The blockers below prevent claiming
-   that this native head alone satisfies the whole Acme contract.
+   root-Gleam/root-mise preset boundary; do not add native manifest-adapter,
+   subdirectory or `.tool-versions` support incidentally.
+6. Use native workflow enablement, event handling and the documented
+   preparation trust model. Do not require an activation flag, additional
+   live-PR authorization layer or separate preparation-isolation protocol.
+   Preserve selected evidence and signing requirements.
 7. Require a qualified native `ci.qualify` connection for canonical execution.
    The project-owned reusable workflow must run Acme's read-only integration
    check at its `ref` before publication, alongside its own required CI and
@@ -145,10 +190,10 @@ not changes already covered by the earlier module-template approval.
 
 | Boundary | Current-head limitation | Required disposition |
 | --- | --- | --- |
-| Activation and live authorization | Generated workflow has no `ACME_TRELLIS_RELEASE_ENABLED` gate or Acme's complete live approved-merge validation | Settle an explicit owner-approved activation/authorization contract or a separately authorized native addition before making canonical execution available |
-| Preparation credentials | Token environment variables are unset, but the hook shares the App-bearing job and authenticated Git checkout | Record the trusted-code boundary accurately; obtain approval for any contract change or require a separately qualified stronger boundary |
+| Native event handling | Native generation already publishes the exact merge of a same-repository release PR | Accepted baseline; no extra activation variable, live-PR reread or superseding-release prerequisite |
+| Preparation credentials | The trusted base-branch hook shares the App-bearing job and authenticated Git checkout | Accepted native trust model; document it accurately without claiming secretless isolation |
 | Original publication/SBOM evidence | `release handoff` rereads Hex metadata; it does not export the original `matched` report or original SBOM | Qualify a complete producer-to-finalizer contract; absent evidence blocks strict SBOM availability |
-| Verification primitive | [tylerbutler/trellis#241](https://github.com/tylerbutler/trellis/issues/241) requests read-only package/SBOM verification | Do not assume it exists; any upstream implementation needs its own authorization |
+| Verification primitive | [tylerbutler/trellis#241](https://github.com/tylerbutler/trellis/issues/241) requests read-only package/SBOM verification | Qualify the actual interface; if missing, use a bounded upstream primitive rather than an Acme archive parser |
 | Lockfile follow-up | No bounded App-authenticated post-publication lockfile-PR interface is supplied by these extensions | Preserve the baseline requirement and keep dependent work blocked; do not place App secrets in `ci.finalize` |
 | Hosted behavior | No reported run of generated workflows, including artifact downloads | Separate approved hosted qualification is required; offline tests are not hosted evidence |
 
@@ -183,17 +228,18 @@ revision, proposed configuration, snapshot identity, migration and gates.
 - [ ] Compare the current spec/PR heads with the pinned bases and record any
   intervening changes before presenting the amendment for approval.
 - [ ] Replace the module-template/no-generator assumptions with the proposed
-  decisions above. State that combined native orchestration does not authorize
-  manual publication or weaken approved-merge requirements.
-- [ ] Resolve the activation and preparation-trust blockers explicitly.
-  An unresolved decision leaves affected implementation/availability blocked;
-  it does not become an implicit exception.
+  decisions above. Preserve native merged-release-PR handling and exact
+  release-revision checks; do not add manual publication authority.
+- [ ] Remove the extra activation and live-authorization requirements and
+  document the accepted native preparation trust model. Do not retain the
+  superseded bundle/submit protocol as an implementation prerequisite.
 - [ ] Propose revised scopes for #377, #378, #379 and #380. Keep #381 as the
   local-foundations PR, not the full publisher implementation. Split the fixed
   recorder into its own bounded task if it exceeds #379's approved scope.
   Check existing issues before creating any new task.
-- [ ] Obtain approval of the concrete amendment and each bounded build scope.
-  The earlier module-template amendment does not cover this replacement.
+- [ ] Carry the approved native-first amendment into the bounded build scopes
+  and handoff. Preserve prerequisites; do not seek another general architecture
+  approval or infer new operational consent.
 - [ ] Verify dispatch eligibility with `just check-build-approval` for each
   issue before assignment. Preserve blockers and existing assignments.
 
@@ -206,7 +252,7 @@ Commit only approved documentation with a Conventional Commit.
 **Files:** Create `docs/trellis-native-workflow-qualification.md` for the
 evidence matrix. Do not copy upstream coordinator code or its test suite.
 
-**Interfaces:** Consumes Trellis SHA `50ae38f87ce36afd1d7c4f8f6e4bbda01faa2466`.
+**Interfaces:** Consumes Trellis SHA `757ab40be083347835562e8ec28bab058f4a8b70`.
 Produces source-addressed command/output evidence, supported input boundaries
 and explicit gaps for Tasks 3-6. A package version is not source identity.
 
@@ -296,8 +342,8 @@ claims are accurate, including explicit failed/unavailable checks.
 - [ ] Update #381's existing fragment and handoff evidence; commit as
   `refactor(release): track native Trellis outputs`. Do not amend old commits.
 
-**Acceptance:** Local foundations describe the actual native generator,
-detect drift without owning its files, and still cannot activate execution.
+**Acceptance:** Local foundations describe the actual native generator and
+detect drift without owning its files; they do not supply execution.
 
 ### Task 4: Add the fixed metadata-only preparation recorder
 
@@ -358,9 +404,9 @@ artifact unpacker or generic configurable hook.
   exercise its executable script with the existing fake-tool pattern,
   rather than adding a second interpreter of GitHub job policy.
 - [ ] Run `cargo test --locked --test trellis_release --test release --test release_intent`.
-- [ ] Select the native provider without emitting Acme preparation or
-  publishing callers. Render only `.github/workflows/acme-release-check.yml`
-  for Acme integration checks, preserving the `github-release-execution`
+- [ ] Select the native provider without emitting a duplicate preparation or
+  publishing pipeline. The default Acme adapter is
+  `.github/workflows/acme-release-check.yml`, preserving the `github-release-execution`
   owner. Support PR checks and `workflow_call` with a string `ref` input.
   Use contents-read permission, no secrets and trusted-base pinned tools to
   run `acme prepare-release --check` plus `trellis ci generate --check`
@@ -368,6 +414,9 @@ artifact unpacker or generic configurable hook.
   Carry a non-default config path consistently. This workflow never records,
   prepares or publishes a release. Keep native generated paths out of
   `ModuleAsset` and managed ownership.
+- [ ] If a necessary step cannot use the native hooks, keep any additional
+  Acme-owned workflow a thin driver of native commands. Identify the concrete
+  gap; do not replace native release decisions or patch generated YAML.
 - [ ] Qualify the project-owned `ci.qualify.workflow` composition that calls
   this check with its exact `ref`, retains required project CI and returns
   any native artifact outputs. Validate the declared interface locally and
@@ -384,9 +433,10 @@ artifact unpacker or generic configurable hook.
 - [ ] Add provider-specific static doctor checks for the external baseline,
   native connections, exact pins and required secret names. Use read-only
   APIs, retain `UNVERIFIED` limits and reject repair before GitHub access.
-  Do not report the removed Acme-variable gate as verified.
-- [ ] Implement only Task 1's accepted activation/live-authorization contract.
-  If that or the full native/workspace/lockfile prerequisite is unresolved,
+  Do not require or report an Acme-specific activation-variable gate.
+- [ ] Use the accepted native event and preparation trust model. Do not
+  depend on the withdrawn tylerbutler/trellis#250. If a substantive
+  native/workspace/lockfile prerequisite is unresolved,
   preserve the fail-closed availability guard and report B as incomplete.
 - [ ] Run the focused tests, actionlint for any Acme-authored workflow and
   `just check`. Add a user-facing fragment with `mise exec -- changie new`.
@@ -399,8 +449,8 @@ baseline behavior merely because git-only fixtures pass.
 ### Task 6: Qualify native/SBOM evidence and remaining baseline gaps
 
 **Files:** The approved qualification record, native producer/finalizer
-integration tests, and an Acme-owned reusable finalizer only if separately
-approved. No custom archive parser or copied coordinator.
+integration tests, and a thin Acme-owned reusable finalizer for the selected
+SBOM/signing policy. No custom archive parser or copied coordinator.
 
 **Interfaces:** `ci.qualify` supplies the exact approved revision and qualified
 artifact outputs; `ci.finalize` accepts `ref`/`packages` and returns evidence
@@ -454,7 +504,8 @@ Neither current PR head is a production version pin.
 - [ ] Document project-run `trellis ci generate`, review, then ordinary Acme
   sync; verification never generates or refreshes. Include the fixed
   preparation connection, credential trust boundary, module migration,
-  required-check handoff and the accepted activation procedure.
+  required-check handoff and normal native workflow enablement. Do not add a
+  separate Acme activation switch.
 - [ ] Run the applicable focused tests and `just check` for any code or
   fixture changes. Link exact evidence and distinguish offline qualification
   from separately approved hosted or live acceptance.
@@ -462,8 +513,8 @@ Neither current PR head is a production version pin.
   Record any explicit scope amendment rather than claiming unsupported
   workspace, lockfile or SBOM paths were qualified.
 
-**Acceptance:** A released, reproducible onboarding route with no project-
-maintained release coordinator and no implicit activation or target changes.
+**Acceptance:** A released, reproducible onboarding route with thin integration
+glue, no duplicate release engine and no unapproved target changes.
 
 ## Execution and handoff
 
@@ -477,6 +528,6 @@ For code tasks, use focused RED/GREEN checks before the normal complete
 tests locate the checkout's `target/debug/acme`. A fresh review evaluates each
 PR's approved scope and current evidence; no review result approves a merge.
 
-This plan has not changed the specs, #381, issue bodies, workflow enablement
-or installed assets. Planning approval and implementation approval remain
-distinct.
+The approved boundary is recorded here; the governing spec amendments,
+implementation, qualification and issue-scope updates remain tracked work.
+This plan does not change installed assets or remote workflow settings.
