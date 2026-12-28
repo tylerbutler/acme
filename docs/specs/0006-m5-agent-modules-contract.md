@@ -470,10 +470,24 @@ SHA-bound comparison is unavailable, do not claim a complete review.
 
 Collect this data in a separate read-only snapshot job for both triggers. Pass
 it to the inference job as a digest-verified artifact, and disable GitHub tools
-in the inference job so that it cannot read a mutable ref. Files outside the
-snapshot are a coverage gap. The inference job receives only an engine
-credential, read-scoped tokens and the snapshot; the token with comment
-permission exists only in the publisher job.
+in the inference job so that it cannot read a mutable ref. The snapshot contains
+at least:
+
+- the captured base and head SHAs and the complete diff between them;
+- the full contents of each changed file at the head SHA, and at the base SHA
+  when the file exists there;
+- a read-only copy of the repository at the base SHA, without stored
+  credentials, so that the reviewer can look up surrounding code; and
+- the repository's agent instruction files, taken from that base copy.
+
+Treat all head content as untrusted data, including changed instruction files;
+it never replaces the base instructions. Do not execute anything from either
+copy. List each binary, oversized or otherwise uncaptured changed file in the
+summary as a coverage gap, and do not claim a complete review. If the diff or
+the base copy cannot be captured, fail without inference or a comment.
+
+The inference job receives only an engine credential, read-scoped tokens and the
+snapshot; the token with comment permission exists only in the publisher job.
 Do not pass them through artifacts, environment variables or tool responses to
 the agent. Keep trusted provisioning separate from PR data.
 
@@ -627,6 +641,8 @@ model and safe-output interfaces; they do not start live inference:
    publish a misleading current or duplicate finding.
    An unrelated PR comment neither cancels nor displaces a review. A draft
    marked ready gets one automatic review; repeating the change adds none.
+   A snapshot missing a changed file reports the gap; one missing the diff or
+   base copy stops before inference.
    Verified different, verified same and unknown model evidence produce the
    corresponding disclosure without changing comment authority.
 5. Publication never creates review threads, approvals, change requests,
