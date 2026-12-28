@@ -13,10 +13,10 @@ replacement or unblock [#273](https://github.com/tylerbutler/acme/issues/273).
 The owner-approved
 [#377 amendment](https://github.com/tylerbutler/acme/issues/377#issuecomment-8140800186)
 against default-branch `f6fc313e0deb0595bb4505cfb3bba742aef41bc2`
-replaces the proposed shared Trellis runtime with module-owned orchestration
-and native lifecycle metadata. It covers the matching bounded local-foundation
-update in #381, not full workflow implementation or activation. Task A retains
-existing intent compatibility and fails closed for canonical execution.
+was superseded by the owner-approved native-first amendment in spec 0032.
+Trellis owns native generation and release behavior; Acme supplies thin
+integration adapters and external input/output validation. Task A retains
+standalone legacy intent and fails closed for canonical execution.
 Follow spec 0032 for that staged boundary; the Rust contract remains unchanged.
 
 ## Goal
@@ -42,7 +42,8 @@ owns `dist-workspace.toml` when
 `rust_coordinated.cargo_dist = "generated"`. The `cargo-dist` implementation
 does not own cargo-dist config or generated files; it additionally owns
 separate Acme check and status workflows. The prospective Trellis implementation
-owns only its module workflow, as specified by spec 0032.
+owns only its thin adapter assets, as specified by spec 0032, never native
+generated workflows.
 
 Set `implementation` to one of these values:
 
@@ -70,8 +71,8 @@ Set `implementation` to one of these values:
 3. `"trellis"`: the proposed canonical integration under spec 0032, including
    `git_only`, `hex`, `mixed`, workspace recovery and native qualification.
    These describe native lifecycle combinations, not an Acme `release_mode`
-   field. Trellis-native configuration remains project-owned; Acme renders module
-   workflows and tracks validated native-input hashes. Do not silently accept
+   field. Trellis-native configuration remains project-owned; Acme supplies thin
+   adapters and tracks validated native input/output hashes. Do not silently accept
    or convert the legacy `trellis_hex` name or table in the replacement.
 
 The former `trellis_hex` table and its historical requirements are preserved

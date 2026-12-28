@@ -15,24 +15,29 @@ Optional toolchain management owns native tool pins; requirements and trusted-ba
 checks still apply without it. Other Trellis options, external snapshots,
 App credentials and native publisher boundaries remain unchanged.
 
-## Trellis module-workflow amendment
+## Trellis native-workflow amendment
 
 The owner-approved
 [#377 proposal](https://github.com/tylerbutler/acme/issues/377#issuecomment-8140800186),
 against default-branch `f6fc313e0deb0595bb4505cfb3bba742aef41bc2`
 and #381 head `b57e0d58f316665062637ab848486f2ab21520c8`, amends
 this spec and specs 0029/0032 with the bounded local foundations in #381.
-The target Trellis integration uses module-owned orchestration and native
-lifecycle metadata, not the shared Trellis reusable workflow or an Acme mode.
-Preserve all native ownership, snapshot, release-PR and recovery guarantees.
+The owner subsequently approved the
+[native-first replacement](0032-trellis-release-execution.md#approved-native-first-amendment).
+Trellis generates and owns the native pipeline; Acme supplies thin adapters,
+not another coordinator or mode setting.
 
 During task A, retain the existing Trellis intent `release_mode`, shared caller
-and rendered behavior. Task B removes the field and replaces that caller
-together; the target contract below applies when that replacement ships.
-The new canonical execution configuration is already mode-free and compares
-only effective branches with intent. This approval does not authorize full
-workflow implementation or activation. Follow
+and rendered behavior when canonical execution is not enabled.
+Canonical execution rejects enabled legacy intent because it selects the
+complete native preparation/publication pipeline. Task B performs the
+coordinated legacy handoff; the legacy contract below does not add another
+caller to that pipeline. No operational activation is approved. Follow
 [spec 0032's staged boundary](0032-trellis-release-execution.md#staged-availability).
+
+Except for the external-snapshot preparation section, Trellis caller details
+below describe standalone legacy intent. They do not prescribe another
+preparation workflow for canonical native execution.
 
 **Status: proposed for human review. Specification only; no implementation,
 workflow activation, target adoption or publication approval.**
@@ -134,14 +139,14 @@ accepts no other value. It reads the exact Trellis version from either
 config; reject both identifiers being present, moving versions and unsupported
 formats.
 
-The target definition has no `release_mode`; reject it with native-lifecycle
-guidance when the replacement workflow ships. The existing field remains
-required during task A, with its existing `hex`, `git_only` and `mixed` values.
+Standalone legacy intent retains its existing `release_mode` field with
+`hex`, `git_only` and `mixed` values. Canonical native execution has no mode
+field and does not enable this legacy caller.
 Native member discovery, package lifecycles, tags,
 retry policy and changelog settings remain in project-owned `[tools.trellis]`
 configuration. Do not copy those settings into factory config or override
 native package lifecycles. When the canonical `release` implementation is
-`trellis`, apply spec 0032's branch cross-check, native/template
+enabled as `trellis`, disable legacy intent and apply spec 0032's native
 qualification and external-snapshot rules.
 
 Reject unknown definitions, unknown fields, missing or mismatched definition
@@ -361,8 +366,8 @@ adoption #294 / #295 and do not inherit publication or activation approval.
 
 ### Trellis external-snapshot preparation
 
-When both this module and the canonical `release.implementation = "trellis"`
-are enabled, include the validated external snapshot from
+When canonical `release.implementation = "trellis"` is enabled, use the native
+pipeline instead of enabling this legacy intent module. Include the snapshot from
 [spec 0032](0032-trellis-release-execution.md#external-configuration-baseline)
 in release preparation. Whole-file hashes include the version in a root
 package's `gleam.toml`; a normal release bump can therefore invalidate them.
@@ -370,8 +375,7 @@ package's `gleam.toml`; a normal release bump can therefore invalidate them.
 Use this order in the preparation workspace:
 
 1. Validate the trusted base's approved factory config, exact Acme/Trellis
-   pins, matching branches and qualified native/template interfaces before
-   obtaining credentials for a write. Provision only the
+   pins and qualified native interfaces. Provision only the
    approved pinned tools; do not install a tool selected by an untrusted PR.
 2. Let Trellis prepare its normal version, changelog and lockfile changes.
 3. Before Trellis commits or updates the release PR, run the fixed Acme
@@ -387,20 +391,20 @@ Use this order in the preparation workspace:
    release-PR update. Leave local failure evidence for diagnosis; do not
    promise rollback.
 
-The old shared-runtime candidate does not qualify the new module templates.
-Qualify the pinned native command interfaces, fixed recording operation and
-two-workflow serialization before dependent implementation. Native
-`trellis release pr --prepare-command` is a candidate for the fixed Acme
-recorder; its flag alone does not prove ordering, failure or credential safety.
+Qualify the pinned native workflow interfaces and fixed recording operation
+before dependent implementation. Native `ci.prepare_command` connects the fixed
+Acme recorder before commit/update; its configuration alone does not prove
+ordering or failure behavior. The owner accepts the native trusted-base hook
+inside the App-bearing job, not secretless isolation or a bundle/submit protocol.
 Do not expose a configurable factory command. Do not refresh the snapshot in
 an after-the-fact verification job to turn a stale PR green, or after the
 approved release merges. With no canonical Trellis executor selected,
 release intent does not create an external baseline.
 
-Acme still owns only the two module workflows. The external snapshot is
-validation metadata, not managed ownership of native files. Trellis does not
-need a workflow generator: Acme renders orchestration, and this recording path
-does not run or pretend to run a generation-consistency check. The
+Acme owns only its thin integration adapters, not native generated workflows.
+The external snapshot records checked native inputs and generated outputs;
+it is validation metadata, not managed ownership. The recorder runs the
+qualified native generation check but does not generate or patch workflows. The
 Changie/cargo-dist path follows spec 0020's separate contract and the approved
 preparation amendment above.
 

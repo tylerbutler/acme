@@ -322,8 +322,10 @@ claims are accurate, including explicit failed/unavailable checks.
   implementing their behavior.
 - [ ] Implement the minimal schema/config delta and provider. Ordinary
   recording checks the actual pinned executable, runs only
-  `trellis ci generate --check`, validates workflow `TRELLIS_VERSION` equality
-  and full-SHA remote action references, then rereads captured bytes.
+  `trellis ci generate --check`, validates any present workflow
+  `TRELLIS_VERSION` against the mise pin and full-SHA remote action references,
+  then rereads captured bytes. The reviewed generator omits that duplicate
+  variable when mise owns Trellis; do not require it to be present.
   It does not install tools or generate workflows.
 - [ ] Use format 2 with fixed `validation_kind = "trellis-ci-generate-v1"`
   and the selected generated-output hashes. Retain the existing

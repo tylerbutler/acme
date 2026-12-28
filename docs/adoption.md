@@ -569,22 +569,20 @@ project-owned `gleam.toml`, for example:
 default = "git_only"
 ```
 
-Future module workflows will consume pinned Trellis's resolved package
-metadata, not duplicate its member discovery, defaults or glob rules.
-`hex_api_key_secret` is an optional secret name, not a publication switch.
-Native Hex publication will require that name, its available credential and
-qualified Gleam/Erlang pins before publication writes. A native git-only plan
-uses no Hex credential. Explicit `sbom_package` requires a Hex secret name and
-the qualified single-root Hex pilot; it does not enable workspace attestation.
-Preparation App names stay in `release_intent`. Execution App names apply only
-when `lockfile_refresh = true`, with planned defaults of `RELEASE_APP_ID` and
-`RELEASE_APP_PRIVATE_KEY`. When both modules are enabled, Trellis intent and
-execution must agree on effective base and release branches, not the
-transitional intent mode.
+The approved replacement uses Trellis-generated workflows, not a second Acme
+release coordinator. The canonical factory table accepts only optional
+`sbom_package`, selecting the complete strict single-root Hex evidence path.
+Native settings own workflow selection, branches and qualification/finalization
+connections. The reviewed generator fixes runner and secret names; previous
+Acme overrides get migration errors rather than silently changing native files.
+Do not enable legacy `release_intent` alongside canonical Trellis: the native
+pipeline already prepares the release PR. Standalone legacy intent is unchanged.
 
 Native `[tools.trellis]` lifecycle, member, tag and changelog settings stay
-project-owned. The static provider reads root `gleam.toml` and exactly one
-root mise file without running Trellis, mise, Gleam or project commands.
+project-owned. The static provider reads root `gleam.toml`, exactly one
+root mise file and selected local extension workflows without running native
+tools or project commands. Root `trellis.toml` and `.tool-versions` are
+unsupported and their absence is recorded.
 Required tool pins are exact SemVer strings or tables containing only
 `version`; short and qualified Trellis/licence_audit identifiers cannot coexist.
 Static checks require the Trellis pin and validate supplied Gleam/Erlang pins.
@@ -593,14 +591,20 @@ SBOM selection also requires Gleam, Erlang, licence_audit and root
 to the native workflow. Missing pins do not prove that no Hex packages exist.
 This limited parse does not validate the native graph or qualify a workflow.
 
-The future input-only baseline uses format 2 of `factory/external-files.json`,
-with `validation_kind = "acme-trellis-integration-v1"`, no generated outputs,
-and hashes for `.mise.toml`, `gleam.toml`, `manifest.toml` and `mise.toml`.
-An absent optional file is recorded as `null`. The internal recording path
-validates captured bytes and checks a second read; verification never refreshes
-hashes. These inputs and metadata do not become managed-file ownership.
-Public sync cannot create this baseline until the caller integration ships.
-Cargo-dist's format-1 baseline is unchanged.
+The external baseline uses format 2 of `factory/external-files.json`, with
+`validation_kind = "trellis-ci-generate-v1"`. It binds supported native inputs,
+optional absence, local extension workflows and selected generated
+`trellis-pr.yml`/`trellis-release.yml` outputs. The former input-only identity
+is incompatible and receives migration guidance.
+
+Projects generate native workflows themselves and review the result.
+Ordinary recording verifies the installed exact Trellis version, runs only
+`trellis ci generate --check`, validates workflow/action pins and rereads the
+captured bytes. It never installs tools or generates workflows. Verification
+is tool-free and never refreshes hashes. Native configuration, generated
+workflows and external metadata never become Acme-managed outputs.
+Public sync cannot create this baseline until the complete integration ships.
+Cargo-dist format 1 is unchanged.
 
 Migration must wait for the qualified replacement. Plan to replace the
 `trellis_hex` table with `trellis`, remove its `workspace` switch in favor of
@@ -610,17 +614,19 @@ legacy helper files into the new design, remove edited owned files, or edit
 ownership hashes. Before switching, resolve incomplete releases and retain
 exactly one publisher. Authored CI and publishers need a reviewed handoff.
 
-The shared-runtime scope in
-[#378](https://github.com/tylerbutler/acme/issues/378) needs a separately approved
-revision for native-tool/template qualification, two-workflow serialization
-and validated pre-commit snapshot refresh. It is not a passed prerequisite.
+[#378](https://github.com/tylerbutler/acme/issues/378) tracks qualification of
+the exact native generator, hooks, artifacts, finalization and remaining gaps.
+The approved native-first amendment changes its scope; it is not evidence that
+qualification passed.
 [#379](https://github.com/tylerbutler/acme/issues/379) remains blocked pending
-the required qualification and local-foundation merges; its module-workflow
-scope must be updated before implementation. That task will replace the
-existing intent caller and remove its mode field with the complete migration.
+the required qualification and local-foundation merges. It connects the native
+pipeline and thin Acme checks, with an explicit legacy/required-check handoff.
 [#380](https://github.com/tylerbutler/acme/issues/380) tracks the released
-version pair, App prerequisites, trusted-base pin sequencing and complete
-git-only onboarding example. These are prerequisites, not capabilities
+version pair, App prerequisites, trusted-base pins and complete
+git-only onboarding example. Native preparation uses a trusted base-branch
+hook in an App-bearing job, not a secretless sandbox. Normal native workflow
+enablement applies; there is no Acme-specific activation variable.
+These are prerequisites, not capabilities
 established by this source change. See [spec 0032](specs/0032-trellis-release-execution.md).
 
 ## Manage individual TOML settings
