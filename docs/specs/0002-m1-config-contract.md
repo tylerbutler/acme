@@ -42,10 +42,10 @@ Module manifests describe static capabilities and gates, not project-specific
 commands, credentials or enablement. Provider resolution and gate enforcement
 come later; parsing a manifest does not prove its gate is implemented.
 
-### Terminal map metadata
+### Factory map metadata
 
 For [task #371](https://github.com/tylerbutler/acme/issues/371), the owner
-[approved this amendment and its implementation](https://github.com/tylerbutler/acme/issues/371#issuecomment-8108177965)
+[approved this amendment and its text and Mermaid implementation](https://github.com/tylerbutler/acme/issues/371#issuecomment-8109947505)
 together against `3c4fb0368e4992cd04d61efdd7591f4c4f989ebd`.
 
 A module manifest may include a `[map]` table. When present, it contains

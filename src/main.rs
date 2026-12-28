@@ -26,10 +26,11 @@ fn run(command: &CliCommand) -> Result<(), String> {
     match command {
         CliCommand::Map {
             config,
+            format,
             all,
             details,
             module,
-        } => map::run(&config.path, *all, *details, module.as_deref()),
+        } => map::run(&config.path, *format, *all, *details, module.as_deref()),
         CliCommand::Init(config) => init(&config.path),
         CliCommand::Render { inputs, output } => render(
             &inputs.config.path,

@@ -14,7 +14,7 @@ Invalid arguments exit with status 2; command execution failures exit with statu
 
 | Command | Purpose |
 | --- | --- |
-| `acme map [--config PATH] [--all] [--details] [--module NAME]` | Show the configured factory's main inputs, modules and outputs without contacting GitHub. |
+| `acme map [--config PATH] [--format FORMAT] [--all] [--details] [--module NAME]` | Show configured handoffs as `text` (default) or `mermaid` without contacting GitHub. |
 | `acme init [--config PATH]` | Prepare an unmanaged repository from an approved config (agent modules off) and write `factory/managed-files.json`. |
 | `acme render --output DIR [--config PATH] [--compiled-inputs DIR]` | Render the deterministic file inventory into a new or empty directory without modifying the checkout. |
 | `acme sync [--check] [--config PATH] [--compiled-inputs DIR]` | Apply or verify managed files in the current checkout and update `factory/managed-files.json`. |
@@ -48,6 +48,88 @@ The map uses local configuration and the running binary's bundled manifests.
 It needs no compiled workflows, matching installed version or external tools.
 The map does not verify GitHub settings, workflow activation, execution or
 results. Use `acme doctor` for drift checks.
+
+### Draw the factory in Markdown
+
+Run `acme map --format mermaid` and paste the output inside a `mermaid` code
+fence. GitHub draws the diagram. For example, a [project that keeps its own
+CI](tests/fixtures/factory-v2-no-agents.toml) and requires human merge has
+just two enabled modules:
+
+```mermaid
+flowchart LR
+  ci["Existing CI"]
+  merge{"Human merge"}
+  pr(["Pull request"])
+  pr --> ci
+  ci -->|"Required checks pass"| merge
+  main(["main"])
+  merge --> main
+  accDescr: Configured state. Not verified against GitHub.
+  classDef automation fill:#ddf4ff,stroke:#0969da,color:#24292f
+  class ci automation
+  classDef human fill:#fff8c5,stroke:#9a6700,color:#24292f
+  class merge human
+  classDef artifact fill:#dafbe1,stroke:#1a7f37,color:#24292f
+  class pr,main artifact
+```
+
+<details>
+<summary>See a schema-2 eight-module factory, from issue forms to cargo-dist</summary>
+
+This snapshot of the [schema-2 example](tests/fixtures/factory-cargo-dist.toml) shows the owner-label
+route, not every way to assign work. Intake sends triage back to the issue.
+The owner decides when to apply `ready-for-agent`. Blue marks automation,
+purple marks agents, yellow marks human decisions and green marks work products.
+
+```mermaid
+flowchart TB
+  toolchain["Toolchain<br/>Mise"]
+  issue_forms["Issue forms"]
+  intake["Intake<br/>Copilot"]
+  build_cloud["Build-cloud<br/>Copilot assignment"]
+  ci["CI<br/>Rust"]
+  merge{"Human merge"}
+  release_intent["Release intent<br/>Changie"]
+  release["Release<br/>cargo-dist"]
+  issue(["Issue"])
+  issue_forms --> issue
+  issue -->|"New issue by admin"| intake
+  intake -.->|"Triage"| issue
+  issue -->|"Owner adds ready-for-agent"| build_cloud
+  builder["Copilot builder"]
+  build_cloud --> builder
+  builder --> pr
+  pr(["Pull request"])
+  pr --> ci
+  ci -->|"Required checks pass"| merge
+  pr -->|"Human review"| merge
+  main(["main"])
+  merge --> main
+  main -->|"Changie fragments"| release_intent
+  release_pr(["Release PR"])
+  release_intent --> release_pr
+  release_merge{"Human merge of qualifying PR"}
+  release_pr --> release_merge
+  release_merge --> release
+  accDescr: Configured state. Not verified against GitHub.
+  classDef automation fill:#ddf4ff,stroke:#0969da,color:#24292f
+  class toolchain,issue_forms,ci,release_intent,release automation
+  classDef agent fill:#fbefff,stroke:#8250df,color:#24292f
+  class intake,build_cloud,builder agent
+  classDef human fill:#fff8c5,stroke:#9a6700,color:#24292f
+  class merge,release_merge human
+  classDef artifact fill:#dafbe1,stroke:#1a7f37,color:#24292f
+  class issue,pr,main,release_pr artifact
+```
+
+</details>
+
+Arrows show possible handoffs, not installation dependencies or verified runs.
+For architecture docs, add `--details` for triggers and declared gates, or
+`--module release` for one input and output. Gray dashed boxes have no active
+handoff. `--all` also shows omitted and disabled modules. Rerun the command
+after changing config to refresh a pasted diagram.
 
 ## Modules and implementations
 

@@ -17,18 +17,26 @@ pub struct Cli {
     pub command: CliCommand,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum MapFormat {
+    Text,
+    Mermaid,
+}
+
 #[derive(Subcommand)]
 pub enum CliCommand {
     #[command(
         about = "Show configured modules and their main inputs and outputs",
-        after_help = "Example:\n  acme map --module build_cloud"
+        after_help = "Example:\n  acme map --module build_cloud\n  acme map --format mermaid"
     )]
     Map {
         #[command(flatten)]
         config: ConfigArgs,
+        #[arg(long, value_enum, default_value = "text", help = "Output format")]
+        format: MapFormat,
         #[arg(long, help = "Include disabled and omitted modules")]
         all: bool,
-        #[arg(long, help = "Show implementations, triggers, gates and dependencies")]
+        #[arg(long, help = "Show triggers and gates, plus dependencies in text")]
         details: bool,
         #[arg(long, value_name = "NAME", help = "Inspect one module by config name")]
         module: Option<String>,
