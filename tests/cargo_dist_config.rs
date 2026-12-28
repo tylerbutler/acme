@@ -23,36 +23,22 @@ fn assert_parser_and_schema(document: &str, expected: bool) {
 }
 
 #[test]
-fn cargo_dist_handoff_defaults_off_and_has_no_factory_packaging_settings() {
+fn cargo_dist_accepts_only_its_module_level_selection() {
     for enabled in [false, true] {
-        let settings = format!(
-            "enabled = {enabled}\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release\""
-        );
-        for switch in [None, Some(false), Some(true)] {
-            let settings = switch.map_or_else(
-                || settings.clone(),
-                |value| format!("{settings}\nautomatic_handoff_enabled = {value}"),
-            );
-            let document = release_document(&settings);
-            assert_parser_and_schema(&document, true);
-            let config = FactoryConfig::from_toml(&document).unwrap();
-            assert_eq!(
-                config.modules.release.automatic_handoff_enabled(),
-                enabled && switch.unwrap_or(false)
-            );
-            let normalized = serde_json::to_value(config.modules.release).unwrap();
-            assert!(normalized.get("publication_enabled").is_none());
-            assert!(normalized.get("targets").is_none());
-        }
+        let settings = format!("enabled = {enabled}\nimplementation = \"cargo_dist\"");
+        let document = release_document(&settings);
+        assert_parser_and_schema(&document, true);
+        let config = FactoryConfig::from_toml(&document).unwrap();
+        let normalized = serde_json::to_value(config.modules.release).unwrap();
+        assert!(normalized.get("publication_enabled").is_none());
+        assert!(normalized.get("targets").is_none());
     }
 }
 
 #[test]
 fn cargo_dist_rejects_retired_fields_even_when_disabled_empty_or_wrongly_typed() {
     for enabled in [false, true] {
-        let base = format!(
-            "enabled = {enabled}\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release\""
-        );
+        let base = format!("enabled = {enabled}\nimplementation = \"cargo_dist\"");
         for retired in [
             "publication_enabled = false",
             "publication_enabled = true",
@@ -91,7 +77,6 @@ fn cargo_dist_handoff_setting_rejects_wrong_types_and_other_implementations() {
         "enabled = false\nimplementation = \"rust_coordinated\"\nautomatic_handoff_enabled = true",
         "enabled = false\nimplementation = \"trellis_hex\"\nautomatic_handoff_enabled = true",
         "enabled = false\nimplementation = \"cargo_dist\"\nautomatic_handoff_enabled = \"false\"",
-        "enabled = true\nimplementation = \"cargo_dist\"",
     ] {
         assert_parser_and_schema(&release_document(settings), false);
     }

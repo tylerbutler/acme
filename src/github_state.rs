@@ -453,38 +453,8 @@ impl<C: GitHubClient> GitHubStateReader<C> {
             && secret == &build.engine.inference_token_secret
             && secrets.iter().filter(|row| row["name"] == *secret).count() == 1;
         let assignment = if config.modules.build_cloud.enabled()
-            && config
-                .modules
-                .build_cloud
-                .as_ref()
-                .unwrap()
-                .workflow_enabled
-            && config
-                .modules
-                .build_cloud
-                .as_ref()
-                .unwrap()
-                .assignment_enabled
             && workflow_active
-            && config
-                .modules
-                .build_cloud
-                .as_ref()
-                .unwrap()
-                .max_repositories
-                == 1
-            && config
-                .modules
-                .build_cloud
-                .as_ref()
-                .unwrap()
-                .max_pull_requests
-                > 0
-            && config.modules.build_cloud.as_ref().unwrap().target_minutes > 0
-            && !config.modules.build_cloud.as_ref().unwrap().staged
-            && config.budget.as_ref().is_some_and(|budget| {
-                budget.enforce_ai_credits && budget.max_ai_credits_per_run > 0
-            })
+            && build.engine.max_ai_credits_per_run > 0
             && configured
         {
             enabled("ACME_CLOUD_ASSIGNMENT_ENABLED")

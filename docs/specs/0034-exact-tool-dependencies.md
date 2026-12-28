@@ -1,5 +1,18 @@
 # Exact external tool dependencies for built-in modules
 
+## Schema 2 amendment
+
+For the owner-approved [#374](https://github.com/tylerbutler/acme/issues/374)
+amendment against `430ed943f22c5f8ca967cb2631aa2b99f15ec58f`, use
+[spec 0035](0035-factory-config-v1.md#schema-2-amendment).
+Keep exact selected-manifest dependency resolution. Optional Mise toolchain
+management supplies supported native pins; without it, consumers validate
+their project-owned pins without editing them. Enabled management may create
+`mise.toml` when no root Mise file exists. Preserve aliases, unrelated bytes
+and safe ownership transitions. Rust uses its native toolchain pin; gh-aw
+still requires separate qualified extension/compiler verification.
+No package.json backend or generic tool installation is added.
+
 **Status: proposed ([#304](https://github.com/tylerbutler/acme/issues/304)).
 Implementation: [#303](https://github.com/tylerbutler/acme/issues/303).**
 

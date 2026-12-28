@@ -59,19 +59,6 @@ pub(super) fn coverage_schema(generator: &mut SchemaGenerator) -> Schema {
     schema
 }
 
-pub(super) fn version_files_schema(generator: &mut SchemaGenerator) -> Schema {
-    let mut schema = Vec::<String>::json_schema(generator);
-    schema.insert("minItems".into(), json!(1));
-    schema.insert("items".into(), json!({
-        "type": "string",
-        "pattern": "^[A-Za-z0-9._-][A-Za-z0-9._/-]*\\.toml:[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*$",
-        "not": {"anyOf": [
-            {"pattern": "(^|/)\\.\\.?(/|:)|//|/:"}, {"pattern": "\\$\\{\\{"}
-        ]}
-    }));
-    schema
-}
-
 pub(super) fn changie_title_schema(generator: &mut SchemaGenerator) -> Schema {
     let mut schema = String::json_schema(generator);
     schema.insert("minLength".into(), json!(1));
@@ -79,13 +66,6 @@ pub(super) fn changie_title_schema(generator: &mut SchemaGenerator) -> Schema {
         "pattern".into(),
         json!("^(?:[^{}\\x00-\\x1f\\x7f]|\\{version\\})+$"),
     );
-    schema.insert("not".into(), json!({"pattern": "\\$\\{\\{"}));
-    schema
-}
-
-pub(super) fn hint_schema(generator: &mut SchemaGenerator) -> Schema {
-    let mut schema = String::json_schema(generator);
-    schema.insert("pattern".into(), json!("^[^\\x00-\\x1f\\x7f]*$"));
     schema.insert("not".into(), json!({"pattern": "\\$\\{\\{"}));
     schema
 }

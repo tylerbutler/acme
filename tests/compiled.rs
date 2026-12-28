@@ -12,6 +12,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[path = "support/ci.rs"]
 mod ci_fixture;
 
+#[path = "support/native_project.rs"]
+mod native_project;
+
 #[path = "support/compiled_fixture.rs"]
 pub mod compiled_fixture;
 
@@ -33,7 +36,7 @@ fn full_public_apis_require_compiled_inputs_for_enabled_agents() {
         None,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("--compiled-inputs"));
+    assert!(error.to_string().contains("--compiled-inputs"), "{error}");
     for check in [false, true] {
         let error =
             acme::render::sync_repository(&workspace.config(), &workspace.0, check).unwrap_err();
@@ -56,9 +59,8 @@ fn existing_cli_compile_preflights_repository_before_creating_output() {
         acme::config::CiManagement::Existing,
     );
 
-    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["Authored CI / test".into()];
-    config.modules.ci.as_mut().unwrap().commands_mut().clear();
-    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
+    *ci_fixture::checks_mut(config.modules.ci.as_mut().unwrap()) =
+        vec!["Authored CI / test".into()];
     fs::write(
         workspace.0.join("Cargo.toml"),
         "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\nrust-version = \"1.88\"\n",
@@ -90,9 +92,8 @@ fn existing_cli_compilation_keeps_m5_config_binding() {
         acme::config::CiManagement::Existing,
     );
 
-    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["Authored CI / test".into()];
-    config.modules.ci.as_mut().unwrap().commands_mut().clear();
-    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
+    *ci_fixture::checks_mut(config.modules.ci.as_mut().unwrap()) =
+        vec!["Authored CI / test".into()];
     workspace.write_config(&config);
     fs::write(
         workspace.0.join("Cargo.toml"),
@@ -121,13 +122,17 @@ fn existing_cli_compilation_keeps_m5_config_binding() {
         stale.modules.ci.as_mut().unwrap(),
         acme::config::CiImplementation::Rust,
     );
-    *stale.modules.ci.as_mut().unwrap().commands_mut() = vec![
-        "cargo fmt --all -- --check".into(),
-        "cargo clippy --locked --all-targets --all-features -- -D warnings".into(),
-        "cargo test --locked --all-features".into(),
-    ];
-    *stale.modules.ci.as_mut().unwrap().step_names_mut() =
-        vec!["Formatting".into(), "Clippy".into(), "Tests".into()];
+    ci_fixture::steps(
+        stale.modules.ci.as_mut().unwrap(),
+        &[
+            ("Formatting", "cargo fmt --all -- --check"),
+            (
+                "Clippy",
+                "cargo clippy --locked --all-targets --all-features -- -D warnings",
+            ),
+            ("Tests", "cargo test --locked --all-features"),
+        ],
+    );
     let error = validate_compiled_inputs(&stale, &workspace.0, &review)
         .unwrap_err()
         .to_string();
@@ -242,11 +247,7 @@ fn full_reviewed_golden_render_adoption_and_check_never_invoke_compiler() {
     let workspace = Workspace::new();
     let review = reviewed_inputs(&workspace);
     let validated = validate_compiled_inputs(&workspace.config(), &workspace.0, &review).unwrap();
-    for output in &validated.outputs {
-        let expected =
-            fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(output.ownership.path)).unwrap();
-        assert_eq!(output.contents, expected, "{}", output.ownership.path);
-    }
+    assert_reviewed_golden(&validated);
     succeeds(&handoff_cli(
         &workspace,
         &[
@@ -270,14 +271,14 @@ fn full_reviewed_golden_render_adoption_and_check_never_invoke_compiler() {
         ".github/rulesets/main.json",
         ".github/workflows/ci.yml",
     ] {
-        let fixture = match path {
-            ".github/labels.yml" => "tests/fixtures/labels.json",
-            ".github/workflows/ci.yml" => "modules/ci/assets/ci.yml",
-            _ => path,
-        };
         assert_eq!(
             fs::read(workspace.0.join("rendered").join(path)).unwrap(),
-            fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture)).unwrap(),
+            fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/source-v2")
+                    .join(path)
+            )
+            .unwrap(),
             "{path}"
         );
     }
@@ -340,6 +341,18 @@ fn full_reviewed_golden_render_adoption_and_check_never_invoke_compiler() {
     assert_eq!(snapshot(&workspace.0), adopted);
 }
 
+fn assert_reviewed_golden(validated: &acme::render::ValidatedCompiledInputs) {
+    for output in &validated.outputs {
+        let expected = fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/source-v2")
+                .join(output.ownership.path),
+        )
+        .unwrap();
+        assert_eq!(output.contents, expected, "{}", output.ownership.path);
+    }
+}
+
 #[test]
 fn compiled_inputs_cli_parser_rejects_missing_empty_duplicate_and_unknown_arguments() {
     let workspace = Workspace::new();
@@ -399,7 +412,6 @@ fn all_agent_targets_reject_conflicts_and_modified_ownership_before_any_writes()
         rejects_sync(&config, &workspace, &review);
         let mut disabled = workspace.config();
         disabled.modules.intake.disable();
-        disabled.modules.spec.disable();
         disabled.modules.build_cloud.disable();
         let before = snapshot(&workspace.0);
         for check in [false, true] {
@@ -588,7 +600,6 @@ fn module_removal_uses_only_remaining_compilation_and_preserves_authored_files()
         );
     }
     config.modules.intake.disable();
-    config.modules.spec.disable();
     // No disabled agent/compiler validation is needed for the M2-only path.
     workspace.write_config(&config);
     fs::remove_dir_all(review).unwrap();
@@ -630,7 +641,6 @@ fn no_agents_rejects_stale_explicit_inputs_and_accepts_a_valid_empty_review() {
     let stale = reviewed_inputs(&workspace);
     let mut config = workspace.config();
     config.modules.intake.disable();
-    config.modules.spec.disable();
     config.modules.build_cloud.disable();
     workspace.write_config(&config);
     rejects_handoff(&config, &workspace, &stale);
@@ -694,7 +704,6 @@ fn agent_ownership_inventory_rejects_forged_paths_even_when_modules_are_disabled
     let original = fs::read(&record_path).unwrap();
     let mut config = workspace.config();
     config.modules.intake.disable();
-    config.modules.spec.disable();
     config.modules.build_cloud.disable();
     for (module, path) in [
         ("intake", "AGENTS.md"),
@@ -791,6 +800,7 @@ impl Workspace {
         ));
         fs::create_dir(&path).unwrap();
         fs::write(path.join("AGENTS.md"), "Human-owned instructions.\n").unwrap();
+        native_project::rust_cli(&path);
         fs::write(
             path.join("commit-types.json"),
             include_bytes!("../commit-types.json"),
@@ -798,14 +808,14 @@ impl Workspace {
         .unwrap();
         let mut config =
             FactoryConfig::from_toml(include_str!("fixtures/factory-no-release.toml")).unwrap();
-        env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
+        env!("CARGO_PKG_VERSION").clone_into(&mut config.version);
         fs::write(path.join("factory.toml"), shared_config::document(&config)).unwrap();
         Self(path)
     }
 
     fn config(&self) -> FactoryConfig {
         let mut config = FactoryConfig::load(self.0.join("factory.toml")).unwrap();
-        env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
+        env!("CARGO_PKG_VERSION").clone_into(&mut config.version);
         config
     }
 
@@ -995,7 +1005,13 @@ fn validator_rejects_all_stale_edited_and_extra_inputs() {
     }
     fs::write(&record_path, &original).unwrap();
     let mut stale = workspace.config();
-    stale.solo = !stale.solo;
+    stale
+        .modules
+        .intake
+        .as_mut()
+        .unwrap()
+        .engine
+        .max_ai_credits_per_run += 1;
     assert!(validate_compiled_inputs(&stale, &workspace.0, &directory).is_err());
     rejects_handoff(&stale, &workspace, &directory);
     for extra in ["extra", "empty-directory"] {
@@ -1035,7 +1051,7 @@ fn validator_rejects_all_stale_edited_and_extra_inputs() {
 
 #[cfg(unix)]
 #[test]
-fn omitting_bootstrap_metadata_requires_new_review_but_has_no_managed_drift() {
+fn paused_coordinator_metadata_requires_new_review_but_has_no_managed_drift() {
     let workspace = Workspace::new();
     let review = reviewed_inputs(&workspace);
     let mut config = workspace.config();
@@ -1043,7 +1059,7 @@ fn omitting_bootstrap_metadata_requires_new_review_but_has_no_managed_drift() {
     acme::render::sync_repository_with_compiled_inputs(&config, &workspace.0, false, Some(&review))
         .unwrap();
 
-    config.bootstrap = None;
+    config.coordinator.max_attempts += 1;
     let error = validate_compiled_inputs(&config, &workspace.0, &review)
         .unwrap_err()
         .to_string();
@@ -1141,7 +1157,17 @@ fn compiled_binding_ignores_foreign_and_format_edits_but_rejects_changed_acme_se
         original_record
     );
     let mut changed: toml::Value = toml::from_str(&original).unwrap();
-    changed["acme"]["solo"] = (!config.solo).into();
+    changed["acme"]["modules"]["intake"]["engine"]["max_ai_credits_per_run"] = toml::Value::Integer(
+        i64::from(
+            config
+                .modules
+                .intake
+                .as_ref()
+                .unwrap()
+                .engine
+                .max_ai_credits_per_run,
+        ) + 1,
+    );
     fs::write(
         &path,
         shared_config::with_foreign(&toml::to_string(&changed).unwrap()),
@@ -1467,7 +1493,6 @@ fn library_compile_enforces_prerequisites_before_tools_and_supports_both_ci_mode
     for management in ["generated", "existing"] {
         let workspace = Workspace::new();
         let mut config = workspace.config();
-        config.profile = "library".to_owned();
         if management == "generated" {
             ci_fixture::management(
                 config.modules.ci.as_mut().unwrap(),
@@ -1477,34 +1502,34 @@ fn library_compile_enforces_prerequisites_before_tools_and_supports_both_ci_mode
                 config.modules.ci.as_mut().unwrap(),
                 acme::config::CiImplementation::Rust,
             );
-            *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into()];
-            *config.modules.ci.as_mut().unwrap().commands_mut() = vec![
-                "cargo fmt --all -- --check".to_owned(),
-                "cargo clippy --locked --all-targets --all-features -- -D warnings".to_owned(),
-                "cargo test --locked --all-features".to_owned(),
-                "cargo doc --locked --no-deps --all-features".to_owned(),
-            ];
-            *config.modules.ci.as_mut().unwrap().step_names_mut() = vec![
-                "Formatting".to_owned(),
-                "Clippy".to_owned(),
-                "Tests".to_owned(),
-                "Docs".to_owned(),
-            ];
+            ci_fixture::steps(
+                config.modules.ci.as_mut().unwrap(),
+                &[
+                    ("Formatting", "cargo fmt --all -- --check"),
+                    (
+                        "Clippy",
+                        "cargo clippy --locked --all-targets --all-features -- -D warnings",
+                    ),
+                    ("Tests", "cargo test --locked --all-features"),
+                    ("Docs", "cargo doc --locked --no-deps --all-features"),
+                ],
+            );
         } else {
             ci_fixture::management(
                 config.modules.ci.as_mut().unwrap(),
                 acme::config::CiManagement::Existing,
             );
 
-            *config.modules.ci.as_mut().unwrap().required_checks_mut() =
+            *ci_fixture::checks_mut(config.modules.ci.as_mut().unwrap()) =
                 vec!["CI / test".into(), "CI / msrv".into()];
-            config.modules.ci.as_mut().unwrap().commands_mut().clear();
-            config.modules.ci.as_mut().unwrap().step_names_mut().clear();
         }
 
         workspace.write_config(&config);
 
         // Missing library files fail before executing the fake compiler or creating output.
+        for path in ["Cargo.toml", "Cargo.lock", "src/main.rs"] {
+            fs::remove_file(workspace.0.join(path)).unwrap();
+        }
         let blocked = compile_fixture(&workspace, "blocked-output", "exit 123");
         assert!(!blocked.status.success());
         assert!(
@@ -1524,11 +1549,15 @@ fn library_compile_enforces_prerequisites_before_tools_and_supports_both_ci_mode
         assert_eq!(validated.outputs.len(), 5);
 
         // Failed prerequisites invalidate compiled-input validation too.
-        fs::write(workspace.0.join("src/main.rs"), "fn main() {}\n").unwrap();
+        fs::write(
+            workspace.0.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"stable\"\ncomponents = [\"rustfmt\", \"clippy\"]\n",
+        )
+        .unwrap();
         let error = validate_compiled_inputs(&config, &workspace.0, &review)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("binary"), "{management}: {error}");
+        assert!(error.contains("Rust version"), "{management}: {error}");
     }
 }
 
@@ -1536,17 +1565,21 @@ fn library_compile_enforces_prerequisites_before_tools_and_supports_both_ci_mode
 #[test]
 fn gleam_compile_uses_checkout_root_and_compiles_without_rust_inputs() {
     let workspace = Workspace::new();
+    for path in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "src/main.rs",
+        "rust-toolchain.toml",
+    ] {
+        fs::remove_file(workspace.0.join(path)).unwrap();
+    }
     let mut config = workspace.config();
-    config.profile = "library".into();
-    config.languages = vec!["gleam".into()];
     ci_fixture::management(
         config.modules.ci.as_mut().unwrap(),
         acme::config::CiManagement::Existing,
     );
 
-    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into()];
-    config.modules.ci.as_mut().unwrap().commands_mut().clear();
-    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
+    *ci_fixture::checks_mut(config.modules.ci.as_mut().unwrap()) = vec!["CI".into()];
     workspace.write_config(&config);
     fs::create_dir(workspace.0.join("alternate")).unwrap();
     fs::rename(

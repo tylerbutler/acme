@@ -196,15 +196,28 @@ fn run_checks(
     let independent = matches!(mode, DoctorMode::ReadOnly)
         && !config.modules.ci.enabled()
         && !config.modules.merge.enabled();
+    let preset = match presets::preflight_ci_with_settings(config, root, &BTreeMap::new()) {
+        Ok((preset, _)) => preset,
+        Err(error) => {
+            push(
+                &mut report,
+                "local.ci.prerequisites",
+                false,
+                "supported native CI project inputs",
+                error.to_string(),
+                "Correct the selected CI implementation's native prerequisites.",
+            );
+            return report;
+        }
+    };
     if independent
         || config.modules.issue_management_enabled()
-        || config.profile == "library"
-        || config.languages != ["rust"]
+        || preset != Preset::RustCli
         || config.modules.ci.management() == CiManagement::Existing
         || config.modules.release.enabled()
     {
         match crate::render::validate_config(config) {
-            Ok(preset) if independent || preset != Preset::RustCli => {
+            Ok(_) if independent || preset != Preset::RustCli => {
                 run_planned_doctor(config, root, github, compiled_inputs, preset, &mut report);
                 return report;
             }
@@ -233,26 +246,34 @@ fn run_checks(
     check_local(config, root, &mut report);
     agents::check_local(config, root, compiled_inputs, &mut report);
     release_intent::check_local(config, root, &mut report);
+    check_generated_remote(config, github, &mut report);
+    report
+}
+
+fn check_generated_remote(
+    config: &FactoryConfig,
+    github: &impl GitHubTransport,
+    report: &mut DoctorReport,
+) {
     let Some((owner, repository)) = split_repository(&config.repository) else {
         push(
-            &mut report,
+            report,
             "github.repository-identity",
             false,
             "owner/repository",
             &config.repository,
             "Set acme.repository to a GitHub owner/repository name in factory.toml.",
         );
-        return report;
+        return;
     };
 
     let prefix = format!("repos/{owner}/{repository}");
-    check_labels(config, github, &prefix, &mut report);
-    check_ruleset(config, github, &prefix, &mut report);
-    check_repository_settings(config, github, &prefix, &mut report);
-    check_actions_settings(github, &prefix, &mut report);
-    agents::check_remote(config, github, &prefix, &mut report);
-    release_intent::check_remote(config, github, &prefix, &mut report);
-    report
+    check_labels(config, github, &prefix, report);
+    check_ruleset(config, github, &prefix, report);
+    check_repository_settings(config, github, &prefix, report);
+    check_actions_settings(github, &prefix, report);
+    agents::check_remote(config, github, &prefix, report);
+    release_intent::check_remote(config, github, &prefix, report);
 }
 
 fn run_existing_cli_doctor(
@@ -284,8 +305,16 @@ fn run_existing_cli_doctor(
     let expected_ruleset = if config.modules.ci.management() == CiManagement::Existing {
         check_existing_cli_local(config, root, &render_plan, &selected_modules, report)
     } else {
-        let expected =
-            check_library_assets(root, &render_plan.outputs, Preset::RustCli, None, report);
+        let inputs = presets::preflight_ci_with_settings(config, root, &BTreeMap::new())
+            .ok()
+            .and_then(|(_, inputs)| inputs);
+        let expected = check_library_assets(
+            root,
+            &render_plan.outputs,
+            Preset::RustCli,
+            inputs.as_ref(),
+            report,
+        );
         if selected_modules.contains("ci") {
             check_ci_contract(config, root, report);
             check_action_pins(root, report);
@@ -310,7 +339,12 @@ fn run_existing_cli_doctor(
     };
     let prefix = format!("repos/{owner}/{repository}");
     check_labels(config, github, &prefix, report);
-    if selected_modules.contains("ruleset") {
+    if selected_modules.contains("ruleset")
+        || config
+            .github
+            .as_ref()
+            .is_some_and(|github| github.ruleset.is_some())
+    {
         check_planned_ruleset(config, expected_ruleset, github, &prefix, report);
     }
     check_repository_settings(config, github, &prefix, report);
@@ -441,7 +475,12 @@ fn run_planned_doctor(
 
     let prefix = format!("repos/{owner}/{repository}");
     check_labels(config, github, &prefix, report);
-    if selected_modules.contains("ruleset") {
+    if selected_modules.contains("ruleset")
+        || config
+            .github
+            .as_ref()
+            .is_some_and(|github| github.ruleset.is_some())
+    {
         check_planned_ruleset(config, expected_ruleset, github, &prefix, report);
     }
     check_repository_settings(config, github, &prefix, report);
@@ -459,46 +498,17 @@ fn check_library_prerequisites(
     if !config.modules.ci.enabled() {
         return None;
     }
-    if preset == Preset::GleamLibrary {
-        check_gleam_prerequisites(root, report);
-        return None;
-    }
-    if preset == Preset::Mixed {
-        match presets::preflight_mixed(root, &config.languages, config.modules.ci.management()) {
-            Ok(()) => push(
-                report,
-                "local.library.prerequisites",
-                true,
-                "supported mixed-language library layout",
-                "mixed-language prerequisites present",
-                "No repair needed.",
-            ),
-            Err(error) => push(
-                report,
-                "local.library.prerequisites",
-                false,
-                "supported mixed-language library layout",
-                error.to_string(),
-                "Fix the local mixed-language project layout.",
-            ),
-        }
-        return None;
-    }
-    match presets::preflight_library(root) {
-        Ok(inputs) => {
+    match presets::preflight_ci_with_settings(config, root, &BTreeMap::new()) {
+        Ok((_, inputs)) => {
             push(
                 report,
                 "local.library.prerequisites",
                 true,
-                "supported single-package Rust 2024 library layout and toolchain",
-                format!(
-                    "toolchain {} with components {}",
-                    inputs.channel,
-                    inputs.components.join(",")
-                ),
+                "supported native CI project layout and toolchain",
+                format!("native CI kind={preset:?}, toolchain={inputs:?}"),
                 "No repair needed.",
             );
-            Some(inputs)
+            inputs
         }
         Err(error) => {
             push(
@@ -592,21 +602,6 @@ fn check_planned_local(
         check_issue_forms(root, report);
     }
     expected_ruleset
-}
-
-fn check_gleam_prerequisites(root: &Path, report: &mut DoctorReport) {
-    let result = presets::preflight_gleam(root);
-    push(
-        report,
-        "local.library.prerequisites",
-        result.is_ok(),
-        "readable root gleam.toml and authored CI workflow",
-        result.map_or_else(
-            |error| error.to_string(),
-            |()| "authored files are readable regular files".to_owned(),
-        ),
-        "Prepare the authored root files; doctor does not rewrite them.",
-    );
 }
 
 fn check_library_assets(
@@ -749,7 +744,10 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
     let resources: Vec<_> = plan
         .outputs
         .into_iter()
-        .filter(|output| output.module == crate::render::resources::OWNER)
+        .filter(|output| {
+            output.module == crate::render::resources::OWNER
+                || output.path == crate::render::resources::CHOOSER
+        })
         .collect();
     check_library_assets(root, &resources, Preset::RustCli, None, report);
     if config.modules.ci.enabled() {
@@ -762,12 +760,15 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
 }
 
 fn uses_configurable_github_settings(config: &FactoryConfig) -> bool {
-    config.modules.ci.as_ref().is_some_and(|ci| {
-        ci.management() == CiManagement::Existing
-            || !matches!(ci.required_checks().as_slice(), [crate::config::RequiredCheck::Name(name)] if name == "CI")
-    }) || config.github.as_ref().is_some_and(|github| {
-        github.repository.is_some() || github.ruleset.is_some() || github.issue_forms.is_none()
-    })
+    config
+        .modules
+        .ci
+        .as_ref()
+        .is_some_and(|ci| ci.management() == CiManagement::Existing)
+        || config
+            .github
+            .as_ref()
+            .is_some_and(|github| github.repository.is_some() || github.ruleset.is_some())
 }
 
 fn check_local_module_asset(
@@ -795,6 +796,34 @@ fn check_local_module_asset(
                     "valid planned module asset",
                     error.to_string(),
                     "Review factory.toml and local prerequisites.",
+                );
+                return;
+            }
+        }
+    } else if matches!(
+        asset.output_path,
+        ".github/workflows/ci.yml" | ".github/actions/setup-rust/action.yml"
+    ) {
+        match crate::render::m2_byte_plan(config, root, &BTreeMap::new()).and_then(|plan| {
+            plan.outputs
+                .into_iter()
+                .find(|output| output.path == asset.output_path)
+                .map(|output| output.contents)
+                .ok_or_else(|| crate::render::RenderPlanError("missing planned CI asset".into()))
+        }) {
+            Ok(bytes) => (
+                std::borrow::Cow::Owned(bytes),
+                "planned native CI asset",
+                "Review the selected CI inputs.",
+            ),
+            Err(error) => {
+                push(
+                    report,
+                    &format!("local.asset.{}", stable_path(asset.output_path)),
+                    false,
+                    "valid planned native CI asset",
+                    error.to_string(),
+                    "Correct the native CI prerequisites.",
                 );
                 return;
             }
@@ -828,28 +857,41 @@ fn check_local_module_asset(
 fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
     let path = root.join(".github/workflows/ci.yml");
     let workflow = read_text(&path).unwrap_or_default();
-    let checks = &config.modules.ci.as_ref().unwrap().required_checks();
+    let document: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap_or_default();
+    let jobs = document["jobs"].as_mapping();
+    let checks = config.modules.ci.as_ref().unwrap().declared_checks();
     let checks_valid = !checks.is_empty()
-        && checks
-            .iter()
-            .all(|check| workflow.contains(&format!("name: {check}")));
+        && checks.iter().all(|check| {
+            jobs.is_some_and(|jobs| {
+                jobs.values()
+                    .any(|job| job["name"].as_str() == Some(check.as_str()))
+            })
+        });
     push(
         report,
         "local.ci.required-checks",
         checks_valid,
-        "configured required checks appear in the CI workflow",
+        "declared required checks appear in the CI workflow",
         format!("{checks:?}"),
-        "Review the CI workflow and acme.modules.ci.required_checks together.",
+        "Review the selected CI implementation and its declared check.",
     );
 
-    let commands = &config.modules.ci.as_ref().unwrap().commands();
-    let commands_valid = !commands.is_empty()
-        && commands
-            .iter()
-            .all(|command| workflow.contains(command.as_str()));
+    let steps = config.modules.ci.as_ref().unwrap().steps();
+    let commands_valid = !steps.is_empty()
+        && steps.iter().all(|step| {
+            jobs.is_some_and(|jobs| {
+                jobs.values().any(|job| {
+                    job["steps"].as_sequence().is_some_and(|steps| {
+                        steps
+                            .iter()
+                            .any(|actual| actual["run"].as_str() == Some(step.command.as_str()))
+                    })
+                })
+            })
+        });
     push(
         report,
-        "local.ci.commands",
+        "local.ci.steps",
         commands_valid,
         "all configured CI commands appear in the CI workflow",
         if commands_valid {
@@ -857,12 +899,15 @@ fn check_ci_contract(config: &FactoryConfig, root: &Path, report: &mut DoctorRep
         } else {
             "one or more configured CI commands are missing".to_owned()
         },
-        "Review the CI workflow and acme.modules.ci.commands together.",
+        "Review the CI workflow and acme.modules.ci.steps together.",
     );
 }
 
 fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: &str) -> bool {
     match binding {
+        ConfigBinding::ModuleSection("modules.toolchain") => {
+            name == "toolchain" && config.modules.toolchain.enabled()
+        }
         ConfigBinding::ModuleSection("modules.ci") => name == "ci" && config.modules.ci.enabled(),
         ConfigBinding::ModuleSection("modules.issue_management") => {
             name == "issue-management" && config.modules.issue_management_enabled()
@@ -1116,6 +1161,13 @@ fn check_planned_ruleset(
     prefix: &str,
     report: &mut DoctorReport,
 ) {
+    let expected_ruleset = expected_ruleset.or_else(|| {
+        config
+            .github
+            .as_ref()
+            .filter(|github| github.ruleset.is_some())
+            .and_then(|_| crate::render::expected_ruleset(config).ok())
+    });
     match expected_ruleset {
         Some(expected) if uses_configurable_github_settings(config) => {
             check_configured_ruleset(config, &expected, github, prefix, report);

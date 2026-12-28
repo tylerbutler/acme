@@ -11,14 +11,13 @@ mod constraints;
 mod schema;
 mod selection;
 pub use ci::{
-    CiModuleConfig, CiSettings, ExistingCiConfig, ExistingCiManagement, GeneratedCiConfig,
+    CiModuleConfig, CiSettings, CiStep, ExistingCiConfig, ExistingCiManagement, GeneratedCiConfig,
     GeneratedCiManagement, GleamCiImplementation, GleamGeneratedCiConfig, RustCiImplementation,
     RustGeneratedCiConfig, TrellisCiImplementation, TrellisGeneratedCiConfig,
 };
 use constraints::{
     agent_secret_schema, branch_schema, changie_title_schema, close_flattened_variants,
-    coordinated_release_schema, coverage_schema, hint_schema, release_secret_schema,
-    version_files_schema, versions_schema,
+    coordinated_release_schema, coverage_schema, release_secret_schema, versions_schema,
 };
 pub use selection::{Module, ModuleSettings};
 
@@ -28,19 +27,10 @@ pub struct FactoryConfig {
     #[serde(skip)]
     pub(crate) source_path: Option<PathBuf>,
     pub schema_version: u32,
+    pub version: String,
     pub repository: String,
     pub coordinator: CoordinatorConfig,
-    pub profile: String,
-    pub languages: Vec<String>,
-    pub autonomy: String,
-    pub solo: bool,
-    pub toolchain: ToolchainConfig,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub budget: Option<BudgetConfig>,
     pub modules: ModulesConfig,
-    pub risk: RiskConfig,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bootstrap: Option<BootstrapConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<GitHubConfig>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -51,17 +41,10 @@ impl PartialEq for FactoryConfig {
     fn eq(&self, other: &Self) -> bool {
         // The source path is runtime context. Compare only approved settings.
         self.schema_version == other.schema_version
+            && self.version == other.version
             && self.repository == other.repository
             && self.coordinator == other.coordinator
-            && self.profile == other.profile
-            && self.languages == other.languages
-            && self.autonomy == other.autonomy
-            && self.solo == other.solo
-            && self.toolchain == other.toolchain
-            && self.budget == other.budget
             && self.modules == other.modules
-            && self.risk == other.risk
-            && self.bootstrap == other.bootstrap
             && self.github == other.github
             && self.settings == other.settings
     }
@@ -70,29 +53,26 @@ impl PartialEq for FactoryConfig {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawFactoryConfig {
-    #[schemars(range(min = 1, max = 1))]
+    #[schemars(range(min = 2, max = 2))]
     schema_version: u32,
+    #[schemars(schema_with = "concrete_version_schema")]
+    version: String,
     repository: String,
     #[serde(default)]
     coordinator: CoordinatorConfig,
-    profile: String,
-    languages: Vec<String>,
-    autonomy: String,
-    solo: bool,
-    toolchain: ToolchainConfig,
-    #[serde(default)]
-    #[schemars(with = "BudgetConfig")]
-    budget: Option<BudgetConfig>,
     modules: ModulesConfig,
-    risk: RiskConfig,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "BootstrapConfig")]
-    bootstrap: Option<BootstrapConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "GitHubConfig")]
     github: Option<GitHubConfig>,
     #[serde(default)]
     settings: Vec<ProjectSetting>,
+}
+
+fn concrete_version_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "string",
+        "pattern": r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][A-Za-z0-9-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][A-Za-z0-9-]*))*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?$"
+    })
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -245,12 +225,12 @@ impl FactoryConfig {
             .and_then(|value| value.as_str().parse::<i64>().ok())
             .ok_or_else(|| {
                 ConfigError::Parse(serde::de::Error::custom(
-                    "acme.schema_version is required; set the integer version to 1",
+                    "acme.schema_version is required; set the integer version to 2",
                 ))
             })?;
-        if version != 1 {
+        if version != 2 {
             return Err(ConfigError::Parse(serde::de::Error::custom(format!(
-                "acme.schema_version {version} is unsupported; use version 1 and the manual migration guide at docs/adoption.md#proposed-migration-from-schema-0-to-1"
+                "acme.schema_version {version} is unsupported; use version 2 and the manual migration guide at docs/adoption.md#schema-2-manual-migration"
             ))));
         }
         reject_retired_release_intent_settings(document.get_ref())?;
@@ -263,17 +243,10 @@ impl FactoryConfig {
         let config = Self {
             source_path: None,
             schema_version: parsed.schema_version,
+            version: parsed.version,
             repository: parsed.repository,
             coordinator: parsed.coordinator,
-            profile: parsed.profile,
-            languages: parsed.languages,
-            autonomy: parsed.autonomy,
-            solo: parsed.solo,
-            toolchain: parsed.toolchain,
-            budget: parsed.budget,
             modules: parsed.modules,
-            risk: parsed.risk,
-            bootstrap: parsed.bootstrap,
             github: parsed.github,
             settings: parsed.settings,
         };
@@ -283,9 +256,14 @@ impl FactoryConfig {
     }
 
     pub(crate) fn validate_local(&self) -> Result<(), ConfigError> {
-        if self.schema_version != 1 {
+        if self.schema_version != 2 {
             return Err(ConfigError::UnsupportedSchemaVersion(self.schema_version));
         }
+        semver::Version::parse(&self.version).map_err(|_| {
+            ConfigError::Parse(serde::de::Error::custom(
+                "acme.version requires a concrete SemVer pin matching the selected Acme release",
+            ))
+        })?;
         for setting in &self.settings {
             setting
                 .validate()
@@ -299,16 +277,6 @@ impl FactoryConfig {
         self.validate_github_settings()
             .map_err(ConfigError::InvalidGitHubSettings)?;
 
-        for (name, enabled) in [
-            ("review", self.modules.review.enabled()),
-            ("holdout", self.modules.holdout.enabled()),
-            ("build_local", self.modules.build_local.enabled()),
-            ("ops", self.modules.ops.enabled()),
-        ] {
-            if enabled {
-                return Err(ConfigError::EnabledStubModule(name));
-            }
-        }
         self.validate_release_modules()?;
         self.modules
             .ci
@@ -325,32 +293,13 @@ impl FactoryConfig {
         let modules = &self.modules;
         if let Some(release) = modules.release.as_ref() {
             release
-                .validate(
-                    &self.profile,
-                    &self.languages,
-                    &self.effective_ruleset_settings().bypass_actors,
-                )
+                .validate(&self.effective_ruleset_settings().bypass_actors)
                 .map_err(ConfigError::InvalidRelease)?;
         }
         if let Some(module) = modules.release_intent.as_ref() {
             module
                 .validate()
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
-        }
-        let changie = modules.release_intent.as_ref().is_some_and(|module| {
-            module.enabled && module.implementation() == ReleaseIntentImplementation::Changie
-        });
-        if changie
-            && modules.release.enabled()
-            && modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
-            && modules
-                .release
-                .release_label()
-                .is_some_and(|label| label.as_str().contains(','))
-        {
-            return Err(ConfigError::InvalidRelease(
-                "Changie release handoff requires a release_label without commas",
-            ));
         }
         Ok(())
     }
@@ -560,15 +509,6 @@ pub struct GitHubConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "GitHubRulesetConfig")]
     pub ruleset: Option<GitHubRulesetConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "GitHubIssueFormsConfig")]
-    pub issue_forms: Option<GitHubIssueFormsConfig>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct GitHubIssueFormsConfig {
-    pub blank_issues_enabled: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -720,8 +660,8 @@ impl FactoryConfig {
             required_review_thread_resolution: configured
                 .and_then(|ruleset| ruleset.required_review_thread_resolution)
                 .unwrap_or(true),
-            required_status_checks: self.modules.ci.as_ref().map_or_else(Vec::new, |ci| {
-                ci.required_checks()
+            required_status_checks: self.modules.ci.active().map_or_else(Vec::new, |ci| {
+                ci.declared_checks()
                     .iter()
                     .map(RequiredCheck::effective)
                     .collect()
@@ -818,45 +758,23 @@ fn positive_i64_schema(generator: &mut SchemaGenerator) -> Schema {
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ToolchainConfig {
-    pub acme: AcmeToolchainConfig,
+pub struct ToolchainModuleConfig {
+    pub enabled: bool,
+    pub implementation: ToolchainImplementation,
 }
 
-#[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AcmeToolchainConfig {
-    pub bootstrap: bool,
-    pub version: String,
-}
-
-#[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct BudgetConfig {
-    pub enforce_monthly: bool,
-    pub enforce_ai_credits: bool,
-    pub max_ai_credits_per_run: u32,
-    pub reason: String,
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolchainImplementation {
+    Mise,
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct EngineConfig {
     pub provider: EngineProvider,
-    #[schemars(schema_with = "agent_secret_schema")]
-    pub inference_token_secret: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "ModelId")]
-    pub controller_model: Option<ModelId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "ModelId")]
-    pub detection_model: Option<ModelId>,
-}
-
-#[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct BuildCloudEngineConfig {
-    pub provider: EngineProvider,
-    pub builder_model: ModelId,
+    #[schemars(range(min = 1, max = 4_294_967_295_u32))]
+    pub max_ai_credits_per_run: u32,
     #[schemars(schema_with = "agent_secret_schema")]
     pub inference_token_secret: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -924,28 +842,15 @@ impl TryFrom<String> for ModelId {
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReviewEngineConfig {
-    pub provider: EngineProvider,
-    pub model_policy: ReviewModelPolicy,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-pub enum ReviewModelPolicy {
-    #[serde(rename = "different-from-builder")]
-    DifferentFromBuilder,
-}
-
-#[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Module::is_absent")]
-    pub issue_forms: Module<ToggleModuleConfig>,
+    pub toolchain: Module<ToolchainModuleConfig>,
+    #[serde(default, skip_serializing_if = "Module::is_absent")]
+    pub issue_forms: Module<IssueFormsModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub issue_management: Module<IssueManagementConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub intake: Module<IntakeModuleConfig>,
-    #[serde(default, skip_serializing_if = "Module::is_absent")]
-    pub spec: Module<ToggleModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub build_cloud: Module<BuildCloudModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
@@ -953,15 +858,7 @@ pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub merge: Module<MergeModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
-    pub review: Module<ReviewModuleConfig>,
-    #[serde(default, skip_serializing_if = "Module::is_absent")]
-    pub holdout: Module<DisabledModuleConfig>,
-    #[serde(default, skip_serializing_if = "Module::is_absent")]
-    pub build_local: Module<DisabledModuleConfig>,
-    #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub release: Module<ReleaseModuleConfig>,
-    #[serde(default, skip_serializing_if = "Module::is_absent")]
-    pub ops: Module<DisabledModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub release_intent: Module<ReleaseIntentModuleConfig>,
 }
@@ -980,8 +877,11 @@ impl ModulesConfig {
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ToggleModuleConfig {
+pub struct IssueFormsModuleConfig {
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub blank_issues_enabled: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1058,8 +958,14 @@ pub struct ReleaseIntentModuleConfig {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(tag = "implementation", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ReleaseIntentSettings {
-    Changie { changie: ChangieReleaseIntentConfig },
-    Trellis { trellis: TrellisReleaseIntentConfig },
+    Changie {
+        #[serde(default = "default_pr_title_template")]
+        #[schemars(schema_with = "changie_title_schema")]
+        pr_title_template: String,
+    },
+    Trellis {
+        trellis: TrellisReleaseIntentConfig,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1097,26 +1003,6 @@ pub enum TrellisReleaseMode {
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ChangieReleaseIntentConfig {
-    #[schemars(schema_with = "version_files_schema")]
-    pub version_files: Vec<String>,
-    #[serde(default = "default_true")]
-    pub update_cargo_lock: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String")]
-    pub prepare_command: Option<String>,
-    #[serde(default = "default_pr_title_template")]
-    #[schemars(schema_with = "changie_title_schema")]
-    pub pr_title_template: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "hint_schema")]
-    pub missing_entry_hint: Option<String>,
-    #[serde(default)]
-    pub version_source: ReleaseVersionSource,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct TrellisReleaseIntentConfig {
     pub release_mode: TrellisReleaseMode,
     #[serde(default = "default_base_branch")]
@@ -1135,10 +1021,6 @@ fn default_release_app_id_secret() -> String {
 
 fn default_release_app_private_key_secret() -> String {
     "RELEASE_APP_PRIVATE_KEY".to_owned()
-}
-
-const fn default_true() -> bool {
-    true
 }
 
 fn default_pr_title_template() -> String {
@@ -1163,9 +1045,9 @@ impl ReleaseIntentModuleConfig {
     }
 
     #[must_use]
-    pub const fn changie(&self) -> Option<&ChangieReleaseIntentConfig> {
+    pub fn pr_title_template(&self) -> Option<&str> {
         match &self.settings {
-            ReleaseIntentSettings::Changie { changie } => Some(changie),
+            ReleaseIntentSettings::Changie { pr_title_template } => Some(pr_title_template),
             ReleaseIntentSettings::Trellis { .. } => None,
         }
     }
@@ -1183,33 +1065,18 @@ impl ReleaseIntentModuleConfig {
         validate_secret_name("app_private_key_secret", &self.app_private_key_secret)?;
 
         match &self.settings {
-            ReleaseIntentSettings::Changie { changie } => changie.validate(),
+            ReleaseIntentSettings::Changie { pr_title_template } => {
+                validate_plain_string("pr_title_template", pr_title_template)?;
+                if pr_title_template.is_empty() || !valid_title_template(pr_title_template) {
+                    return Err(
+                        "Changie pr_title_template may contain only the {version} placeholder"
+                            .into(),
+                    );
+                }
+                Ok(())
+            }
             ReleaseIntentSettings::Trellis { trellis } => trellis.validate(),
         }
-    }
-}
-
-impl ChangieReleaseIntentConfig {
-    fn validate(&self) -> Result<(), String> {
-        if self.version_files.is_empty() {
-            return Err("Changie version_files must not be empty".to_owned());
-        }
-        for path in &self.version_files {
-            validate_version_file(path)?;
-        }
-        validate_plain_string("pr_title_template", &self.pr_title_template)?;
-        if self.pr_title_template.is_empty() || !valid_title_template(&self.pr_title_template) {
-            return Err(
-                "Changie pr_title_template may contain only the {version} placeholder".to_owned(),
-            );
-        }
-        if let Some(hint) = &self.missing_entry_hint {
-            validate_plain_string("missing_entry_hint", hint)?;
-        }
-        if let Some(command) = &self.prepare_command {
-            validate_ci_plain_string("prepare_command", command)?;
-        }
-        Ok(())
     }
 }
 
@@ -1250,40 +1117,6 @@ fn validate_plain_string(field: &str, value: &str) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-fn validate_version_file(value: &str) -> Result<(), String> {
-    validate_plain_string("version_files", value)?;
-    let Some((file, key)) = value.split_once(':') else {
-        return Err(format!("invalid Changie version_files entry {value:?}"));
-    };
-    let valid_path_characters = file
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/'));
-    if file.is_empty()
-        || key.is_empty()
-        || value.matches(':').count() != 1
-        || !file.as_bytes().ends_with(b".toml")
-        || !valid_path_characters
-        || Path::new(file).is_absolute()
-        || file
-            .split('/')
-            .any(|component| component.is_empty() || matches!(component, "." | ".."))
-        || file.contains(['\\', '*', '?', '[', ']'])
-        || key
-            .split('.')
-            .any(|component| component.is_empty() || !is_toml_bare_key(component))
-    {
-        return Err(format!("invalid Changie version_files entry {value:?}"));
-    }
-    Ok(())
-}
-
-fn is_toml_bare_key(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 fn valid_title_template(value: &str) -> bool {
@@ -1327,8 +1160,6 @@ fn validate_branch(field: &str, value: &str) -> Result<(), String> {
 #[serde(deny_unknown_fields)]
 pub struct IntakeModuleConfig {
     pub enabled: bool,
-    pub staged: bool,
-    pub workflow_enabled: bool,
     #[schemars(with = "Vec<RepositoryRole>", length(min = 1, max = 50))]
     pub roles: Vec<String>,
     pub engine: EngineConfig,
@@ -1345,27 +1176,14 @@ enum RepositoryRole {
     Read,
 }
 
-pub type SpecModuleConfig = ToggleModuleConfig;
-
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-#[allow(clippy::struct_excessive_bools)]
 pub struct BuildCloudModuleConfig {
     pub enabled: bool,
-    pub staged: bool,
-    pub workflow_enabled: bool,
-    pub assignment_enabled: bool,
+    pub builder_model: ModelId,
     #[schemars(schema_with = "agent_secret_schema")]
     pub assignment_token_secret: String,
-    pub token_configured: bool,
-    pub token_verified: bool,
-    #[schemars(range(min = 1, max = 1))]
-    pub max_repositories: u32,
-    #[schemars(range(min = 1, max = 1))]
-    pub max_pull_requests: u32,
-    #[schemars(range(min = 1, max = 59))]
-    pub target_minutes: u32,
-    pub engine: BuildCloudEngineConfig,
+    pub engine: EngineConfig,
 }
 
 impl CiModuleConfig {
@@ -1375,32 +1193,28 @@ impl CiModuleConfig {
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.management() == CiManagement::Existing
-            && (!self.commands().is_empty() || !self.step_names().is_empty())
-        {
-            return Err(
-                "acme.modules.ci: existing CI requires empty commands and step_names and no implementation, rust, gleam, trellis_workspace, project_checks or workflows"
-                    .to_owned(),
-            );
-        }
         let implementation = self.effective_implementation();
-        if self.required_checks().is_empty()
-            || self.management() == CiManagement::Generated && self.required_checks().len() != 1
-        {
-            return Err("acme.modules.ci.required_checks must be nonempty; generated CI requires exactly one check".into());
+        let checks = self.declared_checks();
+        if checks.is_empty() {
+            return Err("acme.modules.ci.checks must be nonempty".into());
         }
         let mut contexts = std::collections::BTreeSet::new();
-        for check in self.required_checks() {
+        for check in &checks {
             if !valid_setting_name(check.as_str()) {
-                return Err("acme.modules.ci.required_checks.context must be nonempty without edge whitespace or controls".into());
+                return Err("acme.modules.ci.checks.context must be nonempty without edge whitespace or controls".into());
             }
             if !contexts.insert(check.as_str()) {
-                return Err("acme.modules.ci.required_checks contains a duplicate context".into());
+                return Err("acme.modules.ci.checks contains a duplicate context".into());
             }
             if check.effective().integration_id.is_some_and(|id| id <= 0) {
-                return Err(
-                    "acme.modules.ci.required_checks.integration_id must be positive".into(),
-                );
+                return Err("acme.modules.ci.checks.integration_id must be positive".into());
+            }
+            if self.management() == CiManagement::Generated && self.steps().is_empty() {
+                return Err("acme.modules.ci.steps must be nonempty for generated CI".into());
+            }
+            for step in self.steps() {
+                validate_ci_plain_string("acme.modules.ci.steps.name", &step.name)?;
+                validate_ci_plain_string("acme.modules.ci.steps.command", &step.command)?;
             }
         }
         if let Some(msrv) = self.rust().and_then(|rust| rust.msrv.as_ref()) {
@@ -1583,6 +1397,17 @@ fn validate_ci_plain_string(field: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn ci_step_string_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "string",
+        "allOf": [
+            {"pattern": r"\S"},
+            {"pattern": r"^[^\x00-\x1f\x7f-\x9f]*$"}
+        ],
+        "not": {"pattern": r"\$\{\{"}
+    })
+}
+
 fn validate_version_list(field: &str, versions: &[String]) -> Result<(), String> {
     let mut seen = std::collections::BTreeSet::new();
     for version in versions {
@@ -1633,7 +1458,6 @@ pub struct MergeModuleConfig {
     pub enabled: bool,
     pub required_approvals: u32,
     pub require_extra_approval_for_unattributed_changes: bool,
-    pub auto_merge: bool,
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1648,15 +1472,6 @@ fn disabled_schema(_: &mut SchemaGenerator) -> Schema {
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReviewModuleConfig {
-    #[schemars(schema_with = "disabled_schema")]
-    pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "ReviewEngineConfig")]
-    pub engine: Option<ReviewEngineConfig>,
-}
-#[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[schemars(transform = close_flattened_variants)]
 pub struct ReleaseModuleConfig {
     pub enabled: bool,
@@ -1667,23 +1482,13 @@ pub struct ReleaseModuleConfig {
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(tag = "implementation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReleaseSettings {
-    CargoDist {
-        cargo_dist: CargoDistReleaseConfig,
-    },
+    CargoDist {},
     RustCoordinated {
         rust_coordinated: RustCoordinatedReleaseConfig,
     },
     TrellisHex {
         trellis_hex: TrellisHexReleaseConfig,
     },
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct CargoDistReleaseConfig {
-    pub release_label: ReleaseLabel,
-    #[serde(default)]
-    pub automatic_handoff_enabled: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1732,14 +1537,6 @@ impl ReleaseModuleConfig {
     }
 
     #[must_use]
-    pub const fn cargo_dist(&self) -> Option<&CargoDistReleaseConfig> {
-        match &self.settings {
-            ReleaseSettings::CargoDist { cargo_dist } => Some(cargo_dist),
-            _ => None,
-        }
-    }
-
-    #[must_use]
     pub const fn rust_coordinated(&self) -> Option<&RustCoordinatedReleaseConfig> {
         match &self.settings {
             ReleaseSettings::RustCoordinated { rust_coordinated } => Some(rust_coordinated),
@@ -1760,54 +1557,25 @@ impl ReleaseModuleConfig {
         ReleaseTarget::ALL.to_vec()
     }
 
-    pub(crate) fn validate(
-        &self,
-        profile: &str,
-        languages: &[String],
-        bypass_actors: &[BypassActorConfig],
-    ) -> Result<(), &'static str> {
+    pub(crate) fn validate(&self, bypass_actors: &[BypassActorConfig]) -> Result<(), &'static str> {
         match self.implementation() {
-            ReleaseImplementation::CargoDist => {
-                self.validate_cargo_dist(profile, languages, bypass_actors)
-            }
-            ReleaseImplementation::RustCoordinated => {
-                self.validate_rust_coordinated(profile, languages)
-            }
-            ReleaseImplementation::TrellisHex => self.validate_trellis_hex(profile, languages),
+            ReleaseImplementation::CargoDist => self.validate_cargo_dist(bypass_actors),
+            ReleaseImplementation::RustCoordinated => self.validate_rust_coordinated(),
+            ReleaseImplementation::TrellisHex => self.validate_trellis_hex(),
         }
     }
 
-    fn validate_cargo_dist(
+    const fn validate_cargo_dist(
         &self,
-        profile: &str,
-        languages: &[String],
         bypass_actors: &[BypassActorConfig],
     ) -> Result<(), &'static str> {
-        if self.enabled
-            && (!matches!(profile, "cli" | "library")
-                || !matches!(languages, [language] if language == "rust"))
-        {
-            return Err(
-                "enabled release requires Rust CLI or library, implementation cargo-dist and a literal release_label",
-            );
-        }
         if self.enabled && !bypass_actors.is_empty() {
             return Err("enabled release requires empty acme.github.ruleset.bypass_actors");
         }
         Ok(())
     }
 
-    fn validate_rust_coordinated(
-        &self,
-        profile: &str,
-        languages: &[String],
-    ) -> Result<(), &'static str> {
-        if self.enabled
-            && (!matches!(profile, "cli" | "library")
-                || !matches!(languages, [language] if language == "rust"))
-        {
-            return Err("rust_coordinated release requires a Rust CLI or Rust library");
-        }
+    fn validate_rust_coordinated(&self) -> Result<(), &'static str> {
         let coordinated = self
             .rust_coordinated()
             .ok_or("rust_coordinated release requires a rust_coordinated table")?;
@@ -1850,14 +1618,7 @@ impl ReleaseModuleConfig {
         Ok(())
     }
 
-    fn validate_trellis_hex(
-        &self,
-        profile: &str,
-        languages: &[String],
-    ) -> Result<(), &'static str> {
-        if self.enabled && (profile != "library" || !languages.iter().any(|lang| lang == "gleam")) {
-            return Err("trellis_hex release requires a Gleam or mixed Gleam/Rust library");
-        }
+    fn validate_trellis_hex(&self) -> Result<(), &'static str> {
         let hex = self
             .trellis_hex()
             .ok_or("trellis_hex release requires a trellis_hex table")?;
@@ -2092,26 +1853,6 @@ impl JsonSchema for ReleaseLabel {
     }
 }
 
-#[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RiskConfig {
-    #[serde(rename = "default")]
-    pub default_level: String,
-    pub auto_merge: Vec<String>,
-    pub human_merge: Vec<String>,
-    pub never_agent: Vec<String>,
-    pub path_gate_enforced: bool,
-}
-
-#[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct BootstrapConfig {
-    pub milestone: String,
-    pub golden_source: String,
-    pub live_loop_verified: bool,
-    pub deferred: Vec<String>,
-}
-
 macro_rules! module_settings {
     ($($settings:ty),+ $(,)?) => {$(
         impl ModuleSettings for $settings {
@@ -2122,6 +1863,7 @@ macro_rules! module_settings {
 }
 
 module_settings!(
+    ToolchainModuleConfig,
     IssueManagementConfig,
     IntakeModuleConfig,
     BuildCloudModuleConfig,
@@ -2139,7 +1881,7 @@ impl ModuleSettings for CiModuleConfig {
     }
 }
 
-impl ModuleSettings for ToggleModuleConfig {
+impl ModuleSettings for IssueFormsModuleConfig {
     fn enabled(&self) -> bool {
         self.enabled
     }
@@ -2147,7 +1889,7 @@ impl ModuleSettings for ToggleModuleConfig {
         self.enabled = enabled;
     }
     fn has_retained_settings(&self) -> bool {
-        false
+        self.blank_issues_enabled.is_some()
     }
 }
 
@@ -2160,18 +1902,6 @@ impl ModuleSettings for DisabledModuleConfig {
     }
     fn has_retained_settings(&self) -> bool {
         false
-    }
-}
-
-impl ModuleSettings for ReviewModuleConfig {
-    fn enabled(&self) -> bool {
-        self.enabled
-    }
-    fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
-    }
-    fn has_retained_settings(&self) -> bool {
-        self.engine.is_some()
     }
 }
 
@@ -2208,33 +1938,21 @@ impl Module<ReleaseModuleConfig> {
     }
 
     #[must_use]
-    pub fn release_label(&self) -> Option<&ReleaseLabel> {
-        self.as_ref()
-            .and_then(ReleaseModuleConfig::cargo_dist)
-            .map(|options| &options.release_label)
+    pub fn release_label(&self) -> Option<ReleaseLabel> {
+        (self.implementation() == Some(ReleaseImplementation::CargoDist))
+            .then(|| ReleaseLabel("release".into()))
     }
 
     #[must_use]
-    pub fn automatic_handoff_enabled(&self) -> bool {
-        self.active()
-            .and_then(ReleaseModuleConfig::cargo_dist)
-            .is_some_and(|options| options.automatic_handoff_enabled)
+    pub fn cargo_dist_handoff_enabled(&self) -> bool {
+        self.enabled() && self.implementation() == Some(ReleaseImplementation::CargoDist)
     }
 }
 
 impl FactoryConfig {
     pub(crate) fn validate_agent_settings(&self) -> Result<(), String> {
-        if self.modules.intake.enabled() || self.modules.build_cloud.enabled() {
-            let budget = self.budget.as_ref().ok_or_else(|| "acme.budget is required for enabled Intake or Build-cloud, including staged workflows".to_owned())?;
-            if budget.enforce_monthly
-                || !budget.enforce_ai_credits
-                || budget.max_ai_credits_per_run == 0
-                || budget.reason.trim().is_empty()
-            {
-                return Err("acme.budget requires enforce_monthly = false, enforce_ai_credits = true, positive max_ai_credits_per_run and reason".into());
-            }
-        }
         if let Some(intake) = self.modules.intake.as_ref() {
+            intake.engine.validate("acme.modules.intake.engine")?;
             validate_agent_secret(
                 "acme.modules.intake.engine.inference_token_secret",
                 &intake.engine.inference_token_secret,
@@ -2254,6 +1972,7 @@ impl FactoryConfig {
             }
         }
         if let Some(build) = self.modules.build_cloud.as_ref() {
+            build.engine.validate("acme.modules.build_cloud.engine")?;
             validate_agent_secret(
                 "acme.modules.build_cloud.engine.inference_token_secret",
                 &build.engine.inference_token_secret,
@@ -2262,14 +1981,20 @@ impl FactoryConfig {
                 "acme.modules.build_cloud.assignment_token_secret",
                 &build.assignment_token_secret,
             )?;
-            if build.max_repositories != 1
-                || build.max_pull_requests != 1
-                || !(1..=59).contains(&build.target_minutes)
-            {
-                return Err("acme.modules.build_cloud requires max_repositories = 1, max_pull_requests = 1 and target_minutes in 1..59".into());
-            }
         }
         Ok(())
+    }
+}
+
+impl EngineConfig {
+    fn validate(&self, field: &str) -> Result<(), String> {
+        if self.max_ai_credits_per_run == 0 {
+            return Err(format!("{field}.max_ai_credits_per_run must be positive"));
+        }
+        validate_agent_secret(
+            &format!("{field}.inference_token_secret"),
+            &self.inference_token_secret,
+        )
     }
 }
 

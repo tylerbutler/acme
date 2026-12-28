@@ -6,33 +6,14 @@ use std::path::{Component, Path};
 use toml::Value;
 
 pub(super) fn validate_config(config: &FactoryConfig) -> Result<(), SyncError> {
-    if config.toolchain.acme.bootstrap {
-        return Err(error("init requires acme.toolchain.acme.bootstrap = false"));
-    }
-    if config.autonomy != "L3" {
-        return Err(error("init requires L3 autonomy"));
-    }
     if config.coordinator.automatic_dispatch {
         return Err(error(
             "init requires acme.coordinator.automatic_dispatch = false",
         ));
     }
     let modules = &config.modules;
-    if modules.intake.enabled()
-        || modules.build_cloud.enabled()
-        || modules
-            .intake
-            .as_ref()
-            .is_some_and(|module| module.workflow_enabled)
-        || modules
-            .build_cloud
-            .as_ref()
-            .is_some_and(|module| module.workflow_enabled || module.assignment_enabled)
-        || modules.review.enabled()
-    {
-        return Err(error(
-            "init requires agent modules and workflow/assignment flags off, and review disabled",
-        ));
+    if modules.intake.enabled() || modules.build_cloud.enabled() {
+        return Err(error("init requires agent modules disabled"));
     }
     Ok(())
 }
@@ -44,8 +25,8 @@ pub(super) fn preflight(
 ) -> Result<(), SyncError> {
     let mut locked = false;
     if config.modules.ci.enabled() {
-        for command in config.modules.ci.as_ref().unwrap().commands() {
-            locked |= validate_command(command)?;
+        for step in config.modules.ci.as_ref().unwrap().steps() {
+            locked |= validate_command(&step.command)?;
         }
     }
     if config.modules.release.enabled()
@@ -149,8 +130,16 @@ fn validate_toolchain(root: &Path, settings: &BTreeMap<String, Vec<u8>>) -> Resu
     Ok(())
 }
 
-fn validate_manifest(root: &Path, settings: &BTreeMap<String, Vec<u8>>) -> Result<(), SyncError> {
+pub fn validate_manifest(
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), SyncError> {
     let manifest = read_toml(root, "Cargo.toml", settings)?;
+    let package = validate_package(&manifest)?;
+    validate_targets(root, &manifest, package)
+}
+
+pub fn validate_package(manifest: &Value) -> Result<&toml::Table, SyncError> {
     if manifest.get("workspace").is_some() {
         return Err(error(
             "init supports single-package Cargo projects, not workspaces",
@@ -176,7 +165,7 @@ fn validate_manifest(root: &Path, settings: &BTreeMap<String, Vec<u8>>) -> Resul
             "init supports single-package projects without workspace inheritance",
         ));
     }
-    validate_targets(root, &manifest, package)
+    Ok(package)
 }
 
 fn validate_targets(root: &Path, manifest: &Value, package: &toml::Table) -> Result<(), SyncError> {

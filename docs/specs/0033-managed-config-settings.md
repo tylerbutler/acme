@@ -1,5 +1,21 @@
 # Managed settings in project-owned config files
 
+## Schema 2 amendment
+
+The owner approved [#374](https://github.com/tylerbutler/acme/issues/374)
+against `430ed943f22c5f8ca967cb2631aa2b99f15ec58f`; see
+[spec 0035](0035-factory-config-v1.md#schema-2-amendment).
+Toolchain management is optional. Enabled Mise management owns supported
+selected-tool pins and may create a missing root `mise.toml`.
+Release modules retain publishing-setting claims, not tool-provisioning claims.
+Transfer valid legacy Mise pin claims only after path/record/value checks,
+without changing native assignment bytes. If management is disabled or
+omitted, verify old pin values and remove only their ownership metadata.
+Do not edit native files or comments during that transition; changed/missing
+owned pins require explicit handoff. Consumers still validate requirements.
+All unrelated lossless-editing, claim-conflict, path-safety and ownership
+contracts remain unchanged. This does not implement the deferred JSON/text phases.
+
 **Status: merged in #278. Phase 1 includes the owner-approved #301
 amendment to this spec and spec 0020 at `be8f32e`. Generalizes
 [spec 0030](0030-changie-pin-ownership.md). Merging this spec authorizes

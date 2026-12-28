@@ -23,7 +23,6 @@ pub(super) fn render(entries: &[Entry<'_>], details: bool, focused: bool) -> Str
         let (implementation, _, _) = row.actor.description();
         let mut title = match key {
             "merge" => "Human merge".to_owned(),
-            "spec" => "Spec<br/>Human approval".to_owned(),
             "build_cloud" if !focused => format!("{}<br/>{}", entry.label, row.output),
             "ci" if implementation == "Existing CI" => implementation.to_owned(),
             "issue_forms" if !details => entry.label.to_owned(),
@@ -34,9 +33,6 @@ pub(super) fn render(entries: &[Entry<'_>], details: bool, focused: bool) -> Str
             Actor::Copilot => "agent",
             Actor::Human => "human",
         };
-        if let Handoff::Inactive(reason) = row.handoff {
-            title = format!("{}<br/>{implementation}<br/>{reason}", entry.label);
-        }
         if details {
             // Keep branch names as text. Only the diagram can add line breaks.
             let trigger = row
@@ -46,15 +42,11 @@ pub(super) fn render(entries: &[Entry<'_>], details: bool, focused: bool) -> Str
                 .replace('>', "&gt;");
             let _ = write!(title, "<br/>Trigger: {trigger}<br/>Gate: {}", manifest.gate);
         }
-        if matches!(row.handoff, Handoff::Inactive(_)) {
-            graph.node(key, &title, "off");
+        graph.node(key, &title, class);
+        if focused {
+            graph.single(key, row);
         } else {
-            graph.node(key, &title, class);
-            if focused {
-                graph.single(key, row);
-            } else {
-                connected.insert(key, row);
-            }
+            connected.insert(key, row);
         }
     }
     if entries.is_empty() {
@@ -95,7 +87,7 @@ impl Diagram {
 
     // A required capability does not imply a workflow trigger.
     fn handoffs(&mut self, rows: &BTreeMap<&str, &Row>) {
-        if ["issue_forms", "intake", "spec"]
+        if ["issue_forms", "intake", "build_cloud"]
             .iter()
             .any(|key| rows.contains_key(key))
         {
@@ -116,17 +108,11 @@ impl Diagram {
         if let Some(row) = rows.get("issue_management") {
             self.single("issue_management", row);
         }
-        if let Some(row) = rows.get("spec") {
-            self.link("issue", "spec", None);
-            if let Some(build) = rows.get("build_cloud") {
-                self.link("spec", "build_cloud", Some(&build.input));
-                self.node("builder", "Copilot builder", "agent");
-                self.link("build_cloud", "builder", None);
-                self.link("builder", "pr", None);
-            } else {
-                self.node("scope", &row.output, "artifact");
-                self.link("spec", "scope", None);
-            }
+        if let Some(build) = rows.get("build_cloud") {
+            self.link("issue", "build_cloud", Some(&build.input));
+            self.node("builder", "Copilot builder", "agent");
+            self.link("build_cloud", "builder", None);
+            self.link("builder", "pr", None);
         }
         if let Some(ci) = rows.get("ci") {
             self.node("pr", "Pull request", "artifact");

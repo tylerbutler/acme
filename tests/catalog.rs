@@ -8,6 +8,11 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
     let config = FactoryConfig::from_toml(FACTORY).expect("factory fixture should load");
     let expected = [
         (
+            "toolchain",
+            "enabled-toolchain",
+            ConfigBinding::ModuleSection("modules.toolchain"),
+        ),
+        (
             "ci",
             "required-status-check",
             ConfigBinding::ModuleSection("modules.ci"),
@@ -46,6 +51,7 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
         match module.binding {
             ConfigBinding::ModuleSection(section) => match section {
                 "modules.ci" => assert!(config.modules.ci.enabled()),
+                "modules.toolchain" => assert!(config.modules.toolchain.enabled()),
                 "modules.issue_forms" => assert!(config.modules.issue_forms_enabled()),
                 "modules.issue_management" => assert!(!config.modules.issue_management_enabled()),
                 "modules.release" => assert!(config.modules.release.enabled()),
@@ -67,13 +73,6 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             }
             ConfigBinding::HumanMerge => {
                 assert!(config.modules.merge.enabled());
-                assert!(
-                    config
-                        .risk
-                        .human_merge
-                        .iter()
-                        .any(|path| path == ".github/**")
-                );
             }
         }
     }

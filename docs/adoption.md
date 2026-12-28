@@ -12,11 +12,151 @@ Read the [onboarding evidence and release boundaries](onboarding-research.md)
 for the December 2026 rehearsal's conclusions and limits. Track follow-up work
 in [#233](https://github.com/tylerbutler/acme/issues/233).
 
-The current source reads schema 1 only. Follow the
-[manual migration](#proposed-migration-from-schema-0-to-1) when upgrading a
-schema-0 project. This repository's installed factory uses schema 1 and released
+The schema-2 source contract is defined in
+[spec 0035](specs/0035-factory-config-v1.md#schema-2-amendment). Follow the
+[schema-2 migration](#manual-migration-from-schema-1-to-2) only with a supporting
+released binary or an explicitly reviewed source build.
+This repository's installed factory uses schema 1 and released
 Acme v0.13.0 after the [onboarding rehearsal](https://github.com/tylerbutler/acme/pull/358)
 and a separate released-version upgrade.
+
+## Manual migration from schema 1 to 2
+
+Schema 2 is a breaking input contract, not an automatic migration.
+Leave an installed schema-1 factory on its approved released version until a
+separate supported-version upgrade. Never copy unreleased bundled assets into
+the installed checkout or edit ownership hashes to accept them.
+
+A minimal no-agent config for authored CI is:
+
+```toml
+[acme]
+schema_version = 2
+version = "0.13.0"
+repository = "YOUR_OWNER/YOUR_REPO"
+
+[acme.modules.ci]
+enabled = true
+management = "existing"
+checks = ["Lint", "Tests"]
+
+[acme.modules.merge]
+enabled = true
+required_approvals = 0
+require_extra_approval_for_unattributed_changes = false
+```
+
+The version illustrates a matching reviewed source binary; it does not claim
+that the v0.13.0 tag supports schema 2. Set `acme.version` to the actual
+supporting binary's concrete version and declare the exact authored contexts.
+Generated CI instead selects an implementation and ordered step objects;
+it declares its standard `CI` check automatically.
+
+For a supported native Rust project, replace the existing-CI section with:
+
+```toml
+[acme.modules.ci]
+enabled = true
+implementation = "rust"
+steps = [
+  { name = "Format", command = "cargo fmt --all -- --check" },
+  { name = "Tests", command = "cargo test --locked --all-features" },
+]
+```
+
+Keep the root and Merge sections from the complete example above. Approve
+the steps for the actual project and supply its exact native
+`rust-toolchain.toml` channel and required components. Mixed library/binary
+targets do not require a global profile or select a publisher.
+
+Remove global profile/language/autonomy/solo, toolchain/budget/risk/bootstrap
+tables and unsupported module placeholders. Keep native Rust/Gleam/package
+inputs and repository safety instructions. Remove the standalone Spec module;
+real issue authorization and prerequisite checks remain.
+
+Put an explicit positive credit cap inside each selected agent engine.
+Move Build-cloud's builder model to its module table and remove staging,
+workflow/assignment switches, token-status and fixed limit/timing metadata.
+Freshly compile and review selected bundled agent workflows; old review
+records are not reusable.
+
+For example, add these module sections to an otherwise valid config:
+
+```toml
+[acme.modules.intake]
+enabled = true
+
+[acme.modules.intake.engine]
+provider = "copilot"
+inference_token_secret = "INTAKE_INFERENCE"
+max_ai_credits_per_run = 5000
+
+[acme.modules.build_cloud]
+enabled = true
+builder_model = "gpt-5.3-codex"
+assignment_token_secret = "BUILD_ASSIGNMENT"
+
+[acme.modules.build_cloud.engine]
+provider = "copilot"
+inference_token_secret = "BUILD_INFERENCE"
+max_ai_credits_per_run = 5000
+```
+
+Each cap is an independent explicit input, not a shared budget or a default.
+Secret names are references, not credentials. Supply the selected modules'
+authored prerequisites and compile their source into a fresh review directory
+before render/sync. Owner, ready-label, eligibility and safe-output restrictions
+remain; removing source variable gates does not authorize activation or paid
+runs. The runtime proof retains an expected failure for missing issue scope:
+the owner and builder must still verify bounded scope.
+
+For native pin management, opt in with:
+
+```toml
+[acme.modules.toolchain]
+enabled = true
+implementation = "mise"
+```
+
+Otherwise native pins stay project-owned but must satisfy selected consumers.
+Disabling management verifies recorded pins, relinquishes only metadata and
+leaves native file bytes unchanged. Modified/missing owned pins require
+handoff. Enabled management may create a missing `mise.toml`.
+
+Move chooser policy under issue forms, or omit it for no chooser output.
+Remove Merge's auto-merge flag. For Changie, move replacements into native
+`.changie.yaml` and keep any Acme PR title at release-intent module level.
+Keep Trellis titles in its native configuration. Cargo-dist selection needs
+no empty options table or handoff/label flags; its validated handoff uses the
+fixed `release` label. Preserve meaningful other release variants.
+
+The Changie and cargo-dist selection is now:
+
+```toml
+[acme.modules.release_intent]
+enabled = true
+implementation = "changie"
+pr_title_template = "chore: release {version}"
+
+[acme.modules.release]
+enabled = true
+implementation = "cargo_dist"
+```
+
+These are module sections, not a complete publishing setup. Keep trusted native
+Changie replacements, cargo-dist configuration, generated publisher outputs
+and validated external snapshots. Applicable Cargo.lock refresh is fixed;
+native replacements do not authorize nonversion or protected-file changes.
+Removing Acme integration does not disable native publishers or remote runs.
+
+Review the complete change set and ownership transitions with the supporting
+binary. Do not enable workflows, change remote variables, provision credentials
+or publish as part of this local config migration.
+
+## Historical schema-1 adoption guidance
+
+The examples below describe the prior schema-1 contract. Use the schema-2
+migration above with the new source; do not mix layouts.
 
 ## Start with a supported binary and project
 

@@ -45,14 +45,17 @@ impl Project {
         project.write("Cargo.lock", LOCK);
         project.write("src/main.rs", "fn main() {}\n");
         project.write("LICENSE", "Reviewed license\n");
-        project.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.85\"\n");
+        project.write(
+            "rust-toolchain.toml",
+            "[toolchain]\nchannel = \"1.85\"\ncomponents = [\"clippy\", \"rustfmt\"]\n",
+        );
         project.write(
             "CHANGELOG.md",
             "# Changelog\n\n## 1.2.3\n\nRelease notes.\n",
         );
         project.write(
             ".changie.yaml",
-            "changesDir: .changes\nunreleasedDir: unreleased\n",
+            "changesDir: .changes\nunreleasedDir: unreleased\nchangelogPath: CHANGELOG.md\nreplacements:\n  - path: Cargo.toml\n    find: '^version = \".+\"$'\n    replace: 'version = \"{{.VersionNoPrefix}}\"'\n",
         );
         project.write(".mise.toml", "[tools]\nchangie = \"1.22.0\"\n");
         project.write(
@@ -61,20 +64,20 @@ impl Project {
         );
         project.write(".github/workflows/release.yml", GENERATED);
         let document = format!(
-            "{}\n[acme.modules.release_intent]\nenabled = true\nimplementation = \"changie\"\n\
-             [acme.modules.release_intent.changie]\nversion_files = [\"Cargo.toml:package.version\"]\n",
+            "{}\n[acme.modules.release_intent]\nenabled = true\nimplementation = \"changie\"\n",
             include_str!("fixtures/factory-no-release.toml").replace(
                 "[acme.modules.release]\nenabled = false",
-                "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release\"",
+                "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"",
             ),
         );
         let mut config = FactoryConfig::from_toml(&document).unwrap();
-        config.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
+        config.version = env!("CARGO_PKG_VERSION").into();
         config.modules.intake.disable();
-        config.modules.spec.disable();
         config.modules.build_cloud.disable();
-        *config.modules.ci.as_mut().unwrap().commands_mut() = vec!["cargo test --locked".into()];
-        *config.modules.ci.as_mut().unwrap().step_names_mut() = vec!["Tests".into()];
+        *config.modules.ci.as_mut().unwrap().steps_mut().unwrap() = vec![acme::config::CiStep {
+            name: "Tests".into(),
+            command: "cargo test --locked".into(),
+        }];
         project.write("factory/factory.toml", &shared_config::document(&config));
         sync_repository_with_tools(&config, &project.0, false, None, &CheckedTool).unwrap();
         project.write(
@@ -205,17 +208,20 @@ fn library_preparation_updates_the_tag_but_protects_the_project_publisher() {
     let publisher = ".github/workflows/publish-crate.yml";
     project.write(publisher, "name: Project publisher\non: workflow_call\n");
     let mut config = FactoryConfig::load(project.0.join("factory/factory.toml")).unwrap();
-    config.profile = "library".into();
-    *config.modules.ci.as_mut().unwrap().commands_mut() = [
-        "cargo fmt --all -- --check",
-        "cargo clippy --locked --all-targets --all-features -- -D warnings",
-        "cargo test --locked --all-features",
-        "cargo doc --locked --no-deps --all-features",
+    *config.modules.ci.as_mut().unwrap().steps_mut().unwrap() = [
+        ("Fmt", "cargo fmt --all -- --check"),
+        (
+            "Clippy",
+            "cargo clippy --locked --all-targets --all-features -- -D warnings",
+        ),
+        ("Tests", "cargo test --locked --all-features"),
+        ("Docs", "cargo doc --locked --no-deps --all-features"),
     ]
-    .map(str::to_owned)
+    .map(|(name, command)| acme::config::CiStep {
+        name: name.into(),
+        command: command.into(),
+    })
     .to_vec();
-    *config.modules.ci.as_mut().unwrap().step_names_mut() =
-        vec!["Fmt".into(), "Clippy".into(), "Tests".into(), "Docs".into()];
     project.write("factory/factory.toml", &shared_config::document(&config));
     fs::remove_file(project.0.join("factory/external-files.json")).unwrap();
     sync_repository_with_tools(&config, &project.0, false, None, &LibraryCheckedTool).unwrap();

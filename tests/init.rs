@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[path = "support/shared_config.rs"]
 pub mod shared_config;
 
+#[path = "support/config_document.rs"]
+mod config_document;
+
 const CONFIG: &str = "factory/factory.toml";
 const RECORD: &str = "factory/managed-files.json";
 const CI: &str = ".github/workflows/ci.yml";
@@ -36,7 +39,6 @@ fn library_workspace(management: &str) -> Workspace {
         &workspace.0,
     );
     workspace.change(|config| {
-        config["profile"] = "library".into();
         let ci = config["modules"]["ci"].as_table_mut().unwrap();
         ci.insert("management".into(), management.into());
         if management == "existing" {
@@ -44,35 +46,36 @@ fn library_workspace(management: &str) -> Workspace {
         }
         if management == "generated" {
             ci.insert(
-                "commands".into(),
-                toml::Value::Array(
-                    [
-                        "cargo fmt --all -- --check",
+                "steps".into(),
+                vec![
+                    config_document::step("Formatting", "cargo fmt --all -- --check"),
+                    config_document::step(
+                        "Clippy",
                         "cargo clippy --locked --all-targets --all-features -- -D warnings",
-                        "cargo test --locked --all-features",
-                        "cargo doc --locked --no-deps --all-features",
-                    ]
-                    .map(Into::into)
-                    .into(),
-                ),
-            );
-            ci.insert(
-                "step_names".into(),
-                toml::Value::Array(
-                    ["Formatting", "Clippy", "Tests", "Docs"]
-                        .map(Into::into)
-                        .into(),
-                ),
+                    ),
+                    config_document::step("Tests", "cargo test --locked --all-features"),
+                    config_document::step("Docs", "cargo doc --locked --no-deps --all-features"),
+                ]
+                .into(),
             );
         } else {
-            ci.insert(
-                "required_checks".into(),
+            config_document::existing(
+                &mut config["modules"]["ci"],
                 toml::Value::Array(["CI / test", "CI / msrv"].map(Into::into).into()),
             );
-            ci.insert("commands".into(), toml::Value::Array(Vec::new()));
-            ci.insert("step_names".into(), toml::Value::Array(Vec::new()));
         }
     });
+    workspace
+}
+
+fn gleam_workspace() -> Workspace {
+    let workspace = library_workspace("existing");
+    for path in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
+        fs::remove_file(workspace.0.join(path)).unwrap();
+    }
+    fs::remove_dir_all(workspace.0.join("src")).unwrap();
+    workspace.write("gleam.toml", "name = \"sample\"\n");
+    workspace.write(CI, "# authored Gleam CI\n");
     workspace
 }
 
@@ -103,6 +106,10 @@ fn library_generated_init_prepares_change_set_and_passes_sync_check() {
 
     // Configured library projects direct to acme sync even if prerequisites later drift.
     workspace.write("src/main.rs", "fn main() {}\n");
+    workspace.write(
+        "rust-toolchain.toml",
+        "[toolchain]\nchannel='1.88'\ncomponents=['rustfmt','clippy']\n",
+    );
     workspace.rejects(&["init"], "acme sync");
 }
 
@@ -156,20 +163,14 @@ fn library_existing_init_leaves_authored_ci_untouched_and_passes_sync_check() {
 fn library_init_rejects_failed_prerequisites_without_writing_outputs() {
     for management in ["generated", "existing"] {
         let workspace = library_workspace(management);
-        workspace.write("src/main.rs", "fn main() {}\n");
-        workspace.rejects(&["init"], "binary");
+        fs::remove_file(workspace.0.join("src/lib.rs")).unwrap();
+        workspace.rejects(&["init"], "src/lib.rs");
     }
 }
 
 #[test]
 fn gleam_init_uses_checkout_root_with_alternate_config_and_no_rust_inputs() {
-    let workspace = library_workspace("existing");
-    for path in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
-        fs::remove_file(workspace.0.join(path)).unwrap();
-    }
-    fs::remove_dir_all(workspace.0.join("src")).unwrap();
-    workspace.change(|config| config["languages"] = vec!["gleam"].into());
-    workspace.write("gleam.toml", "");
+    let workspace = gleam_workspace();
     workspace.write(CI, "# authored\n");
     let approved = fs::read(workspace.0.join(CONFIG)).unwrap();
     workspace.write(
@@ -199,9 +200,7 @@ fn gleam_unsafe_inputs_are_rejected_before_any_command_writes() {
         "unreadable-manifest",
         "unreadable-workflow",
     ] {
-        let workspace = library_workspace("existing");
-        workspace.change(|config| config["languages"] = vec!["gleam"].into());
-        workspace.write("gleam.toml", "");
+        let workspace = gleam_workspace();
         workspace.write(CI, "");
         match kind {
             "missing-manifest" => fs::remove_file(workspace.0.join("gleam.toml")).unwrap(),
@@ -245,7 +244,7 @@ fn gleam_unsafe_inputs_are_rejected_before_any_command_writes() {
             _ => unreachable!(),
         }
         let expected_error = match kind {
-            "missing-manifest" => "missing gleam.toml",
+            "missing-manifest" => "Cargo.toml or gleam.toml",
             "missing-workflow" => "missing .github/workflows/ci.yml",
             "manifest-link" | "workflow-link" => "symlink file:",
             "manifest-dir" | "workflow-dir" => "not a regular file:",
@@ -285,46 +284,51 @@ fn gleam_unsafe_inputs_are_rejected_before_any_command_writes() {
 
 #[test]
 fn gleam_doctor_fix_cli_rejects_without_git_or_gh_and_without_inputs() {
-    for (profile, language, management) in [
-        ("library", "gleam", "existing"),
-        ("library", "rust", "existing"),
-        ("cli", "gleam", "generated"),
+    for (language, management) in [
+        ("gleam", "existing"),
+        ("rust", "existing"),
+        ("gleam", "generated"),
     ] {
-        let workspace = library_workspace(management);
-        workspace.change(|config| {
-            config["profile"] = profile.into();
-            config["languages"] = vec![language].into();
-        });
+        let workspace = if language == "gleam" {
+            gleam_workspace()
+        } else {
+            library_workspace(management)
+        };
+        if management == "generated" {
+            workspace.change(|config| {
+                config["modules"]["ci"] = toml::from_str::<toml::Value>(
+                    "enabled = true\nimplementation = \"gleam\"\n\
+                     steps = [{ name = \"Tests\", command = \"gleam test\" }]\n",
+                )
+                .unwrap();
+            });
+        }
         let output = Command::new(env!("CARGO_BIN_EXE_acme"))
             .args(["doctor", "--fix"])
             .current_dir(&workspace.0)
             .env("PATH", "")
             .output()
             .unwrap();
-        assert!(
-            !output.status.success(),
-            "{profile}/{language}/{management}"
-        );
+        assert!(!output.status.success(), "{language}/{management}");
         assert!(
             String::from_utf8_lossy(&output.stdout).contains("read-only acme doctor"),
-            "{profile}/{language}/{management}"
+            "{language}/{management}"
         );
     }
 }
 
 #[test]
 fn gleam_doctor_cli_uses_checkout_root_with_alternate_config() {
-    let workspace = library_workspace("existing");
-    workspace.change(|config| config["languages"] = vec!["gleam"].into());
+    let workspace = gleam_workspace();
+    fs::remove_file(workspace.0.join("gleam.toml")).unwrap();
+    fs::remove_file(workspace.0.join(CI)).unwrap();
     let config = fs::read_to_string(workspace.0.join("factory/factory.toml")).unwrap();
     workspace.write("alternate/config.toml", &config);
     workspace.write("alternate/gleam.toml", "");
     workspace.write("alternate/.github/workflows/ci.yml", "");
     let missing = workspace.run(&["doctor", "--config", "alternate/config.toml"]);
-    assert!(
-        String::from_utf8_lossy(&missing.stdout).contains("FAIL local.library.prerequisites |")
-    );
-    workspace.write("gleam.toml", "");
+    assert!(String::from_utf8_lossy(&missing.stdout).contains("FAIL local.ci.prerequisites |"));
+    workspace.write("gleam.toml", "name = \"sample\"\n");
     workspace.write(CI, "");
     let present = workspace.run(&["doctor", "--config", "alternate/config.toml"]);
     assert!(
@@ -426,46 +430,26 @@ fn existing_cli_init_preserves_authored_ci_and_adopts_only_selected_assets() {
 #[test]
 fn generated_to_existing_cli_rejects_recorded_ci_ownership_before_writes() {
     let workspace = Workspace::new();
-    workspace.write(
-        "Cargo.toml",
-        &fs::read_to_string(workspace.0.join("Cargo.toml"))
-            .unwrap()
-            .replace(
-                "edition = \"2024\"",
-                "edition = \"2024\"\nrust-version = \"1.88\"",
-            ),
-    );
     succeeds(&workspace.run(&["init"]));
     workspace.change(|config| {
-        let ci = config["modules"]["ci"].as_table_mut().unwrap();
-        ci.insert("management".into(), "existing".into());
-        ci.remove("implementation");
-        ci.insert(
-            "required_checks".into(),
+        config_document::existing(
+            &mut config["modules"]["ci"],
             toml::Value::Array(
                 ["Authored CI / test", "Authored CI / msrv"]
                     .map(Into::into)
                     .into(),
             ),
         );
-        ci.insert("commands".into(), toml::Value::Array(Vec::new()));
-        ci.insert("step_names".into(), toml::Value::Array(Vec::new()));
     });
     workspace.rejects(&["sync", "--check"], "manual");
 
     let library = library_workspace("generated");
     succeeds(&library.run(&["sync"]));
     library.change(|config| {
-        config["profile"] = "cli".into();
-        let ci = config["modules"]["ci"].as_table_mut().unwrap();
-        ci.insert("management".into(), "existing".into());
-        ci.remove("implementation");
-        ci.insert(
-            "required_checks".into(),
+        config_document::existing(
+            &mut config["modules"]["ci"],
             toml::Value::Array(["Authored CI / test"].map(Into::into).into()),
         );
-        ci.insert("commands".into(), toml::Value::Array(Vec::new()));
-        ci.insert("step_names".into(), toml::Value::Array(Vec::new()));
     });
     library.rejects(&["sync", "--check"], "manual");
 }
@@ -476,10 +460,6 @@ fn existing_to_generated_cli_adopts_only_exact_rendered_ci_bytes() {
     succeeds(&existing.run(&["init"]));
 
     let generated = Workspace::new();
-    generated.change(|config| {
-        config["modules"]["ci"]["required_checks"] =
-            toml::Value::Array(["Authored CI / test"].map(Into::into).into());
-    });
     let generated_config = acme::FactoryConfig::load(generated.0.join(CONFIG)).unwrap();
     succeeds(&generated.run(&["render", "--output", "rendered"]));
     let workflow = fs::read(generated.0.join("rendered").join(CI)).unwrap();
@@ -495,43 +475,8 @@ fn existing_to_generated_cli_adopts_only_exact_rendered_ci_bytes() {
         std::str::from_utf8(&setup).unwrap(),
     );
     existing.change(|config| {
-        let ci = config["modules"]["ci"].as_table_mut().unwrap();
-        ci.insert("management".into(), "generated".into());
-        ci.insert("implementation".into(), "rust".into());
-        ci.insert(
-            "required_checks".into(),
-            toml::Value::Array(["Authored CI / test"].map(Into::into).into()),
-        );
-        ci.insert(
-            "commands".into(),
-            toml::Value::Array(
-                generated_config
-                    .modules
-                    .ci
-                    .as_ref()
-                    .unwrap()
-                    .commands()
-                    .iter()
-                    .cloned()
-                    .map(Into::into)
-                    .collect(),
-            ),
-        );
-        ci.insert(
-            "step_names".into(),
-            toml::Value::Array(
-                generated_config
-                    .modules
-                    .ci
-                    .as_ref()
-                    .unwrap()
-                    .step_names()
-                    .iter()
-                    .cloned()
-                    .map(Into::into)
-                    .collect(),
-            ),
-        );
+        config["modules"]["ci"] =
+            toml::Value::try_from(generated_config.modules.ci.as_ref().unwrap()).unwrap();
     });
 
     succeeds(&existing.run(&["sync"]));
@@ -561,7 +506,6 @@ fn existing_library_and_cli_transitions_preserve_authored_ci_and_owned_assets() 
     succeeds(&workspace.run(&["init"]));
 
     workspace.write("src/main.rs", "fn main() {}\n");
-    workspace.change(|config| config["profile"] = "cli".into());
     let before_cli_check = tree(&workspace.0);
     succeeds(&workspace.run(&["sync", "--check"]));
     assert_eq!(tree(&workspace.0), before_cli_check);
@@ -571,7 +515,6 @@ fn existing_library_and_cli_transitions_preserve_authored_ci_and_owned_assets() 
     );
 
     fs::remove_file(workspace.0.join("src/main.rs")).unwrap();
-    workspace.change(|config| config["profile"] = "library".into());
     let before_library_check = tree(&workspace.0);
     succeeds(&workspace.run(&["sync", "--check"]));
     assert_eq!(tree(&workspace.0), before_library_check);
@@ -588,20 +531,14 @@ fn existing_cli_workspace() -> Workspace {
         "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.88\"\n",
     );
     workspace.change(|config| {
-        config["profile"] = "cli".into();
-        let ci = config["modules"]["ci"].as_table_mut().unwrap();
-        ci.insert("management".into(), "existing".into());
-        ci.remove("implementation");
-        ci.insert(
-            "required_checks".into(),
+        config_document::existing(
+            &mut config["modules"]["ci"],
             toml::Value::Array(
                 ["Authored CI / test", "Authored CI / msrv"]
                     .map(Into::into)
                     .into(),
             ),
         );
-        ci.insert("commands".into(), toml::Value::Array(Vec::new()));
-        ci.insert("step_names".into(), toml::Value::Array(Vec::new()));
     });
     workspace.write(CI, "authored CI bytes\n");
     workspace.write(
@@ -625,7 +562,7 @@ impl Workspace {
         let workspace = Self(root);
         workspace.write(
             "Cargo.toml",
-            "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.88\"\n",
         );
         workspace.write(
             "Cargo.lock",
@@ -633,32 +570,33 @@ impl Workspace {
         );
         workspace.write("src/main.rs", "fn main() {}\n");
         workspace.write("factory/brief.md", "# Human brief\n");
+        workspace.write(
+            "rust-toolchain.toml",
+            "[toolchain]\nchannel = \"1.88\"\ncomponents = [\"rustfmt\", \"clippy\"]\n",
+        );
         workspace.write("AGENTS.md", "# Authored instructions\n");
         workspace.write("docs/specs/example.md", "# Authored spec\n");
         let mut config: toml::Value =
             toml::from_str(include_str!("fixtures/factory-no-release.toml")).unwrap();
         let document = &mut config;
         let config = &mut document["acme"];
-        config["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
-        for module in ["intake", "spec", "build_cloud"] {
+        config["version"] = env!("CARGO_PKG_VERSION").into();
+        for module in ["intake", "build_cloud"] {
             config["modules"][module]["enabled"] = false.into();
         }
         config["modules"]["issue_forms"]["enabled"] = false.into();
         config.as_table_mut().unwrap().remove("github");
-        config["modules"]["intake"]["workflow_enabled"] = false.into();
-        config["modules"]["build_cloud"]["workflow_enabled"] = false.into();
-        config["modules"]["build_cloud"]["assignment_enabled"] = false.into();
-        config["modules"]["ci"]["commands"] = toml::Value::Array(
-            [
-                "cargo fmt --all -- --check",
-                "cargo clippy --locked --all-targets --all-features -- -D warnings",
-                "cargo test --locked --all-features",
-            ]
-            .map(Into::into)
-            .into(),
+        config_document::steps(
+            &mut config["modules"]["ci"],
+            &[
+                ("Formatting", "cargo fmt --all -- --check"),
+                (
+                    "Clippy",
+                    "cargo clippy --locked --all-targets --all-features -- -D warnings",
+                ),
+                ("Tests", "cargo test --locked --all-features"),
+            ],
         );
-        config["modules"]["ci"]["step_names"] =
-            toml::Value::Array(["Formatting", "Clippy", "Tests"].map(Into::into).into());
         workspace.write(CONFIG, &toml::to_string(document).unwrap());
         workspace
     }
@@ -733,38 +671,6 @@ fn succeeds(output: &Output) {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-}
-
-#[test]
-fn bootstrap_metadata_omission_is_preserved_and_does_not_change_managed_assets() {
-    for make_workspace in [Workspace::new, existing_cli_workspace] {
-        let with_metadata = make_workspace();
-        let without_metadata = make_workspace();
-        without_metadata.change(|config| {
-            config.as_table_mut().unwrap().remove("bootstrap");
-        });
-        for workspace in [&with_metadata, &without_metadata] {
-            let original = fs::read(workspace.0.join(CONFIG)).unwrap();
-            succeeds(&workspace.run(&["init"]));
-            assert_eq!(fs::read(workspace.0.join(CONFIG)).unwrap(), original);
-            succeeds(&workspace.run(&["sync", "--check"]));
-            succeeds(&workspace.run(&["render", "--output", "rendered"]));
-        }
-        assert_eq!(
-            tree(&with_metadata.0.join("rendered")),
-            tree(&without_metadata.0.join("rendered"))
-        );
-        assert_eq!(
-            fs::read(with_metadata.0.join(RECORD)).unwrap(),
-            fs::read(without_metadata.0.join(RECORD)).unwrap()
-        );
-        with_metadata.change(|config| {
-            config.as_table_mut().unwrap().remove("bootstrap");
-        });
-        let before = tree(&with_metadata.0);
-        succeeds(&with_metadata.run(&["sync", "--check"]));
-        assert_eq!(tree(&with_metadata.0), before);
-    }
 }
 
 #[test]
@@ -898,11 +804,8 @@ fn library_init_resolves_relative_config_against_the_supplied_root() {
 }
 
 #[test]
-fn configured_engines_and_budget_are_preserved_with_a_supported_human_spec_stage() {
+fn retained_disabled_engines_are_preserved() {
     let workspace = Workspace::new();
-    workspace.change(|config| {
-        config["modules"]["spec"]["enabled"] = true.into();
-    });
     let approved = fs::read(workspace.0.join(CONFIG)).unwrap();
     let config = acme::FactoryConfig::from_toml(std::str::from_utf8(&approved).unwrap()).unwrap();
     for engine in [
@@ -917,15 +820,17 @@ fn configured_engines_and_budget_are_preserved_with_a_supported_human_spec_stage
 }
 
 #[test]
-fn enabled_spec_requires_a_human_implementation_before_writes() {
+fn removed_spec_module_is_rejected_before_writes() {
     for implementation in ["copilot", "other"] {
         let workspace = Workspace::new();
         workspace.change(|config| {
-            config["modules"]["spec"]["enabled"] = true.into();
-            config["modules"]["spec"]
-                .as_table_mut()
-                .unwrap()
-                .insert("implementation".into(), implementation.into());
+            config["modules"].as_table_mut().unwrap().insert(
+                "spec".into(),
+                toml::from_str(&format!(
+                    "enabled = true\nimplementation = \"{implementation}\"\n"
+                ))
+                .unwrap(),
+            );
         });
         workspace.rejects(&["init"], "unknown field");
     }
@@ -989,20 +894,25 @@ fn existing_records_including_malformed_records_direct_to_sync() {
 fn invalid_config_contracts_fail_without_writes() {
     let cases: &[(&str, &str, toml::Value, &str)] = &[
         ("schema_version", "", 99.into(), "acme.schema_version"),
-        ("autonomy", "", "L4".into(), "L3"),
-        ("profile", "", "web".into(), "preset"),
-        ("languages", "", vec!["python"].into(), "preset"),
-        ("toolchain.acme", "bootstrap", true.into(), "bootstrap"),
-        ("toolchain.acme", "version", "0.1.0".into(), "version"),
-        ("toolchain.acme", "version", "HEAD".into(), "version"),
+        ("autonomy", "", "L4".into(), "unknown field"),
+        ("profile", "", "web".into(), "unknown field"),
+        ("languages", "", vec!["python"].into(), "unknown field"),
+        ("toolchain.acme", "bootstrap", true.into(), "unknown field"),
+        ("version", "", "0.1.0".into(), "version"),
+        ("version", "", "HEAD".into(), "version"),
         ("modules.intake", "enabled", true.into(), "agent"),
         ("modules.build_cloud", "enabled", true.into(), "agent"),
-        ("modules.intake", "workflow_enabled", true.into(), "agent"),
+        (
+            "modules.intake",
+            "workflow_enabled",
+            true.into(),
+            "unknown field",
+        ),
         (
             "modules.build_cloud",
             "assignment_enabled",
             true.into(),
-            "agent",
+            "unknown field",
         ),
         ("engines.review", "enabled", true.into(), "engines"),
         (
@@ -1023,7 +933,10 @@ fn invalid_config_contracts_fail_without_writes() {
         let workspace = Workspace::new();
         workspace.change(|config| {
             if field.is_empty() {
-                config[*section] = value.clone();
+                config
+                    .as_table_mut()
+                    .unwrap()
+                    .insert((*section).into(), value.clone());
             } else {
                 let mut table = config;
                 for part in section.split('.') {
@@ -1076,7 +989,11 @@ fn malformed_project_inputs_and_unsupported_layouts_fail_without_writes() {
         ("Cargo.lock", "not toml", "Cargo.lock"),
         ("src/main.rs", "", "source"),
         ("rust-toolchain.toml", "[toolchain", "rust-toolchain.toml"),
-        (".cargo/config.toml", "[alias]\ntest = \"run\"\n", ".cargo"),
+        (
+            ".cargo/config.toml",
+            "[alias]\ntest = \"run\"\n",
+            "Cargo config",
+        ),
     ] {
         let workspace = Workspace::new();
         workspace.write(path, bytes);
@@ -1138,10 +1055,16 @@ fn arbitrary_commands_and_unsupported_cargo_flags_are_not_accepted() {
     ] {
         let workspace = Workspace::new();
         workspace.change(|config| {
-            config["modules"]["ci"]["commands"] = vec![command].into();
-            config["modules"]["ci"]["step_names"] = vec!["Check"].into();
+            config_document::steps(&mut config["modules"]["ci"], &[("Check", command)]);
         });
-        workspace.rejects(&["init"], "supported CI commands");
+        workspace.rejects(
+            &["init"],
+            if command.chars().any(char::is_control) {
+                "steps.command"
+            } else {
+                "supported CI commands"
+            },
+        );
     }
 }
 
@@ -1149,8 +1072,10 @@ fn arbitrary_commands_and_unsupported_cargo_flags_are_not_accepted() {
 fn unlocked_cargo_check_does_not_require_a_lockfile() {
     let workspace = Workspace::new();
     workspace.change(|config| {
-        config["modules"]["ci"]["commands"] = vec!["cargo check --all-targets"].into();
-        config["modules"]["ci"]["step_names"] = vec!["Check"].into();
+        config_document::steps(
+            &mut config["modules"]["ci"],
+            &[("Check", "cargo check --all-targets")],
+        );
     });
     fs::remove_file(workspace.0.join("Cargo.lock")).unwrap();
     succeeds(&workspace.run(&["init"]));
@@ -1162,16 +1087,19 @@ fn changie_init_preflights_and_records_both_stable_release_intent_outputs() {
     workspace.change(|config| {
         let release_intent: toml::Value = toml::from_str(
             "[modules.release_intent]\nenabled = true\nimplementation = \"changie\"\n\
-             [modules.release_intent.changie]\nversion_files = [\"Cargo.toml:package.version\"]\n\
-             update_cargo_lock = false\n",
+             [modules.toolchain]\nenabled = true\nimplementation = \"mise\"\n",
         )
         .unwrap();
         config["modules"].as_table_mut().unwrap().insert(
             "release_intent".to_owned(),
             release_intent["modules"]["release_intent"].clone(),
         );
+        config["modules"].as_table_mut().unwrap().insert(
+            "toolchain".into(),
+            release_intent["modules"]["toolchain"].clone(),
+        );
     });
-    workspace.write(".changie.yaml", "changesDir: .changes\n");
+    workspace.write(".changie.yaml", "changesDir: .changes\nreplacements:\n  - path: Cargo.toml\n    find: '^version = \".+\"$'\n    replace: 'version = \"{{.Version}}\"'\n");
     workspace.write(".mise.toml", "[tools]\nchangie = \"latest\"\n");
 
     succeeds(&workspace.run(&["init"]));
@@ -1188,7 +1116,7 @@ fn changie_init_preflights_and_records_both_stable_release_intent_outputs() {
     assert_eq!(record["settings"][0]["last_value"], "1.27.0");
     assert_eq!(record["settings"].as_array().unwrap().len(), 1);
     let mise = fs::read_to_string(workspace.0.join(".mise.toml")).unwrap();
-    assert!(mise.contains("changie release-intent integration"));
+    assert_eq!(record["settings"][0]["owner"], "toolchain");
     assert!(mise.contains("changie = \"1.27.0\""));
     assert_eq!(
         entries
@@ -1206,19 +1134,22 @@ fn invalid_release_intent_prerequisite_blocks_init_before_writes() {
     workspace.change(|config| {
         let release_intent: toml::Value = toml::from_str(
             "[modules.release_intent]\nenabled = true\nimplementation = \"changie\"\n\
-             [modules.release_intent.changie]\nversion_files = [\"Cargo.toml:package.version\"]\n\
-             update_cargo_lock = false\n",
+             [modules.toolchain]\nenabled = true\nimplementation = \"mise\"\n",
         )
         .unwrap();
         config["modules"].as_table_mut().unwrap().insert(
             "release_intent".to_owned(),
             release_intent["modules"]["release_intent"].clone(),
         );
+        config["modules"].as_table_mut().unwrap().insert(
+            "toolchain".into(),
+            release_intent["modules"]["toolchain"].clone(),
+        );
     });
-    workspace.write(".changie.yaml", "changesDir: .changes\n");
+    workspace.write(".changie.yaml", "changesDir: .changes\nreplacements:\n  - path: Cargo.toml\n    find: '^version = \".+\"$'\n    replace: 'version = \"{{.Version}}\"'\n");
     workspace.write(".mise.toml", "[tools]\nchangie = \n");
 
-    workspace.rejects(&["init"], "valid UTF-8 TOML");
+    workspace.rejects(&["init"], "mise.toml");
     assert!(!workspace.0.join(RECORD).exists());
     assert!(
         !workspace
@@ -1272,8 +1203,7 @@ fn all_supported_cargo_forms_are_accepted() {
     ] {
         let workspace = Workspace::new();
         workspace.change(|config| {
-            config["modules"]["ci"]["commands"] = vec![command].into();
-            config["modules"]["ci"]["step_names"] = vec!["Check"].into();
+            config_document::steps(&mut config["modules"]["ci"], &[("Check", command)]);
         });
         succeeds(&workspace.run(&["init"]));
     }

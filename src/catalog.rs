@@ -57,7 +57,13 @@ macro_rules! issue_tool {
     };
 }
 
-const MODULES: [BuiltinModule; 6] = [
+const MODULES: [BuiltinModule; 7] = [
+    BuiltinModule {
+        manifest_toml: include_str!("../modules/toolchain/module.toml"),
+        binding: ConfigBinding::ModuleSection("modules.toolchain"),
+        retired_paths: &[],
+        assets: &[],
+    },
     BuiltinModule {
         manifest_toml: include_str!("../modules/ci/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.ci"),

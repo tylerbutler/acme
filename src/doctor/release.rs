@@ -214,15 +214,11 @@ fn check_config(
     );
     push(
         report,
-        "release.automatic-handoff",
+        "release.handoff",
         true,
-        "default-off Acme automatic_handoff_enabled, not a universal publication gate",
-        if config.modules.release.automatic_handoff_enabled() {
-            "ACTIVE: Acme automatic handoff enabled; direct manual cargo-dist releases remain independent"
-        } else {
-            "inactive: Acme automatic handoff disabled; direct manual cargo-dist releases and existing runs remain independent"
-        },
-        "Review automatic_handoff_enabled; doctor never activates handoff or cancels publication.",
+        "fixed release-label handoff from a qualifying human-merged release PR",
+        "configured handoff contract; live execution is not verified; direct native releases remain independent",
+        "Review the handoff workflows. Doctor never activates handoff or cancels publication.",
     );
     if let Ok(dist) = dist {
         push(

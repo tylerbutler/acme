@@ -9,14 +9,13 @@ const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 
 fn config() -> FactoryConfig {
     let mut config = FactoryConfig::from_toml(FACTORY).unwrap();
-    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.version);
     config
 }
 
 #[test]
 fn active_dependency_conflicts_fail_planning_in_any_catalog_order() {
-    let mut config = config();
-    config.toolchain.acme.bootstrap = true;
+    let config = config();
     let mut catalog = builtin_modules().to_vec();
     for (name, version) in [("ci", "=1.2.3"), ("ruleset", "=2.0.0")] {
         let module = catalog
@@ -41,10 +40,9 @@ fn active_dependency_conflicts_fail_planning_in_any_catalog_order() {
 }
 
 #[test]
-fn non_bootstrap_pin_must_match_the_running_version_in_both_planners() {
+fn root_pin_must_match_the_running_version_in_both_planners() {
     let mut config = config();
-    config.toolchain.acme.bootstrap = false;
-    config.toolchain.acme.version = env!("CARGO_PKG_VERSION").to_owned();
+    config.version = env!("CARGO_PKG_VERSION").to_owned();
     let plan = build_render_plan(&config).unwrap();
     assert_eq!(plan.acme_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(
@@ -74,28 +72,17 @@ fn non_bootstrap_pin_must_match_the_running_version_in_both_planners() {
         "0.1.0-rc.1",
         "0.1.0+build",
     ] {
-        config.toolchain.acme.version = pin.to_owned();
+        config.version = pin.to_owned();
         for result in [
             build_render_plan(&config),
             build_render_plan_with_catalog(&config, builtin_modules()),
         ] {
             let error = result.unwrap_err().to_string();
-            assert!(error.contains("acme.toolchain.acme.version"), "{error}");
-            assert!(error.contains(env!("CARGO_PKG_VERSION")), "{error}");
+            assert!(error.contains("acme.version"), "{error}");
+            if semver::Version::parse(pin).is_ok() {
+                assert!(error.contains(env!("CARGO_PKG_VERSION")), "{error}");
+            }
         }
-    }
-}
-
-#[test]
-fn bootstrap_keeps_treating_the_pin_as_a_build_target() {
-    let mut config = config();
-    config.toolchain.acme.bootstrap = true;
-    for pin in ["HEAD", "latest", "", "99.0.0"] {
-        config.toolchain.acme.version = pin.to_owned();
-        assert_eq!(
-            build_render_plan(&config).unwrap().acme_version,
-            env!("CARGO_PKG_VERSION")
-        );
     }
 }
 
@@ -107,7 +94,7 @@ fn explicit_generated_management_preserves_the_cli_plan() {
         "[acme.modules.ci]\nmanagement = \"generated\"",
     );
     let mut explicit = FactoryConfig::from_toml(&explicit).unwrap();
-    explicit.toolchain.acme.version = env!("CARGO_PKG_VERSION").into();
+    explicit.version = env!("CARGO_PKG_VERSION").into();
     assert_eq!(
         build_render_plan(&omitted).unwrap(),
         build_render_plan(&explicit).unwrap()
@@ -117,16 +104,13 @@ fn explicit_generated_management_preserves_the_cli_plan() {
 #[test]
 fn cli_existing_ci_uses_empty_inventory_and_literal_required_check_contexts() {
     let mut input = config();
-    input.profile = "cli".into();
     ci_fixture::management(
         input.modules.ci.as_mut().unwrap(),
         acme::config::CiManagement::Existing,
     );
 
-    *input.modules.ci.as_mut().unwrap().required_checks_mut() =
+    *ci_fixture::checks_mut(input.modules.ci.as_mut().unwrap()) =
         vec!["test".into(), "MSRV / Linux".into()];
-    input.modules.ci.as_mut().unwrap().commands_mut().clear();
-    input.modules.ci.as_mut().unwrap().step_names_mut().clear();
     let plan = build_render_plan(&input).unwrap();
     assert!(plan.modules.iter().any(|module| module.name == "ci"));
     assert!(plan.outputs.iter().all(|output| !matches!(
@@ -161,30 +145,27 @@ fn cli_existing_ci_uses_empty_inventory_and_literal_required_check_contexts() {
 }
 
 #[test]
-fn library_generated_mode_plans_ci_and_ruleset_without_filesystem_access() {
+fn generated_mode_plans_ci_and_ruleset_without_filesystem_access() {
     let mut input = config();
-    input.profile = "library".into();
     ci_fixture::management(
         input.modules.ci.as_mut().unwrap(),
         acme::config::CiManagement::Generated,
     );
-    *input.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into()];
-    *input.modules.ci.as_mut().unwrap().commands_mut() = vec![
-        "cargo fmt --all -- --check".to_owned(),
-        "cargo clippy --locked --all-targets --all-features -- -D warnings".to_owned(),
-        "cargo test --locked --all-features".to_owned(),
-        "cargo doc --locked --no-deps --all-features".to_owned(),
-    ];
-    *input.modules.ci.as_mut().unwrap().step_names_mut() = vec![
-        "Check formatting".to_owned(),
-        "Run clippy".to_owned(),
-        "Run tests".to_owned(),
-        "Build docs".to_owned(),
-    ];
+    ci_fixture::steps(
+        input.modules.ci.as_mut().unwrap(),
+        &[
+            ("Check formatting", "cargo fmt --all -- --check"),
+            (
+                "Run clippy",
+                "cargo clippy --locked --all-targets --all-features -- -D warnings",
+            ),
+            ("Run tests", "cargo test --locked --all-features"),
+            ("Build docs", "cargo doc --locked --no-deps --all-features"),
+        ],
+    );
     input.modules.intake.disable();
     input.modules.issue_forms = acme::config::Module::Absent;
     input.github = None;
-    input.modules.spec.disable();
     input.modules.build_cloud.disable();
 
     let plan = build_render_plan(&input).unwrap();
@@ -205,20 +186,16 @@ fn library_generated_mode_plans_ci_and_ruleset_without_filesystem_access() {
 #[test]
 fn library_existing_mode_selects_ci_with_empty_output_inventory_and_multiple_checks() {
     let mut input = config();
-    input.profile = "library".into();
     ci_fixture::management(
         input.modules.ci.as_mut().unwrap(),
         acme::config::CiManagement::Existing,
     );
 
-    *input.modules.ci.as_mut().unwrap().required_checks_mut() =
+    *ci_fixture::checks_mut(input.modules.ci.as_mut().unwrap()) =
         vec!["CI".into(), "MSRV".into(), "Docs".into()];
-    input.modules.ci.as_mut().unwrap().commands_mut().clear();
-    input.modules.ci.as_mut().unwrap().step_names_mut().clear();
     input.modules.intake.disable();
     input.modules.issue_forms = acme::config::Module::Absent;
     input.github = None;
-    input.modules.spec.disable();
     input.modules.build_cloud.disable();
 
     let plan = build_render_plan(&input).unwrap();
@@ -273,7 +250,7 @@ fn plan_is_stable_and_orders_modules_paths_and_template_inputs() {
             .iter()
             .map(|module| module.name.as_str())
             .collect::<Vec<_>>(),
-        ["ci", "issue-forms", "ruleset"]
+        ["ci", "issue-forms", "ruleset", "toolchain"]
     );
     assert_eq!(
         plan.outputs
@@ -297,7 +274,7 @@ fn plan_is_stable_and_orders_modules_paths_and_template_inputs() {
             .iter()
             .map(|stage| stage.name.as_str())
             .collect::<Vec<_>>(),
-        ["build_cloud", "intake", "merge", "spec"]
+        ["build_cloud", "intake", "merge"]
     );
     let ci = plan.outputs.last().unwrap();
     assert_eq!(
@@ -347,21 +324,17 @@ fn plan_is_stable_and_orders_modules_paths_and_template_inputs() {
 #[test]
 fn mapped_fields_reach_only_their_template_inputs() {
     let mut config = config();
-    *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["Quality".into()];
     config
         .modules
         .ci
         .as_mut()
         .unwrap()
-        .commands_mut()
-        .push("echo extra".to_owned());
-    config
-        .modules
-        .ci
-        .as_mut()
+        .steps_mut()
         .unwrap()
-        .step_names_mut()
-        .push("Extra check".to_owned());
+        .push(acme::config::CiStep {
+            name: "Extra check".into(),
+            command: "echo extra".into(),
+        });
     config.modules.merge.as_mut().unwrap().required_approvals = 2;
     config
         .modules
@@ -378,7 +351,7 @@ fn mapped_fields_reach_only_their_template_inputs() {
     else {
         panic!("missing CI inputs");
     };
-    assert_eq!(required_check, "Quality");
+    assert_eq!(required_check, "CI");
     assert_eq!(steps.last().unwrap().name, "Extra check");
     assert_eq!(steps.last().unwrap().command, "echo extra");
     let ruleset = plan
@@ -392,8 +365,8 @@ fn mapped_fields_reach_only_their_template_inputs() {
             name: "main".to_owned(),
             target_ref: acme::config::RulesetTargetRef::RefsHeadsMain,
             required_checks: vec![acme::config::RequiredStatusCheckConfig {
-                context: "Quality".to_owned(),
-                integration_id: None,
+                context: "CI".to_owned(),
+                integration_id: Some(15368),
             }],
             bypass_actors: Vec::new(),
             required_linear_history: false,
@@ -408,6 +381,7 @@ fn mapped_fields_reach_only_their_template_inputs() {
             .iter()
             .filter(|output| output.module != "ruleset"
                 && output.module != "factory"
+                && output.path != ".github/ISSUE_TEMPLATE/config.yml"
                 && output.path != ".github/workflows/ci.yml")
             .all(|output| output.inputs == TemplateInputs::Static)
     );
@@ -418,7 +392,6 @@ fn disabled_stages_have_no_outputs_or_capabilities() {
     let mut config = config();
     config.modules.intake.disable();
     assert!(build_render_plan(&config).is_ok());
-    config.modules.spec.disable();
     config.modules.build_cloud.disable();
     config.modules.issue_forms = acme::config::Module::Absent;
     config.github = None;
@@ -437,7 +410,7 @@ fn disabled_stages_have_no_outputs_or_capabilities() {
 #[test]
 fn missing_ambiguous_and_cyclic_stage_capabilities_fail() {
     let mut missing = builtin_modules().to_vec();
-    missing[0].manifest_toml =
+    missing[1].manifest_toml =
         "name='ci'\nneeds=['missing']\nprovides=['ci']\ngate='required-status-check'";
     assert!(
         build_render_plan_with_catalog(&config(), &missing)
@@ -447,8 +420,8 @@ fn missing_ambiguous_and_cyclic_stage_capabilities_fail() {
     );
 
     let mut ambiguous = builtin_modules().to_vec();
-    ambiguous[0].manifest_toml =
-        "name='ci'\nneeds=[]\nprovides=['ci','approved-spec']\ngate='required-status-check'";
+    ambiguous[1].manifest_toml =
+        "name='ci'\nneeds=[]\nprovides=['ci','issue-forms']\ngate='required-status-check'";
     assert!(
         build_render_plan_with_catalog(&config(), &ambiguous)
             .unwrap_err()
@@ -457,7 +430,7 @@ fn missing_ambiguous_and_cyclic_stage_capabilities_fail() {
     );
 
     let mut cycle = builtin_modules().to_vec();
-    cycle[0].manifest_toml =
+    cycle[1].manifest_toml =
         "name='ci'\nneeds=['draft-pr']\nprovides=['ci']\ngate='required-status-check'";
     assert!(
         build_render_plan_with_catalog(&config(), &cycle)
@@ -467,7 +440,7 @@ fn missing_ambiguous_and_cyclic_stage_capabilities_fail() {
     );
 
     let mut self_cycle = builtin_modules().to_vec();
-    self_cycle[0].manifest_toml =
+    self_cycle[1].manifest_toml =
         "name='ci'\nneeds=['ci']\nprovides=['ci']\ngate='required-status-check'";
     assert!(
         build_render_plan_with_catalog(&config(), &self_cycle)
@@ -480,8 +453,8 @@ fn missing_ambiguous_and_cyclic_stage_capabilities_fail() {
 #[test]
 fn manifest_dependencies_are_resolved_in_both_directions() {
     let mut catalog = builtin_modules().to_vec();
-    catalog[0].manifest_toml =
-        "name = 'ci'\nneeds = ['approved-spec']\nprovides = ['ci']\ngate = 'required-status-check'";
+    catalog[1].manifest_toml =
+        "name = 'ci'\nneeds = ['issue-forms']\nprovides = ['ci']\ngate = 'required-status-check'";
     let plan = build_render_plan_with_catalog(&config(), &catalog).unwrap();
     assert!(
         plan.modules
@@ -489,9 +462,9 @@ fn manifest_dependencies_are_resolved_in_both_directions() {
             .find(|module| module.name == "ci")
             .unwrap()
             .needs
-            .contains(&"approved-spec".to_owned())
+            .contains(&"issue-forms".to_owned())
     );
-    catalog[0].manifest_toml =
+    catalog[1].manifest_toml =
         "name = 'ci'\nneeds = ['draft-pr']\nprovides = ['ci']\ngate = 'required-status-check'";
     assert!(
         build_render_plan_with_catalog(&config(), &catalog)
@@ -503,34 +476,34 @@ fn manifest_dependencies_are_resolved_in_both_directions() {
 
 #[test]
 fn unsupported_gates_and_bindings_fail() {
-    let mut configured = config();
     let mut catalog = builtin_modules().to_vec();
-    catalog[0].manifest_toml = "name = 'ci'\nneeds = []\nprovides = ['ci']\ngate = 'unimplemented'";
+    catalog[1].manifest_toml = "name = 'ci'\nneeds = []\nprovides = ['ci']\ngate = 'unimplemented'";
     assert!(build_render_plan_with_catalog(&config(), &catalog).is_err());
     catalog = builtin_modules().to_vec();
-    catalog[0].binding = ConfigBinding::HumanMerge;
+    catalog[1].binding = ConfigBinding::HumanMerge;
     assert!(build_render_plan_with_catalog(&config(), &catalog).is_err());
-    configured.modules.merge.as_mut().unwrap().auto_merge = true;
-    assert!(build_render_plan(&configured).is_err());
 }
 
 #[test]
 fn invalid_ci_inputs_fail_before_a_plan_is_returned() {
     for checks in [
         vec![],
-        vec!["CI".to_owned(), "Other".to_owned()],
+        vec!["CI".to_owned(), "CI".to_owned()],
         vec![String::new()],
     ] {
         let mut config = config();
-        *config.modules.ci.as_mut().unwrap().required_checks_mut() =
+        ci_fixture::management(
+            config.modules.ci.as_mut().unwrap(),
+            acme::config::CiManagement::Existing,
+        );
+        *ci_fixture::checks_mut(config.modules.ci.as_mut().unwrap()) =
             checks.into_iter().map(Into::into).collect();
         assert!(build_render_plan(&config).is_err());
     }
     let mut config = config();
-    config.modules.ci.as_mut().unwrap().step_names_mut().pop();
-    assert!(build_render_plan(&config).is_err());
-    config.modules.ci.as_mut().unwrap().commands_mut().clear();
-    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
+    config.modules.ci.as_mut().unwrap().steps_mut().unwrap()[0]
+        .name
+        .clear();
     assert!(build_render_plan(&config).is_err());
 }
 
@@ -582,25 +555,9 @@ fn required_ci_gate_cannot_be_bypassed_by_removing_declared_needs() {
         build_render_plan(&config)
             .unwrap_err()
             .to_string()
+            .to_lowercase()
             .contains("ci")
     );
-}
-
-#[test]
-fn unsupported_presets_and_enabled_stubs_fail() {
-    let mut configured = config();
-    configured.profile = "web".to_owned();
-    assert!(build_render_plan(&configured).is_err());
-    configured = config();
-    configured.languages = vec!["python".to_owned()];
-    assert!(build_render_plan(&configured).is_err());
-    configured = config();
-    configured.modules.review = acme::config::ReviewModuleConfig {
-        enabled: true,
-        engine: None,
-    }
-    .into();
-    assert!(build_render_plan(&configured).is_err());
 }
 
 #[test]
@@ -629,14 +586,14 @@ fn supplied_catalog_cannot_claim_paths_outside_its_m2_inventory() {
 #[test]
 fn supplied_catalog_must_include_all_assets_of_each_enabled_module() {
     let mut catalog = builtin_modules().to_vec();
-    catalog[0].assets = &[];
+    catalog[1].assets = &[];
     assert!(build_render_plan_with_catalog(&config(), &catalog).is_err());
 }
 
 #[test]
 fn dependency_order_places_a_provider_before_its_consumer() {
     let mut catalog = builtin_modules().to_vec();
-    catalog[0].manifest_toml =
+    catalog[1].manifest_toml =
         "name = 'ci'\nneeds = ['issue-forms']\nprovides = ['ci']\ngate = 'required-status-check'";
     let plan = build_render_plan_with_catalog(&config(), &catalog).unwrap();
     assert_eq!(
@@ -644,7 +601,7 @@ fn dependency_order_places_a_provider_before_its_consumer() {
             .iter()
             .map(|module| module.name.as_str())
             .collect::<Vec<_>>(),
-        ["issue-forms", "ci", "ruleset"]
+        ["issue-forms", "ci", "ruleset", "toolchain"]
     );
 }
 
@@ -656,8 +613,6 @@ fn external_ci_provider_preserves_required_checks_in_ruleset_inputs() {
         acme::config::CiManagement::Existing,
     );
 
-    config.modules.ci.as_mut().unwrap().commands_mut().clear();
-    config.modules.ci.as_mut().unwrap().step_names_mut().clear();
     let plan = build_render_plan(&config).unwrap();
     assert!(!plan.outputs.iter().any(|output| output.module == "ci"));
     let ruleset = plan
@@ -679,12 +634,6 @@ fn external_ci_provider_preserves_required_checks_in_ruleset_inputs() {
         ["CI"]
     );
 
-    config
-        .modules
-        .ci
-        .as_mut()
-        .unwrap()
-        .required_checks_mut()
-        .clear();
+    ci_fixture::checks_mut(config.modules.ci.as_mut().unwrap()).clear();
     assert!(build_render_plan(&config).is_err());
 }

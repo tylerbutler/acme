@@ -92,7 +92,7 @@ fn selected(
     if config.modules.release.enabled()
         && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
     {
-        release::external_tool(config, |path| {
+        release::external_tool(config, &release::inferred_binary_sources(root)?, |path| {
             if let Some(bytes) = settings.get(path) {
                 return Ok(Some(bytes.clone()));
             }
@@ -374,7 +374,14 @@ pub(crate) fn prepare(
     }
     let before = read_regular(&root.join(RECORD))?;
     if let Some(bytes) = &before {
-        parse_previous(bytes, &definition, config.profile == "library")?;
+        parse_previous(
+            bytes,
+            &definition,
+            definition
+                .generation_options
+                .iter()
+                .any(|argument| argument == "--tag"),
+        )?;
     }
     let planned = |path: &str| {
         settings.get(path).filter(|_| {

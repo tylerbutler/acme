@@ -1,5 +1,19 @@
 # GitHub release execution and binary assets
 
+## Schema 2 amendment
+
+The owner approved [#374](https://github.com/tylerbutler/acme/issues/374)
+against `430ed943f22c5f8ca967cb2631aa2b99f15ec58f`; the concrete delta is in
+[spec 0035](0035-factory-config-v1.md#schema-2-amendment).
+Cargo-dist selection has no empty backend table, configurable release label
+or automatic-handoff flag. The fixed `release` label coordinates validated
+human-merged release PRs with the native publisher. Preserve authenticated
+current-revision/config checks, external snapshots, protected preparation,
+native publishing settings and all qualification prerequisites.
+Tool-provisioning Mise pins belong to optional toolchain management;
+release retains publishing-setting ownership. Other release variants remain.
+This changes bundled sources only, not installed activation or publication.
+
 **Status: existing release contract, with the owner-approved factory-settings
 amendment tracked in [#281](https://github.com/tylerbutler/acme/issues/281).
 The amendment does not activate or publish releases.**

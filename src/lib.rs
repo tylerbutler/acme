@@ -20,10 +20,12 @@ pub mod labels;
 pub mod manifest;
 pub mod preparation;
 mod presets;
+mod project_inputs;
 mod release;
 pub(crate) mod release_intent;
 pub mod render;
 mod settings;
+mod toolchain;
 
 pub use catalog::{BuiltinModule, ConfigBinding, ModuleAsset, builtin_modules};
 pub use config::{ConfigError, CoordinatorConfig, FactoryConfig};

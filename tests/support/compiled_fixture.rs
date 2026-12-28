@@ -119,7 +119,7 @@ pub fn compile_fixture(
              esac\n\
              exit 90\n",
             root = repository.display(),
-            fixtures = env!("CARGO_MANIFEST_DIR"),
+            fixtures = format_args!("{}/tests/fixtures/source-v2", env!("CARGO_MANIFEST_DIR")),
         ),
     );
     executable(

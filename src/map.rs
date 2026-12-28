@@ -11,19 +11,15 @@ use std::path::Path;
 
 // Use the order of work, not the order in which the planner resolves dependencies.
 const LAYOUT: &[(&str, &str, &str)] = &[
+    ("Tools", "toolchain", "Toolchain"),
     ("Issues", "issue-forms", "Issue forms"),
     ("Issues", "intake", "Intake"),
     ("Issues", "issue-management", "Issue management"),
-    ("Issues", "spec", "Spec"),
     ("Issues", "build_cloud", "Build-cloud"),
-    ("Development", "build_local", "Build-local"),
     ("Development", "ci", "CI"),
-    ("Development", "review", "Review"),
-    ("Development", "holdout", "Holdout"),
     ("Development", "merge", "Merge"),
     ("Release", "release_intent", "Release intent"),
     ("Release", "github-release-execution", "Release"),
-    ("Operations", "ops", "Ops"),
 ];
 
 struct Entry<'a> {
@@ -92,25 +88,10 @@ fn text(
     let color = io::stdout().is_terminal()
         && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
         && std::env::var_os("TERM").is_none_or(|value| value != "dumb");
-    let languages = config
-        .languages
-        .iter()
-        .map(|lang| match lang.as_str() {
-            "rust" => "Rust",
-            "gleam" => "Gleam",
-            other => other,
-        })
-        .collect::<Vec<_>>()
-        .join("/");
-    let profile = if config.profile == "cli" {
-        "CLI"
-    } else {
-        "library"
-    };
     let mut text = format!(
-        "{}  |  {languages} {profile}  |  {}\n{count} module{} enabled in config\n",
+        "{}  |  Acme {}\n{count} module{} enabled in config\n",
         config.repository.escape_default(),
-        config.autonomy.escape_default(),
+        config.version.escape_default(),
         if count == 1 { "" } else { "s" }
     );
     let mut section = "";
@@ -170,7 +151,6 @@ struct Row {
 
 enum Handoff {
     Active,
-    Inactive(&'static str),
     ManualIntent,
     ReleaseRevision,
 }
@@ -193,7 +173,8 @@ impl Row {
             handoff: Handoff::Active,
         };
         match manifest.name.as_str() {
-            "spec" | "merge" => row.actor = Actor::Human,
+            "toolchain" => row.actor = Actor::Automation("Mise"),
+            "merge" => row.actor = Actor::Human,
             "issue-management" => {
                 row.actor = Actor::Copilot;
                 if modules
@@ -212,16 +193,9 @@ impl Row {
                     row.input = format!("{input} by {roles}");
                 }
                 let _ = write!(row.trigger, ": {roles}");
-                row.agent_state(intake.workflow_enabled, intake.staged);
             }
             "build_cloud" => {
-                let build = modules.build_cloud.active().expect("selected build_cloud");
                 row.actor = Actor::Copilot;
-                row.agent_state(build.workflow_enabled, build.staged);
-                if !build.assignment_enabled {
-                    row.pause("Assignment off");
-                    row.trigger.push_str(" (assignment off)");
-                }
             }
             "ci" if modules.ci.management() == CiManagement::Existing => {
                 row.actor = Actor::Automation("Existing CI");
@@ -259,30 +233,10 @@ impl Row {
         Ok(row)
     }
 
-    fn agent_state(&mut self, enabled: bool, staged: bool) {
-        if staged {
-            self.trigger.push_str(" (staged)");
-            self.pause("Staged only");
-        }
-        if !enabled {
-            self.trigger.push_str(" (workflow off)");
-            self.pause("Workflow off");
-        }
-    }
-
-    fn pause(&mut self, reason: &'static str) {
-        self.output = reason.into();
-        self.handoff = Handoff::Inactive(reason);
-    }
-
     fn release(&mut self, modules: &ModulesConfig) {
         match modules.release.implementation().expect("selected release") {
             ReleaseImplementation::CargoDist => {
                 self.actor = Actor::Automation("cargo-dist");
-                if !modules.release.automatic_handoff_enabled() {
-                    self.output.push_str(" off");
-                    self.handoff = Handoff::Inactive("Automatic handoff off");
-                }
             }
             ReleaseImplementation::RustCoordinated => {
                 self.actor = Actor::Automation("Coordinated Rust");

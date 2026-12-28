@@ -183,6 +183,13 @@ fn settings_error(error: SyncError, plan: &settings::Plan) -> SyncError {
     SyncError(lines.join("\n"))
 }
 
+pub(super) fn settings_for_render(
+    config: &FactoryConfig,
+    root: &Path,
+) -> Result<settings::Plan, SyncError> {
+    plan_settings(config, root, &OwnershipInventory::builtin()?, None)
+}
+
 fn plan_settings(
     config: &FactoryConfig,
     root: &Path,
@@ -235,7 +242,6 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     init::validate_config(&config)?;
     let render_plan =
         build_render_plan_for_root(&config, root).map_err(|error| SyncError(error.to_string()))?;
-    let preset = presets::select(&config).map_err(|error| SyncError(error.to_string()))?;
     let root = checked_root(root, "sync")?;
     reject_initialized(&root)?;
     let mut changes = BTreeMap::new();
@@ -245,14 +251,8 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
     if config.modules.release.enabled() {
         crate::release::preflight_with_settings(&config, &root, &settings.after)?;
     }
-    let library_inputs = prepare_init(
-        &config,
-        preset,
-        &root,
-        &bytes,
-        &mut changes,
-        &settings.after,
-    )?;
+    let (preset, library_inputs) =
+        prepare_init(&config, &root, &bytes, &mut changes, &settings.after)?;
     let plan = m2_byte_plan_with_inputs(&render_plan, preset, library_inputs.as_ref())
         .map_err(|error| SyncError(error.to_string()))?;
     let mut report = synchronize_with_inventory(&root, false, changes, plan, &inventory, settings)?;
@@ -274,7 +274,7 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
             == Some(crate::config::ReleaseImplementation::CargoDist)
     {
         report.notes.push(format!(
-            "Cargo-dist config is project-owned except for cargo-dist-version and dispatch-releases. Run `{}`, then `acme sync` with cargo-dist {} installed to validate and record external-file hashes; review the config, generated .github/workflows/release.yml and factory/external-files.json before use. Acme never generates or owns cargo-dist workflows. Generated plan/build jobs inherit contents: write. Disabling automatic_handoff_enabled does not disable direct manual cargo-dist releases or cancel existing runs.",
+            "Cargo-dist config is project-owned except for cargo-dist-version and dispatch-releases. Run `{}`, then `acme sync` with cargo-dist {} installed to validate and record external-file hashes; review the config, generated .github/workflows/release.yml and factory/external-files.json before use. Acme never generates or owns cargo-dist workflows. Generated plan/build jobs inherit contents: write. Disabling Acme integration does not disable direct manual cargo-dist releases or cancel existing runs.",
             crate::release::generate(),
             crate::release::dist_version()
         ));
@@ -343,26 +343,16 @@ fn synchronize_with_inventory(
     let record_path = root.join(RECORD);
     let old_bytes = read_regular(&record_path)?;
     let old = inventory.read_record(old_bytes.as_deref())?;
-    let mut desired = BTreeMap::new();
-    let mut entries = Vec::new();
-    super::validate_byte_outputs(&plan.outputs).map_err(|error| SyncError(error.to_string()))?;
-    for output in plan.outputs {
-        if inventory.current.get(output.path) != Some(&output.module) {
-            return Err(SyncError(format!(
-                "output {} is outside module {}'s current inventory",
-                output.path, output.module
-            )));
-        }
-        let path = output.path.to_owned();
-        entries.push(OwnedFile {
-            module: output.module,
-            path: path.clone(),
-            sha256: hash(&output.contents),
-        });
-        desired.insert(path, output.contents);
-    }
+    let (mut desired, entries) = desired_outputs(plan.outputs, inventory)?;
     for entry in old.entries {
         let before = read_regular(&root.join(&entry.path))?;
+        if entry.module == super::resources::OWNER
+            && entry.path == super::resources::CHOOSER
+            && desired.contains_key(&entry.path)
+            && before.is_none()
+        {
+            return Err(SyncError("chooser ownership handoff requires the recorded regular file; restore it or complete a manual handoff".into()));
+        }
         if let Some(bytes) = &before {
             if hash(bytes) != entry.sha256 {
                 return Err(SyncError(format!("modified owned file: {}", entry.path)));
@@ -440,6 +430,33 @@ fn synchronize_with_inventory(
     Ok(report)
 }
 
+type DesiredOutputs = (BTreeMap<String, Vec<u8>>, Vec<OwnedFile>);
+
+fn desired_outputs(
+    outputs: Vec<super::ByteOutput>,
+    inventory: &OwnershipInventory,
+) -> Result<DesiredOutputs, SyncError> {
+    let mut desired = BTreeMap::new();
+    let mut entries = Vec::new();
+    super::validate_byte_outputs(&outputs).map_err(|error| SyncError(error.to_string()))?;
+    for output in outputs {
+        if inventory.current.get(output.path) != Some(&output.module) {
+            return Err(SyncError(format!(
+                "output {} is outside module {}'s current inventory",
+                output.path, output.module
+            )));
+        }
+        let path = output.path.to_owned();
+        entries.push(OwnedFile {
+            module: output.module,
+            path: path.clone(),
+            sha256: hash(&output.contents),
+        });
+        desired.insert(path, output.contents);
+    }
+    Ok((desired, entries))
+}
+
 fn desired_path_collision(entries: &[OwnedFile], path: &str) -> bool {
     entries.iter().any(|e| e.path.eq_ignore_ascii_case(path))
 }
@@ -510,56 +527,19 @@ fn reject_initialized(root: &Path) -> Result<(), SyncError> {
 
 fn prepare_init(
     config: &FactoryConfig,
-    preset: Preset,
     root: &Path,
     bytes: &[u8],
     changes: &mut BTreeMap<String, Change>,
     settings: &BTreeMap<String, Vec<u8>>,
-) -> Result<Option<LibraryInputs>, SyncError> {
+) -> Result<(Preset, Option<LibraryInputs>), SyncError> {
     crate::release_intent::preflight_with_settings(config, root, settings).map_err(SyncError)?;
-    let library_inputs = if config.modules.ci.enabled() {
-        match preset {
-            Preset::RustCli => {
-                if config.modules.ci.management() == CiManagement::Existing {
-                    presets::preflight_existing_cli_with_settings(root, settings)?;
-                } else {
-                    init::preflight(config, root, settings)?;
-                }
-                None
-            }
-            Preset::RustLibrary => Some(presets::preflight_library_with_settings(root, settings)?),
-            Preset::GleamLibrary => {
-                if config.modules.ci.management() == CiManagement::Generated {
-                    presets::preflight_gleam_generated_with_settings(
-                        root,
-                        config.modules.ci.effective_implementation(),
-                        settings,
-                    )?;
-                } else {
-                    presets::preflight_gleam_with_settings(root, settings)?;
-                }
-                None
-            }
-            Preset::Mixed => {
-                presets::preflight_mixed_with_settings(
-                    root,
-                    &config.languages,
-                    config.modules.ci.management(),
-                    settings,
-                )?;
-                if config.modules.ci.management() == CiManagement::Generated {
-                    presets::preflight_gleam_generated_with_settings(
-                        root,
-                        config.modules.ci.effective_implementation(),
-                        settings,
-                    )?;
-                }
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let (preset, library_inputs) = presets::preflight_ci_with_settings(config, root, settings)?;
+    if config.modules.ci.enabled()
+        && config.modules.ci.management() == CiManagement::Generated
+        && preset == Preset::RustCli
+    {
+        init::preflight(config, root, settings)?;
+    }
     let before = read_regular(&root.join("factory/factory.toml"))?;
     if before.as_deref().is_some_and(|existing| existing != bytes) {
         return Err(SyncError(
@@ -575,7 +555,7 @@ fn prepare_init(
             },
         );
     }
-    Ok(library_inputs)
+    Ok((preset, library_inputs))
 }
 
 fn apply_changes(
@@ -642,10 +622,13 @@ impl OwnershipInventory {
         modules: &[crate::BuiltinModule],
         agents: &[crate::agent_catalog::AgentModuleDefinition],
     ) -> Result<Self, SyncError> {
-        let mut current = super::resources::PATHS
-            .into_iter()
-            .map(|path| (path.to_owned(), super::resources::OWNER.to_owned()))
-            .collect::<Vec<_>>();
+        let mut current = vec![
+            (
+                super::resources::LABELS.into(),
+                super::resources::OWNER.into(),
+            ),
+            (super::resources::CHOOSER.into(), "issue-forms".into()),
+        ];
         let mut retired = Vec::new();
         for module in modules {
             let manifest = module
@@ -694,15 +677,11 @@ impl OwnershipInventory {
         }
         let mut paths = BTreeSet::new();
         for entry in &record.entries {
-            let legacy_factory_owner = self
-                .current
-                .get(&entry.path)
-                .is_some_and(|owner| owner == super::resources::OWNER)
-                && matches!(
-                    (entry.module.as_str(), entry.path.as_str()),
-                    ("labels", super::resources::LABELS)
-                        | ("issue-forms", super::resources::CHOOSER)
-                );
+            let legacy_factory_owner = matches!(
+                (entry.module.as_str(), entry.path.as_str()),
+                ("labels", super::resources::LABELS)
+                    | (super::resources::OWNER, super::resources::CHOOSER)
+            );
             if !legacy_factory_owner
                 && self
                     .current

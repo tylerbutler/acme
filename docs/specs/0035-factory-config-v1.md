@@ -1,4 +1,150 @@
-# Factory configuration v1: one owner per setting
+# Factory configuration: module-local settings
+
+## Schema 2 amendment
+
+The owner approved this concrete amendment and its bounded implementation for
+[#374](https://github.com/tylerbutler/acme/issues/374) in a direct CLI
+plan-approval interaction, against default-branch revision
+`430ed943f22c5f8ca967cb2631aa2b99f15ec58f`. This section supersedes conflicting
+v1 provisions below and in specs 0027, 0033, 0034, 0006, 0026 and 0020.
+Unchanged contracts and historical evidence remain valid. This does not
+authorize release publication, target adoption, remote changes or activation.
+
+### Document and selection
+
+Require `acme.schema_version = 2`, `acme.repository`, `acme.modules` and a
+concrete root `acme.version`. Check the namespace version before decoding
+owned fields. Reject schema 0/1 with manual-migration guidance; there is no
+compatibility reader or automated migration. Preserve foreign root settings,
+strict unknown-field rejection, normalized serialization and raw-document
+Draft 7 schema agreement. Before applicable writes, require the version pin
+to match the running binary.
+
+Remove global `profile`, `languages`, `autonomy`, `solo`, `toolchain`, `budget`,
+`risk` and `bootstrap`, including the toolchain bootstrap escape hatch.
+Human review, human merge and repository safety instructions remain
+invariants, not configurable alternatives. Historical bootstrap evidence
+stays in documentation.
+
+Remove `spec`, `review`, `holdout`, `build_local` and `ops` from the public
+module model and schema. Preserve omission/minimal-disabled selection and
+local validation of complete retained configurations. Disabled modules have
+no active providers, external prerequisites or new outputs.
+The optional coordinator configuration and paused dispatch code are unchanged.
+
+### Native prerequisites and tool management
+
+Validate native project inputs only for their consuming modules. A Rust
+package may have both supported library and binary targets without an
+exclusive global classification. Do not infer publication from a library
+target. Preserve unrelated bounded-support, native publisher and manual
+CI-handoff restrictions.
+
+Add optional `modules.toolchain`, with `enabled` and
+`implementation = "mise"` and no implementation-specific options table.
+Selected manifests define exact tool requirements. Resolve equal versions
+once and reject conflicts with the tool and requesting modules identified.
+Mise management owns supported Changie, Trellis and cargo-dist native pins;
+it does not install tools or provision a GitHub CLI extension.
+Generated Rust CI reads the approved native `rust-toolchain.toml` pin.
+Keep MSRV as a CI test input, not a new primary Rust setting.
+
+With enabled Mise management, require at most one safe regular root
+`mise.toml` or `.mise.toml`. If neither exists and supported pins are needed,
+create `mise.toml` containing only those pins. Preserve unrelated bytes,
+comments, table-form tool options and an existing qualified Trellis alias.
+Reject unsafe/ambiguous files, duplicate aliases and conflicting claims
+before writes.
+
+When management is omitted or disabled, do not edit native pin files.
+Enabled consumers still validate their requirements. Verify formerly owned
+pins against their records, then relinquish only ownership metadata, leaving
+native bytes and comments unchanged. Changed or missing owned pins block
+automatic relinquishment. Transfer valid legacy release-module Mise claims
+to toolchain ownership without deleting or reinserting their assignments.
+Release retains native publication-setting ownership. Ordinary obsolete-key
+handling for enabled management remains bounded to verified owned keys.
+
+### Agents and module graph
+
+Use one engine-settings type for Intake and Build-cloud: Copilot provider,
+inference secret name, a required positive `u32` `max_ai_credits_per_run`,
+and independent optional controller/detection models. Values may differ
+between modules. Preserve literal model and secret-name checks. Remove
+budget enforcement flags and explanatory reason; infer no spending allowance.
+
+Intake keeps role restrictions and declared safe outputs. Build-cloud keeps
+module-level `builder_model`, assignment secret, owner/triggering-owner,
+ready-label and per-issue eligibility checks. Remove staging, duplicate
+workflow/assignment enablement, token-status metadata, fixed repository/PR
+limit inputs and instructional timing input. Keep one repository, one
+draft PR, bounded tasks and read-only agent permissions internally.
+Remove both Acme variable gates from new bundled sources and doctor checks,
+not from installed assets or remote settings.
+
+Remove artificial `approved-spec` capability requirements from Build-cloud
+and issue management. Preserve actual scope, authorization, spec evidence
+and prerequisite checks. Build-cloud declares `blocked`; shared labels
+still coalesce and conflicting definitions fail.
+
+### CI, forms and merge
+
+Generated CI accepts ordered `steps = [{ name = "...", command = "..." }]`
+instead of parallel arrays. Its implementation declares the standard `CI`
+context and established integration binding; no configurable generated
+required-check list remains. Preserve meaningful implementation-local test
+options, project checks and reusable workflows.
+
+Existing CI declares its ordered `checks` once, with existing string/object
+context and integration validation. It has no generated steps, implementation
+options or empty-array placeholders. Do not infer authored job names.
+Merge, rulesets and doctor consume the same declared contexts.
+Remove Merge's `auto_merge` field; human merge remains mandatory.
+Keep approval-count and extra-approval inputs.
+
+Move `blank_issues_enabled` under `modules.issue_forms`. Enabled forms with
+omitted policy produce no chooser file. Disabled/omitted forms produce
+neither forms nor chooser. The chooser belongs to issue forms; migrate the
+known old factory-owned path only after validating recorded bytes.
+
+### Native releases
+
+Changie release intent has no `.changie` table. Remove Acme version-file,
+lock-refresh, prepare-command, missing-hint and version-source inputs.
+Project-owned `.changie.yaml` replacements drive native batching/merging.
+Keep `pr_title_template` at module level for Changie, with its existing
+default and literal `{version}` validation. Trellis titles remain solely in
+native `tools.trellis.release.title_format`; reject an explicit Acme title
+override for that implementation. Preserve meaningful Trellis options.
+
+Required Cargo.lock consistency is fixed validated preparation, not a
+configurable hook. Native replacements never authorize unrelated Cargo
+settings/dependencies, publisher files or ownership-record changes.
+Preserve trusted Git/config inputs and version-only protected-diff checks.
+
+Cargo-dist release selection needs no empty backend table,
+`automatic_handoff_enabled` or configurable `release_label`.
+Use the fixed shared `release` label and validated human-merged-release-PR
+handoff. Keep authenticated current-revision checks, native publisher
+ownership, external snapshots and all publishing prerequisites.
+Other meaningful release variants retain their contracts.
+Disabling Acme integration neither disables native publishing nor cancels runs.
+
+### Bounded delivery and acceptance
+
+Implement the public model, generated schema, directly dependent CLI and
+Python consumers, bundled assets and development fixtures together.
+Tests must cover strict schema parity, independent module/native input
+selection, optional safe Mise ownership, native protected-release behavior
+and current-revision compiled agent evidence. Run `just check`.
+Unavailable compiler/runtime evidence is unverified, not an inferred pass.
+
+Do not modify this repository's installed factory to match unreleased
+sources. After publication, separately approve and perform a released-version
+upgrade. This amendment excludes package.json management, new presets,
+arbitrary hooks/tool installation, dispatch, paid/live tests and target rollout.
+
+## Historical schema 1 proposal
 
 **Proposed contract for [#257](https://github.com/tylerbutler/acme/issues/257).
 Documentation only. This spec does not authorize implementation.** Use

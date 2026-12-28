@@ -5,6 +5,7 @@ use acme::{ConfigError, FactoryConfig};
 use std::fmt::Write;
 
 const FACTORY: &str = include_str!("fixtures/factory-cargo-dist.toml");
+const EXISTING: &str = include_str!("fixtures/factory-v2-no-agents.toml");
 
 #[test]
 fn retired_release_intent_settings_explain_the_migration() {
@@ -24,14 +25,14 @@ fn retired_release_intent_settings_explain_the_migration() {
 }
 
 #[test]
-fn loads_factory_fixture_and_disabled_module_stubs() {
+fn loads_factory_fixture_and_selected_modules() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/factory-cargo-dist.toml"
     );
     let config = FactoryConfig::load(path).expect("fixture should load");
 
-    assert_eq!(config.schema_version, 1);
+    assert_eq!(config.schema_version, 2);
     assert_eq!(config.repository, "tylerbutler/acme");
     assert!(!config.coordinator.automatic_dispatch);
     assert_eq!(config.coordinator.max_active_tasks, 0);
@@ -45,19 +46,14 @@ fn loads_factory_fixture_and_disabled_module_stubs() {
             .inference_token_secret,
         "GH_PAT"
     );
-    assert!(!config.modules.review.enabled());
-    assert!(!config.modules.holdout.enabled());
-    assert!(!config.modules.build_local.enabled());
     assert!(config.modules.release.enabled());
     assert!(config.modules.release_intent.as_ref().unwrap().enabled);
-    assert!(!config.modules.ops.enabled());
 }
 
 #[test]
 fn loads_explicit_coordinator_limits_without_changing_the_fixture_default() {
-    let configured = FACTORY.replace(
-        "[acme.bootstrap]",
-        "[acme.coordinator]\nautomatic_dispatch = true\nmax_active_tasks = 2\nmax_assignments_per_reconciliation = 1\nmax_attempts = 3\n\n[acme.bootstrap]",
+    let configured = format!(
+        "{FACTORY}\n[acme.coordinator]\nautomatic_dispatch = true\nmax_active_tasks = 2\nmax_assignments_per_reconciliation = 1\nmax_attempts = 3\n"
     );
     let config = FactoryConfig::from_toml(&configured).expect("coordinator config should load");
 
@@ -70,7 +66,7 @@ fn loads_explicit_coordinator_limits_without_changing_the_fixture_default() {
 #[test]
 fn configurable_github_settings_are_typed_and_keep_explicit_presence() {
     let input = shared_config::with_settings(
-        include_str!("fixtures/factory-no-release.toml"),
+        EXISTING,
         r#"[acme.github.repository]
 allow_auto_merge = true
 has_wiki = false
@@ -81,22 +77,20 @@ allow_squash_merge = true
 allow_rebase_merge = false
 
 [acme.modules.ci]
-required_checks = [{ context = "CI", integration_id = 15368 }]
+checks = [{ context = "CI", integration_id = 15368 }]
 
 [acme.github.ruleset]
 name = "protected-main"
 required_linear_history = true
 required_review_thread_resolution = false
 bypass_actors = [{ actor_type = "Integration", actor_id = 123, bypass_mode = "pull_request" }]
-
-[acme.bootstrap]"#,
+"#,
     );
     let parsed = FactoryConfig::from_toml(&input).expect("approved GitHub settings should load");
     let serialized = serde_json::to_value(parsed).unwrap();
     assert_eq!(
         serialized["github"],
         serde_json::json!({
-            "issue_forms": {"blank_issues_enabled": false},
             "repository": {
                 "allow_auto_merge": true,
                 "has_wiki": false,
@@ -127,8 +121,7 @@ bypass_actors = [{ actor_type = "Integration", actor_id = 123, bypass_mode = "pu
             .is_none(),
         "omitting the new tables must not change normalized legacy config"
     );
-    let explicitly_empty =
-        without_github.replace("[acme.bootstrap]", "[acme.github]\n\n[acme.bootstrap]");
+    let explicitly_empty = format!("{without_github}\n[acme.github]\n");
     assert_eq!(
         serde_json::to_value(FactoryConfig::from_toml(&explicitly_empty).unwrap()).unwrap()["github"],
         serde_json::json!({}),
@@ -140,22 +133,22 @@ bypass_actors = [{ actor_type = "Integration", actor_id = 123, bypass_mode = "pu
 fn configurable_github_settings_reject_invalid_names_lists_and_actor_values() {
     for settings in [
         r"[acme.modules.ci]
-required_checks = []
+checks = []
 
 [acme.github.ruleset]
 ",
         r#"[acme.modules.ci]
-required_checks = [{ context = "CI" }, { context = "CI", integration_id = 12 }]
+checks = [{ context = "CI" }, { context = "CI", integration_id = 12 }]
 
 [acme.github.ruleset]
 "#,
         r#"[acme.modules.ci]
-required_checks = [{ context = "CI", integration_id = 0 }]
+checks = [{ context = "CI", integration_id = 0 }]
 
 [acme.github.ruleset]
 "#,
         r#"[acme.modules.ci]
-required_checks = [{ context = "CI", integration_id = -1 }]
+checks = [{ context = "CI", integration_id = -1 }]
 
 [acme.github.ruleset]
 "#,
@@ -175,7 +168,7 @@ bypass_actors = [{ actor_type = "Team", actor_id = -1, bypass_mode = "always" }]
         r#"[acme.github.ruleset]
 name = " protected-main""#,
         r#"[acme.modules.ci]
-required_checks = [{ context = "CI " }]
+checks = [{ context = "CI " }]
 
 [acme.github.ruleset]
 "#,
@@ -186,22 +179,17 @@ unknown = true",
         r"[acme.github.repository]
 unknown = true",
     ] {
-        let input = shared_config::with_settings(FACTORY, settings);
+        let input = shared_config::with_settings(EXISTING, settings);
         assert!(
             FactoryConfig::from_toml(&input).is_err(),
             "invalid GitHub config was accepted: {settings}"
         );
     }
 
-    let wrong_order = FACTORY
-        .replace(
-            r#"required_checks = ["CI"]"#,
-            r#"required_checks = ["CI", "external/check"]"#,
-        )
-        .replace(
-            "[acme.bootstrap]",
-            "[acme.github.ruleset]\nrequired_status_checks = [{ context = \"external/check\" }, { context = \"CI\" }]\n\n[acme.bootstrap]",
-        );
+    let wrong_order = format!(
+        "{}\n[acme.github.ruleset]\nrequired_status_checks = [{{ context = \"external/check\" }}, {{ context = \"CI\" }}]\n",
+        EXISTING.replace(r#"checks = ["CI"]"#, r#"checks = ["CI", "external/check"]"#,)
+    );
     assert!(
         FactoryConfig::from_toml(&wrong_order).is_err(),
         "reordered required_status_checks must be rejected"
@@ -218,10 +206,10 @@ fn reports_malformed_toml() {
 
 #[test]
 fn rejects_unsupported_schema_versions() {
-    let input = FACTORY.replace("schema_version = 1", "schema_version = 2");
+    let input = FACTORY.replace("schema_version = 2", "schema_version = 3");
     let error = FactoryConfig::from_toml(&input).expect_err("unknown version should fail");
 
-    assert!(error.to_string().contains("acme.schema_version 2"));
+    assert!(error.to_string().contains("acme.schema_version 3"));
 }
 
 #[test]
@@ -230,30 +218,19 @@ fn rejects_unknown_fields_at_acme_root_and_nested_levels() {
     assert!(FactoryConfig::from_toml(&root_unknown).is_err());
 
     let nested_unknown = FACTORY.replace(
-        "[acme.modules.review]\nenabled = false",
-        "[acme.modules.review]\nenabled = false\nunknown = true",
+        "[acme.modules.issue_forms]\nenabled = true",
+        "[acme.modules.issue_forms]\nenabled = true\nunknown = true",
     );
     assert!(FactoryConfig::from_toml(&nested_unknown).is_err());
 }
 
 #[test]
 fn rejects_wrong_types_and_missing_required_fields() {
-    let wrong_type = FACTORY.replace("solo = true", "solo = \"true\"");
+    let wrong_type = FACTORY.replace("repository = \"tylerbutler/acme\"", "repository = true");
     assert!(FactoryConfig::from_toml(&wrong_type).is_err());
 
     let missing_field = FACTORY.replace("repository = \"tylerbutler/acme\"\n", "");
     assert!(FactoryConfig::from_toml(&missing_field).is_err());
-}
-
-#[test]
-fn rejects_enabled_stub_modules() {
-    let input = FACTORY.replace(
-        "[acme.modules.review]\nenabled = false",
-        "[acme.modules.review]\nenabled = true",
-    );
-    let error = FactoryConfig::from_toml(&input).expect_err("enabled stub should fail");
-
-    assert!(matches!(error, ConfigError::EnabledStubModule("review")));
 }
 
 #[test]
@@ -343,23 +320,34 @@ fn rejects_unknown_fields_at_each_acme_depth_with_document_paths() {
         ("[acme]", "repositroy = true", "acme"),
         ("[acme.modules.ci]", "enabeld = true", "acme.modules.ci"),
         (
-            "[acme.modules.review]",
+            "[acme.modules.build_cloud.engine]",
             "extra = true",
-            "acme.modules.review",
+            "acme.modules.build_cloud.engine",
         ),
         (
-            "[acme.toolchain.acme]",
+            "[acme.modules.toolchain]",
             "extra = true",
-            "acme.toolchain.acme",
+            "acme.modules.toolchain",
         ),
-        ("[acme.bootstrap]", "extra = true", "acme.bootstrap"),
+        (
+            "[acme.modules.issue_forms]",
+            "extra = true",
+            "acme.modules.issue_forms",
+        ),
     ] {
         let input = format!(
             "foreign = 'FOREIGN_SECRET'\n{}",
             FACTORY.replace(header, &format!("{header}\n{field}"))
         );
         let error = FactoryConfig::from_toml(&input).unwrap_err().to_string();
-        assert!(error.contains(path), "{error}");
+        if let Some(parent) = path.strip_suffix(".engine") {
+            assert!(
+                error.contains(parent) && error.contains("in `engine`"),
+                "{error}"
+            );
+        } else {
+            assert!(error.contains(path), "{error}");
+        }
         assert!(error.contains("unknown field"), "{error}");
         assert!(!error.contains("FOREIGN_SECRET"), "{error}");
     }
@@ -374,7 +362,7 @@ fn foreign_versions_cannot_supply_or_override_the_acme_version() {
             version.map_or_else(String::new, |value| format!("schema_version = {value}\n"));
         let input = format!(
             "schema_version = 1\n{}",
-            FACTORY.replace("schema_version = 1\n", &nested)
+            FACTORY.replace("schema_version = 2\n", &nested)
         );
         let error = FactoryConfig::from_toml(&input).unwrap_err().to_string();
         assert!(error.contains("acme"), "{error}");
@@ -442,9 +430,8 @@ fn ruleset_target_ref_and_dismiss_stale_reviews_defaults_and_validation() {
     let default_config = FactoryConfig::from_toml(FACTORY).unwrap();
     assert!(default_config.github.as_ref().unwrap().ruleset.is_none());
 
-    let configured_input = FACTORY.replace(
-        "[acme.bootstrap]",
-        "[acme.github.ruleset]\ntarget_ref = \"~DEFAULT_BRANCH\"\ndismiss_stale_reviews_on_push = false\n\n[acme.bootstrap]",
+    let configured_input = format!(
+        "{FACTORY}\n[acme.github.ruleset]\ntarget_ref = \"~DEFAULT_BRANCH\"\ndismiss_stale_reviews_on_push = false\n"
     );
     let configured = FactoryConfig::from_toml(&configured_input).unwrap();
     let ruleset = configured.github.unwrap().ruleset.unwrap();
@@ -454,10 +441,7 @@ fn ruleset_target_ref_and_dismiss_stale_reviews_defaults_and_validation() {
     );
     assert_eq!(ruleset.dismiss_stale_reviews_on_push, Some(false));
 
-    let empty_ruleset_input = FACTORY.replace(
-        "[acme.bootstrap]",
-        "[acme.github.ruleset]\n\n[acme.bootstrap]",
-    );
+    let empty_ruleset_input = format!("{FACTORY}\n[acme.github.ruleset]\n");
     let empty_ruleset = FactoryConfig::from_toml(&empty_ruleset_input).unwrap();
     let serialized = serde_json::to_value(&empty_ruleset).unwrap();
     let ruleset_obj = serialized["github"]["ruleset"].as_object().unwrap();
@@ -470,10 +454,7 @@ fn ruleset_target_ref_and_dismiss_stale_reviews_defaults_and_validation() {
         "target_ref = \"\"",
         "dismiss_stale_reviews_on_push = \"false\"",
     ] {
-        let input = FACTORY.replace(
-            "[acme.bootstrap]",
-            &format!("[acme.github.ruleset]\n{invalid}\n\n[acme.bootstrap]"),
-        );
+        let input = format!("{FACTORY}\n[acme.github.ruleset]\n{invalid}\n");
         let error = FactoryConfig::from_toml(&input).unwrap_err().to_string();
         assert!(error.contains("acme.github.ruleset"), "{invalid}: {error}");
     }

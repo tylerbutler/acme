@@ -42,36 +42,112 @@ pub static EXTERNAL_TOOL: std::sync::LazyLock<crate::external::ToolDefinition> =
     });
 
 pub fn external_tool(
-    config: &FactoryConfig,
+    _config: &FactoryConfig,
+    binary_sources: &[String],
     mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>, SyncError>,
 ) -> Result<crate::external::ToolDefinition, SyncError> {
     let mut tool = EXTERNAL_TOOL.clone();
-    if config.profile == "library" {
-        let cargo = read("Cargo.toml")?.ok_or_else(|| error("missing Cargo.toml"))?;
-        let cargo: Value = toml::from_str(
-            std::str::from_utf8(&cargo).map_err(|_| error("Cargo.toml must be UTF-8"))?,
-        )
-        .map_err(|_| error("invalid Cargo.toml"))?;
+    let dist = read("dist-workspace.toml")?.ok_or_else(|| error("missing dist-workspace.toml"))?;
+    let dist: Value = toml::from_str(
+        std::str::from_utf8(&dist).map_err(|_| error("dist-workspace.toml must be UTF-8"))?,
+    )
+    .map_err(|_| error("invalid dist-workspace.toml"))?;
+    let dist = dist
+        .get("dist")
+        .and_then(Value::as_table)
+        .ok_or_else(|| error("missing dist table"))?;
+    let cargo = read("Cargo.toml")?.ok_or_else(|| error("missing Cargo.toml"))?;
+    let cargo: Value =
+        toml::from_str(std::str::from_utf8(&cargo).map_err(|_| error("Cargo.toml must be UTF-8"))?)
+            .map_err(|_| error("invalid Cargo.toml"))?;
+    if uses_library_publisher(&cargo, dist, binary_sources, &mut read)? {
         let package = cargo
             .get("package")
             .and_then(Value::as_table)
             .ok_or_else(|| error("requires one root package"))?;
         let tag = package_tag(package, true)?;
-        let dist =
-            read("dist-workspace.toml")?.ok_or_else(|| error("missing dist-workspace.toml"))?;
-        let dist: Value = toml::from_str(
-            std::str::from_utf8(&dist).map_err(|_| error("dist-workspace.toml must be UTF-8"))?,
-        )
-        .map_err(|_| error("invalid dist-workspace.toml"))?;
-        let dist = dist
-            .get("dist")
-            .and_then(Value::as_table)
-            .ok_or_else(|| error("missing dist table"))?;
         tool.generation_options.extend(["--tag".into(), tag]);
         tool.inputs.push(library_publisher(dist)?);
         tool.inputs.sort();
     }
     Ok(tool)
+}
+
+fn uses_library_publisher(
+    cargo: &Value,
+    dist: &toml::Table,
+    binary_sources: &[String],
+    mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>, SyncError>,
+) -> Result<bool, SyncError> {
+    if !dist
+        .get("publish-jobs")
+        .and_then(Value::as_array)
+        .is_some_and(|jobs| {
+            jobs.iter()
+                .any(|job| job.as_str().is_some_and(|job| job.starts_with("./")))
+        })
+    {
+        return Ok(false);
+    }
+    let package = cargo
+        .get("package")
+        .and_then(Value::as_table)
+        .ok_or_else(|| error("requires one root package"))?;
+    let has_library = cargo.get("lib").is_some()
+        || package.get("autolib").and_then(Value::as_bool) != Some(false)
+            && read("src/lib.rs")?.is_some();
+    let mut has_binaries = cargo
+        .get("bin")
+        .is_some_and(|bins| bins.as_array().is_none_or(|bins| !bins.is_empty()))
+        || package.get("autobins").and_then(Value::as_bool) != Some(false)
+            && read("src/main.rs")?.is_some();
+    if !has_binaries && package.get("autobins").and_then(Value::as_bool) != Some(false) {
+        for path in binary_sources {
+            if is_inferred_binary_source(path) && read(path)?.is_some() {
+                has_binaries = true;
+                break;
+            }
+        }
+    }
+    Ok(has_library && !has_binaries)
+}
+
+pub fn is_inferred_binary_source(path: &str) -> bool {
+    let Some(path) = path.strip_prefix("src/bin/") else {
+        return false;
+    };
+    match path.split('/').collect::<Vec<_>>().as_slice() {
+        [name] => Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension == "rs"),
+        [name, "main.rs"] => !name.is_empty(),
+        _ => false,
+    }
+}
+
+pub fn inferred_binary_sources(root: &Path) -> Result<Vec<String>, SyncError> {
+    let mut sources = Vec::new();
+    for path in crate::presets::directory_entries(&root.join("src/bin"))? {
+        let source = if path.is_dir() {
+            path.join("main.rs")
+        } else {
+            path
+        };
+        let relative = source
+            .strip_prefix(root)
+            .ok()
+            .and_then(|path| {
+                path.iter()
+                    .map(|part| part.to_str())
+                    .collect::<Option<Vec<_>>>()
+            })
+            .ok_or_else(|| error("binary source paths must be relative UTF-8"))?
+            .join("/");
+        if is_inferred_binary_source(&relative) && read_regular(&source)?.is_some() {
+            sources.push(relative);
+        }
+    }
+    Ok(sources)
 }
 
 pub fn package_tag(package: &toml::Table, library: bool) -> Result<String, SyncError> {
@@ -198,7 +274,7 @@ pub struct DistIntegration {
     pub publisher: Option<String>,
 }
 
-pub fn effective_dist(config: &FactoryConfig, root: &Path) -> Result<DistIntegration, SyncError> {
+pub fn effective_dist(_config: &FactoryConfig, root: &Path) -> Result<DistIntegration, SyncError> {
     let inputs = Inputs {
         root,
         settings: &BTreeMap::new(),
@@ -209,7 +285,10 @@ pub fn effective_dist(config: &FactoryConfig, root: &Path) -> Result<DistIntegra
         .and_then(|value| value.get("metadata"))
         .and_then(|value| value.get("dist"));
     let (source, table) = existing_dist_table(&inputs, metadata)?;
-    let library = config.profile == "library";
+    let library =
+        uses_library_publisher(&cargo, &table, &inferred_binary_sources(root)?, |path| {
+            read_regular(&root.join(path))
+        })?;
     validate_dist(&table, library).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
@@ -281,7 +360,12 @@ pub fn preflight_with_settings(
     validate_dist_profile(&cargo)?;
     let metadata = package.get("metadata").and_then(|value| value.get("dist"));
     let (source, effective) = existing_dist_table(&inputs, metadata)?;
-    let library = config.profile == "library";
+    let library = uses_library_publisher(
+        &cargo,
+        &effective,
+        &inferred_binary_sources(&root)?,
+        |path| read_regular(&root.join(path)),
+    )?;
     validate_dist(&effective, library).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
@@ -308,6 +392,8 @@ pub fn preflight_with_settings(
         {
             return Err(error("library publisher must be nonempty"));
         }
+    } else {
+        crate::presets::preflight_existing_cli_with_settings(&root, settings)?;
     }
     if package.get("publish") == Some(&Value::Boolean(false))
         && effective.get("dist").and_then(Value::as_bool) != Some(true)
@@ -856,4 +942,37 @@ fn overlapping_publishers(root: &Path) -> Result<(), SyncError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_definition_uses_captured_inferred_binary_inputs() {
+        let config =
+            FactoryConfig::from_toml(include_str!("../tests/fixtures/factory-v2-no-agents.toml"))
+                .unwrap();
+        for target in ["src/bin/tool.rs", "src/bin/tool/main.rs"] {
+            let files = BTreeMap::from([
+                (
+                    "Cargo.toml",
+                    b"[package]\nname = \"demo\"\nversion = \"1.2.3\"\n".to_vec(),
+                ),
+                ("src/lib.rs", b"pub fn answer() -> u32 { 42 }\n".to_vec()),
+                (target, b"fn main() {}\n".to_vec()),
+                (
+                    "dist-workspace.toml",
+                    b"[dist]\npublish-jobs = [\"./project-publisher\"]\n".to_vec(),
+                ),
+            ]);
+            let sources = files
+                .keys()
+                .map(|path| (*path).to_owned())
+                .collect::<Vec<_>>();
+            let tool =
+                external_tool(&config, &sources, |path| Ok(files.get(path).cloned())).unwrap();
+            assert_eq!(tool.generation_options, ["generate", "--mode", "ci"]);
+        }
+    }
 }

@@ -42,10 +42,11 @@ impl Drop for TempProject {
 
 fn base_factory() -> String {
     let mut doc: toml::Value = toml::from_str(FACTORY).expect("factory fixture should parse");
-    doc["acme"]["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
+    doc["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
     doc["acme"]["modules"]["intake"]["enabled"] = false.into();
-    doc["acme"]["modules"]["spec"]["enabled"] = false.into();
     doc["acme"]["modules"]["build_cloud"]["enabled"] = false.into();
+    doc["acme"]["modules"]["ci"]["enabled"] = false.into();
+    doc["acme"]["modules"]["merge"]["enabled"] = false.into();
     toml::to_string(&doc).expect("factory fixture should serialize")
 }
 
@@ -57,10 +58,6 @@ fn changie_config(enabled: bool, runner: &str) -> String {
 enabled = {enabled}
 implementation = \"changie\"
 runs_on = \"{runner}\"
-
-[acme.modules.release_intent.changie]
-version_files = [\"Cargo.toml:package.version\"]
-update_cargo_lock = false
 ",
         base_factory()
     )
@@ -99,6 +96,12 @@ fn render(config_text: &str, root: &Path, destination: &Path) -> Result<(), Stri
         .map_err(|error| error.to_string())
 }
 
+fn unmanaged(config_text: &str) -> String {
+    let mut document: toml::Value = toml::from_str(config_text).unwrap();
+    document["acme"]["modules"]["toolchain"]["enabled"] = false.into();
+    toml::to_string(&document).unwrap()
+}
+
 fn sync(config_text: &str, root: &Path, check: bool) -> Result<acme::render::SyncReport, String> {
     let config = FactoryConfig::from_toml(config_text).map_err(|error| error.to_string())?;
     acme::render::sync_repository(&config, root, check).map_err(|error| error.to_string())
@@ -107,11 +110,20 @@ fn sync(config_text: &str, root: &Path, check: bool) -> Result<acme::render::Syn
 fn changie_project(project: &TempProject, mise_name: &str, mise_contents: &str) {
     project.write(
         ".changie.yaml",
-        "changesDir: .changes\nunreleasedDir: unreleased\n",
+        "changesDir: .changes\nunreleasedDir: unreleased\nreplacements:\n  - path: Cargo.toml\n    find: '(?m)^version = \"[^\"]*\"'\n    replace: 'version = \"{{.VersionNoPrefix}}\"'\n",
     );
     project.write(
         "Cargo.toml",
-        "[package]\nname = \"fixture\"\nversion = \"1.0.0\"\n",
+        "[package]\nname = \"fixture\"\nversion = \"1.0.0\"\nedition = \"2024\"\nrust-version = \"1.88\"\n",
+    );
+    project.write(
+        "Cargo.lock",
+        "version=4\n[[package]]\nname='fixture'\nversion='1.0.0'\n",
+    );
+    project.write("src/main.rs", "fn main() {}\n");
+    project.write(
+        "rust-toolchain.toml",
+        "[toolchain]\nchannel='1.88'\ncomponents=['rustfmt','clippy']\n",
     );
     project.write(mise_name, mise_contents);
 }
@@ -541,24 +553,15 @@ fn release_intent_accepts_changie_with_each_supported_runner() {
 }
 
 #[test]
-fn changie_handoff_rejects_comma_labels_only_for_the_enabled_composition() {
-    for (intent_enabled, publisher_enabled, label, valid) in [
-        (true, true, "release, reviewed", false),
-        (true, false, "release, reviewed", true),
-        (false, true, "release, reviewed", true),
-        (true, true, "release: reviewed", true),
-    ] {
+fn changie_handoff_rejects_retired_label_configuration() {
+    for (intent_enabled, publisher_enabled) in [(true, true), (true, false), (false, true)] {
         let input = changie_config(intent_enabled, "ubuntu-24.04").replace(
             "[acme.modules.release]\nenabled = false",
             &format!(
-                "[acme.modules.release]\nenabled = {publisher_enabled}\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"{label}\""
+                "[acme.modules.release]\nenabled = {publisher_enabled}\nimplementation = \"cargo_dist\"\nrelease_label = \"release, reviewed\""
             ),
         );
-        assert_eq!(
-            FactoryConfig::from_toml(&input).is_ok(),
-            valid,
-            "unexpected composition validation for {label:?}"
-        );
+        assert!(FactoryConfig::from_toml(&input).is_err());
         assert_schema_matches_parser(&input);
     }
 }
@@ -574,14 +577,21 @@ fn cargo_dist_changie_project() -> (TempProject, String) {
         "Cargo.lock",
         "version = 4\n[[package]]\nname = \"fixture\"\nversion = \"1.0.0\"\n",
     );
-    project.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.85\"\n");
+    project.write(
+        "rust-toolchain.toml",
+        "[toolchain]\nchannel = \"1.85\"\ncomponents = [\"rustfmt\", \"clippy\"]\n",
+    );
     project.write("src/main.rs", "fn main() {}\n");
     project.write("LICENSE", "Reviewed license\n");
     project.write("CHANGELOG.md", "# Changelog\n\n## 1.0.0\n\nChanges.\n");
     let document = changie_config(true, "ubuntu-24.04").replace(
         "[acme.modules.release]\nenabled = false",
-        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\nrelease_label = \"release: reviewed\"",
+        "[acme.modules.release]\nenabled = true\nimplementation = \"cargo_dist\"",
     );
+    let mut document: toml::Value = toml::from_str(&document).unwrap();
+    document["acme"]["modules"]["ci"]["enabled"] = true.into();
+    document["acme"]["modules"]["merge"]["enabled"] = true.into();
+    let document = toml::to_string(&document).unwrap();
     project.write(
         "dist-workspace.toml",
         include_str!("../modules/github-release-execution/assets/dist-workspace.toml"),
@@ -590,13 +600,33 @@ fn cargo_dist_changie_project() -> (TempProject, String) {
 }
 
 #[test]
-fn changie_handoff_uses_the_selected_publishers_literal_release_label() {
+fn changie_handoff_uses_the_fixed_release_label() {
     let (project, document) = cargo_dist_changie_project();
     let destination = project.0.join("rendered");
     render(&document, &project.0, &destination).unwrap();
     let workflow =
         fs::read_to_string(destination.join(".github/workflows/release-intent.yml")).unwrap();
-    assert!(workflow.contains("labels: \"release: reviewed\""));
+    assert!(workflow.contains("labels: release"));
+}
+
+#[test]
+fn managed_mise_can_render_before_native_pin_creation() {
+    let project = TempProject::new();
+    project.write(".changie.yaml", "changesDir: .changes\n");
+    render(
+        &changie_config(true, "ubuntu-24.04"),
+        &project.0,
+        &project.0.join("out"),
+    )
+    .unwrap();
+    assert!(
+        project
+            .0
+            .join("out/.github/workflows/release-intent.yml")
+            .is_file()
+    );
+    assert!(!project.0.join("mise.toml").exists());
+    assert!(!project.0.join("factory/managed-files.json").exists());
 }
 
 #[cfg(unix)]
@@ -665,76 +695,37 @@ fn run_post_batch(
 
 #[cfg(unix)]
 #[test]
-fn cargo_dist_post_batch_records_snapshot_after_lock_and_project_preparation() {
-    for update_lock in [false, true] {
-        for project_command in [None, Some("printf 'project\\n' >> \"$ORDER\"")] {
-            let (project, mut document) = cargo_dist_changie_project();
-            if update_lock {
-                document =
-                    document.replace("update_cargo_lock = false", "update_cargo_lock = true");
-            }
-            if let Some(command) = project_command {
-                writeln!(
-                    document,
-                    "\nprepare_command = {}",
-                    serde_json::to_string(command).unwrap()
-                )
-                .unwrap();
-            }
-            let out = project.0.join("out");
-            render(&document, &project.0, &out).unwrap();
-            let workflow =
-                fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
-            let result = run_post_batch(&project, &workflow, false, None, &[]);
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-            let mut expected = String::new();
-            if update_lock {
-                expected.push_str("lock\n");
-            }
-            if project_command.is_some() {
-                expected.push_str("project\n");
-            }
-            expected.push_str("snapshot\n");
-            assert_eq!(
-                fs::read_to_string(project.0.join("order")).unwrap(),
-                expected
-            );
-        }
-    }
+fn cargo_dist_post_batch_records_snapshot_after_fixed_lock_refresh() {
+    let (project, document) = cargo_dist_changie_project();
+    let out = project.0.join("out");
+    render(&document, &project.0, &out).unwrap();
+    let workflow = fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
+    let result = run_post_batch(&project, &workflow, false, None, &[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(project.0.join("order")).unwrap(),
+        "lock\nsnapshot\n"
+    );
 }
 
 #[cfg(unix)]
 #[test]
 fn cargo_dist_post_batch_stops_before_snapshot_when_native_preparation_fails() {
-    for (command, fail_lock) in [
-        ("printf 'project\\n' >> \"$ORDER\" || true", true),
-        ("printf 'project\\n' >> \"$ORDER\"; exit 23", false),
-        ("set -e; false; printf 'continued\\n' >> \"$ORDER\"", false),
-        ("false; printf 'continued\\n' >> \"$ORDER\"", false),
-        ("false | cat; printf 'continued\\n' >> \"$ORDER\"", false),
-    ] {
-        let (project, document) = cargo_dist_changie_project();
-        let document = format!(
-            "{}\nprepare_command = {}\n",
-            document.replace("update_cargo_lock = false", "update_cargo_lock = true"),
-            serde_json::to_string(command).unwrap(),
-        );
-        let out = project.0.join("out");
-        render(&document, &project.0, &out).unwrap();
-        let workflow =
-            fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
-        let result = run_post_batch(&project, &workflow, fail_lock, None, &[]);
-        assert!(!result.status.success());
-        let order = fs::read_to_string(project.0.join("order")).unwrap_or_default();
-        assert!(!order.contains("snapshot"));
-        if fail_lock {
-            assert!(order.is_empty());
-        }
-    }
+    let (project, document) = cargo_dist_changie_project();
+    let out = project.0.join("out");
+    render(&document, &project.0, &out).unwrap();
+    let workflow = fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
+    let result = run_post_batch(&project, &workflow, true, None, &[]);
+    assert!(!result.status.success());
+    assert!(
+        fs::read_to_string(project.0.join("order"))
+            .unwrap_or_default()
+            .is_empty()
+    );
 }
 
 #[cfg(unix)]
@@ -882,12 +873,14 @@ fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
 }
 
 #[test]
-fn cargo_dist_snapshot_preparation_requires_a_concrete_nonbootstrap_acme_pin() {
+fn cargo_dist_snapshot_preparation_requires_the_running_acme_pin() {
     let (project, document) = cargo_dist_changie_project();
-    let document = document.replace("bootstrap = false", "bootstrap = true");
+    let mut document: toml::Value = toml::from_str(&document).unwrap();
+    document["acme"]["version"] = "0.0.1".into();
+    let document = toml::to_string(&document).unwrap();
     let out = project.0.join("out");
     let failure = render(&document, &project.0, &out).unwrap_err();
-    assert!(failure.contains("concrete"), "{failure}");
+    assert!(failure.contains("acme.version"), "{failure}");
     assert!(!out.exists());
 }
 
@@ -946,11 +939,8 @@ fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
             assert!(!workflow.ends_with("\n\n"));
             assert_workflow_pins(&workflow);
             if path == ".github/workflows/release-intent.yml" {
-                assert_eq!(
-                    literal_block_scalar(&workflow, "version-files").as_deref(),
-                    Some("Cargo.toml:package.version\n"),
-                    "literal YAML block must contain the raw version-file entry"
-                );
+                assert!(!workflow.contains("version-files:"));
+                assert!(workflow.contains("pr-title-template:"));
             }
         }
         assert!(
@@ -1151,6 +1141,7 @@ fn trellis_render_resolves_tools_from_trusted_mise_before_pr_checkout() {
 #[test]
 fn changie_preflight_does_not_suggest_init_for_existing_config_or_missing_version_file() {
     let project = TempProject::new();
+    project.write("mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
     let config = changie_config(true, "ubuntu-24.04");
     let output = project.0.join("output");
     let check_error = |expected: &str| {
@@ -1161,11 +1152,11 @@ fn changie_preflight_does_not_suggest_init_for_existing_config_or_missing_versio
     };
 
     project.write(".changie.yaml", " \n");
-    check_error(".changie.yaml must not be empty");
+    check_error("native Changie YAML mapping");
     project.write(".changie.yaml", [0xff]);
-    check_error(".changie.yaml must be valid UTF-8");
-    project.write(".changie.yaml", "changesDir: .changes\n");
-    check_error("missing required regular file Cargo.toml");
+    check_error("native Changie YAML mapping");
+    project.write(".changie.yaml", "changesDir: .changes\nreplacements:\n  - path: Cargo.toml\n    find: version\n    replace: '{{.Version}}'\n");
+    check_error("missing native replacement file Cargo.toml");
 
     #[cfg(unix)]
     {
@@ -1210,18 +1201,22 @@ fn preflight_rejects_hostile_or_ambiguous_mise_files_before_render_writes() {
             _ => unreachable!(),
         }
         let output = project.0.join("output");
-        let error = render(&changie_config(true, "ubuntu-24.04"), &project.0, &output)
-            .expect_err(&format!("accepted {mise_state} mise config"));
+        let error = render(
+            &unmanaged(&changie_config(true, "ubuntu-24.04")),
+            &project.0,
+            &output,
+        )
+        .expect_err(&format!("accepted {mise_state} mise config"));
         assert!(
             !output.exists(),
             "wrote output for {mise_state} mise config"
         );
         let expected = match mise_state {
-            "missing" => "expected exactly one root mise.toml or .mise.toml",
+            "missing" => "one regular root mise.toml or .mise.toml",
             "ambiguous" => "both root mise.toml and .mise.toml",
             "symlink" => "symlink",
             "invalid-utf8" | "invalid-toml" => "valid UTF-8 TOML",
-            "moving" => "exact pinned version",
+            "moving" => "selected module requirement",
             _ => unreachable!(),
         };
         assert!(
@@ -1234,14 +1229,17 @@ fn preflight_rejects_hostile_or_ambiguous_mise_files_before_render_writes() {
 #[test]
 fn trellis_preflight_rejects_moving_versions_invalid_toml_and_ambiguous_aliases() {
     for (mise, expected) in [
-        ("[tools]\ntrellis = \"latest\"\n", "exact pinned version"),
+        (
+            "[tools]\ntrellis = \"latest\"\n",
+            "selected module requirement",
+        ),
         (
             "[tools]\ntrellis = \"1.8.2\"\n\"github:tylerbutler/trellis\" = \"1.8.2\"\n",
             "must not define both",
         ),
         (
             "[tools]\ntrellis = { version = 1.8 }\n",
-            "exact pinned version",
+            "selected module requirement",
         ),
         ("[tools\n trellis = \"1.8.2\"\n", "valid UTF-8 TOML"),
     ] {
@@ -1249,7 +1247,7 @@ fn trellis_preflight_rejects_moving_versions_invalid_toml_and_ambiguous_aliases(
         project.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
         project.write(".mise.toml", mise);
         let output = project.0.join("output");
-        let error = render(&trellis_config(), &project.0, &output)
+        let error = render(&unmanaged(&trellis_config()), &project.0, &output)
             .expect_err("unsafe Trellis mise config should be rejected");
         assert!(!output.exists());
         assert!(
@@ -1285,7 +1283,7 @@ fn preflight_accepts_only_the_selected_manifest_version() {
         );
         let changie_output = changie.0.join("changie-output");
         let changie_result = render(
-            &changie_config(true, "ubuntu-24.04"),
+            &unmanaged(&changie_config(true, "ubuntu-24.04")),
             &changie.0,
             &changie_output,
         );
@@ -1305,7 +1303,7 @@ fn preflight_accepts_only_the_selected_manifest_version() {
         trellis.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
         trellis.write("mise.toml", format!("[tools]\ntrellis = \"{version}\"\n"));
         let trellis_output = trellis.0.join("trellis-output");
-        let trellis_result = render(&trellis_config(), &trellis.0, &trellis_output);
+        let trellis_result = render(&unmanaged(&trellis_config()), &trellis.0, &trellis_output);
         let expected_trellis = matches!(version, "1.9.0" | "v1.9.0");
         assert_eq!(
             trellis_result.is_ok(),
@@ -1518,10 +1516,6 @@ fn release_intent_accepts_trellis_with_its_defaulted_fields() {
 #[test]
 fn release_intent_rejects_mismatched_and_unsafe_configuration() {
     let changie = changie_config(true, "ubuntu-24.04");
-    let missing_definition = changie
-        .split("[acme.modules.release_intent.changie]")
-        .next()
-        .unwrap();
     let mismatched_definition = changie.replace(
         "implementation = \"changie\"",
         "implementation = \"trellis\"",
@@ -1543,20 +1537,11 @@ release_mode = \"hex\"
             "implementation = \"changie\"",
             "implementation = \"changie\"\napp_id_secret = \"not-a-secret-name\"",
         ),
-        changie.replace(
-            "version_files = [\"Cargo.toml:package.version\"]",
-            "version_files = [\"../Cargo.toml:package.version\"]",
-        ),
-        changie.replace(
-            "version_files = [\"Cargo.toml:package.version\"]",
-            "version_files = []",
-        ),
-        changie.replace(
-            "version_files = [\"Cargo.toml:package.version\"]",
-            "version_files = [\"Cargo.toml:package.version\"]\nversion_source = \"latest\"",
-        ),
+        changie.replace("implementation = \"changie\"", "implementation = \"changie\"\nversion_files = [\"Cargo.toml:package.version\"]"),
+        changie.replace("implementation = \"changie\"", "implementation = \"changie\"\nprepare_command = \"cargo update\""),
+        changie.replace("implementation = \"changie\"", "implementation = \"changie\"\nversion_source = \"mise\""),
         changie.replace("implementation = \"changie\"", "implementation = \"unknown\""),
-        missing_definition.to_owned(),
+        format!("{changie}\n[acme.modules.release_intent.changie]\n"),
         mismatched_definition,
         both_definitions,
         trellis_config().replace(
@@ -1571,26 +1556,9 @@ release_mode = \"hex\"
             "release_mode = \"hex\"",
             "release_mode = \"hex\"\nversion_source = \"latest\"",
         ),
-        changie.replace(
-            "version_files = [\"Cargo.toml:package.version\"]",
-            "version_files = [\"Cargo.yaml:package.version\"]",
-        ),
-        changie.replace(
-            "version_files = [\"Cargo.toml:package.version\"]",
-            "version_files = [\"Cargo.toml:package.version\"]\npr_title_template = \"Release {branch}\"",
-        ),
-        changie.replace(
-            "version_files = [\"Cargo.toml:package.version\"]",
-            "version_files = [\"Cargo.toml:package.version\"]\nmissing_entry_hint = \"line\\nnext\"",
-        ),
-        changie.replace(
-            "version_files = [\"Cargo.toml:package.version\"]",
-            "version_files = [\"Cargo.toml:package.version\"]\nmissing_entry_hint = \"${{ secrets.RELEASE_APP_PRIVATE_KEY }}\"",
-        ),
-        changie.replace(
-            "version_files = [\"Cargo.toml:package.version\"]",
-            "version_files = [\"Cargo.toml:package.version\"]\npr_title_template = \"Release ${{ secrets.RELEASE_APP_PRIVATE_KEY }} {version}\"",
-        ),
+        changie.replace("implementation = \"changie\"", "implementation = \"changie\"\npr_title_template = \"Release {branch}\""),
+        changie.replace("implementation = \"changie\"", "implementation = \"changie\"\nmissing_entry_hint = \"Add entry\""),
+        changie.replace("implementation = \"changie\"", "implementation = \"changie\"\npr_title_template = \"Release ${{ secrets.RELEASE_APP_PRIVATE_KEY }} {version}\""),
         trellis_config().replace(
             "release_mode = \"hex\"",
             "release_mode = \"hex\"\nbase_branch = \"main-${{ github.ref_name }}\"",
@@ -1620,8 +1588,8 @@ release_mode = \"hex\"
 #[test]
 fn release_intent_rejects_empty_title_template_and_at_branch() {
     let empty_title = changie_config(true, "ubuntu-24.04").replace(
-        "version_files = [\"Cargo.toml:package.version\"]",
-        "version_files = [\"Cargo.toml:package.version\"]\npr_title_template = \"\"",
+        "implementation = \"changie\"",
+        "implementation = \"changie\"\npr_title_template = \"\"",
     );
     let at_branch = trellis_config().replace(
         "release_mode = \"hex\"",
@@ -1655,8 +1623,7 @@ fn omitted_and_retained_disabled_release_intent_preserve_selection_and_settings(
 
 #[test]
 fn changie_lock_refresh_renders_fixed_command_and_requires_pinned_toolchain() {
-    let config = changie_config(true, "ubuntu-24.04")
-        .replace("update_cargo_lock = false", "update_cargo_lock = true");
+    let config = changie_config(true, "ubuntu-24.04");
 
     let missing_toolchain = TempProject::new();
     changie_project(
@@ -1664,6 +1631,7 @@ fn changie_lock_refresh_renders_fixed_command_and_requires_pinned_toolchain() {
         "mise.toml",
         "[tools]\nchangie = \"1.27.0\"\n",
     );
+    fs::remove_file(missing_toolchain.0.join("rust-toolchain.toml")).unwrap();
     let error = render(
         &config,
         &missing_toolchain.0,
@@ -1693,7 +1661,8 @@ fn changie_lock_refresh_renders_fixed_command_and_requires_pinned_toolchain() {
     let out = valid.0.join("out");
     render(&config, &valid.0, &out).expect("valid lock-refresh prerequisites should render");
     let release = fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
-    assert!(release.contains("post-batch-command: cargo update --workspace"));
+    assert!(release.contains("post-batch-command:"));
+    assert!(release.contains("cargo update --workspace"));
     assert!(!release.ends_with("\n\n"));
 }
 
@@ -1759,7 +1728,7 @@ fn sticky_comment_builders_handle_failures_and_escape_untrusted_text() {
         "<script>@evil</script> [link](https://example.com)",
     );
     assert!(needs_entry.contains("A changelog entry is required"));
-    assert!(needs_entry.contains("@\u{200b}team"));
+    assert!(!needs_entry.contains("Ping"));
     assert!(needs_entry.contains("@\u{200b}evil"));
     assert!(needs_entry.contains("&lt;script&gt;"));
     assert!(!needs_entry.contains("<script>"));
@@ -1815,17 +1784,11 @@ fn doctor_paginated_secrets_decoupled_workflows_and_library_preset() {
     let prerequisites = check_doctor(&report, "local.release-intent.prerequisites");
     assert!(!prerequisites.passed);
     let message = &prerequisites.observed;
-    let (warning, action) = message.split_once("changie init").expect(message);
     assert!(
-        warning.contains("missing required regular file .changie.yaml"),
+        message.contains("missing required regular file .changie.yaml"),
         "{message}"
     );
-    assert!(warning.contains("Back up"), "{message}");
-    assert!(warning.contains("CHANGELOG.md"), "{message}");
-    assert!(warning.contains("overwrite"), "{message}");
-    assert!(warning.contains("even without --force"), "{message}");
-    assert!(action.contains("project root"), "{message}");
-    assert!(action.contains("retry"), "{message}");
+    assert!(!message.contains("changie init"));
     assert!(check_doctor(&report, "local.release-intent.changelog-workflow").passed);
     assert!(check_doctor(&report, "local.release-intent.release-workflow").passed);
     assert!(check_doctor(&report, "github.release-intent.secret.app-id").passed);
@@ -1847,6 +1810,7 @@ fn doctor_paginated_secrets_decoupled_workflows_and_library_preset() {
         "version = 4\n\n[[package]]\nname = \"demo-lib\"\nversion = \"0.1.0\"\n",
     );
     library_project.write("src/lib.rs", "pub fn demo() {}\n");
+    fs::remove_file(library_project.0.join("src/main.rs")).unwrap();
     library_project.write(
         "rust-toolchain.toml",
         "[toolchain]\nchannel = \"1.85.0\"\ncomponents = [\"rustfmt\", \"clippy\"]\n",
@@ -1854,10 +1818,12 @@ fn doctor_paginated_secrets_decoupled_workflows_and_library_preset() {
     let mut library_doc: toml::Value =
         toml::from_str(&changie_config(true, "ubuntu-24.04")).unwrap();
     let acme_table = library_doc["acme"].as_table_mut().unwrap();
-    acme_table.insert("profile".into(), toml::Value::String("library".into()));
+    let ci_table = acme_table["modules"]["ci"].as_table_mut().unwrap();
+    ci_table.insert("enabled".into(), true.into());
+    acme_table["modules"]["merge"]["enabled"] = true.into();
     let ci_table = acme_table["modules"]["ci"].as_table_mut().unwrap();
     ci_table.insert(
-        "commands".into(),
+        "steps".into(),
         toml::Value::Array(
             [
                 "cargo fmt --all -- --check",
@@ -1866,17 +1832,14 @@ fn doctor_paginated_secrets_decoupled_workflows_and_library_preset() {
                 "cargo doc --locked --no-deps --all-features",
             ]
             .into_iter()
-            .map(|item| toml::Value::String(item.into()))
+            .enumerate()
+            .map(|(index, command)| {
+                toml::Value::Table(toml::Table::from_iter([
+                    ("name".into(), format!("Check {index}").into()),
+                    ("command".into(), command.into()),
+                ]))
+            })
             .collect(),
-        ),
-    );
-    ci_table.insert(
-        "step_names".into(),
-        toml::Value::Array(
-            ["Format", "Clippy", "Test", "Docs"]
-                .into_iter()
-                .map(|item| toml::Value::String(item.into()))
-                .collect(),
         ),
     );
     let library_config = toml::to_string(&library_doc).unwrap();

@@ -54,7 +54,7 @@ def render_release_helper(
         full = repo_dir / rel
         full.parent.mkdir(parents=True, exist_ok=True)
         full.write_text(content, encoding="utf-8")
-    config_path = base / "factory.toml"
+    config_path = repo_dir / "factory.toml"
     config_path.write_text(config_toml, encoding="utf-8")
     subprocess.run(
         [
@@ -125,7 +125,7 @@ class FakeHexAdapter:
 
 
 FACTORY = (ROOT / "tests/fixtures/factory-no-release.toml").read_text(encoding="utf-8")
-FIXTURE_PIN = tomllib.loads(FACTORY)["acme"]["toolchain"]["acme"]["version"]
+FIXTURE_PIN = tomllib.loads(FACTORY)["acme"]["version"]
 with (ROOT / "Cargo.toml").open("rb") as manifest:
     PACKAGE_VERSION = tomllib.load(manifest)["package"]["version"]
 BASE_FACTORY = FACTORY.replace(
@@ -151,7 +151,8 @@ class CoordinatedApprovalTests(unittest.TestCase):
             "Cargo.toml": '[package]\nname = "demo"\nversion = "0.5.0"\n'
                           '[profile.dist]\ninherits = "release"\n',
             "Cargo.lock": 'version = 4\n\n[[package]]\nname = "demo"\nversion = "0.5.0"\n',
-            "rust-toolchain.toml": '[toolchain]\nchannel = "1.85"\n',
+            "rust-toolchain.toml": '[toolchain]\nchannel = "1.85"\ncomponents = ["rustfmt", "clippy"]\n',
+            "src/main.rs": "fn main() {}\n",
             "dist-workspace.toml": "[workspace]\n",
             "CHANGELOG.md": "# Changelog\n\n## 0.5.0\n",
         })
@@ -340,7 +341,8 @@ class MultiTargetReleaseTests(unittest.TestCase):
             {
                 "Cargo.toml": '[package]\nname = "trellis"\nversion = "0.5.0"\n\n[profile.dist]\ninherits = "release"\n',
                 "Cargo.lock": 'version = 4\n\n[[package]]\nname = "trellis"\nversion = "0.5.0"\n',
-                "rust-toolchain.toml": '[toolchain]\nchannel = "1.85"\n',
+                "rust-toolchain.toml": '[toolchain]\nchannel = "1.85"\ncomponents = ["rustfmt", "clippy"]\n',
+                "src/main.rs": "fn main() {}\n",
                 "dist-workspace.toml": "[workspace]\n",
                 "CHANGELOG.md": "# Changelog\n\n## 0.5.0\n",
             },

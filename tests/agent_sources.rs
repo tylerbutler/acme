@@ -20,7 +20,7 @@ const HELPER: &str = "scripts/check-build-approval.py";
 
 fn config() -> FactoryConfig {
     let mut config = FactoryConfig::from_toml(FACTORY).unwrap();
-    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.version);
     config
 }
 
@@ -45,6 +45,24 @@ impl Workspace {
             include_bytes!("../commit-types.json"),
         )
         .unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        for (path, contents) in [
+            (
+                "Cargo.toml",
+                "[package]\nname='sample'\nversion='0.1.0'\nedition='2024'\nrust-version='1.88'\n",
+            ),
+            (
+                "Cargo.lock",
+                "version=4\n[[package]]\nname='sample'\nversion='0.1.0'\n",
+            ),
+            (
+                "rust-toolchain.toml",
+                "[toolchain]\nchannel='1.88'\ncomponents=['rustfmt','clippy']\n",
+            ),
+            ("src/main.rs", "fn main() {}\n"),
+        ] {
+            fs::write(root.join(path), contents).unwrap();
+        }
         Self(root)
     }
 
@@ -75,26 +93,18 @@ fn text<'a>(plan: &'a AgentSourcePlan, path: &str) -> &'a str {
 }
 
 #[test]
-fn omitted_models_reproduce_reviewed_sources_and_only_declare_compiler_ownership() {
+fn omitted_models_produce_deterministic_sources_and_only_declare_compiler_ownership() {
     let workspace = Workspace::new();
     let config = config();
     let plan = workspace.plan(&config).unwrap();
     assert_eq!(plan, workspace.plan(&config).unwrap());
     assert_eq!(plan.outputs.len(), 3);
     for (path, expected, owner) in [
-        (
-            INTAKE,
-            include_bytes!("../.github/workflows/intake.md").as_slice(),
-            AgentModule::Intake,
-        ),
-        (
-            BUILD,
-            include_bytes!("../.github/workflows/build-cloud.md").as_slice(),
-            AgentModule::BuildCloud,
-        ),
+        (INTAKE, None, AgentModule::Intake),
+        (BUILD, None, AgentModule::BuildCloud),
         (
             HELPER,
-            include_bytes!("../scripts/check-build-approval.py").as_slice(),
+            Some(include_bytes!("../scripts/check-build-approval.py").as_slice()),
             AgentModule::BuildCloud,
         ),
     ] {
@@ -104,7 +114,10 @@ fn omitted_models_reproduce_reviewed_sources_and_only_declare_compiler_ownership
             .find(|output| output.path == path)
             .unwrap();
         assert_eq!(output.module, owner);
-        assert_eq!(output.contents, expected, "{path}");
+        if let Some(expected) = expected {
+            assert_eq!(output.contents, expected, "{path}");
+        }
+        assert!(!workspace.0.join(path).exists());
     }
     assert_eq!(plan.ownership.len(), 5);
     for output in &plan.outputs {
@@ -133,8 +146,7 @@ fn omitted_models_reproduce_reviewed_sources_and_only_declare_compiler_ownership
         assert!(!plan.outputs.iter().any(|output| output.path == path));
     }
     assert_eq!(plan.runtime_tools, ["gh", "python3"]);
-    assert_eq!(fs::read_dir(&workspace.0).unwrap().count(), 2);
-    assert_eq!(acme::builtin_modules().len(), 6);
+    assert_eq!(acme::builtin_modules().len(), 7);
     assert_eq!(build_render_plan(&config).unwrap().outputs.len(), 9);
     assert_eq!(agent_modules().len(), 2);
 }
@@ -143,19 +155,8 @@ fn omitted_models_reproduce_reviewed_sources_and_only_declare_compiler_ownership
 fn disabling_build_cloud_removes_only_its_sources_and_requirements() {
     let workspace = Workspace::new();
     let mut config = config();
+    let baseline = workspace.plan(&config).unwrap();
     config.modules.build_cloud.disable();
-    config
-        .modules
-        .build_cloud
-        .as_mut()
-        .unwrap()
-        .workflow_enabled = false;
-    config
-        .modules
-        .build_cloud
-        .as_mut()
-        .unwrap()
-        .assignment_enabled = false;
     fs::remove_file(workspace.0.join("commit-types.json")).unwrap();
     let plan = workspace.plan(&config).unwrap();
     assert_eq!(plan.outputs.len(), 1);
@@ -167,10 +168,7 @@ fn disabling_build_cloud_removes_only_its_sources_and_requirements() {
             .all(|owned| owned.module == AgentModule::Intake)
     );
     assert!(plan.runtime_tools.is_empty());
-    assert_eq!(
-        text(&plan, INTAKE),
-        include_str!("../.github/workflows/intake.md")
-    );
+    assert_eq!(text(&plan, INTAKE), text(&baseline, INTAKE));
 }
 
 #[test]
@@ -178,13 +176,8 @@ fn builder_model_only_changes_assignment_not_controller_or_detection() {
     let workspace = Workspace::new();
     let mut config = config();
     let before = workspace.plan(&config).unwrap();
-    config
-        .modules
-        .build_cloud
-        .as_mut()
-        .unwrap()
-        .engine
-        .builder_model = "builder-2".to_owned().try_into().unwrap();
+    config.modules.build_cloud.as_mut().unwrap().builder_model =
+        "builder-2".to_owned().try_into().unwrap();
     let after = workspace.plan(&config).unwrap();
     assert_eq!(text(&before, INTAKE), text(&after, INTAKE));
     assert_eq!(text(&before, HELPER), text(&after, HELPER));
@@ -195,22 +188,18 @@ fn builder_model_only_changes_assignment_not_controller_or_detection() {
 }
 
 #[test]
-fn agent_catalog_preserves_static_dependencies_and_human_spec() {
+fn build_cloud_does_not_need_a_phantom_spec_provider() {
     let workspace = Workspace::new();
     let mut config = config();
     let plan = workspace.plan(&config).unwrap();
-    assert!(plan.modules.iter().any(|module| {
-        module.name == "spec" && module.provides.contains(&"approved-spec".to_owned())
-    }));
-    for change in ["missing-spec", "missing-ci"] {
-        config = self::config();
-        match change {
-            "missing-spec" => config.modules.spec.disable(),
-            "missing-ci" => config.modules.ci.disable(),
-            _ => unreachable!(),
-        }
-        assert!(workspace.plan(&config).is_err(), "{change}");
-    }
+    assert!(
+        !plan
+            .modules
+            .iter()
+            .any(|module| module.provides.contains(&"approved-spec".to_owned()))
+    );
+    config.modules.ci.disable();
+    assert!(workspace.plan(&config).is_err());
 }
 
 #[test]
@@ -276,54 +265,29 @@ fn model_overrides_only_change_the_requested_roles() {
 }
 
 #[test]
-fn staged_and_inactive_settings_keep_live_safety_guards() {
+fn selected_agents_keep_owner_ready_eligibility_and_safe_output_guards_without_variables() {
     let workspace = Workspace::new();
-    for workflow_enabled in [false, true] {
-        for assignment_enabled in [false, true] {
-            let mut config = config();
-            config.modules.intake.as_mut().unwrap().staged = true;
-            config.modules.build_cloud.as_mut().unwrap().staged = true;
-            config.modules.intake.as_mut().unwrap().workflow_enabled = workflow_enabled;
-            config
-                .modules
-                .build_cloud
-                .as_mut()
-                .unwrap()
-                .workflow_enabled = workflow_enabled;
-            config
-                .modules
-                .build_cloud
-                .as_mut()
-                .unwrap()
-                .assignment_enabled = assignment_enabled;
-            let plan = workspace.plan(&config).unwrap();
-            let intake = text(&plan, INTAKE);
-            let build = text(&plan, BUILD);
-            for source in [intake, build] {
-                assert!(source.contains("  staged: true\n"));
-                assert!(source.contains("vars.ACME_AGENT_WORKFLOWS_ENABLED == 'true'"));
-                assert!(source.contains("permissions:\n  contents: read\n  issues: read\n"));
-                assert!(source.contains("    max: 1\n"));
-                assert!(!source.contains("write-all"));
-            }
-            assert_eq!(intake.contains("false &&"), !workflow_enabled);
-            assert_eq!(
-                build.contains("false &&"),
-                !workflow_enabled || !assignment_enabled
-            );
-            for guard in [
-                "vars.ACME_CLOUD_ASSIGNMENT_ENABLED == 'true'",
-                "github.event.label.name == 'ready-for-agent'",
-                "github.actor == github.repository_owner",
-                "github.triggering_actor == github.repository_owner",
-                "if: needs.approval.outputs.approved == 'true'",
-                "    required-labels: [ready-for-agent]\n",
-                "    target: triggering\n",
-                "persist-credentials: false",
-            ] {
-                assert!(build.contains(guard), "{guard}");
-            }
-        }
+    let plan = workspace.plan(&config()).unwrap();
+    let intake = text(&plan, INTAKE);
+    let build = text(&plan, BUILD);
+    for source in [intake, build] {
+        assert!(!source.contains("staged:"));
+        assert!(!source.contains("ACME_AGENT_WORKFLOWS_ENABLED"));
+        assert!(!source.contains("ACME_CLOUD_ASSIGNMENT_ENABLED"));
+        assert!(source.contains("permissions:\n  contents: read\n  issues: read\n"));
+        assert!(source.contains("    max: 1\n"));
+        assert!(!source.contains("write-all"));
+    }
+    for guard in [
+        "github.event.label.name == 'ready-for-agent'",
+        "github.actor == github.repository_owner",
+        "github.triggering_actor == github.repository_owner",
+        "if: needs.approval.outputs.approved == 'true'",
+        "    required-labels: [ready-for-agent]\n",
+        "    target: triggering\n",
+        "persist-credentials: false",
+    ] {
+        assert!(build.contains(guard), "{guard}");
     }
 }
 
@@ -352,15 +316,22 @@ fn supported_config_values_are_rendered_not_silently_ignored() {
         .as_mut()
         .unwrap()
         .assignment_token_secret = "ASSIGNMENT_TOKEN".to_owned();
+    config.modules.build_cloud.as_mut().unwrap().builder_model =
+        "builder-2".to_owned().try_into().unwrap();
     config
         .modules
         .build_cloud
         .as_mut()
         .unwrap()
         .engine
-        .builder_model = "builder-2".to_owned().try_into().unwrap();
-    config.modules.build_cloud.as_mut().unwrap().target_minutes = 45;
-    config.budget.as_mut().unwrap().max_ai_credits_per_run = 1000;
+        .max_ai_credits_per_run = 1000;
+    config
+        .modules
+        .intake
+        .as_mut()
+        .unwrap()
+        .engine
+        .max_ai_credits_per_run = 2000;
     let plan = workspace.plan(&config).unwrap();
     let intake = text(&plan, INTAKE);
     let build = text(&plan, BUILD);
@@ -369,8 +340,8 @@ fn supported_config_values_are_rendered_not_silently_ignored() {
     assert!(build.contains("COPILOT_GITHUB_TOKEN: ${{ secrets.CONTROLLER_TOKEN }}"));
     assert!(build.contains("github-token: ${{ secrets.ASSIGNMENT_TOKEN }}"));
     assert!(build.contains("    model: \"builder-2\""));
-    assert!(build.contains("under 45 minutes"));
     assert!(build.contains("max-ai-credits: 1000"));
+    assert!(intake.contains("max-ai-credits: 2000"));
 }
 
 #[test]
@@ -383,7 +354,7 @@ fn agent_sources_require_the_single_supported_compiler_version() {
             shared_config::document(&config())
         );
         let error = FactoryConfig::from_toml(&input).unwrap_err().to_string();
-        assert!(error.contains("gh_aw"), "{version}: {error}");
+        assert!(error.contains("toolchain"), "{version}: {error}");
     }
 }
 
@@ -391,14 +362,7 @@ fn agent_sources_require_the_single_supported_compiler_version() {
 fn unsupported_inputs_and_injection_fail_explicitly() {
     let workspace = Workspace::new();
     let changes: &[fn(&mut FactoryConfig)] = &[
-        |config| config.toolchain.acme.version = "HEAD".to_owned(),
-        |config| {
-            config.modules.review = acme::config::ReviewModuleConfig {
-                enabled: true,
-                engine: None,
-            }
-            .into();
-        },
+        |config| config.version = "HEAD".to_owned(),
         |config| config.modules.intake.as_mut().unwrap().roles.clear(),
         |config| config.modules.intake.as_mut().unwrap().roles = vec!["all".to_owned()],
         |config| {
@@ -428,21 +392,18 @@ fn unsupported_inputs_and_injection_fail_explicitly() {
                 .build_cloud
                 .as_mut()
                 .unwrap()
-                .max_repositories = 2;
+                .engine
+                .max_ai_credits_per_run = 0;
         },
         |config| {
             config
                 .modules
-                .build_cloud
+                .intake
                 .as_mut()
                 .unwrap()
-                .max_pull_requests = 2;
+                .engine
+                .max_ai_credits_per_run = 0;
         },
-        |config| config.modules.build_cloud.as_mut().unwrap().target_minutes = 0,
-        |config| config.budget.as_mut().unwrap().max_ai_credits_per_run = 0,
-        |config| config.budget.as_mut().unwrap().enforce_monthly = true,
-        |config| config.budget.as_mut().unwrap().enforce_ai_credits = false,
-        |config| config.autonomy = "L5".to_owned(),
     ];
     for change in changes {
         let mut config = config();
@@ -526,21 +487,7 @@ fn disabled_modules_have_no_outputs_ownership_or_authored_requirements() {
     let workspace = Workspace::new();
     let mut config = config();
     config.modules.intake.disable();
-    config.modules.spec.disable();
     config.modules.build_cloud.disable();
-    config.modules.intake.as_mut().unwrap().workflow_enabled = false;
-    config
-        .modules
-        .build_cloud
-        .as_mut()
-        .unwrap()
-        .workflow_enabled = false;
-    config
-        .modules
-        .build_cloud
-        .as_mut()
-        .unwrap()
-        .assignment_enabled = false;
     fs::remove_file(workspace.0.join("AGENTS.md")).unwrap();
     fs::remove_file(workspace.0.join("commit-types.json")).unwrap();
     let plan = workspace.plan(&config).unwrap();
@@ -566,35 +513,31 @@ fn copy_dir(source: &std::path::Path, destination: &std::path::Path) {
 
 fn library_config(management: &str) -> FactoryConfig {
     let mut config = config();
-    "library".clone_into(&mut config.profile);
     if management == "generated" {
         ci_fixture::management(
             config.modules.ci.as_mut().unwrap(),
             acme::config::CiManagement::Generated,
         );
-        *config.modules.ci.as_mut().unwrap().required_checks_mut() = vec!["CI".into()];
-        *config.modules.ci.as_mut().unwrap().commands_mut() = vec![
-            "cargo fmt --all -- --check".to_owned(),
-            "cargo clippy --locked --all-targets --all-features -- -D warnings".to_owned(),
-            "cargo test --locked --all-features".to_owned(),
-            "cargo doc --locked --no-deps --all-features".to_owned(),
-        ];
-        *config.modules.ci.as_mut().unwrap().step_names_mut() = vec![
-            "Formatting".to_owned(),
-            "Clippy".to_owned(),
-            "Tests".to_owned(),
-            "Docs".to_owned(),
-        ];
+        ci_fixture::steps(
+            config.modules.ci.as_mut().unwrap(),
+            &[
+                ("Formatting", "cargo fmt --all -- --check"),
+                (
+                    "Clippy",
+                    "cargo clippy --locked --all-targets --all-features -- -D warnings",
+                ),
+                ("Tests", "cargo test --locked --all-features"),
+                ("Docs", "cargo doc --locked --no-deps --all-features"),
+            ],
+        );
     } else {
         ci_fixture::management(
             config.modules.ci.as_mut().unwrap(),
             acme::config::CiManagement::Existing,
         );
 
-        *config.modules.ci.as_mut().unwrap().required_checks_mut() =
+        *ci_fixture::checks_mut(config.modules.ci.as_mut().unwrap()) =
             vec!["CI / test".into(), "CI / msrv".into()];
-        config.modules.ci.as_mut().unwrap().commands_mut().clear();
-        config.modules.ci.as_mut().unwrap().step_names_mut().clear();
     }
     config
 }
@@ -604,6 +547,7 @@ fn library_agent_source_plan_requires_library_prerequisites_in_both_ci_modes() {
     for management in ["generated", "existing"] {
         let workspace = Workspace::new();
         let cfg = library_config(management);
+        fs::remove_file(workspace.0.join("Cargo.toml")).unwrap();
         let error = workspace.plan(&cfg).unwrap_err().to_string();
         assert!(error.contains("Cargo.toml"), "{management}: {error}");
 
@@ -611,29 +555,21 @@ fn library_agent_source_plan_requires_library_prerequisites_in_both_ci_modes() {
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-library"),
             &workspace.0,
         );
+        fs::remove_file(workspace.0.join("src/main.rs")).unwrap();
         let plan = workspace.plan(&cfg).unwrap();
         assert_eq!(plan.outputs.len(), 3);
 
-        // Even with agent modules disabled, library prerequisites are enforced.
         fs::write(workspace.0.join("src/main.rs"), "fn main() {}\n").unwrap();
         let mut disabled = cfg;
         disabled.modules.intake.disable();
-        disabled.modules.spec.disable();
         disabled.modules.build_cloud.disable();
-        disabled.modules.intake.as_mut().unwrap().workflow_enabled = false;
-        disabled
-            .modules
-            .build_cloud
-            .as_mut()
-            .unwrap()
-            .workflow_enabled = false;
-        disabled
-            .modules
-            .build_cloud
-            .as_mut()
-            .unwrap()
-            .assignment_enabled = false;
-        let error = workspace.plan(&disabled).unwrap_err().to_string();
-        assert!(error.contains("binary"), "{management}: {error}");
+        let plan = workspace.plan(&disabled).unwrap();
+        assert!(plan.outputs.is_empty());
+        assert!(
+            !plan
+                .modules
+                .iter()
+                .any(|module| module.name == "github-release-execution")
+        );
     }
 }

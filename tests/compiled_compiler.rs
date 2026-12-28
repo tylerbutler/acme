@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "support/native_project.rs"]
+mod native_project;
 #[path = "support/shared_config.rs"]
 pub mod shared_config;
 
@@ -28,6 +30,7 @@ impl Workspace {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&path).unwrap();
+        native_project::rust_cli(&path);
         fs::write(path.join("AGENTS.md"), "Human-owned instructions.\n").unwrap();
         fs::write(
             path.join("commit-types.json"),
@@ -88,19 +91,16 @@ fn assert_compiled_models(
     fallback: Option<&str>,
     reviewed: bool,
 ) {
-    for (workflow, expected) in [
-        (
-            "intake",
-            include_str!("../.github/workflows/intake.lock.yml"),
-        ),
-        (
-            "build-cloud",
-            include_str!("../.github/workflows/build-cloud.lock.yml"),
-        ),
-    ] {
+    for workflow in ["intake", "build-cloud"] {
         let path = format!(".github/workflows/{workflow}.lock.yml");
         let lock = std::str::from_utf8(&outputs[&path]).unwrap();
         if reviewed {
+            let expected = fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/source-v2")
+                    .join(&path),
+            )
+            .unwrap();
             assert_eq!(lock, expected, "{workflow} reviewed compiler output");
         }
         assert_eq!(
@@ -172,8 +172,8 @@ fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
     ] {
         let repository = Workspace::new();
         let mut config =
-            FactoryConfig::from_toml(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
-        env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
+            FactoryConfig::from_toml(include_str!("fixtures/factory-no-release.toml")).unwrap();
+        env!("CARGO_PKG_VERSION").clone_into(&mut config.version);
         config
             .modules
             .intake
@@ -234,6 +234,25 @@ fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
         assert_eq!(outputs, files(&second.0.join("review")));
         assert_eq!(files(&repository.0), before);
         assert_eq!(outputs.len(), 6);
+        if controller.is_none()
+            && detection.is_none()
+            && std::env::var_os("ACME_UPDATE_SOURCE_FIXTURES").is_some()
+        {
+            let rendered = first.0.join("rendered");
+            acme::render::render_to_directory_with_compiled_inputs(
+                &config,
+                &repository.0,
+                &rendered,
+                Some(&first.0.join("review")),
+            )
+            .unwrap();
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/source-v2");
+            for (path, bytes) in files(&rendered) {
+                let path = fixtures.join(path);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, bytes).unwrap();
+            }
+        }
         assert_eq!(
             outputs["scripts/check-build-approval.py"],
             include_bytes!("../scripts/check-build-approval.py")
@@ -250,11 +269,96 @@ fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
 
 #[test]
 #[ignore = "requires installed gh-aw v1.4.8 and actionlint; run just prove-compilation"]
+fn pinned_compile_render_sync_and_toolchain_disable_preserve_native_bytes() {
+    let repository = Workspace::new();
+    let document = shared_config::with_settings(
+        include_str!("fixtures/factory-no-release.toml"),
+        "[acme.modules.release_intent]\nenabled = true\nimplementation = \"changie\"\n",
+    );
+    let mut config = FactoryConfig::from_toml(&document).unwrap();
+    config.version = env!("CARGO_PKG_VERSION").into();
+    fs::write(
+        repository.0.join("factory.toml"),
+        shared_config::document(&config),
+    )
+    .unwrap();
+    fs::write(repository.0.join(".changie.yaml"), "changesDir: .changes\n").unwrap();
+    let reviews = Workspace::new();
+    let first = reviews.0.join("first");
+    let before = files(&repository.0);
+    compile_agent_workflows(&config, &repository.0, &first).unwrap();
+    let rendered = reviews.0.join("rendered");
+    acme::render::render_to_directory_with_compiled_inputs(
+        &config,
+        &repository.0,
+        &rendered,
+        Some(&first),
+    )
+    .unwrap();
+    assert_eq!(files(&repository.0), before);
+    acme::render::sync_repository_with_compiled_inputs(&config, &repository.0, false, Some(&first))
+        .unwrap();
+    let native = fs::read(repository.0.join("mise.toml")).unwrap();
+    let synced = files(&repository.0);
+    for _ in 0..2 {
+        assert!(
+            acme::render::sync_repository_with_compiled_inputs(
+                &config,
+                &repository.0,
+                true,
+                Some(&first)
+            )
+            .unwrap()
+            .is_clean()
+        );
+        assert_eq!(files(&repository.0), synced);
+    }
+    config.modules.toolchain.disable();
+    fs::write(
+        repository.0.join("factory.toml"),
+        shared_config::document(&config),
+    )
+    .unwrap();
+    assert!(validate_compiled_inputs(&config, &repository.0, &first).is_err());
+    let second = reviews.0.join("second");
+    compile_agent_workflows(&config, &repository.0, &second).unwrap();
+    let report = acme::render::sync_repository_with_compiled_inputs(
+        &config,
+        &repository.0,
+        false,
+        Some(&second),
+    )
+    .unwrap();
+    assert!(report.metadata_changed);
+    assert!(report.creates.is_empty() && report.updates.is_empty() && report.removals.is_empty());
+    assert_eq!(fs::read(repository.0.join("mise.toml")).unwrap(), native);
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(repository.0.join("factory/managed-files.json")).unwrap())
+            .unwrap();
+    assert!(record.get("settings").is_none());
+    let disabled = files(&repository.0);
+    for _ in 0..2 {
+        assert!(
+            acme::render::sync_repository_with_compiled_inputs(
+                &config,
+                &repository.0,
+                true,
+                Some(&second)
+            )
+            .unwrap()
+            .is_clean()
+        );
+        assert_eq!(files(&repository.0), disabled);
+    }
+}
+
+#[test]
+#[ignore = "requires installed gh-aw v1.4.8 and actionlint; run just prove-compilation"]
 fn pinned_validator_compatibility_preserves_unrelated_errors() {
     let repository = Workspace::new();
     let mut config =
         FactoryConfig::from_toml(include_str!("fixtures/factory-cargo-dist.toml")).unwrap();
-    env!("CARGO_PKG_VERSION").clone_into(&mut config.toolchain.acme.version);
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.version);
     let review = repository.0.join("review");
     compile_agent_workflows(&config, &repository.0, &review).unwrap();
     let record: serde_json::Value =

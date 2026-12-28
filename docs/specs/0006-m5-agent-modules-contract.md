@@ -1,5 +1,20 @@
 # M5: rendered Intake and Build-cloud
 
+## Schema 2 amendment
+
+The owner-approved [#374](https://github.com/tylerbutler/acme/issues/374)
+amendment against `430ed943f22c5f8ca967cb2631aa2b99f15ec58f` is in
+[spec 0035](0035-factory-config-v1.md#schema-2-amendment).
+New bundled Intake/Build-cloud sources use the same engine schema with
+independent explicit positive credit caps. Build-cloud's builder model is
+module-local. Remove configurable staging, redundant workflow/assignment
+switches and both Acme variable gates, while preserving role, owner,
+triggering-owner, ready-label, eligibility, read-only permission and safe-output
+restrictions. Fixed one-repository/one-draft-PR rules remain.
+Fresh compiled reviews must bind the new typed configuration and bundled bytes.
+Installed workflows/variables and historical operational evidence are unchanged.
+No activation, credentials, inference test or dispatch route is authorized.
+
 For current document paths, use [spec 0019](0019-namespaced-factory-config.md):
 acme fields are under `[acme]`. Compiled hashes still bind normalized typed
 acme settings, not the document wrapper or foreign content.

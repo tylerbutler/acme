@@ -82,11 +82,16 @@ pub struct ExistingCiConfig {
     pub management: ExistingCiManagement,
     #[schemars(length(min = 1))]
     #[schemars(extend("uniqueItems" = true))]
-    pub required_checks: Vec<RequiredCheck>,
-    #[schemars(length(max = 0))]
-    pub commands: Vec<String>,
-    #[schemars(length(max = 0))]
-    pub step_names: Vec<String>,
+    pub checks: Vec<RequiredCheck>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CiStep {
+    #[schemars(schema_with = "super::ci_step_string_schema")]
+    pub name: String,
+    #[schemars(schema_with = "super::ci_step_string_schema")]
+    pub command: String,
 }
 
 macro_rules! generated_ci_config {
@@ -104,11 +109,8 @@ macro_rules! generated_ci_config {
             #[serde(default)]
             pub management: GeneratedCiManagement,
             pub implementation: $implementation,
-            #[schemars(length(min = 1, max = 1))]
-            #[schemars(extend("uniqueItems" = true))]
-            pub required_checks: Vec<RequiredCheck>,
-            pub commands: Vec<String>,
-            pub step_names: Vec<String>,
+            #[schemars(length(min = 1))]
+            pub steps: Vec<CiStep>,
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
             pub project_checks: Vec<CiProjectCheck>,
             #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -210,32 +212,33 @@ impl CiModuleConfig {
     }
 }
 
-macro_rules! shared_ci_fields {
-    ($($get:ident, $get_mut:ident: $field:ty),+ $(,)?) => {$(
-        impl CiModuleConfig {
-            #[must_use]
-            pub const fn $get(&self) -> &$field {
-                match &self.settings {
-                    CiSettings::Existing(config) => &config.$get,
-                    CiSettings::Generated(GeneratedCiConfig::Rust(config)) => &config.$get,
-                    CiSettings::Generated(GeneratedCiConfig::Gleam(config)) => &config.$get,
-                    CiSettings::Generated(GeneratedCiConfig::TrellisWorkspace(config)) => &config.$get,
-                }
-            }
-            pub const fn $get_mut(&mut self) -> &mut $field {
-                match &mut self.settings {
-                    CiSettings::Existing(config) => &mut config.$get,
-                    CiSettings::Generated(GeneratedCiConfig::Rust(config)) => &mut config.$get,
-                    CiSettings::Generated(GeneratedCiConfig::Gleam(config)) => &mut config.$get,
-                    CiSettings::Generated(GeneratedCiConfig::TrellisWorkspace(config)) => &mut config.$get,
-                }
+impl CiModuleConfig {
+    #[must_use]
+    pub fn declared_checks(&self) -> Vec<RequiredCheck> {
+        match &self.settings {
+            CiSettings::Existing(config) => config.checks.clone(),
+            CiSettings::Generated(_) => vec![RequiredCheck::from("CI")],
+        }
+    }
+
+    #[must_use]
+    pub fn steps(&self) -> &[CiStep] {
+        match &self.settings {
+            CiSettings::Existing(_) => &[],
+            CiSettings::Generated(GeneratedCiConfig::Rust(config)) => &config.steps,
+            CiSettings::Generated(GeneratedCiConfig::Gleam(config)) => &config.steps,
+            CiSettings::Generated(GeneratedCiConfig::TrellisWorkspace(config)) => &config.steps,
+        }
+    }
+
+    pub const fn steps_mut(&mut self) -> Option<&mut Vec<CiStep>> {
+        match &mut self.settings {
+            CiSettings::Existing(_) => None,
+            CiSettings::Generated(GeneratedCiConfig::Rust(config)) => Some(&mut config.steps),
+            CiSettings::Generated(GeneratedCiConfig::Gleam(config)) => Some(&mut config.steps),
+            CiSettings::Generated(GeneratedCiConfig::TrellisWorkspace(config)) => {
+                Some(&mut config.steps)
             }
         }
-    )+};
+    }
 }
-
-shared_ci_fields!(
-    required_checks, required_checks_mut: Vec<RequiredCheck>,
-    commands, commands_mut: Vec<String>,
-    step_names, step_names_mut: Vec<String>,
-);

@@ -13,6 +13,11 @@ pub mod compiled_fixture;
 #[path = "support/shared_config.rs"]
 pub mod shared_config;
 
+#[path = "support/config_document.rs"]
+mod config_document;
+#[path = "support/native_project.rs"]
+mod native_project;
+
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const RECORD: &str = "factory/managed-files.json";
 const CI: &str = ".github/workflows/ci.yml";
@@ -30,6 +35,7 @@ impl Workspace {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&path).unwrap();
+        native_project::rust_cli(&path);
         fs::write(path.join("AGENTS.md"), "Human-owned instructions.\n").unwrap();
         fs::write(
             path.join("commit-types.json"),
@@ -38,7 +44,7 @@ impl Workspace {
         .unwrap();
         fs::create_dir(path.join("factory")).unwrap();
         let mut config: toml::Value = toml::from_str(FACTORY).unwrap();
-        config["acme"]["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
+        config["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
         fs::write(
             path.join("factory/factory.toml"),
             toml::to_string(&config).unwrap(),
@@ -116,7 +122,7 @@ fn fails(output: &Output, message: &str) {
 }
 
 fn disable_intake(config: &mut toml::Value) {
-    for module in ["intake", "spec", "build_cloud"] {
+    for module in ["intake", "build_cloud"] {
         config["modules"][module]["enabled"] = false.into();
     }
 }
@@ -147,7 +153,7 @@ fn factory_resources_upgrade_only_their_named_legacy_owners() {
     let mut record = workspace.record();
     for (path, owner) in [
         (LABELS, "labels"),
-        (".github/ISSUE_TEMPLATE/config.yml", "issue-forms"),
+        (".github/ISSUE_TEMPLATE/config.yml", "factory"),
     ] {
         record["entries"]
             .as_array_mut()
@@ -158,7 +164,7 @@ fn factory_resources_upgrade_only_their_named_legacy_owners() {
     }
     workspace.write_record(&record);
     workspace
-        .change(|config| config["github"]["issue_forms"]["blank_issues_enabled"] = true.into());
+        .change(|config| config["modules"]["issue_forms"]["blank_issues_enabled"] = true.into());
     fs::write(workspace.0.join("unrelated"), "keep\n").unwrap();
     let before = tree(&workspace.0);
     fails(&workspace.run(&["sync", "--check"]), "drift");
@@ -172,7 +178,11 @@ fn factory_resources_upgrade_only_their_named_legacy_owners() {
                 .iter()
                 .find(|entry| entry["path"] == path)
                 .unwrap()["module"],
-            "factory"
+            if path == LABELS {
+                "factory"
+            } else {
+                "issue-forms"
+            }
         );
     }
     assert_eq!(
@@ -190,7 +200,7 @@ fn factory_resources_upgrade_only_their_named_legacy_owners() {
 fn legacy_resource_ownership_never_bypasses_hash_or_owner_checks() {
     for (path, owner) in [
         (LABELS, "labels"),
-        (".github/ISSUE_TEMPLATE/config.yml", "issue-forms"),
+        (".github/ISSUE_TEMPLATE/config.yml", "factory"),
     ] {
         for forged in [false, true] {
             let workspace = Workspace::new();
@@ -228,10 +238,10 @@ fn removing_chooser_policy_preserves_forms_and_shared_labels() {
     workspace.sync();
     let form = fs::read(workspace.0.join(TRACKING)).unwrap();
     workspace.change(|config| {
-        config["github"]
+        config["modules"]["issue_forms"]
             .as_table_mut()
             .unwrap()
-            .remove("issue_forms");
+            .remove("blank_issues_enabled");
     });
     workspace.sync();
     assert!(
@@ -289,10 +299,6 @@ fn sync_creates_sorted_hashed_inventory_and_second_sync_is_a_noop() {
         let bytes = fs::read(workspace.0.join(entry["path"].as_str().unwrap())).unwrap();
         assert_eq!(entry["sha256"], hex::encode(Sha256::digest(bytes)));
     }
-    assert_eq!(
-        fs::read(workspace.0.join(CI)).unwrap(),
-        include_bytes!("../modules/ci/assets/ci.yml")
-    );
     let before = tree(&workspace.0);
     succeeds(&workspace.run(&["sync", "--check"]));
     workspace.sync();
@@ -343,32 +349,17 @@ fn rejected_version_pins_block_sync_and_check_without_writes() {
             "0.0.1", "0.1.0", "HEAD", "latest", "^0.1.0", "v0.1.0", "0.1.0 ",
         ] {
             workspace.change(|config| {
-                config["toolchain"]["acme"]["bootstrap"] = false.into();
-                config["toolchain"]["acme"]["version"] = pin.into();
-                config["modules"]["ci"]["step_names"][0] = "Changed step".into();
+                config["version"] = pin.into();
+                config["modules"]["ci"]["steps"][0]["name"] = "Changed step".into();
             });
             let before = tree(&workspace.0);
             for args in [&["sync"][..], &["sync", "--check"][..]] {
-                fails(&workspace.run(args), "acme.toolchain.acme.version");
+                fails(&workspace.run(args), "acme.version");
                 assert_eq!(tree(&workspace.0), before);
                 assert_eq!(workspace.0.join(".github").exists(), owned);
             }
         }
     }
-}
-
-#[test]
-fn bootstrap_sync_keeps_bypassing_version_enforcement() {
-    let workspace = Workspace::new();
-    workspace.change(|config| {
-        config["toolchain"]["acme"]["bootstrap"] = true.into();
-        config["toolchain"]["acme"]["version"] = "HEAD".into();
-    });
-    workspace.sync();
-    let before = tree(&workspace.0);
-    succeeds(&workspace.run(&["sync", "--check"]));
-    workspace.sync();
-    assert_eq!(tree(&workspace.0), before);
 }
 
 #[test]
@@ -401,19 +392,18 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
         }
         fs::write(workspace.0.join(RECORD), &old_bytes).unwrap();
         workspace.change(|config| {
-            config["toolchain"]["acme"]["bootstrap"] = false.into();
-            config["toolchain"]["acme"]["version"] = "0.0.1".into();
+            config["version"] = "0.0.1".into();
             if output_changed {
-                config["modules"]["ci"]["step_names"][0] = "Legacy formatting".into();
+                config["modules"]["ci"]["steps"][0]["name"] = "Legacy formatting".into();
             }
         });
         let old_tree = tree(&workspace.0);
-        fails(&workspace.run(&["sync"]), "acme.toolchain.acme.version");
+        fails(&workspace.run(&["sync"]), "acme.version");
         assert_eq!(tree(&workspace.0), old_tree);
 
         workspace.change(|config| {
-            config["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
-            config["modules"]["ci"]["step_names"][0] = "Check formatting".into();
+            config["version"] = env!("CARGO_PKG_VERSION").into();
+            config["modules"]["ci"]["steps"][0]["name"] = "Check formatting".into();
         });
         let before = tree(&workspace.0);
         let check = workspace.run(&["sync", "--check"]);
@@ -427,10 +417,6 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
         assert_eq!(tree(&workspace.0), before);
 
         workspace.sync();
-        assert_eq!(
-            fs::read(workspace.0.join(CI)).unwrap(),
-            include_bytes!("../modules/ci/assets/ci.yml")
-        );
         assert_eq!(
             workspace.record()["acme_version"],
             env!("CARGO_PKG_VERSION")
@@ -582,7 +568,7 @@ fn tracking_removal_requires_ownership_and_unmodified_bytes() {
         workspace.change(disable_intake);
         workspace.change(|config| config["modules"]["issue_forms"]["enabled"] = false.into());
         workspace.change(|config| {
-            config["modules"]["ci"]["step_names"][0] = "Changed step".into();
+            config["modules"]["ci"]["steps"][0]["name"] = "Changed step".into();
         });
         let before = tree(&workspace.0);
         let check = workspace.run(&["sync", "--check"]);
@@ -637,7 +623,7 @@ fn owned_updates_and_missing_outputs_are_checked_then_applied() {
     workspace.sync();
     fs::remove_file(workspace.0.join(LABELS)).unwrap();
     workspace.change(|config| {
-        config["modules"]["ci"]["step_names"][0] = "Changed step".into();
+        config["modules"]["ci"]["steps"][0]["name"] = "Changed step".into();
     });
     let before = tree(&workspace.0);
     let output = workspace.run(&["sync", "--check"]);
@@ -729,7 +715,7 @@ fn modified_owned_outputs_block_updates_and_removals_before_any_writes() {
             if disabled {
                 disable_intake(config);
             }
-            config["modules"]["ci"]["step_names"][0] = "Changed step".into();
+            config["modules"]["ci"]["steps"][0]["name"] = "Changed step".into();
         });
         let before = tree(&workspace.0);
         fails(&workspace.run(&["sync"]), "modified owned");
@@ -941,7 +927,7 @@ fn staged_update_does_not_change_other_hard_links() {
     let other = workspace.0.join("other");
     fs::hard_link(workspace.0.join(CI), &other).unwrap();
     let original = fs::read(&other).unwrap();
-    workspace.change(|config| config["modules"]["ci"]["step_names"][0] = "Changed step".into());
+    workspace.change(|config| config["modules"]["ci"]["steps"][0]["name"] = "Changed step".into());
     workspace.sync();
     assert_eq!(fs::read(other).unwrap(), original);
     assert_ne!(fs::read(workspace.0.join(CI)).unwrap(), original);
@@ -975,7 +961,7 @@ fn read_only_output_directory_reports_partial_application_and_keeps_record() {
     let record = fs::read(workspace.0.join(RECORD)).unwrap();
     let ci = fs::read(workspace.0.join(CI)).unwrap();
     fs::remove_file(workspace.0.join(LABELS)).unwrap();
-    workspace.change(|config| config["modules"]["ci"]["step_names"][0] = "Changed step".into());
+    workspace.change(|config| config["modules"]["ci"]["steps"][0]["name"] = "Changed step".into());
     let directory = workspace.0.join(".github/workflows");
     let permissions = fs::metadata(&directory).unwrap().permissions();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o555)).unwrap();
@@ -1001,7 +987,7 @@ fn record_write_failure_leaves_old_bookkeeping_after_successful_outputs() {
     let workspace = Workspace::new();
     workspace.sync();
     let record = fs::read(workspace.0.join(RECORD)).unwrap();
-    workspace.change(|config| config["modules"]["ci"]["step_names"][0] = "Changed step".into());
+    workspace.change(|config| config["modules"]["ci"]["steps"][0]["name"] = "Changed step".into());
     let directory = workspace.0.join("factory");
     let permissions = fs::metadata(&directory).unwrap().permissions();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o555)).unwrap();
@@ -1024,7 +1010,7 @@ fn staged_write_failure_cleans_temporary_file_without_replacing_output() {
     workspace.sync();
     let before = tree(&workspace.0);
     workspace.change(|config| {
-        config["modules"]["ci"]["commands"][0] = "x".repeat(8192).into();
+        config["modules"]["ci"]["steps"][0]["command"] = "x".repeat(8192).into();
     });
     let review = workspace
         .1
@@ -1104,56 +1090,41 @@ fn copy_dir(source: &Path, destination: &Path) {
 }
 
 fn configure_library(config: &mut toml::Value, management: &str) {
-    config["profile"] = "library".into();
     disable_intake(config);
-    config["modules"]["spec"]["enabled"] = false.into();
     config["modules"]["build_cloud"]["enabled"] = false.into();
-    config["modules"]["build_cloud"]["workflow_enabled"] = false.into();
-    config["modules"]["build_cloud"]["assignment_enabled"] = false.into();
     let ci = config["modules"]["ci"].as_table_mut().unwrap();
     ci.insert("management".into(), management.into());
     if management == "existing" {
         ci.remove("implementation");
     }
     if management == "generated" {
+        ci.remove("checks");
         ci.insert("implementation".into(), "rust".into());
         ci.insert(
-            "required_checks".into(),
-            toml::Value::Array(vec!["CI".into()]),
-        );
-        ci.insert(
-            "commands".into(),
-            toml::Value::Array(
-                [
-                    "cargo fmt --all -- --check",
+            "steps".into(),
+            vec![
+                config_document::step("Formatting", "cargo fmt --all -- --check"),
+                config_document::step(
+                    "Clippy",
                     "cargo clippy --locked --all-targets --all-features -- -D warnings",
-                    "cargo test --locked --all-features",
-                    "cargo doc --locked --no-deps --all-features",
-                ]
-                .map(Into::into)
-                .into(),
-            ),
-        );
-        ci.insert(
-            "step_names".into(),
-            toml::Value::Array(
-                ["Formatting", "Clippy", "Tests", "Docs"]
-                    .map(Into::into)
-                    .into(),
-            ),
+                ),
+                config_document::step("Tests", "cargo test --locked --all-features"),
+                config_document::step("Docs", "cargo doc --locked --no-deps --all-features"),
+            ]
+            .into(),
         );
     } else {
+        ci.retain(|key, _| ["enabled", "management"].contains(&key));
         ci.insert(
-            "required_checks".into(),
+            "checks".into(),
             toml::Value::Array(["CI / test", "CI / msrv"].map(Into::into).into()),
         );
-        ci.insert("commands".into(), toml::Value::Array(Vec::new()));
-        ci.insert("step_names".into(), toml::Value::Array(Vec::new()));
     }
 }
 
 fn library_workspace(management: &str) -> Workspace {
     let workspace = Workspace::new();
+    fs::remove_file(workspace.0.join("src/main.rs")).unwrap();
     copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-library"),
         &workspace.0,
@@ -1245,10 +1216,10 @@ fn library_generated_sync_and_check_round_trip_and_respect_preflight() {
     );
     assert!(workspace.0.join(".github/rulesets/main.json").is_file());
 
-    fs::write(workspace.0.join("src/main.rs"), "fn main() {}\n").unwrap();
+    fs::remove_file(workspace.0.join("rust-toolchain.toml")).unwrap();
     let before = tree(&workspace.0);
-    fails(&workspace.run(&["sync", "--check"]), "binary");
-    fails(&workspace.run(&["sync"]), "binary");
+    fails(&workspace.run(&["sync", "--check"]), "rust-toolchain.toml");
+    fails(&workspace.run(&["sync"]), "rust-toolchain.toml");
     assert_eq!(tree(&workspace.0), before);
 }
 
@@ -1284,12 +1255,19 @@ fn gleam_existing_sync_requires_root_inputs_and_preserves_authored_ci() {
     let workspace = Workspace::new();
     workspace.change(|config| {
         configure_library(config, "existing");
-        config["languages"] = toml::Value::Array(vec!["gleam".into()]);
     });
+    for path in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "src/main.rs",
+        "rust-toolchain.toml",
+    ] {
+        fs::remove_file(workspace.0.join(path)).unwrap();
+    }
     fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
     fs::write(workspace.0.join(CI), "# authored\n").unwrap();
     let before = tree(&workspace.0);
-    fails(&workspace.run(&["sync"]), "gleam.toml");
+    fails(&workspace.run(&["sync"]), "Cargo.toml or gleam.toml");
     assert_eq!(tree(&workspace.0), before);
     fs::write(workspace.0.join("gleam.toml"), "").unwrap();
     workspace.sync();
@@ -1310,7 +1288,6 @@ fn gleam_handoff_preserves_authored_ci_across_preset_transitions() {
     workspace.sync();
     workspace.change(|config| {
         configure_library(config, "existing");
-        config["languages"] = vec!["gleam"].into();
     });
     fs::write(workspace.0.join("gleam.toml"), "").unwrap();
     let before = tree(&workspace.0);
@@ -1323,7 +1300,14 @@ fn gleam_handoff_preserves_authored_ci_across_preset_transitions() {
     fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
     fs::write(workspace.0.join(CI), "# authored\n").unwrap();
     workspace.sync();
-    workspace.change(|config| config["languages"] = vec!["gleam"].into());
+    for path in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "src/lib.rs",
+        "rust-toolchain.toml",
+    ] {
+        fs::remove_file(workspace.0.join(path)).unwrap();
+    }
     fs::write(workspace.0.join("gleam.toml"), "").unwrap();
     workspace.sync();
     succeeds(&workspace.run(&["sync", "--check"]));
@@ -1342,7 +1326,6 @@ fn gleam_sync_rejects_conflicts_and_unsafe_records_without_touching_ci() {
     let workspace = Workspace::new();
     workspace.change(|config| {
         configure_library(config, "existing");
-        config["languages"] = vec!["gleam"].into();
     });
     fs::create_dir_all(workspace.0.join(".github/workflows")).unwrap();
     fs::write(workspace.0.join(CI), "# authored\n").unwrap();
@@ -1392,10 +1375,7 @@ fn switching_from_generated_to_existing_ci_is_rejected_without_deleting_owned_ci
     let cli_to_lib = Workspace::new();
     cli_to_lib.change(|config| {
         disable_intake(config);
-        config["modules"]["spec"]["enabled"] = false.into();
         config["modules"]["build_cloud"]["enabled"] = false.into();
-        config["modules"]["build_cloud"]["workflow_enabled"] = false.into();
-        config["modules"]["build_cloud"]["assignment_enabled"] = false.into();
     });
     cli_to_lib.sync();
     copy_dir(
@@ -1451,7 +1431,7 @@ fn macos_sync_accepts_tmp_alias_and_rejects_user_symlinks_under_tmp() {
         &repo,
     );
     let mut document: toml::Value = toml::from_str(FACTORY).unwrap();
-    document["acme"]["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
+    document["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
     configure_library(&mut document["acme"], "existing");
     fs::create_dir(repo.join("factory")).unwrap();
     fs::write(

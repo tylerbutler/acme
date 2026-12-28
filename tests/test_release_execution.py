@@ -29,23 +29,45 @@ PREFIX = "repos/" + REPOSITORY
 HEAD = "b" * 40
 NOW = "2026-12-21T00:00:00Z"
 
-class V1Settings(unittest.TestCase):
-    def test_release_settings_use_the_exact_v1_namespace_and_variant(self):
+class V2Settings(unittest.TestCase):
+    def test_release_settings_use_schema_two_and_the_fixed_label(self):
         document = {"acme": {
-            "schema_version": 1, "profile": "cli", "languages": ["rust"],
-            "modules": {"release": {"enabled": True, "implementation": "cargo_dist",
-                                    "cargo_dist": {"release_label": "ship"}}},
+            "schema_version": 2, "version": "0.13.0",
+            "modules": {"release": {"enabled": True, "implementation": "cargo_dist"}},
         }, "modules": {"release": "foreign-private-marker"}}
         config, label, options = release.active_settings(document)
-        self.assertEqual(label, "ship")
+        self.assertEqual(label, "release")
         self.assertNotIn("automatic_handoff_enabled", options)
-        self.assertEqual(config["schema_version"], 1)
+        self.assertEqual(config["schema_version"], 2)
         for invalid in [
             {"acme": {**document["acme"], "schema_version": 0}},
+            {"acme": {**document["acme"], "schema_version": 1}},
             document["acme"],
         ]:
             with self.assertRaises(release.ReleaseError):
                 release.active_settings(invalid)
+
+    def test_retired_settings_and_missing_or_moving_pins_are_rejected(self):
+        base = {"schema_version": 2, "version": "0.13.0",
+                "modules": {"release": {"enabled": True, "implementation": "cargo_dist"}}}
+        for key, value in [("profile", "cli"), ("languages", ["rust"]),
+                           ("bootstrap", {}), ("toolchain", {})]:
+            with self.subTest(key=key), self.assertRaises(release.ReleaseError):
+                release.active_settings({"acme": {**base, key: value}})
+        for pin in (None, "", "HEAD", "latest", "0.13.0-01"):
+            config = {**base}
+            if pin is None:
+                del config["version"]
+            else:
+                config["version"] = pin
+            with self.subTest(pin=pin), self.assertRaises(release.ReleaseError):
+                release.active_settings({"acme": config})
+        for key, value in [("cargo_dist", {}), ("release_label", "ship"),
+                           ("automatic_handoff_enabled", True)]:
+            config = copy.deepcopy(base)
+            config["modules"]["release"][key] = value
+            with self.subTest(key=key), self.assertRaises(release.ReleaseError):
+                release.active_settings({"acme": config})
 
 
 def lockfile(version):
@@ -99,11 +121,8 @@ class HandoffFixture(unittest.TestCase):
         self.git("config", "user.name", "Release Test")
         self.git("config", "user.email", "release@example.invalid")
         self.config = (
-            '[acme]\nschema_version=1\nrepository="owner/project"\nprofile="cli"\nlanguages=["rust"]\n'
-            '[acme.modules.release]\nenabled=true\nimplementation="cargo_dist"\n'
-            '[acme.modules.release.cargo_dist]\nautomatic_handoff_enabled=true\nrelease_label="release"\n')
-        if self.library:
-            self.config = self.config.replace('profile="cli"', 'profile="library"')
+            '[acme]\nschema_version=2\nversion="0.13.0"\nrepository="owner/project"\n'
+            '[acme.modules.release]\nenabled=true\nimplementation="cargo_dist"\n')
         files = {
             "factory/factory.toml": self.config, "Cargo.toml": self.cargo("1.0.0"),
             "Cargo.lock": lockfile("1.0.0"), "dist-workspace.toml": self.dist_config(),
@@ -487,28 +506,27 @@ class EligibilityTests(HandoffFixture):
         self.api.get("/pulls/42", self.pr)
         self.assertFalse(self.validate()["release"])
 
-    def test_handoff_defaults_off_and_repository_variable_cannot_override_config(self):
-        for setting in ("automatic_handoff_enabled=false\n", ""):
+    def test_disabled_module_and_repository_variable_cannot_enable_handoff(self):
+        for setting in ("enabled=false\n", ""):
             with self.subTest(setting=setting):
-                disabled = self.config.replace("automatic_handoff_enabled=true\n", setting)
+                disabled = self.config.replace("enabled=true\n", setting)
                 self.api.get("/contents/factory/factory.toml?ref=" + self.revision, {
                     "type": "file", "encoding": "base64",
                     "content": base64.b64encode(disabled.encode()).decode()})
                 with patch.dict(os.environ, {"ACME_GITHUB_RELEASE_ENABLED": "true"}):
-                    with self.assertRaisesRegex(release.ReleaseError, "disabled"):
+                    with self.assertRaisesRegex(release.ReleaseError, "does not select"):
                         self.handoff()
                 self.assertEqual(self.api.writes, [])
 
     def test_merged_disable_blocks_enabled_current_policy(self):
         path = self.root / "factory/factory.toml"
-        path.write_text(self.config.replace("automatic_handoff_enabled=true",
-                                            "automatic_handoff_enabled=false"))
+        path.write_text(self.config.replace("enabled=true", "enabled=false"))
         self.git("add", ".")
         self.git("commit", "--amend", "--quiet", "--no-edit")
         self.revision = self.git("rev-parse", "HEAD")
         self.pr["merge_commit_sha"] = self.revision
         self.refresh()
-        with self.assertRaisesRegex(release.ReleaseError, "approved merged-release"):
+        with self.assertRaisesRegex(release.ReleaseError, "does not select"):
             self.handoff()
         self.assertEqual(self.api.writes, [])
 
@@ -880,7 +898,7 @@ class ObservationTests(HandoffFixture):
 
     def test_observation_after_current_policy_disable_still_checks_the_approved_merge(self):
         self.publication()
-        disabled = self.config.replace("automatic_handoff_enabled=true", "automatic_handoff_enabled=false")
+        disabled = self.config.replace("enabled=true", "enabled=false")
         self.api.get("/contents/factory/factory.toml?ref=" + self.revision, {
             "type": "file", "encoding": "base64",
             "content": base64.b64encode(disabled.encode()).decode()})
@@ -1045,10 +1063,10 @@ class SetupTests(HandoffFixture):
 
     def test_retired_factory_fields_have_actionable_migration_errors(self):
         for field in ("publication_enabled", "dist_config", "targets", "binary", "include"):
-            document = {"acme": {"schema_version": 1, "profile": "cli", "languages": ["rust"], "modules": {"release": {
-                "enabled": True, "implementation": "cargo_dist",
-                "cargo_dist": {"release_label": "release", field: False}}}}}
-            with self.subTest(field=field), self.assertRaisesRegex(release.ReleaseError, "retired.*" + field):
+            document = {"acme": {"schema_version": 2, "version": "0.13.0",
+                                 "modules": {"release": {
+                                     "enabled": True, "implementation": "cargo_dist", field: False}}}}
+            with self.subTest(field=field), self.assertRaisesRegex(release.ReleaseError, "acme.modules.release accepts only"):
                 release.active_settings(document)
 
     def test_homebrew_formula_without_tap_publication_needs_no_tap(self):

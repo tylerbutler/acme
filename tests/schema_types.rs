@@ -17,7 +17,7 @@ fn accepts<T: JsonSchema>(input: &Value) -> bool {
 fn module_types_define_their_implementation_variants() {
     let existing = json!({
         "enabled": false, "management": "existing",
-        "required_checks": ["CI"], "commands": [], "step_names": []
+        "checks": ["CI"]
     });
     assert!(accepts::<CiModuleConfig>(&existing));
     let mut invalid = existing.clone();
@@ -28,21 +28,21 @@ fn module_types_define_their_implementation_variants() {
     assert!(!accepts::<CiModuleConfig>(&invalid));
     let generated = json!({
         "enabled": true, "implementation": "rust",
-        "required_checks": ["CI"], "commands": [], "step_names": []
+        "steps": [{"name": "Tests", "command": "cargo test --locked"}]
     });
     assert!(accepts::<CiModuleConfig>(&generated));
     let mut invalid = generated;
     invalid["gleam"] = json!({});
     assert!(!accepts::<CiModuleConfig>(&invalid));
 
-    for input in [
-        json!({"enabled": false, "implementation": "cargo_dist"}),
-        json!({"enabled": true, "implementation": "cargo_dist",
-               "cargo_dist": {"release_label": "release"}, "trellis_hex": {}}),
-    ] {
-        assert!(!accepts::<ReleaseModuleConfig>(&input));
-    }
-    assert!(!accepts::<ReleaseIntentModuleConfig>(&json!({
+    assert!(accepts::<ReleaseModuleConfig>(
+        &json!({"enabled": false, "implementation": "cargo_dist"})
+    ));
+    assert!(!accepts::<ReleaseModuleConfig>(
+        &json!({"enabled": true, "implementation": "cargo_dist",
+               "cargo_dist": {"release_label": "release"}, "trellis_hex": {}})
+    ));
+    assert!(accepts::<ReleaseIntentModuleConfig>(&json!({
         "enabled": false, "implementation": "changie"
     })));
 }
@@ -50,9 +50,9 @@ fn module_types_define_their_implementation_variants() {
 #[test]
 fn module_types_define_field_constraints() {
     let intake = json!({
-        "enabled": false, "staged": true, "workflow_enabled": false,
+        "enabled": false,
         "roles": ["admin"],
-        "engine": {"provider": "copilot", "inference_token_secret": "INTAKE_TOKEN"}
+        "engine": {"provider": "copilot", "inference_token_secret": "INTAKE_TOKEN", "max_ai_credits_per_run": 1000}
     });
     assert!(accepts::<IntakeModuleConfig>(&intake));
     for roles in [json!([]), json!(["unsupported"])] {
@@ -71,9 +71,9 @@ fn module_types_define_field_constraints() {
 }
 
 #[test]
-fn typed_variants_preserve_v1_fixture_roundtrips() {
+fn typed_variants_preserve_v2_fixture_roundtrips() {
     for input in [
-        include_str!("fixtures/factory-v1-no-agents.toml"),
+        include_str!("fixtures/factory-v2-no-agents.toml"),
         include_str!("fixtures/factory-no-release.toml"),
         include_str!("fixtures/factory-cargo-dist.toml"),
     ] {

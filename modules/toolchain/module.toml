@@ -1,0 +1,9 @@
+name = "toolchain"
+needs = []
+provides = ["toolchain"]
+gate = "enabled-toolchain"
+
+[map]
+input = "Selected module tool requirements"
+output = "Managed native Mise pins"
+trigger = "Render or sync with toolchain management enabled"

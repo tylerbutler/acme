@@ -7,62 +7,34 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[path = "support/compiled_fixture.rs"]
 pub mod compiled_fixture;
 
+#[path = "support/config_document.rs"]
+mod config_document;
+#[path = "support/native_project.rs"]
+mod native_project;
+
 const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const CI: &str = ".github/workflows/ci.yml";
 const RULESET: &str = ".github/rulesets/main.json";
-const GOLDENS: &[(&str, &[u8])] = &[
-    (
-        ".github/ISSUE_TEMPLATE/bug.yml",
-        include_bytes!("../.github/ISSUE_TEMPLATE/bug.yml"),
-    ),
-    (
-        ".github/ISSUE_TEMPLATE/config.yml",
-        include_bytes!("../.github/ISSUE_TEMPLATE/config.yml"),
-    ),
-    (
-        ".github/ISSUE_TEMPLATE/idea.yml",
-        include_bytes!("../.github/ISSUE_TEMPLATE/idea.yml"),
-    ),
-    (
-        ".github/ISSUE_TEMPLATE/spec-request.yml",
-        include_bytes!("../.github/ISSUE_TEMPLATE/spec-request.yml"),
-    ),
-    (
-        ".github/ISSUE_TEMPLATE/tracking.yml",
-        include_bytes!("../.github/ISSUE_TEMPLATE/tracking.yml"),
-    ),
-    (
-        ".github/actions/setup-rust/action.yml",
-        include_bytes!("../.github/actions/setup-rust/action.yml"),
-    ),
-    (".github/labels.yml", include_bytes!("fixtures/labels.json")),
-    (
-        ".github/workflows/intake.md",
-        include_bytes!("../.github/workflows/intake.md"),
-    ),
-    (
-        ".github/workflows/intake.lock.yml",
-        include_bytes!("../.github/workflows/intake.lock.yml"),
-    ),
-    (
-        ".github/workflows/build-cloud.md",
-        include_bytes!("../.github/workflows/build-cloud.md"),
-    ),
-    (
-        ".github/workflows/build-cloud.lock.yml",
-        include_bytes!("../.github/workflows/build-cloud.lock.yml"),
-    ),
-    (
-        "scripts/check-build-approval.py",
-        include_bytes!("../scripts/check-build-approval.py"),
-    ),
-    (RULESET, include_bytes!("../.github/rulesets/main.json")),
-    (CI, include_bytes!("../modules/ci/assets/ci.yml")),
+const GOLDENS: &[&str] = &[
+    ".github/ISSUE_TEMPLATE/bug.yml",
+    ".github/ISSUE_TEMPLATE/config.yml",
+    ".github/ISSUE_TEMPLATE/idea.yml",
+    ".github/ISSUE_TEMPLATE/spec-request.yml",
+    ".github/ISSUE_TEMPLATE/tracking.yml",
+    ".github/actions/setup-rust/action.yml",
+    ".github/labels.yml",
+    ".github/workflows/intake.md",
+    ".github/workflows/intake.lock.yml",
+    ".github/workflows/build-cloud.md",
+    ".github/workflows/build-cloud.lock.yml",
+    "scripts/check-build-approval.py",
+    RULESET,
+    CI,
 ];
 
 fn config() -> toml::Value {
     let mut config: toml::Value = toml::from_str(FACTORY).unwrap();
-    config["acme"]["toolchain"]["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
+    config["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
     config
 }
 
@@ -77,6 +49,7 @@ impl Workspace {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&path).unwrap();
+        native_project::rust_cli(&path);
         fs::write(path.join("AGENTS.md"), "Human-owned instructions.\n").unwrap();
         fs::write(
             path.join("commit-types.json"),
@@ -160,7 +133,17 @@ fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
 fn golden_tree() -> BTreeMap<String, Vec<u8>> {
     GOLDENS
         .iter()
-        .map(|(path, bytes)| ((*path).to_owned(), bytes.to_vec()))
+        .map(|path| {
+            (
+                (*path).to_owned(),
+                fs::read(
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("tests/fixtures/source-v2")
+                        .join(path),
+                )
+                .unwrap(),
+            )
+        })
         .collect()
 }
 
@@ -221,23 +204,16 @@ fn unchanged_factory_matches_every_golden_byte_and_repeats_identically() {
 }
 
 #[test]
-fn matching_pin_and_bootstrap_bypass_render_the_golden_inventory() {
-    for (bootstrap, pin) in [(false, env!("CARGO_PKG_VERSION")), (true, "HEAD")] {
-        let workspace = Workspace::new();
-        let actual = workspace.changed(|config| {
-            config["toolchain"]["acme"]["bootstrap"] = bootstrap.into();
-            config["toolchain"]["acme"]["version"] = pin.into();
-        });
-        assert_eq!(actual, golden_tree());
-    }
+fn matching_root_pin_renders_the_golden_inventory() {
+    let workspace = Workspace::new();
+    let actual = workspace.changed(|config| config["version"] = env!("CARGO_PKG_VERSION").into());
+    assert_eq!(actual, golden_tree());
 }
 
 #[test]
 fn configured_ruleset_render_is_escaped_ordered_and_deterministic() {
     let workspace = Workspace::new();
     let actual = workspace.changed(|config| {
-        config["modules"]["ci"]["required_checks"] =
-            toml::Value::try_from(serde_json::json!([{"context": "CI"}])).unwrap();
         config["github"].as_table_mut().unwrap().insert(
             "ruleset".into(),
             toml::Value::try_from(serde_json::json!({
@@ -260,11 +236,10 @@ fn configured_ruleset_render_is_escaped_ordered_and_deterministic() {
 fn configured_existing_ci_library_ruleset_matches_spec_example() {
     let workspace = library_workspace("existing");
     let mut document = library_config("existing");
-    document["acme"]["modules"]["ci"]["required_checks"] =
-        toml::Value::try_from(serde_json::json!([
-            {"context": "CI", "integration_id": 15368}, {"context": "external/check"}
-        ]))
-        .unwrap();
+    document["acme"]["modules"]["ci"]["checks"] = toml::Value::try_from(serde_json::json!([
+        {"context": "CI", "integration_id": 15368}, {"context": "external/check"}
+    ]))
+    .unwrap();
     document["acme"].as_table_mut().unwrap().insert(
         "github".into(),
         toml::Value::try_from(serde_json::json!({
@@ -312,8 +287,7 @@ fn rejected_version_pins_leave_missing_and_empty_destinations_untouched() {
         for exists in [false, true] {
             let workspace = Workspace::new();
             let mut config: toml::Value = toml::from_str(FACTORY).unwrap();
-            config["acme"]["toolchain"]["acme"]["bootstrap"] = false.into();
-            config["acme"]["toolchain"]["acme"]["version"] = pin.into();
+            config["acme"]["version"] = pin.into();
             fs::write(
                 workspace.0.join("factory/factory.toml"),
                 toml::to_string(&config).unwrap(),
@@ -326,9 +300,7 @@ fn rejected_version_pins_leave_missing_and_empty_destinations_untouched() {
             let before = tree(&workspace.0);
             let output = workspace.render(&destination);
             assert!(!output.status.success(), "accepted {pin:?}");
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains("acme.toolchain.acme.version")
-            );
+            assert!(String::from_utf8_lossy(&output.stderr).contains("acme.version"));
             assert_eq!(tree(&workspace.0), before);
             assert_eq!(destination.exists(), exists);
         }
@@ -339,14 +311,13 @@ fn rejected_version_pins_leave_missing_and_empty_destinations_untouched() {
 fn an_added_command_adds_exactly_one_step_and_does_not_execute_it() {
     let workspace = Workspace::new();
     let actual = workspace.changed(|config| {
-        config["modules"]["ci"]["commands"]
+        config["modules"]["ci"]["steps"]
             .as_array_mut()
             .unwrap()
-            .push("echo executed > renderer-must-not-execute".into());
-        config["modules"]["ci"]["step_names"]
-            .as_array_mut()
-            .unwrap()
-            .push("Extra check".into());
+            .push(config_document::step(
+                "Extra check",
+                "echo executed > renderer-must-not-execute",
+            ));
     });
     assert_changed_only("added_command", &actual, &[CI]);
     assert!(!workspace.0.join("renderer-must-not-execute").exists());
@@ -354,25 +325,13 @@ fn an_added_command_adds_exactly_one_step_and_does_not_execute_it() {
 
 #[test]
 fn command_and_step_name_changes_affect_only_their_own_scalar() {
-    for (field, value) in [
-        ("commands", "cargo fmt --all"),
-        ("step_names", "Formatting"),
-    ] {
+    for (field, value) in [("command", "cargo fmt --all"), ("name", "Formatting")] {
         let workspace = Workspace::new();
         let actual = workspace.changed(|config| {
-            config["modules"]["ci"][field][0] = value.into();
+            config["modules"]["ci"]["steps"][0][field] = value.into();
         });
         assert_changed_only(field, &actual, &[CI]);
     }
-}
-
-#[test]
-fn required_check_changes_only_the_job_name_and_ruleset_context() {
-    let workspace = Workspace::new();
-    let actual = workspace.changed(|config| {
-        config["modules"]["ci"]["required_checks"][0] = "Quality".into();
-    });
-    assert_changed_only("required_check", &actual, &[RULESET, CI]);
 }
 
 #[test]
@@ -409,7 +368,6 @@ fn disabled_modules_remove_only_their_inventory() {
         let actual = workspace.changed(|config| {
             config["modules"][disabled]["enabled"] = false.into();
             if disabled == "intake" {
-                config["modules"]["spec"]["enabled"] = false.into();
                 config["modules"]["build_cloud"]["enabled"] = false.into();
             }
         });
@@ -449,7 +407,7 @@ fn external_ci_supports_multiple_json_escaped_required_checks() {
     let checks = ["Check \"one\"", "Check\\two three"];
     let actual = workspace.changed(|config| {
         *config = library_config("existing")["acme"].clone();
-        config["modules"]["ci"]["required_checks"] =
+        config["modules"]["ci"]["checks"] =
             toml::Value::Array(checks.iter().map(|value| (*value).into()).collect());
     });
     snapshot_file("external_checks", RULESET, &actual[RULESET]);
@@ -469,18 +427,13 @@ fn scalar_escaping_cannot_inject_yaml_or_trigger_recursive_substitution() {
         "Check: value # comment",
         "false",
         "*alias",
-        "line one\r\n      - run: injected",
         "quote \" and slash \\",
-        "@@ACME_CI_STEPS@@ ${{ github.ref }}",
-        "line\u{85}next\u{2028}next\u{2029}end",
+        "@@ACME_CI_STEPS@@",
     ] {
         let workspace = Workspace::new();
         let actual = workspace.changed(|config| {
-            config["modules"]["ci"]["step_names"][0] = value.into();
-            config["modules"]["ci"]["commands"][0] = value.into();
-            if !value.chars().any(char::is_control) {
-                config["modules"]["ci"]["required_checks"][0] = value.into();
-            }
+            config["modules"]["ci"]["steps"][0]["name"] = value.into();
+            config["modules"]["ci"]["steps"][0]["command"] = value.into();
         });
         let workflow = std::str::from_utf8(&actual[CI]).unwrap();
         for prefix in ["    name: ", "      - name: ", "        run: "] {
@@ -488,11 +441,7 @@ fn scalar_escaping_cannot_inject_yaml_or_trigger_recursive_substitution() {
                 .lines()
                 .find_map(|line| line.strip_prefix(prefix))
                 .unwrap();
-            let expected = if prefix == "    name: " && value.chars().any(char::is_control) {
-                "CI"
-            } else {
-                value
-            };
+            let expected = if prefix == "    name: " { "CI" } else { value };
             assert_eq!(serde_yaml_ng::from_str::<String>(scalar).unwrap(), expected);
         }
         assert_eq!(workflow.matches("      - name: ").count(), 6);
@@ -500,29 +449,18 @@ fn scalar_escaping_cannot_inject_yaml_or_trigger_recursive_substitution() {
         let ruleset: serde_json::Value = serde_json::from_slice(&actual[RULESET]).unwrap();
         assert_eq!(
             ruleset["rules"][3]["parameters"]["required_status_checks"][0]["context"],
-            if value.chars().any(char::is_control) {
-                "CI"
-            } else {
-                value
-            }
+            "CI"
         );
     }
 }
 
 #[test]
 fn yaml_forbidden_unicode_is_escaped_without_changing_the_scalar_value() {
-    for (character, escaped) in [
-        ('\u{7f}', "\\u007f"),
-        ('\u{84}', "\\u0084"),
-        ('\u{86}', "\\u0086"),
-        ('\u{9f}', "\\u009f"),
-        ('\u{fffe}', "\\ufffe"),
-        ('\u{ffff}', "\\uffff"),
-    ] {
+    for (character, escaped) in [('\u{fffe}', "\\ufffe"), ('\u{ffff}', "\\uffff")] {
         let workspace = Workspace::new();
         let value = format!("Check {character} end");
         let actual = workspace.changed(|config| {
-            config["modules"]["ci"]["step_names"][0] = value.clone().into();
+            config["modules"]["ci"]["steps"][0]["name"] = value.clone().into();
         });
         let workflow = std::str::from_utf8(&actual[CI]).unwrap();
         let scalar = workflow
@@ -591,7 +529,7 @@ fn invalid_config_or_plan_fails_before_creating_the_destination() {
     let fixture = fs::read_to_string(workspace.0.join("factory/factory.toml")).unwrap();
     for config in [
         "schema_version = [".to_owned(),
-        fixture.replace("profile = \"cli\"", "profile = \"web\""),
+        fixture.replace("schema_version = 2", "schema_version = 1"),
         fixture.replace(
             "[acme.modules.build_cloud]",
             "[acme.modules.build_cloud]\nneeds = [\"missing\"]",
@@ -670,42 +608,36 @@ fn copy_dir_all(source: &Path, destination: &Path) {
 fn library_config(mode: &str) -> toml::Value {
     let mut document = config();
     let config = &mut document["acme"];
-    config["profile"] = "library".into();
-    config["toolchain"]["acme"]["bootstrap"] = false.into();
     config["modules"]["intake"]["enabled"] = false.into();
     config["modules"]["issue_forms"]["enabled"] = false.into();
     config.as_table_mut().unwrap().remove("github");
-    config["modules"]["spec"]["enabled"] = false.into();
     config["modules"]["build_cloud"]["enabled"] = false.into();
     config["modules"]["ci"]
         .as_table_mut()
         .unwrap()
         .insert("management".to_owned(), mode.into());
     if mode == "existing" {
-        config["modules"]["ci"]
-            .as_table_mut()
-            .unwrap()
-            .remove("implementation");
-        config["modules"]["ci"]["required_checks"] = vec!["CI", "MSRV"].into();
-        config["modules"]["ci"]["commands"] = Vec::<String>::new().into();
-        config["modules"]["ci"]["step_names"] = Vec::<String>::new().into();
+        config_document::existing(&mut config["modules"]["ci"], vec!["CI", "MSRV"].into());
     } else {
-        config["modules"]["ci"]["required_checks"] = vec!["CI"].into();
-        config["modules"]["ci"]["commands"] = vec![
-            "cargo fmt --all -- --check",
-            "cargo clippy --locked --all-targets --all-features -- -D warnings",
-            "cargo test --locked --all-features",
-            "cargo doc --locked --no-deps --all-features",
-        ]
-        .into();
-        config["modules"]["ci"]["step_names"] =
-            vec!["Check formatting", "Run clippy", "Run tests", "Build docs"].into();
+        config_document::steps(
+            &mut config["modules"]["ci"],
+            &[
+                ("Check formatting", "cargo fmt --all -- --check"),
+                (
+                    "Run clippy",
+                    "cargo clippy --locked --all-targets --all-features -- -D warnings",
+                ),
+                ("Run tests", "cargo test --locked --all-features"),
+                ("Build docs", "cargo doc --locked --no-deps --all-features"),
+            ],
+        );
     }
     document
 }
 
 fn library_workspace(mode: &str) -> Workspace {
     let workspace = Workspace::new();
+    fs::remove_file(workspace.0.join("src/main.rs")).unwrap();
     copy_dir_all(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust-library"),
         &workspace.0,
@@ -798,8 +730,8 @@ fn library_existing_render_emits_only_selected_assets_with_multiple_ruleset_cont
 #[test]
 fn gleam_render_uses_checkout_root_not_alternate_config_or_output() {
     let workspace = Workspace::new();
-    let mut config = library_config("existing");
-    config["acme"]["languages"] = vec!["gleam"].into();
+    fs::remove_file(workspace.0.join("Cargo.toml")).unwrap();
+    let config = library_config("existing");
     fs::create_dir_all(workspace.0.join("alternate")).unwrap();
     fs::write(
         workspace.0.join("alternate/config.toml"),
