@@ -1,0 +1,3 @@
+kind: Added
+body: Add an optional cargo-dist macOS builder that cross-builds macOS release archives on Linux with cargo-zigbuild, while cargo-dist still uploads every asset.
+time: 2026-12-28T16:20:00.000000000-08:00

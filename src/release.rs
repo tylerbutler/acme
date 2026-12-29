@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 use toml::Value;
 
+/// The cargo-dist local-artifacts job that the zigbuild macOS builder installs.
+pub const ZIGBUILD_JOB: &str = "./acme-release-build";
+
 pub fn dist_version() -> &'static str {
     crate::manifest::builtin_version("github-release-execution", "cargo-dist")
 }
@@ -183,7 +186,11 @@ pub fn library_publisher_path(job: &str) -> Result<String, SyncError> {
         .ok_or_else(|| error("library publisher must be ./NAME with no extension or path"))?;
     if matches!(
         slug,
-        "release" | "acme-release" | "acme-release-check" | "acme-release-status"
+        "release"
+            | "acme-release"
+            | "acme-release-check"
+            | "acme-release-build"
+            | "acme-release-status"
     ) {
         return Err(error(
             "library publisher conflicts with an integration workflow",
@@ -274,7 +281,7 @@ pub struct DistIntegration {
     pub publisher: Option<String>,
 }
 
-pub fn effective_dist(_config: &FactoryConfig, root: &Path) -> Result<DistIntegration, SyncError> {
+pub fn effective_dist(config: &FactoryConfig, root: &Path) -> Result<DistIntegration, SyncError> {
     let inputs = Inputs {
         root,
         settings: &BTreeMap::new(),
@@ -289,7 +296,7 @@ pub fn effective_dist(_config: &FactoryConfig, root: &Path) -> Result<DistIntegr
         uses_library_publisher(&cargo, &table, &inferred_binary_sources(root)?, |path| {
             read_regular(&root.join(path))
         })?;
-    validate_dist(&table, library).map_err(|failure| error(&format!(
+    validate_dist(&table, library, config.modules.release.zigbuild_selected()).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
     Ok(DistIntegration {
@@ -366,7 +373,7 @@ pub fn preflight_with_settings(
         &inferred_binary_sources(&root)?,
         |path| read_regular(&root.join(path)),
     )?;
-    validate_dist(&effective, library).map_err(|failure| error(&format!(
+    validate_dist(&effective, library, config.modules.release.zigbuild_selected()).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
     if library {
@@ -663,7 +670,38 @@ fn validate_library_dist(dist: &toml::Table) -> Result<(), SyncError> {
     Ok(())
 }
 
-fn validate_dist(dist: &toml::Table, library: bool) -> Result<(), SyncError> {
+fn validate_zigbuild_hook(
+    dist: &toml::Table,
+    library: bool,
+    zigbuild: bool,
+) -> Result<(), SyncError> {
+    let local = dist.get("build-local-artifacts").map(Value::as_bool);
+    let jobs = strings(dist, "local-artifacts-jobs")?;
+    if zigbuild {
+        if library {
+            return Err(error(
+                "macos_builder = \"zigbuild\" requires a binary release, not a library",
+            ));
+        }
+        if local != Some(Some(false)) || jobs != [ZIGBUILD_JOB] {
+            return Err(error(&format!(
+                "macos_builder = \"zigbuild\" requires build-local-artifacts = false and local-artifacts-jobs = [\"{ZIGBUILD_JOB}\"]"
+            )));
+        }
+    } else if !matches!(local, None | Some(Some(true))) || !jobs.is_empty() {
+        return Err(error(
+            "build-local-artifacts and local-artifacts-jobs require macos_builder = \"zigbuild\"; remove them or select the zigbuild macOS builder",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_dist(dist: &toml::Table, library: bool, zigbuild: bool) -> Result<(), SyncError> {
+    validate_zigbuild_hook(dist, library, zigbuild)?;
+    validate_dist_settings(dist, library)
+}
+
+fn validate_dist_settings(dist: &toml::Table, library: bool) -> Result<(), SyncError> {
     if dist.get("cargo-dist-version").and_then(Value::as_str) != Some(dist_version()) {
         return Err(error(&format!(
             "cargo-dist must be pinned to {}",
@@ -814,6 +852,11 @@ pub fn ownership_handoff(
             removed_references.push("acme-release-status");
         }
     }
+    if !config.modules.release.zigbuild_selected()
+        && owned_integration.contains(".github/workflows/acme-release-build.yml")
+    {
+        removed_references.push("acme-release-build");
+    }
     // The cargo-dist workflows identify a provider change. The new helper has a different command interface.
     if (!config.modules.release.enabled() || !removed_references.is_empty())
         && owned_integration.contains(".github/acme/release.py")
@@ -899,7 +942,12 @@ fn overlapping_publishers(root: &Path) -> Result<(), SyncError> {
         if path.file_name().is_some_and(|name| {
             matches!(
                 name.to_str(),
-                Some("acme-release.yml" | "acme-release-check.yml" | "acme-release-status.yml")
+                Some(
+                    "acme-release.yml"
+                        | "acme-release-check.yml"
+                        | "acme-release-build.yml"
+                        | "acme-release-status.yml"
+                )
             )
         }) || !path
             .extension()
@@ -947,6 +995,46 @@ fn overlapping_publishers(root: &Path) -> Result<(), SyncError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zigbuild_hook_settings_follow_the_macos_builder() {
+        let table = |text: &str| -> toml::Table { toml::from_str(text).unwrap() };
+        let hook = table(
+            "build-local-artifacts = false\nlocal-artifacts-jobs = [\"./acme-release-build\"]",
+        );
+        validate_zigbuild_hook(&hook, false, true).unwrap();
+        validate_zigbuild_hook(&table(""), false, false).unwrap();
+        validate_zigbuild_hook(&table("build-local-artifacts = true"), false, false).unwrap();
+        for (dist, library, zigbuild) in [
+            ("", false, true),
+            ("build-local-artifacts = false", false, true),
+            (
+                "build-local-artifacts = false\nlocal-artifacts-jobs = [\"./other\"]",
+                false,
+                true,
+            ),
+            (
+                "build-local-artifacts = false\nlocal-artifacts-jobs = [\"./acme-release-build\"]",
+                true,
+                true,
+            ),
+            (
+                "build-local-artifacts = false\nlocal-artifacts-jobs = [\"./acme-release-build\"]",
+                false,
+                false,
+            ),
+            (
+                "local-artifacts-jobs = [\"./acme-release-build\"]",
+                false,
+                false,
+            ),
+        ] {
+            assert!(
+                validate_zigbuild_hook(&table(dist), library, zigbuild).is_err(),
+                "{dist} library={library} zigbuild={zigbuild}"
+            );
+        }
+    }
 
     #[test]
     fn external_definition_uses_captured_inferred_binary_inputs() {

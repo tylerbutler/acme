@@ -83,6 +83,10 @@ impl Claim {
                     && match name {
                         "cargo-dist-version" => self.last_value.is_string(),
                         "dispatch-releases" => self.last_value == true,
+                        "build-local-artifacts" => self.last_value == false,
+                        "local-artifacts-jobs" => {
+                            self.last_value == serde_json::json!([crate::release::ZIGBUILD_JOB])
+                        }
                         _ => false,
                     }
             }
@@ -243,10 +247,20 @@ fn module_claims(
                 return Err(crate::release::missing_dist_workspace(has_metadata));
             }
         }
-        for (name, value) in [
+        let mut managed = vec![
             ("cargo-dist-version", Value::from(version("cargo-dist")?)),
             ("dispatch-releases", Value::Bool(true)),
-        ] {
+        ];
+        // The zigbuild macOS builder replaces the cargo-dist local build jobs.
+        if versions.contains_key("cargo-zigbuild") {
+            managed.push(("build-local-artifacts", Value::Bool(false)));
+            managed.push((
+                "local-artifacts-jobs",
+                serde_json::json!([crate::release::ZIGBUILD_JOB]),
+            ));
+            managed.sort_by_key(|(name, _)| *name);
+        }
+        for (name, value) in managed {
             claims.push(Claim {
                 owner: "release".into(),
                 setting: Some(name.into()),

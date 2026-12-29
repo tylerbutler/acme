@@ -1179,3 +1179,95 @@ class SetupTests(HandoffFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+MACH_O = b"\xcf\xfa\xed\xfe" + b"\x00" * 60
+
+
+def zigbuild_plan():
+    def archive(target):
+        name = f"tool-{target}.tar.xz"
+        return name, {"name": name, "kind": "executable-zip", "target_triples": [target],
+                      "checksum": name + ".sha256",
+                      "assets": [{"name": "LICENSE", "path": "LICENSE", "kind": "unknown"},
+                                 {"name": "tool", "path": "tool", "kind": "executable"}]}
+    artifacts = dict(archive(target) for target in release.TARGETS)
+    include = [{"runner": "macos-15", "targets": ["aarch64-apple-darwin"]},
+               {"runner": "ubuntu-22.04", "targets": ["x86_64-unknown-linux-gnu"]},
+               {"runner": "macos-15-intel", "targets": ["x86_64-apple-darwin"]}]
+    return {"announcement_tag": "v1.1.0", "artifacts": artifacts,
+            "ci": {"github": {"artifacts_matrix": {"include": include}}}}
+
+
+class ZigbuildTests(HandoffFixture):
+    def test_factory_accepts_only_an_explicit_macos_builder(self):
+        base = {"schema_version": 2, "version": "0.13.0",
+                "modules": {"release": {"enabled": True, "implementation": "cargo_dist"}}}
+        for builder in ("cargo-dist", "zigbuild"):
+            config = copy.deepcopy(base)
+            config["modules"]["release"]["cargo_dist"] = {"macos_builder": builder}
+            release.active_settings({"acme": config})
+        for options in ({}, {"macos_builder": "xcode"}, {"macos_builder": "zigbuild", "x": 1}):
+            config = copy.deepcopy(base)
+            config["modules"]["release"]["cargo_dist"] = options
+            with self.subTest(options=options), self.assertRaises(release.ReleaseError):
+                release.active_settings({"acme": config})
+
+    def test_build_matrix_moves_macos_targets_to_zigbuild(self):
+        plan = zigbuild_plan()
+        split = release.build_matrix(plan, "release")
+        self.assertEqual(split["macos"], ["aarch64-apple-darwin", "x86_64-apple-darwin"])
+        self.assertEqual([e["runner"] for e in split["native"]["include"]], ["ubuntu-22.04"])
+        self.assertEqual(split["tag"], "v1.1.0")
+        self.assertEqual(release.build_matrix(plan, "check")["native"], {"include": []})
+        plan["ci"]["github"]["artifacts_matrix"]["include"][0]["targets"].append("x86_64-apple-darwin")
+        with self.assertRaisesRegex(release.ReleaseError, "exactly one target"):
+            release.build_matrix(plan, "release")
+
+    def test_package_writes_the_cargo_dist_archive_checksum_and_manifest(self):
+        binaries = self.root / "bin"
+        binaries.mkdir()
+        (binaries / "tool").write_bytes(MACH_O)
+        output = self.root / "distrib"
+        with chdir(self.root):
+            result = release.package_zigbuild(zigbuild_plan(), "aarch64-apple-darwin",
+                                              "bin", "distrib")
+        archive = output / "tool-aarch64-apple-darwin.tar.xz"
+        self.assertEqual(result["sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
+        self.assertEqual((output / "tool-aarch64-apple-darwin.tar.xz.sha256").read_text(),
+                         f"{result['sha256']} *tool-aarch64-apple-darwin.tar.xz\n")
+        with release.tarfile.open(archive) as tar:
+            members = {member.name: member for member in tar.getmembers()}
+            self.assertEqual(set(members), {"tool-aarch64-apple-darwin",
+                                            "tool-aarch64-apple-darwin/LICENSE",
+                                            "tool-aarch64-apple-darwin/tool"})
+            self.assertEqual(members["tool-aarch64-apple-darwin/tool"].mode, 0o755)
+            self.assertEqual(tar.extractfile("tool-aarch64-apple-darwin/tool").read(), MACH_O)
+        manifest = json.loads((output / "aarch64-apple-darwin-dist-manifest.json").read_text())
+        self.assertEqual(manifest["artifacts"]["tool-aarch64-apple-darwin.tar.xz"]["checksums"],
+                         {"sha256": result["sha256"]})
+        self.assertEqual(len(manifest["upload_files"]), 2)
+
+    def test_package_rejects_non_macos_targets_and_binaries(self):
+        binaries = self.root / "bin"
+        binaries.mkdir()
+        (binaries / "tool").write_bytes(b"\x7fELF" + b"\x00" * 60)
+        with chdir(self.root):
+            with self.assertRaisesRegex(release.ReleaseError, "Mach-O"):
+                release.package_zigbuild(zigbuild_plan(), "x86_64-apple-darwin", "bin", "out")
+            with self.assertRaisesRegex(release.ReleaseError, "unsupported zigbuild target"):
+                release.package_zigbuild(zigbuild_plan(), "x86_64-unknown-linux-gnu", "bin", "out")
+
+    def test_dist_hook_settings_require_the_owned_build_workflow(self):
+        path = self.root / "dist-workspace.toml"
+        hooked = path.read_text().replace(
+            "installers=[]", 'installers=[]\nbuild-local-artifacts=false\n'
+            'local-artifacts-jobs=["./acme-release-build"]')
+        path.write_text(hooked)
+        with self.assertRaisesRegex(release.ReleaseError, "acme-release-build.yml"):
+            release.local_dist(self.root)
+        (self.root / release.ZIGBUILD_WORKFLOW).write_text("name: Acme release build\n")
+        self.assertTrue(release.local_dist(self.root)["zigbuild"])
+        path.write_text(hooked.replace('"./acme-release-build"', '"./other"'))
+        with self.assertRaisesRegex(release.ReleaseError, "macos_builder"):
+            release.local_dist(self.root)

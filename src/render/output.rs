@@ -1009,6 +1009,7 @@ fn output_substitutions(
         TemplateInputs::ReleaseCheck => {
             Ok(vec![("DIST_VERSION", tool_version(output, "cargo-dist")?)])
         }
+        TemplateInputs::ReleaseBuild => release_build_substitutions(output),
         TemplateInputs::IssueManagement { repository, config } => {
             let schedule = config.schedule.as_ref().map_or_else(String::new, |s| {
                 format!(
@@ -1097,6 +1098,33 @@ fn output_substitutions(
             Ok(values)
         }
     }
+}
+
+/// Hold the reviewed `PyPI` `ziglang` wheel hash for `manylinux` `x86_64` and the pinned `zig` version.
+/// Change this pair together with the `zig` dependency in the release module manifest.
+const ZIG_WHEEL: (&str, &str) = (
+    "0.17.1",
+    "ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54",
+);
+
+fn release_build_substitutions(
+    output: &PlannedOutput,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let zig = tool_version(output, "zig")?;
+    if zig != ZIG_WHEEL.0 {
+        return Err(RenderError(format!(
+            "zig {zig} has no reviewed ziglang wheel hash; update ZIG_WHEEL"
+        )));
+    }
+    Ok(vec![
+        ("DIST_VERSION", tool_version(output, "cargo-dist")?),
+        ("ZIG_VERSION", zig),
+        ("ZIG_WHEEL_SHA256", ZIG_WHEEL.1.to_owned()),
+        (
+            "CARGO_ZIGBUILD_VERSION",
+            tool_version(output, "cargo-zigbuild")?,
+        ),
+    ])
 }
 
 fn tool_version(output: &PlannedOutput, tool: &str) -> Result<String, RenderError> {

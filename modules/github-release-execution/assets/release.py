@@ -7,11 +7,13 @@ import datetime
 import hashlib
 import io
 import json
+import lzma
 import os
 import re
 import stat
 import subprocess
 import sys
+import tarfile
 import tomllib
 import urllib.parse
 import zipfile
@@ -21,6 +23,9 @@ from pathlib import Path, PurePosixPath
 DIST_VERSION = "__ACME_DIST_VERSION__"
 DIST_WORKFLOW = ".github/workflows/release.yml"
 HANDOFF_WORKFLOW = ".github/workflows/acme-release.yml"
+ZIGBUILD_JOB = "./acme-release-build"
+ZIGBUILD_WORKFLOW = ".github/workflows/acme-release-build.yml"
+MACOS_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 TARGETS = (
     "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
     "x86_64-apple-darwin", "aarch64-apple-darwin", "x86_64-pc-windows-msvc",
@@ -237,8 +242,13 @@ def active_settings(document):
     require(isinstance(release, dict), "acme.modules.release must be a table")
     require(release.get("enabled") is True and release.get("implementation") == "cargo_dist",
             "configuration does not select cargo-dist release integration")
-    require(set(release) <= {"enabled", "implementation"},
-            "acme.modules.release accepts only enabled and implementation for cargo_dist")
+    require(set(release) <= {"enabled", "implementation", "cargo_dist"},
+            "acme.modules.release accepts only enabled, implementation and cargo_dist")
+    if "cargo_dist" in release:
+        options = release["cargo_dist"]
+        require(isinstance(options, dict) and set(options) == {"macos_builder"}
+                and options["macos_builder"] in ("cargo-dist", "zigbuild"),
+                "acme.modules.release.cargo_dist requires only macos_builder = cargo-dist or zigbuild")
     return config, "release", release
 
 
@@ -293,7 +303,8 @@ def project_dist(read, exists):
                 and re.fullmatch(r"\./[A-Za-z0-9_-]+", jobs[0]),
                 "library requires one local publish-jobs entry ./NAME with no extension or path")
         slug = jobs[0][2:]
-        require(slug not in ("release", "acme-release", "acme-release-check", "acme-release-status"),
+        require(slug not in ("release", "acme-release", "acme-release-check",
+                             "acme-release-build", "acme-release-status"),
                 "library publisher conflicts with an integration workflow")
         publisher = f".github/workflows/{slug}.yml"
         require(read(publisher).strip(), "library publisher must be a nonempty regular file")
@@ -307,6 +318,14 @@ def project_dist(read, exists):
         require(dist.get("github-release", "auto") in ("auto", "host"),
                 f"{source}: GitHub publication must create releases in host phase; set "
                 f"github-release = \"host\", then {REGENERATE}")
+    local, jobs = dist.get("build-local-artifacts", True), dist.get("local-artifacts-jobs", [])
+    zigbuild = local is False and jobs == [ZIGBUILD_JOB]
+    require(zigbuild or (local is True and jobs == []),
+            f"{source}: set build-local-artifacts = false with local-artifacts-jobs = "
+            f"[\"{ZIGBUILD_JOB}\"] only for macos_builder = \"zigbuild\"; otherwise remove both")
+    require(not (zigbuild and library), "macos_builder = \"zigbuild\" requires a binary release")
+    if zigbuild:
+        require(read(ZIGBUILD_WORKFLOW).strip(), f"{ZIGBUILD_WORKFLOW} must be a nonempty regular file")
     require(dist.get("create-release", True) is True, "cargo-dist must create the GitHub Release")
     require(package.get("publish") is not False or dist.get("dist") is True,
             f"{source}: publish=false packages require dist = true; do not enable crate publication")
@@ -336,7 +355,8 @@ def project_dist(read, exists):
             f"{source}: add full SHA github-action-commits pins for all selected Actions "
             f"({', '.join(sorted(actions))}), then {REGENERATE}")
     return {"source": source, "settings": dist, "package": package,
-            "targets": targets, "tap_selected": tap, "library": library, "publisher": publisher}
+            "targets": targets, "tap_selected": tap, "library": library, "publisher": publisher,
+            "zigbuild": zigbuild}
 
 
 def release_tag(dist):
@@ -517,6 +537,7 @@ def check(root, command=run):
     uses = re.findall(r"(?m)^\s*(?:-\s*)?uses:\s*([^\n]+)", generated)
     require(uses and all(value.startswith("./")
                         or config["library"] and value.strip() == "$/" + config["publisher"]
+                        or config["zigbuild"] and value.strip() == "$/" + ZIGBUILD_WORKFLOW
                         or re.fullmatch(
         r"([^@\s]+)@[0-9a-f]{40}\s+#\s*ratchet:\1@\S+\s*", value) for value in uses),
             "cargo-dist generated Actions lack complete SHA pins; add github-action-commits "
@@ -1187,9 +1208,97 @@ def summary(result):
             output.write("\n```\n\n")
 
 
+def plan_artifact(plan, target):
+    matches = [artifact for artifact in plan.get("artifacts", {}).values()
+               if artifact.get("kind") == "executable-zip"
+               and artifact.get("target_triples") == [target]]
+    require(len(matches) == 1, f"plan must list one executable archive for {target}")
+    artifact = matches[0]
+    name = artifact.get("name")
+    require(isinstance(name, str) and name.endswith(".tar.xz")
+            and re.fullmatch(r"[A-Za-z0-9_.-]+", name),
+            f"{target}: plan archive must be a safe .tar.xz name")
+    require(artifact.get("checksum") == name + ".sha256",
+            f"{target}: plan checksum must be {name}.sha256")
+    return artifact
+
+
+def build_matrix(plan, mode):
+    """Split the cargo-dist build matrix into native jobs and macOS zigbuild targets."""
+    require(mode in ("release", "check"), "mode must be release or check")
+    include = plan.get("ci", {}).get("github", {}).get("artifacts_matrix", {}).get("include", [])
+    require(isinstance(include, list), "plan artifacts_matrix.include must be a list")
+    native, macos = [], []
+    for entry in include:
+        targets = entry.get("targets") if isinstance(entry, dict) else None
+        require(isinstance(targets, list) and targets and all(isinstance(t, str) for t in targets),
+                "plan build entries must list targets")
+        if any(target in MACOS_TARGETS for target in targets):
+            require(len(targets) == 1, "a macOS build entry must hold exactly one target")
+            plan_artifact(plan, targets[0])
+            macos.append(targets[0])
+        elif mode == "release":
+            native.append(entry)
+    tag = plan.get("announcement_tag")
+    require(mode == "check" or isinstance(tag, str) and re.fullmatch(r"[A-Za-z0-9_./-]+", tag),
+            "release plan must name a safe announcement tag")
+    return {"native": {"include": native}, "macos": sorted(macos), "tag": tag or ""}
+
+
+def package_zigbuild(plan, target, binaries, output, root="."):
+    """Write a cargo-dist archive, checksum and local manifest for one zigbuild target."""
+    require(target in MACOS_TARGETS, f"unsupported zigbuild target {target}")
+    artifact = dict(plan_artifact(plan, target))
+    name = artifact["name"]
+    directory = name.removesuffix(".tar.xz")
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        folder = tarfile.TarInfo(directory)
+        folder.type, folder.mode = tarfile.DIRTYPE, 0o755
+        tar.addfile(folder)
+        assets = artifact.get("assets")
+        require(isinstance(assets, list) and assets, f"{name}: plan lists no archive contents")
+        executables = 0
+        for asset in assets:
+            entry = asset.get("name") if isinstance(asset, dict) else None
+            safe_path(entry)
+            require("/" not in entry, f"{name}: nested archive entries are unsupported")
+            if asset.get("kind") == "executable":
+                data = regular(binaries, asset.get("path")).read_bytes()
+                # Mach-O 64-bit executables start with the little-endian magic 0xfeedfacf.
+                require(data[:4] == b"\xcf\xfa\xed\xfe", f"{entry} is not a 64-bit Mach-O executable")
+                mode, executables = 0o755, executables + 1
+            else:
+                data, mode = regular(root, asset.get("path")).read_bytes(), 0o644
+            info = tarfile.TarInfo(f"{directory}/{entry}")
+            info.size, info.mode = len(data), mode
+            tar.addfile(info, io.BytesIO(data))
+        require(executables, f"{name}: plan lists no executable")
+    data = lzma.compress(archive.getvalue(), format=lzma.FORMAT_XZ)
+    out = Path(output)
+    out.mkdir(parents=True, exist_ok=True)
+    sha256 = digest(data)
+    (out / name).write_bytes(data)
+    (out / artifact["checksum"]).write_text(f"{sha256} *{name}\n")
+    artifact.update(path=str(out / name), checksums={"sha256": sha256})
+    manifest = {**plan, "artifacts": {
+        name: artifact,
+        artifact["checksum"]: {"name": artifact["checksum"], "kind": "checksum",
+                               "target_triples": [target], "path": str(out / artifact["checksum"])},
+    }, "upload_files": [str(out / name), str(out / artifact["checksum"])]}
+    (out / f"{target}-dist-manifest.json").write_bytes(json_bytes(manifest))
+    return {"target": target, "archive": name, "sha256": sha256}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    matrix = commands.add_parser("build-matrix")
+    matrix.add_argument("--plan", required=True)
+    matrix.add_argument("--mode", required=True, choices=("release", "check"))
+    package = commands.add_parser("package-zigbuild")
+    for option in ("--plan", "--target", "--binaries", "--output"):
+        package.add_argument(option, required=True)
     for name in ("check", "check-snapshot", "validate", "handoff", "status", "report"):
         command = commands.add_parser(name)
         command.add_argument("--root", default=".")
@@ -1212,6 +1321,15 @@ def main(argv=None):
                         "output must not use a symlink")
                 path.write_bytes(json_bytes(value))
 
+        if args.command == "build-matrix":
+            split = build_matrix(json.loads(Path(args.plan).read_text()), args.mode)
+            for key, value in split.items():
+                print(f"{key}={value if isinstance(value, str) else json.dumps(value)}")
+            return 0
+        if args.command == "package-zigbuild":
+            print(json.dumps(package_zigbuild(json.loads(Path(args.plan).read_text()),
+                                              args.target, args.binaries, args.output)))
+            return 0
         if args.command == "check":
             result = check(args.root)
         elif args.command == "check-snapshot":

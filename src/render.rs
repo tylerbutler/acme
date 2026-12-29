@@ -246,6 +246,7 @@ pub enum TemplateInputs {
         label: crate::config::ReleaseLabel,
     },
     ReleaseCheck,
+    ReleaseBuild,
     ReleaseCoordinated {
         repository: String,
         config: RustCoordinatedReleaseConfig,
@@ -507,6 +508,80 @@ mod tool_dependency_tests {
             Some("0.33.1-rc.2+reviewed")
         );
     }
+
+    #[test]
+    fn zigbuild_macos_builder_adds_only_the_build_hook_and_its_settings() {
+        let fixture = include_str!("../tests/fixtures/factory-cargo-dist.toml");
+        let mut default = FactoryConfig::from_toml(fixture).unwrap();
+        default.version = env!("CARGO_PKG_VERSION").into();
+        let mut zigbuild = FactoryConfig::from_toml(&format!(
+            "{fixture}\n[acme.modules.release.cargo_dist]\nmacos_builder = \"zigbuild\"\n"
+        ))
+        .unwrap();
+        zigbuild.version = env!("CARGO_PKG_VERSION").into();
+        let inputs = crate::presets::LibraryInputs {
+            channel: "1.88".into(),
+            components: vec!["rustfmt".into(), "clippy".into()],
+        };
+        let render = |config: &FactoryConfig| {
+            let plan = build_render_plan(config).unwrap();
+            let bytes = m2_byte_plan_with_inputs(&plan, Preset::RustCli, Some(&inputs)).unwrap();
+            let outputs: BTreeMap<_, _> = bytes
+                .outputs
+                .into_iter()
+                .map(|output| (output.path.to_owned(), output.contents))
+                .collect();
+            (plan.tool_versions, outputs)
+        };
+        let (default_versions, mut default_outputs) = render(&default);
+        let (zigbuild_versions, mut zigbuild_outputs) = render(&zigbuild);
+        let build = ".github/workflows/acme-release-build.yml";
+        assert!(!default_outputs.contains_key(build));
+        assert!(!default_versions.contains_key("zig"));
+        assert!(!default_versions.contains_key("cargo-zigbuild"));
+        assert_eq!(zigbuild_versions["zig"].to_string(), "0.17.1");
+        assert_eq!(zigbuild_versions["cargo-zigbuild"].to_string(), "0.25.1");
+        assert_eq!(
+            zigbuild_outputs.remove(build).unwrap(),
+            include_bytes!("../modules/github-release-execution/assets/acme-release-build.yml")
+        );
+        // The opt-in adds one workflow and changes no other rendered bytes.
+        default_outputs.remove("factory/managed-files.json");
+        zigbuild_outputs.remove("factory/managed-files.json");
+        assert_eq!(default_outputs, zigbuild_outputs);
+
+        let project = Project(
+            std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("acme-zigbuild-settings-{}", std::process::id())),
+        );
+        std::fs::create_dir(&project.0).unwrap();
+        std::fs::write(
+            project.0.join("dist-workspace.toml"),
+            "[workspace]\nmembers = [\"cargo:.\"]\n\n[dist]\ntargets = [\"aarch64-apple-darwin\"]\n",
+        )
+        .unwrap();
+        let settings = |versions| {
+            crate::settings::plan(&zigbuild, &project.0, &[], &BTreeSet::new(), None, versions)
+                .unwrap()
+        };
+        let plan = settings(&zigbuild_versions);
+        let dist: toml::Value =
+            toml::from_str(std::str::from_utf8(&plan.after["dist-workspace.toml"]).unwrap())
+                .unwrap();
+        assert_eq!(dist["dist"]["build-local-artifacts"].as_bool(), Some(false));
+        assert_eq!(
+            dist["dist"]["local-artifacts-jobs"],
+            toml::Value::Array(vec![crate::release::ZIGBUILD_JOB.into()])
+        );
+        let unhooked = settings(&default_versions);
+        let dist: toml::Value =
+            toml::from_str(std::str::from_utf8(&unhooked.after["dist-workspace.toml"]).unwrap())
+                .unwrap();
+        assert!(dist["dist"].get("build-local-artifacts").is_none());
+        assert!(dist["dist"].get("local-artifacts-jobs").is_none());
+    }
 }
 
 impl fmt::Display for RenderPlanError {
@@ -670,6 +745,7 @@ fn release_asset_selected(config: &FactoryConfig, path: &str) -> bool {
                 .and_then(|cfg| cfg.cargo_dist)
                 == Some(crate::config::ReleaseDistConfig::Generated)
         }
+        ".github/workflows/acme-release-build.yml" => config.modules.release.zigbuild_selected(),
         ".github/workflows/acme-release-check.yml"
         | ".github/workflows/acme-release-status.yml" => {
             config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
@@ -887,6 +963,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         | ".github/workflows/acme-release-status.yml"
         | ".github/acme/release.py" => release_template_inputs(config, path),
         ".github/workflows/acme-release-check.yml" => TemplateInputs::ReleaseCheck,
+        ".github/workflows/acme-release-build.yml" => TemplateInputs::ReleaseBuild,
         "dist-workspace.toml" => {
             let coordinated = modules
                 .release
@@ -1103,6 +1180,17 @@ fn validate_paths(
                     | ".github/workflows/acme-release-status.yml"
             )
         {
+            continue;
+        }
+        if owner == "github-release-execution"
+            && path == ".github/workflows/acme-release-build.yml"
+            && !config.modules.release.zigbuild_selected()
+        {
+            if outputs.iter().any(|output| output.path == path) {
+                return Err(RenderPlanError(format!(
+                    "the cargo-dist macOS builder must not emit {path}"
+                )));
+            }
             continue;
         }
         if owner == "github-release-execution"
