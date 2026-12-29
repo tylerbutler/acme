@@ -1,3 +1,0 @@
-kind: Breaking
-body: 'Replace factory schema 1 with strict schema 2: use module-local settings, optional native Mise pin management, native Changie replacements, and explicit CI steps or checks. Migrate configuration manually and recompile agent reviews before a separately approved released-version upgrade.'
-time: 2026-12-27T13:31:11.817309426-08:00
