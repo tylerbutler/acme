@@ -117,7 +117,7 @@ pub fn preflight_with_settings(
 
     match module.implementation() {
         ReleaseIntentImplementation::Changie => preflight_changie(module, root, settings),
-        ReleaseIntentImplementation::Trellis => preflight_trellis(module, root, settings),
+        ReleaseIntentImplementation::Trellis => preflight_trellis(root, settings),
     }
 }
 
@@ -151,14 +151,7 @@ fn preflight_changie(
     Ok(())
 }
 
-fn preflight_trellis(
-    module: &crate::config::ReleaseIntentModuleConfig,
-    root: &Path,
-    settings: &BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    let trellis = module
-        .trellis()
-        .ok_or_else(|| "Trellis release intent requires a trellis table".to_owned())?;
+pub fn preflight_trellis(root: &Path, settings: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
     let gleam = read_toml(root, "gleam.toml", settings)?;
     if !gleam
         .get("tools")
@@ -184,8 +177,18 @@ fn preflight_trellis(
         "trellis"
     };
     exact_tool_version_from(tools.get(key), key)?;
-    let _ = trellis;
     Ok(())
+}
+
+/// Return true when the authored mise config names Trellis at any version.
+pub fn pins_trellis(root: &Path) -> Result<bool, String> {
+    Ok(read_optional_mise(root, &BTreeMap::new())?
+        .and_then(|(_, mise)| mise.get("tools").cloned())
+        .is_some_and(|tools| {
+            ["trellis", "github:tylerbutler/trellis"]
+                .iter()
+                .any(|key| tools.get(key).is_some())
+        }))
 }
 
 pub fn read_mise(

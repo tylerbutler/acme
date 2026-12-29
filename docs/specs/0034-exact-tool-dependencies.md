@@ -72,7 +72,7 @@ the requirements used by enabled implementations:
 | --- | --- | --- |
 | `release.implementation = "cargo-dist"` | `cargo-dist` | `dist-workspace.toml` `[dist].cargo-dist-version` and `tools.cargo-dist` in an existing root mise file |
 | `release_intent.implementation = "changie"` | `changie` | Root mise `tools.changie` |
-| `release_intent.implementation = "trellis"` | `trellis` | Root mise `tools.trellis` or `tools."github:tylerbutler/trellis"` |
+| `release_intent` or `release` with `implementation = "trellis"` | `trellis` | Root mise `tools.trellis` or `tools."github:tylerbutler/trellis"` |
 
 The release-intent manifest lists alternatives, not two prerequisites.
 Selecting Changie must not check, install or modify Trellis, or vice versa.
@@ -167,5 +167,4 @@ do not qualify other integrations or authorize live adoption.
 No version ranges, project overrides, automatic upgrades, tool installation
 by the CLI, new package managers, arbitrary command hooks, capability
 resolver changes, or migration of unrelated toolchains. No workflow
-activation, publication or changes to the qualification requirements in
-[spec 0032](0032-trellis-release-execution.md).
+activation or publication.

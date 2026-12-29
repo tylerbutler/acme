@@ -16,7 +16,7 @@ pub use ci::{
     RustGeneratedCiConfig, TrellisCiImplementation, TrellisGeneratedCiConfig,
 };
 use constraints::{
-    agent_secret_schema, branch_schema, changie_title_schema, close_flattened_variants,
+    agent_secret_schema, changie_title_schema, close_flattened_variants,
     coordinated_release_schema, coverage_schema, release_secret_schema, versions_schema,
 };
 pub use selection::{Module, ModuleSettings};
@@ -300,6 +300,16 @@ impl FactoryConfig {
             module
                 .validate()
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        }
+        // Trellis publishes only the release PRs that Trellis prepares.
+        if let (Some(release), Some(intent)) =
+            (modules.release.active(), modules.release_intent.active())
+            && (release.implementation() == ReleaseImplementation::Trellis)
+                != (intent.implementation() == ReleaseIntentImplementation::Trellis)
+        {
+            return Err(ConfigError::InvalidRelease(
+                "enabled release_intent and release must both use trellis, or neither",
+            ));
         }
         Ok(())
     }
@@ -943,14 +953,6 @@ impl IssueManagementConfig {
 #[schemars(transform = close_flattened_variants)]
 pub struct ReleaseIntentModuleConfig {
     pub enabled: bool,
-    #[serde(default = "default_release_app_id_secret")]
-    #[schemars(schema_with = "release_secret_schema")]
-    pub app_id_secret: String,
-    #[serde(default = "default_release_app_private_key_secret")]
-    #[schemars(schema_with = "release_secret_schema")]
-    pub app_private_key_secret: String,
-    #[serde(default)]
-    pub runs_on: ReleaseRunner,
     #[serde(flatten)]
     pub settings: ReleaseIntentSettings,
 }
@@ -959,13 +961,20 @@ pub struct ReleaseIntentModuleConfig {
 #[serde(tag = "implementation", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ReleaseIntentSettings {
     Changie {
+        #[serde(default = "default_release_app_id_secret")]
+        #[schemars(schema_with = "release_secret_schema")]
+        app_id_secret: String,
+        #[serde(default = "default_release_app_private_key_secret")]
+        #[schemars(schema_with = "release_secret_schema")]
+        app_private_key_secret: String,
+        #[serde(default)]
+        runs_on: ReleaseRunner,
         #[serde(default = "default_pr_title_template")]
         #[schemars(schema_with = "changie_title_schema")]
         pr_title_template: String,
     },
-    Trellis {
-        trellis: TrellisReleaseIntentConfig,
-    },
+    /// Trellis reads its settings from `gleam.toml`.
+    Trellis {},
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -986,35 +995,6 @@ pub enum ReleaseRunner {
     Ubuntu2204,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ReleaseVersionSource {
-    #[default]
-    Mise,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TrellisReleaseMode {
-    Hex,
-    GitOnly,
-    Mixed,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct TrellisReleaseIntentConfig {
-    pub release_mode: TrellisReleaseMode,
-    #[serde(default = "default_base_branch")]
-    #[schemars(schema_with = "branch_schema")]
-    pub base_branch: String,
-    #[serde(default = "default_release_branch")]
-    #[schemars(schema_with = "branch_schema")]
-    pub release_branch: String,
-    #[serde(default)]
-    pub version_source: ReleaseVersionSource,
-}
-
 fn default_release_app_id_secret() -> String {
     "RELEASE_APP_ID".to_owned()
 }
@@ -1027,14 +1007,6 @@ fn default_pr_title_template() -> String {
     "Release {version}".to_owned()
 }
 
-fn default_base_branch() -> String {
-    "main".to_owned()
-}
-
-fn default_release_branch() -> String {
-    "release/pending".to_owned()
-}
-
 impl ReleaseIntentModuleConfig {
     #[must_use]
     pub const fn implementation(&self) -> ReleaseIntentImplementation {
@@ -1044,28 +1016,16 @@ impl ReleaseIntentModuleConfig {
         }
     }
 
-    #[must_use]
-    pub fn pr_title_template(&self) -> Option<&str> {
-        match &self.settings {
-            ReleaseIntentSettings::Changie { pr_title_template } => Some(pr_title_template),
-            ReleaseIntentSettings::Trellis { .. } => None,
-        }
-    }
-
-    #[must_use]
-    pub const fn trellis(&self) -> Option<&TrellisReleaseIntentConfig> {
-        match &self.settings {
-            ReleaseIntentSettings::Trellis { trellis } => Some(trellis),
-            ReleaseIntentSettings::Changie { .. } => None,
-        }
-    }
-
     fn validate(&self) -> Result<(), String> {
-        validate_secret_name("app_id_secret", &self.app_id_secret)?;
-        validate_secret_name("app_private_key_secret", &self.app_private_key_secret)?;
-
         match &self.settings {
-            ReleaseIntentSettings::Changie { pr_title_template } => {
+            ReleaseIntentSettings::Changie {
+                app_id_secret,
+                app_private_key_secret,
+                pr_title_template,
+                ..
+            } => {
+                validate_secret_name("app_id_secret", app_id_secret)?;
+                validate_secret_name("app_private_key_secret", app_private_key_secret)?;
                 validate_plain_string("pr_title_template", pr_title_template)?;
                 if pr_title_template.is_empty() || !valid_title_template(pr_title_template) {
                     return Err(
@@ -1075,19 +1035,8 @@ impl ReleaseIntentModuleConfig {
                 }
                 Ok(())
             }
-            ReleaseIntentSettings::Trellis { trellis } => trellis.validate(),
+            ReleaseIntentSettings::Trellis {} => Ok(()),
         }
-    }
-}
-
-impl TrellisReleaseIntentConfig {
-    fn validate(&self) -> Result<(), String> {
-        validate_branch("base_branch", &self.base_branch)?;
-        validate_branch("release_branch", &self.release_branch)?;
-        if self.base_branch == self.release_branch {
-            return Err("Trellis base_branch and release_branch must be distinct".to_owned());
-        }
-        Ok(())
     }
 }
 
@@ -1128,32 +1077,6 @@ fn valid_title_template(value: &str) -> bool {
         remaining = after;
     }
     !remaining.contains('}')
-}
-
-fn validate_branch(field: &str, value: &str) -> Result<(), String> {
-    if value.contains("${{") {
-        return Err(format!(
-            "release-intent {field} must not contain GitHub Actions expressions"
-        ));
-    }
-    let invalid = value.is_empty()
-        || value == "@"
-        || value.starts_with('/')
-        || value.ends_with(['/', '.'])
-        || value.contains("..")
-        || value.contains("@{")
-        || value.split('/').any(|part| {
-            part.is_empty() || part.starts_with('.') || part.as_bytes().ends_with(b".lock")
-        })
-        || value.chars().any(|character| {
-            character.is_control()
-                || character.is_whitespace()
-                || matches!(character, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
-        });
-    if invalid {
-        return Err(format!("invalid Trellis {field} Git branch name"));
-    }
-    Ok(())
 }
 
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1489,9 +1412,8 @@ pub enum ReleaseSettings {
     RustCoordinated {
         rust_coordinated: RustCoordinatedReleaseConfig,
     },
-    TrellisHex {
-        trellis_hex: TrellisHexReleaseConfig,
-    },
+    /// Trellis reads its settings from `gleam.toml`.
+    Trellis {},
 }
 
 /// Optional settings for the `cargo_dist` release implementation.
@@ -1556,7 +1478,7 @@ impl ReleaseModuleConfig {
         match self.settings {
             ReleaseSettings::CargoDist { .. } => ReleaseImplementation::CargoDist,
             ReleaseSettings::RustCoordinated { .. } => ReleaseImplementation::RustCoordinated,
-            ReleaseSettings::TrellisHex { .. } => ReleaseImplementation::TrellisHex,
+            ReleaseSettings::Trellis { .. } => ReleaseImplementation::Trellis,
         }
     }
 
@@ -1564,14 +1486,6 @@ impl ReleaseModuleConfig {
     pub const fn rust_coordinated(&self) -> Option<&RustCoordinatedReleaseConfig> {
         match &self.settings {
             ReleaseSettings::RustCoordinated { rust_coordinated } => Some(rust_coordinated),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub const fn trellis_hex(&self) -> Option<&TrellisHexReleaseConfig> {
-        match &self.settings {
-            ReleaseSettings::TrellisHex { trellis_hex } => Some(trellis_hex),
             _ => None,
         }
     }
@@ -1585,7 +1499,7 @@ impl ReleaseModuleConfig {
         match self.implementation() {
             ReleaseImplementation::CargoDist => self.validate_cargo_dist(bypass_actors),
             ReleaseImplementation::RustCoordinated => self.validate_rust_coordinated(),
-            ReleaseImplementation::TrellisHex => self.validate_trellis_hex(),
+            ReleaseImplementation::Trellis => Ok(()),
         }
     }
 
@@ -1641,24 +1555,6 @@ impl ReleaseModuleConfig {
         }
         Ok(())
     }
-
-    fn validate_trellis_hex(&self) -> Result<(), &'static str> {
-        let hex = self
-            .trellis_hex()
-            .ok_or("trellis_hex release requires a trellis_hex table")?;
-        if validate_secret_name("hex_api_key_secret", &hex.hex_api_key_secret).is_err()
-            || validate_secret_name("app_id_secret", &hex.app_id_secret).is_err()
-            || validate_secret_name("app_private_key_secret", &hex.app_private_key_secret).is_err()
-        {
-            return Err("invalid trellis_hex secret name");
-        }
-        if let Some(workflow) = hex.qualification_workflow.as_deref() {
-            if validate_local_reusable_workflow(workflow).is_err() {
-                return Err("invalid trellis_hex qualification_workflow");
-            }
-        }
-        Ok(())
-    }
 }
 
 const fn default_crates_io_enabled() -> bool {
@@ -1695,33 +1591,6 @@ pub struct RustCoordinatedReleaseConfig {
     pub post_publish_workflow: Option<String>,
 }
 
-fn default_hex_api_key_secret() -> String {
-    "HEX_API_KEY".to_owned()
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct TrellisHexReleaseConfig {
-    #[serde(default)]
-    pub workspace: bool,
-    #[serde(default = "default_hex_api_key_secret")]
-    #[schemars(schema_with = "release_secret_schema")]
-    pub hex_api_key_secret: String,
-    #[serde(default = "default_release_app_id_secret")]
-    #[schemars(schema_with = "release_secret_schema")]
-    pub app_id_secret: String,
-    #[serde(default = "default_release_app_private_key_secret")]
-    #[schemars(schema_with = "release_secret_schema")]
-    pub app_private_key_secret: String,
-    #[serde(default)]
-    pub lockfile_refresh: bool,
-    #[serde(default)]
-    pub require_sbom_attestation: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String")]
-    pub qualification_workflow: Option<String>,
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReleaseDistConfig {
@@ -1735,8 +1604,8 @@ pub enum ReleaseImplementation {
     CargoDist,
     #[serde(rename = "rust_coordinated")]
     RustCoordinated,
-    #[serde(rename = "trellis_hex")]
-    TrellisHex,
+    #[serde(rename = "trellis")]
+    Trellis,
 }
 
 /// A Cargo binary target name used in generated cargo-dist configuration.
@@ -1949,11 +1818,6 @@ impl Module<ReleaseModuleConfig> {
     pub fn rust_coordinated(&self) -> Option<&RustCoordinatedReleaseConfig> {
         self.as_ref()
             .and_then(ReleaseModuleConfig::rust_coordinated)
-    }
-
-    #[must_use]
-    pub fn trellis_hex(&self) -> Option<&TrellisHexReleaseConfig> {
-        self.as_ref().and_then(ReleaseModuleConfig::trellis_hex)
     }
 
     #[must_use]

@@ -1,7 +1,7 @@
 use crate::config::{
     BypassActorConfig, CiImplementation, CiManagement, CiProjectCheck, CiReusableWorkflowCall,
     GleamCiConfig, ReleaseImplementation, ReleaseIntentModuleConfig, RequiredStatusCheckConfig,
-    RulesetTargetRef, RustCoordinatedReleaseConfig, TrellisHexReleaseConfig,
+    RulesetTargetRef, RustCoordinatedReleaseConfig,
 };
 use crate::presets::{LibraryInputs, Preset};
 use crate::{BuiltinModule, ConfigBinding, FactoryConfig, ModuleManifest, builtin_modules};
@@ -250,10 +250,6 @@ pub enum TemplateInputs {
     ReleaseCoordinated {
         repository: String,
         config: RustCoordinatedReleaseConfig,
-    },
-    ReleaseTrellisHex {
-        repository: String,
-        config: TrellisHexReleaseConfig,
     },
     ReleaseDist {
         binary: crate::config::ReleaseBinaryName,
@@ -708,6 +704,7 @@ fn plan_with_catalog(
 
 fn module_asset_selected(config: &FactoryConfig, module: &str, path: &str) -> bool {
     match module {
+        module if crate::trellis::selected(config, module) => false,
         "ci" => {
             config.modules.ci.management() != CiManagement::Existing
                 && (path != ".github/actions/setup-rust/action.yml"
@@ -1055,13 +1052,7 @@ fn release_template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs
                 .cloned()
                 .expect("validated rust_coordinated config"),
         },
-        Some(ReleaseImplementation::TrellisHex) => TemplateInputs::ReleaseTrellisHex {
-            repository: config.repository.clone(),
-            config: release
-                .trellis_hex()
-                .cloned()
-                .expect("validated trellis_hex config"),
-        },
+        Some(ReleaseImplementation::Trellis) => TemplateInputs::Static,
         Some(ReleaseImplementation::CargoDist) | None => {
             if matches!(
                 path,
@@ -1148,6 +1139,9 @@ fn validate_paths(
                     "issue chooser policy is not configured".into(),
                 ));
             }
+            continue;
+        }
+        if crate::trellis::selected(config, &owner) {
             continue;
         }
         if path == ".github/acme/prepare-release.py" && !release_preparation {

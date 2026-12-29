@@ -100,10 +100,13 @@ pub fn resolve_dependencies<'a>(
                     ReleaseIntentImplementation::Changie => "changie",
                     ReleaseIntentImplementation::Trellis => "trellis",
                 }),
-            "github-release-execution" => (config.modules.release.enabled()
-                && config.modules.release.implementation()
-                    == Some(ReleaseImplementation::CargoDist))
-            .then_some("cargo-dist"),
+            "github-release-execution" if config.modules.release.enabled() => {
+                match config.modules.release.implementation() {
+                    Some(ReleaseImplementation::CargoDist) => Some("cargo-dist"),
+                    Some(ReleaseImplementation::Trellis) => Some("trellis"),
+                    Some(ReleaseImplementation::RustCoordinated) | None => None,
+                }
+            }
             _ => None,
         };
         if let Some(tool) = selected {
@@ -124,7 +127,8 @@ pub fn resolve_dependencies<'a>(
         }
         for (tool, version) in &manifest.dependencies {
             if (manifest.name == "release_intent" && matches!(tool.as_str(), "changie" | "trellis")
-                || manifest.name == "github-release-execution" && tool == "cargo-dist")
+                || manifest.name == "github-release-execution"
+                    && matches!(tool.as_str(), "cargo-dist" | "trellis"))
                 && selected != Some(tool.as_str())
                 || manifest.name == "github-release-execution"
                     && matches!(tool.as_str(), "cargo-zigbuild" | "zig")

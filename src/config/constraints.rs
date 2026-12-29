@@ -70,20 +70,6 @@ pub(super) fn changie_title_schema(generator: &mut SchemaGenerator) -> Schema {
     schema
 }
 
-pub(super) fn branch_schema(generator: &mut SchemaGenerator) -> Schema {
-    let mut schema = String::json_schema(generator);
-    schema.insert("pattern".into(), json!("^[^~^:?*\\\\[\\x00-\\x20\\x7f]+$"));
-    schema.insert(
-        "not".into(),
-        json!({"anyOf": [
-            {"const": "@"},
-            {"pattern": "(^/|/$|\\.$|\\.\\.|@\\{|//|(^|/)\\.|(^|/)[^/]*\\.lock(/|$))"},
-            {"pattern": "\\$\\{\\{"}
-        ]}),
-    );
-    schema
-}
-
 pub(super) fn versions_schema(generator: &mut SchemaGenerator) -> Schema {
     let mut schema = Vec::<String>::json_schema(generator);
     schema.insert("uniqueItems".into(), json!(true));

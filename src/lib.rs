@@ -26,6 +26,7 @@ pub(crate) mod release_intent;
 pub mod render;
 mod settings;
 mod toolchain;
+mod trellis;
 
 pub use catalog::{BuiltinModule, ConfigBinding, ModuleAsset, builtin_modules};
 pub use config::{ConfigError, CoordinatorConfig, FactoryConfig};

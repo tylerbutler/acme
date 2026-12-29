@@ -9,6 +9,7 @@ mod agents;
 mod release;
 mod release_intent;
 mod repair;
+mod trellis;
 pub use repair::{
     checkout_repository, run_doctor_fix, run_doctor_fix_with_compiled_inputs, supports_doctor_fix,
 };
@@ -189,8 +190,12 @@ fn run_checks(
             "Correct the setting inputs before running acme sync.",
         ),
     }
-    if config.modules.release.enabled() {
-        release::check(config, root, github, &mut report);
+    if crate::trellis::definitions(config).is_empty() {
+        if config.modules.release.enabled() {
+            release::check(config, root, github, &mut report);
+        }
+    } else {
+        trellis::check(config, root, github, &mut report);
     }
     // Repair needs the full generated CLI inventory for its plan and fresh checks.
     let independent = matches!(mode, DoctorMode::ReadOnly)

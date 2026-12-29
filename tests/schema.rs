@@ -99,15 +99,10 @@ fn release_intent_uses_module_pins_and_rejects_retired_settings() {
             "trellis",
             "pr_title_template = 'chore: release {version}'",
         ),
-        ("trellis", "changie", "release_mode = 'hex'"),
+        ("trellis", "changie", ""),
     ] {
         let base = format!(
-            "{FACTORY}\n[acme.modules.release_intent]\nenabled = true\nimplementation = '{tool}'\n{}{fields}",
-            if tool == "trellis" {
-                "[acme.modules.release_intent.trellis]\n"
-            } else {
-                ""
-            }
+            "{FACTORY}\n[acme.modules.release_intent]\nenabled = true\nimplementation = '{tool}'\n{fields}"
         );
         FactoryConfig::from_toml(&base).unwrap();
         assert!(validator.is_valid(&toml::from_str::<Value>(&base).unwrap()));

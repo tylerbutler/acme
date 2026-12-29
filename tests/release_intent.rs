@@ -70,9 +70,6 @@ fn trellis_config() -> String {
 [acme.modules.release_intent]
 enabled = true
 implementation = \"trellis\"
-
-[acme.modules.release_intent.trellis]
-release_mode = \"hex\"
 ",
         base_factory()
     )
@@ -155,17 +152,13 @@ fn assert_workflow_pins(workflow: &str) {
 
 #[test]
 fn rendered_checks_require_the_manifest_pin_from_the_trusted_base() {
-    for (tool, expected, config) in [
-        ("changie", "1.27.0", changie_config(true, "ubuntu-24.04")),
-        ("trellis", "1.9.0", trellis_config()),
-    ] {
+    for (tool, expected, config) in [("changie", "1.27.0", changie_config(true, "ubuntu-24.04"))] {
         let project = TempProject::new();
         changie_project(
             &project,
             "mise.toml",
             &format!("[tools]\n{tool} = '{expected}'\n"),
         );
-        project.write("gleam.toml", "[tools.trellis]\n");
         let rendered = project.0.join("rendered");
         render(&config, &project.0, &rendered).unwrap();
         for filename in ["changelog-check.yml", "release-intent.yml"] {
@@ -288,37 +281,6 @@ fn sync_migrates_old_guidance_and_preserves_user_comments_and_table_options() {
     sync(&base_factory(), &project.0, false).unwrap();
     assert_eq!(fs::read_to_string(project.0.join("mise.toml")).unwrap(),
         original.replace("# Managed by Acme. Edit acme.modules.release_intent.settings.changie in the factory config (default: factory/factory.toml).\n", "").replace("1.26.0", "1.27.0"));
-}
-
-#[test]
-fn managed_trellis_repairs_drift_and_relinquishes_only_the_marker() {
-    let project = TempProject::new();
-    project.write("gleam.toml", "[tools.trellis]\n");
-    let path = project.0.join("mise.toml");
-    let original = "[tools.\"github:tylerbutler/trellis\"]\nversion = 'latest' # keep\nother = 1\n";
-    project.write("mise.toml", original);
-    let config = trellis_config();
-    assert!(!sync(&config, &project.0, true).unwrap().is_clean());
-    assert_eq!(fs::read_to_string(&path).unwrap(), original);
-    sync(&config, &project.0, false).unwrap();
-    let managed = fs::read_to_string(&path).unwrap();
-    assert!(managed.contains("trellis release-intent integration"));
-    assert!(managed.contains("version = '1.9.0' # keep"));
-    assert!(sync(&config, &project.0, true).unwrap().is_clean());
-    project.write("mise.toml", managed.replace("1.9.0", "latest"));
-    let report = sync(&config, &project.0, false).unwrap();
-    assert!(report.to_string().contains("local drift"));
-    assert_eq!(fs::read_to_string(&path).unwrap(), managed);
-    sync(&base_factory(), &project.0, false).unwrap();
-    assert_eq!(
-        fs::read_to_string(path).unwrap(),
-        original.replace("latest", "1.9.0")
-    );
-    let record: Value =
-        serde_json::from_slice(&fs::read(project.0.join("factory/managed-files.json")).unwrap())
-            .unwrap();
-    assert_eq!(record["format_version"], 1);
-    assert!(record.get("settings").is_none());
 }
 
 #[test]
@@ -1032,112 +994,6 @@ fn changie_release_prepares_python_config_at_the_provisioning_path() {
     assert_changie_python_config_is_isolated(".github/workflows/release-intent.yml");
 }
 
-fn assert_trellis_python_config_is_isolated(workflow_path: &str, mise_name: &str) {
-    let project = TempProject::new();
-    let tools = "[tools]\ntrellis = \"1.9.0\"\npython = \"3.12.8\"\n";
-    project.write(mise_name, tools);
-    project.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
-    assert_python_config_is_isolated(&project, &trellis_config(), workflow_path);
-    for name in ["mise.toml", ".mise.toml"] {
-        let path = project.0.join(name);
-        if name == mise_name {
-            assert_eq!(fs::read_to_string(path).unwrap(), tools);
-        } else {
-            assert!(!path.try_exists().unwrap());
-        }
-    }
-}
-
-#[test]
-fn trellis_changelog_preserves_project_tools_during_python_setup() {
-    assert_trellis_python_config_is_isolated(".github/workflows/changelog-check.yml", "mise.toml");
-}
-
-#[test]
-fn trellis_release_preserves_project_tools_during_python_setup() {
-    assert_trellis_python_config_is_isolated(".github/workflows/release-intent.yml", ".mise.toml");
-}
-
-fn assert_trellis_release_workflow(release: &str) {
-    assert!(release.contains("runs-on: ubuntu-26.04"));
-    assert!(!release.contains("MISE_CONFIG_FILE: /dev/null"));
-    assert!(release.contains("tomllib.load"));
-    assert!(release.contains("phase: prepare"));
-    assert!(release.contains("REQUESTED_REF: ${{ github.ref }}"));
-    assert!(!release.contains("GITHUB_REF: ${{ github.ref }}"));
-    assert!(release.contains("trellis_version"));
-    assert!(!release.contains("HEXPM_API_KEY"));
-    let ref_check = release.find("Check release target ref").unwrap();
-    let checkout_step = release.find("Check out requested ref").unwrap();
-    let version_check = release
-        .find("Validate trusted mise config and Trellis pin")
-        .unwrap();
-    let mise_setup = release.find("Set up trusted project tools").unwrap();
-    assert!(ref_check < checkout_step);
-    assert!(checkout_step < version_check);
-    assert!(version_check < mise_setup);
-    assert!(release.contains("jdx/mise-action@"));
-    assert!(release.contains("# ratchet:jdx/mise-action@"));
-    assert!(release.contains("working_directory: ${{ runner.temp }}"));
-    assert!(!release.contains("tylerbutler/actions/mise-setup"));
-    assert!(release.contains("! -L mise.toml"));
-    assert!(release.contains("github:tylerbutler/trellis"));
-    assert_workflow_pins(release);
-}
-
-#[test]
-fn trellis_render_resolves_tools_from_trusted_mise_before_pr_checkout() {
-    let project = TempProject::new();
-    project.write(
-        "mise.toml",
-        "[tools]\n\"github:tylerbutler/trellis\" = { version = \"1.9.0\" }\ngleam = \"1.12.0\"\n",
-    );
-    project.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
-    let output = project.0.join("rendered");
-    let trellis_2604 = trellis_config().replace(
-        "implementation = \"trellis\"",
-        "implementation = \"trellis\"\nruns_on = \"ubuntu-26.04\"",
-    );
-    render(&trellis_2604, &project.0, &output).expect("Trellis prerequisites should render");
-
-    let changelog =
-        fs::read_to_string(output.join(".github/workflows/changelog-check.yml")).unwrap();
-    let release = fs::read_to_string(output.join(".github/workflows/release-intent.yml")).unwrap();
-    assert!(changelog.contains("runs-on: ubuntu-26.04"));
-    assert!(!changelog.contains("MISE_CONFIG_FILE: /dev/null"));
-    let base_checkout = changelog
-        .find("github.event.pull_request.base.sha")
-        .unwrap();
-    let binary_resolution = changelog.find("mise which trellis").unwrap();
-    let gleam_resolution = changelog.find("mise which gleam").unwrap();
-    let version_check = changelog
-        .find("Validate trusted Trellis pin before setup")
-        .unwrap();
-    let mise_setup = changelog.find("Set up trusted tools").unwrap();
-    let head_checkout = changelog
-        .find("github.event.pull_request.head.sha")
-        .unwrap();
-    assert!(version_check < mise_setup);
-    assert!(changelog.contains("! -L mise.toml"));
-    assert!(changelog.contains("github:tylerbutler/trellis"));
-    assert!(base_checkout < binary_resolution);
-    assert!(binary_resolution < head_checkout);
-    assert!(gleam_resolution < head_checkout);
-    assert!(changelog.contains("MISE_CONFIG_FILE"));
-    assert!(changelog.contains("MISE_GLOBAL_CONFIG_FILE"));
-    assert!(changelog.contains("MISE_IGNORED_CONFIG_PATHS"));
-    assert!(changelog.contains("TRELLIS_GLEAM_BIN"));
-    assert!(changelog.contains("requested_version"));
-    assert!(changelog.contains("tomllib.load"));
-    assert!(changelog.contains("jdx/mise-action@"));
-    assert!(changelog.contains("# ratchet:jdx/mise-action@"));
-    assert!(changelog.contains("working_directory: ${{ runner.temp }}"));
-    assert!(!changelog.contains("tylerbutler/actions/mise-setup"));
-    assert!(!changelog.contains("run: trellis "));
-    assert_workflow_pins(&changelog);
-    assert_trellis_release_workflow(&release);
-}
-
 #[test]
 fn changie_preflight_does_not_suggest_init_for_existing_config_or_missing_version_file() {
     let project = TempProject::new();
@@ -1304,7 +1160,7 @@ fn preflight_accepts_only_the_selected_manifest_version() {
         trellis.write("mise.toml", format!("[tools]\ntrellis = \"{version}\"\n"));
         let trellis_output = trellis.0.join("trellis-output");
         let trellis_result = render(&unmanaged(&trellis_config()), &trellis.0, &trellis_output);
-        let expected_trellis = matches!(version, "1.9.0" | "v1.9.0");
+        let expected_trellis = matches!(version, "1.11.0" | "v1.11.0");
         assert_eq!(
             trellis_result.is_ok(),
             expected_trellis,
@@ -1319,7 +1175,7 @@ fn preflight_accepts_only_the_selected_manifest_version() {
 }
 
 #[test]
-fn sync_swaps_definitions_and_disables_only_stable_owned_workflows() {
+fn sync_disables_only_stable_owned_workflows() {
     let project = TempProject::new();
     changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
     project.write(
@@ -1332,33 +1188,6 @@ fn sync_swaps_definitions_and_disables_only_stable_owned_workflows() {
         sync(&changie_config(true, "ubuntu-24.04"), &project.0, true)
             .unwrap()
             .is_clean()
-    );
-
-    fs::remove_file(project.0.join("mise.toml")).unwrap();
-    project.write(
-        ".mise.toml",
-        "[tools]\n\"github:tylerbutler/trellis\" = { version = \"1.8.2\" }\n",
-    );
-    project.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
-    let swapped = sync(&trellis_config(), &project.0, false).unwrap();
-    assert_eq!(swapped.updates.len(), 3);
-    assert!(swapped.updates.iter().any(|path| path == ".mise.toml"));
-    let record: serde_json::Value =
-        serde_json::from_slice(&fs::read(project.0.join("factory/managed-files.json")).unwrap())
-            .unwrap();
-    let owned: Vec<_> = record["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|entry| entry["module"] == "release_intent")
-        .map(|entry| entry["path"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        owned,
-        [
-            ".github/workflows/changelog-check.yml",
-            ".github/workflows/release-intent.yml"
-        ]
     );
 
     let disabled = changie_config(false, "ubuntu-24.04");
@@ -1494,32 +1323,8 @@ fn check_doctor<'a>(report: &'a acme::DoctorReport, id: &str) -> &'a acme::Check
 }
 
 #[test]
-fn release_intent_accepts_trellis_with_its_defaulted_fields() {
-    let input = trellis_config();
-    assert_schema_matches_parser(&input);
-    let config = FactoryConfig::from_toml(&input).expect("valid Trellis release intent parses");
-    let serialized = serde_json::to_value(config).unwrap();
-    assert_eq!(
-        serialized["modules"]["release_intent"]["trellis"]["base_branch"],
-        "main"
-    );
-    assert_eq!(
-        serialized["modules"]["release_intent"]["trellis"]["release_branch"],
-        "release/pending"
-    );
-    assert_eq!(
-        serialized["modules"]["release_intent"]["app_id_secret"],
-        "RELEASE_APP_ID"
-    );
-}
-
-#[test]
 fn release_intent_rejects_mismatched_and_unsafe_configuration() {
     let changie = changie_config(true, "ubuntu-24.04");
-    let mismatched_definition = changie.replace(
-        "implementation = \"changie\"",
-        "implementation = \"trellis\"",
-    );
     let both_definitions = format!(
         "{changie}
 
@@ -1542,31 +1347,10 @@ release_mode = \"hex\"
         changie.replace("implementation = \"changie\"", "implementation = \"changie\"\nversion_source = \"mise\""),
         changie.replace("implementation = \"changie\"", "implementation = \"unknown\""),
         format!("{changie}\n[acme.modules.release_intent.changie]\n"),
-        mismatched_definition,
         both_definitions,
-        trellis_config().replace(
-            "release_mode = \"hex\"",
-            "release_mode = \"hex\"\nrelease_branch = \"../main\"",
-        ),
-        trellis_config().replace(
-            "release_mode = \"hex\"",
-            "release_mode = \"hex\"\nbase_branch = \"bad branch\"",
-        ),
-        trellis_config().replace(
-            "release_mode = \"hex\"",
-            "release_mode = \"hex\"\nversion_source = \"latest\"",
-        ),
         changie.replace("implementation = \"changie\"", "implementation = \"changie\"\npr_title_template = \"Release {branch}\""),
         changie.replace("implementation = \"changie\"", "implementation = \"changie\"\nmissing_entry_hint = \"Add entry\""),
         changie.replace("implementation = \"changie\"", "implementation = \"changie\"\npr_title_template = \"Release ${{ secrets.RELEASE_APP_PRIVATE_KEY }} {version}\""),
-        trellis_config().replace(
-            "release_mode = \"hex\"",
-            "release_mode = \"hex\"\nbase_branch = \"main-${{ github.ref_name }}\"",
-        ),
-        trellis_config().replace(
-            "release_mode = \"hex\"",
-            "release_mode = \"hex\"\nrelease_branch = \"release/${{ github.ref_name }}\"",
-        ),
     ];
 
     for input in invalid_inputs {
@@ -1576,29 +1360,16 @@ release_mode = \"hex\"
             "accepted invalid release-intent configuration:\n{input}"
         );
     }
-
-    // Draft 7 cannot compare sibling property values; the parser enforces this cross-field rule.
-    let duplicate_branches = trellis_config().replace(
-        "release_mode = \"hex\"",
-        "release_mode = \"hex\"\nbase_branch = \"main\"\nrelease_branch = \"main\"",
-    );
-    assert!(FactoryConfig::from_toml(&duplicate_branches).is_err());
 }
 
 #[test]
-fn release_intent_rejects_empty_title_template_and_at_branch() {
+fn release_intent_rejects_empty_title_template() {
     let empty_title = changie_config(true, "ubuntu-24.04").replace(
         "implementation = \"changie\"",
         "implementation = \"changie\"\npr_title_template = \"\"",
     );
-    let at_branch = trellis_config().replace(
-        "release_mode = \"hex\"",
-        "release_mode = \"hex\"\nbase_branch = \"@\"",
-    );
-    for input in [empty_title, at_branch] {
-        assert_schema_matches_parser(&input);
-        assert!(FactoryConfig::from_toml(&input).is_err());
-    }
+    assert_schema_matches_parser(&empty_title);
+    assert!(FactoryConfig::from_toml(&empty_title).is_err());
 }
 
 #[test]
@@ -1736,25 +1507,6 @@ fn sticky_comment_builders_handle_failures_and_escape_untrusted_text() {
     let passed = run_changie("success", "false", "false", "Add entry", "### Added");
     assert!(passed.contains("The changelog check passed"));
     assert!(!passed.contains("Add entry"));
-
-    let trellis_script = extract_python(include_str!(
-        "../modules/release-intent/assets/changelog-check-trellis.yml.tmpl"
-    ));
-    let trellis_temp = TempProject::new();
-    let status = Command::new("python3")
-        .args(["-c", &trellis_script])
-        .env("RUNNER_TEMP", &trellis_temp.0)
-        .env("CHECK_OUTCOME", "skipped")
-        .env("DOCTOR_STATUS", "")
-        .env("CHANGELOG_STATUS", "")
-        .status()
-        .expect("python3 must run Trellis sticky comment script");
-    assert!(status.success());
-    let missing_reports =
-        fs::read_to_string(trellis_temp.0.join("trellis-changelog-comment.md")).unwrap();
-    assert!(missing_reports.contains("Doctor exit: unavailable"));
-    assert!(missing_reports.contains("Changelog exit: unavailable"));
-    assert!(missing_reports.contains("No report produced"));
 }
 
 #[test]

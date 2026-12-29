@@ -207,19 +207,7 @@ fn mermaid_details_and_focus_show_the_configured_trigger_and_gate() {
         assert!(graph.contains(detail), "{graph}");
     }
     assert!(!graph.contains("GH_PAT") && !graph.contains("Intake"));
-    let source = format!(
-        "{EXISTING}
-[acme.modules.release_intent]
-enabled = true
-implementation = 'trellis'
-[acme.modules.release_intent.trellis]
-release_mode = 'git_only'
-base_branch = 'stable\"```%%#tag<br/>&more'
-"
-    );
-    let graph = map(&source, &["--format", "mermaid", "--details"]);
-    assert!(graph.contains("Manual run on stable#quot;"), "{graph}");
-    assert!(graph.contains("#35;tag&lt;br/&gt;&amp;more"), "{graph}");
+    let graph = map(EXISTING, &["--format", "mermaid", "--details"]);
     assert!(graph.contains("Defined by the project's existing CI"));
     assert!(!graph.contains("```") && !graph.contains("main -->"));
 }
@@ -242,21 +230,23 @@ fn existing_ci_reports_project_ownership_not_generated_triggers() {
 }
 
 #[test]
-fn non_main_trellis_intent_requires_manual_dispatch_on_the_selected_branch() {
+fn trellis_modules_show_the_release_pr_handoff() {
     let source = format!(
         "{EXISTING}
 [acme.modules.release_intent]
 enabled = true
 implementation = 'trellis'
-[acme.modules.release_intent.trellis]
-release_mode = 'git_only'
-base_branch = 'stable'
+[acme.modules.release]
+enabled = true
+implementation = 'trellis'
 "
     );
-    let text = map(&source, &["--module", "release_intent"]);
-    assert!(text.contains("Trellis"));
-    assert!(text.contains("Manual run on stable"));
-    assert!(!text.contains("Push"));
+    let text = map(&source, &["--module", "release", "--details"]);
+    assert!(text.contains("Trellis"), "{text}");
+    assert!(text.contains("Human merges"), "{text}");
+    let graph = map(&source, &["--format", "mermaid", "--details"]);
+    assert!(graph.contains("Trellis changes"), "{graph}");
+    assert!(graph.contains("Human merge of qualifying PR"), "{graph}");
 }
 
 #[test]

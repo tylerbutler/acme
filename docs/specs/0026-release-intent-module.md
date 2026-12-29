@@ -1,5 +1,8 @@
 # Built-in release intent: Changie and Trellis
 
+**Trellis:** [spec 0032](0032-trellis-release-execution.md) replaces every
+Trellis requirement below. Only the Changie requirements still apply.
+
 ## Schema 2 amendment
 
 For the owner-approved [#374](https://github.com/tylerbutler/acme/issues/374)
@@ -18,16 +21,9 @@ App credentials and native publisher boundaries remain unchanged.
 **Status: proposed for human review. Specification only; no implementation,
 workflow activation, target adoption or publication approval.**
 
-The Trellis reconciliation in
-[#292](https://github.com/tylerbutler/acme/issues/292) adds the external-snapshot
-preparation contract below and aligns this spec with
-[spec 0032](0032-trellis-release-execution.md). It does not change the Changie
-or Rust release contract, implement the new Trellis integration, or establish
-upstream compatibility.
-
 The separately approved Changie/cargo-dist amendment below covers the bounded
 implementation in [#296](https://github.com/tylerbutler/acme/issues/296).
-It does not authorize the deferred Trellis integration or operational actions.
+It does not authorize operational actions.
 
 ## Goal and boundary
 
@@ -105,23 +101,6 @@ runner owned by the Trellis reusable workflow.
 Optional Changie `version_source` defaults to `mise` and accepts no other
 value. The exact Changie version comes from the root mise config's
 `[tools].changie` entry.
-
-The matching `[acme.modules.release_intent.trellis]` table requires
-`release_mode`, exactly `hex`, `git_only` or `mixed`. `base_branch` defaults
-to `main`; `release_branch` defaults to `release/pending`. Both must be
-valid distinct Git branch names. `version_source` defaults to `mise` and
-accepts no other value. It reads the exact Trellis version from either
-`[tools].trellis` or `[tools]."github:tylerbutler/trellis"` in the root mise
-config; reject both identifiers being present, moving versions and unsupported
-formats.
-
-These branch and mode fields configure the shared coordinator, not Trellis's
-native package settings. Native member discovery, package lifecycles, tags,
-retry policy and changelog settings remain in project-owned `[tools.trellis]`
-configuration. Do not copy those settings into factory config or override
-native package lifecycles. When the canonical `release` implementation is
-`trellis`, apply spec 0032's branch/mode cross-check, shared-runtime
-qualification and external-snapshot rules.
 
 Reject unknown definitions, unknown fields, missing or mismatched definition
 tables, wrong types, invalid enum values, unsafe paths and every control
@@ -274,28 +253,6 @@ workflow-level `permissions: contents: read` and
   The checked-out repository's `Cargo.toml` and pinned
   `rust-toolchain.toml` are required when lock updates are enabled. Do not
   assume a `Cargo.lock` already exists; the fixed command may create one.
-- **Trellis:** resolve the exact `trellis_version` from the checked-out root
-  mise config (`[tools].trellis` or `[tools]."github:tylerbutler/trellis"`)
-  and call the pinned
-  `tylerbutler/actions/.github/workflows/trellis-release.yml` reusable
-  workflow with `phase: prepare`, configured `base`, `release_branch` and
-  `release_mode`. Map only the two configured App secret names to the callee's
-  `app_id` and `app_private_key` secrets. Never pass `HEXPM_API_KEY` or other
-  secrets. Under the reconciled shared-runtime contract, the caller grants
-  `contents: write`, `actions: read`, `pull-requests: read`, `statuses: write`,
-  `id-token: write` and `attestations: write`. GitHub checks this ceiling even
-  when the callee's signer is skipped; it is not permission for preparation
-  jobs to sign. Only the isolated upstream signer requests the two signing
-  write permissions. This explicitly replaces the former narrower caller
-  ceiling, including for non-SBOM preparation. The configured App must have
-  `contents: write` and
-  `pull-requests: write` to update the release PR. Verify `phase: prepare`
-  with the callee's other inputs omitted, using their declared defaults,
-  except for the qualified fixed snapshot integration below when canonical
-  Trellis execution is selected. Its runner remains the
-  callee's fixed `ubuntu-latest`; `runs_on` does not apply. Keep `phase:
-  select` and `phase: publish` in the repository-owned release workflow;
-  preparation does not publish.
 
 ### Approved Changie/cargo-dist snapshot preparation
 
@@ -342,49 +299,6 @@ A supporting Acme version tag must exist before a project adopts this generated
 workflow. The v0.9.0 tag stays unchanged; its binary does not implement this
 operation. Qualification and a later supporting release are separate from
 adoption #294 / #295 and do not inherit publication or activation approval.
-
-### Trellis external-snapshot preparation
-
-When both this module and the canonical `release.implementation = "trellis"`
-are enabled, include the validated external snapshot from
-[spec 0032](0032-trellis-release-execution.md#external-configuration-baseline)
-in release preparation. Whole-file hashes include the version in a root
-package's `gleam.toml`; a normal release bump can therefore invalidate them.
-
-Use this order in the preparation workspace:
-
-1. Validate the trusted base's approved factory config, exact Acme/Trellis
-   pins, matching coordinator branches/mode and supported shared-runtime
-   revision before obtaining credentials for a write. Provision only the
-   approved pinned tools; do not install a tool selected by an untrusted PR.
-2. Let Trellis prepare its normal version, changelog and lockfile changes.
-3. Before Trellis commits or updates the release PR, run the fixed Acme
-   validated-sync recording path against that prepared tree. Use the same
-   provider validation as ordinary `acme sync`, with the configured repository
-   root and approved config path. This is not a new hash-refresh command or a
-   user-configurable hook.
-4. Require the complete recording operation to succeed. Include
-   `factory/external-files.json` in the same release PR as the native changes.
-   Reject unexpected managed-workflow changes or unrelated paths; do not
-   silently synchronize other factory drift as part of release preparation.
-5. If preparation or validation fails, do not report or push a successful
-   release-PR update. Leave local failure evidence for diagnosis; do not
-   promise rollback.
-
-The shared-runtime candidate documented in spec 0032 does not establish this
-fixed pre-commit integration or the safety of two distinct caller workflows.
-Qualify a compatible immutable revision and its fixed recording interface
-before implementing the dependent workflow. Do not refresh the snapshot in
-an after-the-fact verification job to turn a stale PR green, or after the
-approved release merges. With no canonical Trellis executor selected,
-release intent does not create an external baseline.
-
-Acme still owns only the two caller workflows. The external snapshot is
-validation metadata, not managed ownership of native files. Trellis does not
-need a workflow generator: Acme renders the callers, and this recording path
-does not run or pretend to run a generation-consistency check. The
-Changie/cargo-dist path follows spec 0020's separate contract and the approved
-preparation amendment above.
 
 These workflows may write the fixed `release/next` or configured
 `release_branch` using the App identity and create/update a release PR. They do
@@ -447,9 +361,6 @@ No rollback or protection against concurrent checkout writers is promised.
   file needs no deletion. Never delete unowned lookalikes.
   `sync --check` reports creates, updates, removals and metadata drift without
   writing; a repeat sync is clean.
-  When canonical Trellis execution is also selected, ordinary sync additionally
-  validates and records spec 0032's external baseline; check mode only verifies
-  it. This metadata never expands `release_intent` file ownership.
 - **Doctor:** read-only doctor verifies selected authored prerequisites, both
   owned workflow bytes, and every `uses` SHA plus its ratchet comment using
   safe file reads. When enabled, use the existing read-only
@@ -534,24 +445,11 @@ this contract. Its acceptance scenarios are:
    namespaced Release N to N+1 upgrade and definition swap with matching
    fixture pins; reject mismatched pins before writes. Run focused tests and
    `just check`. Record unavailable actionlint, Actions or API checks as gaps.
-8. For the reconciled Trellis integration, prepare a root-package version bump
-   and verify that the same release PR contains a validated updated external
-   snapshot. Exercise valid stale baselines, malformed records, unsafe files,
-   failed validation and unrelated managed drift. Fail before a release-PR
-   write on invalid inputs. Prove check mode, CI verification and publication
-   never refresh the record; publication verifies the snapshot at the approved
-   merge. Test that preparation-only use without the canonical executor has
-   no snapshot requirement. Qualify two-caller serialization and the expanded
-   caller ceiling rather than inferring them from rendered YAML.
 
 The bounded implementation issue is [#208](https://github.com/tylerbutler/acme/issues/208),
 authorized under the owner-approved amendment to this spec. Human review and
 merge of any code remain required; target onboarding, workflow activation,
 remote writes and paid or live tests retain separate owner approval.
-
-That historical task does not cover the new snapshot integration. Its
-separately bounded follow-up and prerequisites are defined in spec 0032.
-This authoring amendment does not dispatch or authorize that implementation.
 
 ## Non-goals
 

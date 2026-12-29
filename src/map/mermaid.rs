@@ -1,4 +1,4 @@
-use super::{Actor, Entry, Handoff, Row};
+use super::{Actor, Entry, Row};
 use sealmap_mermaid::{Direction, EdgeStyle, Flowchart, Ident, NodeShape, escape_text};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -134,7 +134,7 @@ impl Diagram {
 
     fn release(&mut self, rows: &BTreeMap<&str, &Row>) {
         if let Some(intent) = rows.get("release_intent") {
-            if rows.contains_key("merge") && !matches!(intent.handoff, Handoff::ManualIntent) {
+            if rows.contains_key("merge") {
                 self.link("main", "release_intent", Some(&intent.input));
             } else {
                 self.node("changes", &intent.input, "artifact");
@@ -143,18 +143,13 @@ impl Diagram {
             self.node("release_pr", &intent.output, "artifact");
             self.link("release_intent", "release_pr", None);
         }
-        if let Some(release) = rows.get("release") {
-            if matches!(release.handoff, Handoff::ReleaseRevision) {
-                self.node("revision", &release.input, "artifact");
-                self.link("revision", "release", None);
-            } else {
-                if !rows.contains_key("release_intent") {
-                    self.node("release_pr", "Release PR", "artifact");
-                }
-                self.node("release_merge", "Human merge of qualifying PR", "human");
-                self.link("release_pr", "release_merge", None);
-                self.link("release_merge", "release", None);
+        if rows.contains_key("release") {
+            if !rows.contains_key("release_intent") {
+                self.node("release_pr", "Release PR", "artifact");
             }
+            self.node("release_merge", "Human merge of qualifying PR", "human");
+            self.link("release_pr", "release_merge", None);
+            self.link("release_merge", "release", None);
         }
     }
 

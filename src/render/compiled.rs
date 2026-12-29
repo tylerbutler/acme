@@ -290,20 +290,6 @@ fn make_record(
                 );
             }
         }
-        if manifest.name == "release_intent" {
-            assets.insert(
-                "template:trellis:.github/workflows/changelog-check.yml".to_owned(),
-                hash(include_bytes!(
-                    "../../modules/release-intent/assets/changelog-check-trellis.yml.tmpl"
-                )),
-            );
-            assets.insert(
-                "template:trellis:.github/workflows/release-intent.yml".to_owned(),
-                hash(include_bytes!(
-                    "../../modules/release-intent/assets/release-intent-trellis.yml.tmpl"
-                )),
-            );
-        }
     }
     for module in agent_modules() {
         assets.insert(

@@ -1,7 +1,10 @@
 mod mermaid;
 
 use crate::cli::MapFormat;
-use acme::config::{CiImplementation, CiManagement, ModulesConfig, ReleaseImplementation};
+use acme::config::{
+    CiImplementation, CiManagement, ModulesConfig, ReleaseImplementation,
+    ReleaseIntentImplementation,
+};
 use acme::manifest::ModuleMap;
 use acme::{FactoryConfig, ModuleManifest};
 use clap::builder::styling::{AnsiColor, Style};
@@ -146,13 +149,6 @@ struct Row {
     output: String,
     trigger: String,
     actor: Actor,
-    handoff: Handoff,
-}
-
-enum Handoff {
-    Active,
-    ManualIntent,
-    ReleaseRevision,
 }
 
 impl Row {
@@ -170,7 +166,6 @@ impl Row {
             output: output.clone(),
             trigger: trigger.clone(),
             actor: Actor::Automation("GitHub"),
-            handoff: Handoff::Active,
         };
         match manifest.name.as_str() {
             "toolchain" => row.actor = Actor::Automation("Mise"),
@@ -216,15 +211,15 @@ impl Row {
                     .release_intent
                     .active()
                     .expect("selected release_intent");
-                if let Some(trellis) = intent.trellis() {
-                    row.actor = Actor::Automation("Trellis");
-                    row.input = "Trellis changes".into();
-                    if trellis.base_branch != "main" {
-                        row.trigger = format!("Manual run on {}", trellis.base_branch);
-                        row.handoff = Handoff::ManualIntent;
+                match intent.implementation() {
+                    ReleaseIntentImplementation::Changie => {
+                        row.actor = Actor::Automation("Changie");
                     }
-                } else {
-                    row.actor = Actor::Automation("Changie");
+                    ReleaseIntentImplementation::Trellis => {
+                        row.actor = Actor::Automation("Trellis");
+                        row.input = "Trellis changes".into();
+                        row.trigger = "Push to the base branch or manual run".into();
+                    }
                 }
             }
             "github-release-execution" => row.release(modules),
@@ -242,12 +237,9 @@ impl Row {
                 self.actor = Actor::Automation("Coordinated Rust");
                 self.output = "Rust publication".into();
             }
-            ReleaseImplementation::TrellisHex => {
-                self.actor = Actor::Automation("Trellis Hex");
-                self.handoff = Handoff::ReleaseRevision;
-                self.input = "Release revision".into();
-                self.trigger = "Push to main or manual run".into();
-                self.output = "Hex publication".into();
+            ReleaseImplementation::Trellis => {
+                self.actor = Actor::Automation("Trellis");
+                self.output = "Tags, releases and Hex".into();
             }
         }
     }
