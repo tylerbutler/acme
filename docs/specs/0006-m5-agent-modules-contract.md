@@ -320,6 +320,14 @@ It replaces the review portion of the deferred M6 proposal; private holdout
 remains in M6. It is not a required gate or a substitute for human review or
 the [manual review pilot](0017-pr-review-handoff.md).
 
+**Owner-approved amendment (2026-12-28,
+[#384](https://github.com/tylerbutler/acme/issues/384)):** this section now uses
+schema 2 configuration, reviews PRs that become ready, publishes with the job
+token, and requires a custom publisher. The
+[capability check](https://github.com/tylerbutler/acme/issues/384#issuecomment-8162420812)
+against gh-aw v1.4.8 records the evidence and its limits. The amendment changes
+the contract only; the status above still applies.
+
 ### Configuration and owned assets
 
 These optional built-in modules are reusable across Acme projects,
@@ -337,41 +345,39 @@ fields, invalid types, unsupported values and inconsistent settings:
 enabled = true
 triggers = ["pr_opened", "on_demand"]
 max_findings = 10
-max_ai_credits = 5000
 timeout_minutes = 10
 
-[acme.engines.review]
-enabled = true
-engine = "copilot"
-model_policy = "different-from-builder"
-token_secret = "REVIEW_ENGINE_TOKEN"
-comment_token_secret = "REVIEW_COMMENT_TOKEN"
+[acme.modules.review.engine]
+provider = "copilot"
+inference_token_secret = "REVIEW_ENGINE_TOKEN"
+max_ai_credits_per_run = 5000
 
 [acme.modules.skill_review]
 enabled = true
 skill = "ponytail-review"
 triggers = ["pr_opened", "on_demand"]
 max_findings = 10
-max_ai_credits = 5000
 timeout_minutes = 10
 
-[acme.engines.skill_review]
-enabled = true
-engine = "copilot"
-model_policy = "different-from-builder"
-token_secret = "SKILL_REVIEW_ENGINE_TOKEN"
-comment_token_secret = "SKILL_REVIEW_COMMENT_TOKEN"
+[acme.modules.skill_review.engine]
+provider = "copilot"
+inference_token_secret = "SKILL_REVIEW_ENGINE_TOKEN"
+max_ai_credits_per_run = 5000
 ```
 
 `triggers` is a nonempty, duplicate-free array containing `pr_opened`,
 `on_demand`, or both. `max_findings` is an integer from 1 to 20;
-`max_ai_credits` and `timeout_minutes` are positive integers selected by the
-owner. The credit cap covers the main agent, not necessarily detection or
-total spending. `token_secret` and `comment_token_secret` name separate
-repository secrets, never their values. The existing engine fields and
-`model_policy` retain their meaning. Each enabled module requires its matching
-enabled engine, Copilot, the stated policy and all module fields and secret
-names; reject contradictory enabled settings. The general and skill-review
+`timeout_minutes` is a positive integer selected by the owner. `engine` is the
+module-local engine type from
+[spec 0035](0035-factory-config-v1.md#agents-and-module-graph), including its
+optional models and its required `max_ai_credits_per_run`. The credit cap covers
+the main agent, not necessarily detection or total spending.
+`inference_token_secret` names a repository secret, never its value. Each
+enabled module requires its own complete engine table and all module fields;
+reject contradictory enabled settings. There is no separate engine switch,
+comment-token setting or `model_policy` setting. Spec 0035 removed `review` from
+the public config model; a later implementation adds it back in this form.
+The general and skill-review
 modules can be enabled independently. `skill` is required when `skill_review`
 is enabled and must match a manifest ID containing only lowercase letters,
 digits and hyphens, starting and ending with a letter or digit. The module
@@ -411,24 +417,32 @@ token scopes, workflow execution, model identity or safe-output enforcement.
 
 ### Eligibility and trusted execution
 
-`pr_opened` uses `pull_request_target` with only the `opened` action and accepts
-an open, non-draft PR whose head and base are in the target repository. The
-event actor must currently have repository write, maintain or admin permission.
-`on_demand` uses the `issue_comment` `created` action and accepts a comment
-consisting solely of `/acme-review` for the general module or
-`/acme-skill-review` for the skill-review module, on an open, non-draft,
-same-repository PR, from an actor with one of those permissions. Comments on
-issues, closed PRs, forks, unauthorized requests, edited comments and other
-events do not start a review. PR authors and commenters do not gain authority
-from their text or association alone. Recheck current permissions, PR state,
-repository and head immediately before inference and publication. Unavailable
-or ambiguous authorization fails closed without a comment. A skipped event is
-recorded in the workflow log, not as a PR comment. Drafts that later become
-ready are not automatically reviewed; an authorized actor can request an
-on-demand review if that module's trigger is enabled. Bot actors must meet the
-same permission check.
+`pr_opened` uses `pull_request_target` with only the `opened` and
+`ready_for_review` actions and accepts an open, non-draft PR whose head and
+base are in the target repository. The event actor must currently have
+repository write, maintain or admin permission. `on_demand` uses the
+`issue_comment` `created` action and accepts a comment consisting solely of
+`/acme-review` for the general module or `/acme-skill-review` for the
+skill-review module, on an open, non-draft, same-repository PR, from an actor
+with one of those permissions. Comments on issues, closed PRs, forks,
+unauthorized requests, edited comments and other events do not start a review.
+Compile `on_demand` from a plain `issue_comment` trigger, not gh-aw's
+`slash_command`, which also accepts edited comments and text after the command.
+PR authors and commenters do not gain authority from their text or association
+alone. Recheck current permissions, PR state, repository and head immediately
+before inference and publication. Unavailable or ambiguous authorization fails
+closed without a comment. A skipped event is recorded in the workflow log, not
+as a PR comment.
 
-Serialize runs per PR and module. A completed review of the same head may be
+A PR opened as a draft is reviewed when an authorized actor marks it ready. Each
+module starts at most one automatic review per PR. An automatic run that started
+inference counts, even if it failed, so later draft changes do not start another.
+After that, an authorized actor can request an on-demand review if that module's
+trigger is enabled. Bot actors must meet the same permission check.
+
+Serialize runs per PR and module. Set an explicit concurrency group with
+`cancel-in-progress: false` and `queue: max`, so that an unrelated comment cannot
+cancel a running review or displace a waiting one. A completed review of the same head may be
 reused, but repeated requests can incur additional inference costs. Before
 activation the owner must select and qualify an enforceable run-frequency or
 spend limit outside these modules; if none is available, leave them inactive.
@@ -452,10 +466,28 @@ the runner. Retrieve the diff and relevant files as data through read-only APIs
 using the captured base and head commit SHAs, not a mutable PR ref or an
 unpinned PR-diff endpoint. Bind all code and diff reads to those captured
 commits and abort if the head changes during collection. If a complete
-SHA-bound comparison is unavailable, do not claim a complete review. The
-inference job receives only an engine credential without repository write
-permissions and read-scoped data; the comment token and all other write
-credentials exist only in the publisher job.
+SHA-bound comparison is unavailable, do not claim a complete review.
+
+Collect this data in a separate read-only snapshot job for both triggers. Pass
+it to the inference job as a digest-verified artifact, and disable GitHub tools
+in the inference job so that it cannot read a mutable ref. The snapshot contains
+at least:
+
+- the captured base and head SHAs and the complete diff between them;
+- the full contents of each changed file at the head SHA, and at the base SHA
+  when the file exists there;
+- a read-only copy of the repository at the base SHA, without stored
+  credentials, so that the reviewer can look up surrounding code; and
+- the repository's agent instruction files, taken from that base copy.
+
+Treat all head content as untrusted data, including changed instruction files;
+it never replaces the base instructions. Do not execute anything from either
+copy. List each binary, oversized or otherwise uncaptured changed file in the
+summary as a coverage gap, and do not claim a complete review. If the diff or
+the base copy cannot be captured, fail without inference or a comment.
+
+The inference job receives only an engine credential, read-scoped tokens and the
+snapshot; the token with comment permission exists only in the publisher job.
 Do not pass them through artifacts, environment variables or tool responses to
 the agent. Keep trusted provisioning separate from PR data.
 
@@ -512,17 +544,24 @@ proof of a defect or of complete coverage.
 ### Bounded comments, exact heads and recovery
 
 The inference job has read-only GitHub permissions. Its only writes are through
-a separate bounded safe-output publisher with threat detection, limited to
-the triggering PR and at most `max_findings` finding comments and one summary
-comment per run. Its token has only the repository permissions needed for
-reads and PR conversation comments, including `pull-requests: write`; it
-must not have general issue write authority. Use PR conversation comments,
-not review submissions or review threads: no approve, request-changes, merge,
-label, status-check, thread-resolution or other mutation. Do not configure a
-required check or change rulesets. Verify that the pinned gh-aw safe-output
-implementation can enforce this exact target, permission and output boundary
-before implementation or activation; otherwise keep publication disabled,
-not a broader fallback.
+a separate bounded safe-output publisher with threat detection, limited to the
+triggering PR and at most `max_findings` finding comments and one summary
+comment per run. It uses that job's `GITHUB_TOKEN`, with only the repository
+permissions needed for reads and PR conversation comments, including
+`pull-requests: write`; do not configure a stored comment token. No job in the
+workflow may have general issue write authority: set `report-issues: false`,
+because gh-aw otherwise grants `issues: write` to its conclusion job. Use PR
+conversation comments, not review submissions or review threads: no approve,
+request-changes, merge, label, status-check, thread-resolution or other
+mutation. Do not configure a required check or change rulesets.
+
+Implement the publisher as a custom gh-aw safe-output job that runs only after
+threat detection succeeds. Do not use the built-in `add-comment` output: in
+gh-aw v1.4.8 it does not recheck the PR head, deduplicate findings, or limit
+findings and the summary separately. Take the PR number from the trusted event
+and snapshot, never from agent output. If the compiler pin changes, verify this
+target, permission and output boundary again; if it cannot be enforced, keep
+publication disabled, not a broader fallback.
 
 The publisher's API allowlist is limited to reading the triggering PR and its
 conversation comments and creating conversation comments on that PR. The
@@ -543,32 +582,36 @@ after a write makes that comment stale under the same rule.
 Serialize publication per PR. Match related findings across heads using the
 repository, PR, normalized defect identity and affected location, accounting
 for moved lines with supporting evidence. Record the reviewed head separately
-and use the head and defect identity as the publication deduplication key;
-do not use prose or module name alone. An ambiguous cross-head match remains
-unverified. Check authenticated publisher-owned comments and their structured
-markers before each write. A rerun of the same head must not
-repeat an unchanged finding or its summary; reconcile partially completed
-runs and preserve human comments. Treat forged markers as untrusted. If a
-write outcome or publisher identity cannot be verified, stop rather than
-risk a duplicate. On a new head, review again and summarize prior findings as
-still observed, no longer observed, or unverified, with their earlier SHA.
-Only call a finding resolved when evidence supports the correction; lack of a
-repeated finding alone is not proof. Partial or failed runs must not claim a
-complete clean review.
+and use the head and defect identity as the publication deduplication key; do
+not use prose or module name alone. An ambiguous cross-head match remains
+unverified. Check comments from the publisher identity, `github-actions[bot]`,
+and their structured markers before each write. Other workflows in the
+repository can post with that identity, so an identity and marker match is not
+proof of authorship. Use it only for deduplication and status summaries, never
+as an authorization or merge signal. A rerun of the same head must not repeat
+an unchanged finding or its summary; reconcile partially completed runs and
+preserve human comments. Treat forged markers as untrusted. If a write outcome
+or publisher identity cannot be verified, stop rather than risk a duplicate. On
+a new head, review again and summarize prior findings as still observed, no
+longer observed, or unverified, with their earlier SHA. Only call a finding
+resolved when evidence supports the correction; lack of a repeated finding
+alone is not proof. Partial or failed runs must not claim a complete clean
+review.
 
 ### Model independence disclosure
 
-Keep the configured `different-from-builder` policy as the desired reviewer
-selection. A claim of independent models requires trustworthy runtime evidence
-of the actual serving model for both the builder of the reviewed head and the
-reviewer run, bound to those executions and that head, with distinct canonical
-model identities. Configured model IDs, aliases, `auto`, engine names and
-agent-written claims do not establish this evidence. Record evidence references
-without exposing secrets. Label the summary **independence verified** only
-when the evidence proves different models, **same model** when it proves the
-same model, and **independence unverified** when either identity or binding is
-unknown. Findings remain comment-only in all three cases; this disclosure is
-not a merge gate and must not be presented as one.
+Prefer a reviewer model that differs from the builder's. This is a fixed
+preference that the summary reports on, not a setting. A claim of independent
+models requires trustworthy runtime evidence of the actual serving model for
+both the builder of the reviewed head and the reviewer run, bound to those
+executions and that head, with distinct canonical model identities. Configured
+model IDs, aliases, `auto`, engine names and agent-written claims do not
+establish this evidence. Record evidence references without exposing secrets.
+Label the summary **independence verified** only when the evidence proves
+different models, **same model** when it proves the same model, and
+**independence unverified** when either identity or binding is unknown.
+Findings remain comment-only in all three cases; this disclosure is not a merge
+gate and must not be presented as one.
 
 ### Future offline acceptance and operational qualification
 
@@ -596,6 +639,10 @@ model and safe-output interfaces; they do not start live inference:
 4. SHA-bound reads and simulated head changes during collection or publication,
    permission changes, concurrent runs and ambiguous write failures cannot
    publish a misleading current or duplicate finding.
+   An unrelated PR comment neither cancels nor displaces a review. A draft
+   marked ready gets one automatic review; repeating the change adds none.
+   A snapshot missing a changed file reports the gap; one missing the diff or
+   base copy stops before inference.
    Verified different, verified same and unknown model evidence produce the
    corresponding disclosure without changing comment authority.
 5. Publication never creates review threads, approvals, change requests,
