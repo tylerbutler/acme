@@ -68,6 +68,120 @@ Switching back to `"cargo-dist"` removes the owned build workflow only after
 project files stop referencing it. Relinquished hook settings stay in
 project config until the owner removes them and regenerates `release.yml`.
 
+## Proposed Homebrew GitHub App publisher amendment
+
+**Status: proposed for [#401](https://github.com/tylerbutler/acme/issues/401).
+This text does not authorize implementation, activation, credentials or
+publication.** Its base is `5aa56971764117a7a1fb7b6040eba1d20887bc66`.
+It requires the project-owned custom job support in
+[#400](https://github.com/tylerbutler/acme/pull/400).
+
+Cargo-dist's built-in Homebrew job needs a `HOMEBREW_TAP_TOKEN` secret. This
+amendment adds an Acme-owned job that uses a GitHub App instead. It applies only
+to binary releases with `implementation = "cargo_dist"`.
+
+### Settings
+
+```toml
+[acme.modules.release.cargo_dist]
+homebrew_publisher = "github-app"
+app_id_secret = "RELEASE_APP_ID"
+app_private_key_secret = "RELEASE_APP_PRIVATE_KEY"
+```
+
+- `homebrew_publisher` accepts `"cargo-dist"` (the default) or `"github-app"`.
+  With the default, render, sync and doctor do not change.
+- The two secret settings are optional. Their defaults and name rules match
+  `release_intent`. Reject them without `homebrew_publisher = "github-app"`.
+- `macos_builder` becomes optional when `homebrew_publisher` is present. The two
+  settings are independent. An empty `cargo_dist` table is still rejected.
+- The tap stays in `dist-workspace.toml`. Acme adds no tap setting.
+
+### Project configuration
+
+The project selects the job in its own cargo-dist config, then regenerates
+`release.yml` with the pinned generator:
+
+```toml
+[dist]
+installers = ["homebrew"]
+tap = "OWNER/homebrew-tap"
+publish-jobs = ["./acme-publish-homebrew"]
+```
+
+These are relevant entries, not a complete config. Acme verifies the
+`publish-jobs` entry but does not manage it. Under
+[spec 0033](0033-managed-config-settings.md), a claim owns a whole array, so a
+managed claim would remove the project's other publish jobs.
+
+Before any write, preflight requires all of these conditions:
+
+- `publish-jobs` contains `./acme-publish-homebrew` exactly once.
+- `publish-jobs` does not contain the built-in `homebrew` job.
+- `installers` contains `homebrew`, and `tap` is a valid `OWNER/REPOSITORY`.
+
+Without the setting, reject the `./acme-publish-homebrew` entry. Cargo-dist
+warns that its built-in Homebrew job is disabled. That warning is expected.
+
+### Workflow
+
+Acme owns `.github/workflows/acme-publish-homebrew.yml`. The name is reserved for
+this integration. Cargo-dist calls the workflow with the `plan` input after the
+host job, so GitHub downloads exist before the tap changes.
+
+- Render the tap from `dist-workspace.toml` and the two secret names from the
+  factory config. Pin all Actions through `action-pins.toml`.
+- Use the `publish-homebrew-formula` action from `tylerbutler/actions`, as the
+  existing `tylerbutler/trellis` publisher does.
+- Give the job's `GITHUB_TOKEN` no permissions. Limit the App token to the tap
+  repository and to `contents: write`.
+- Skip a prerelease unless the plan sets `publish_prereleases`.
+- Do not create or edit a GitHub Release. Do not create the tap.
+- If the tap already contains the same formula, succeed without a commit. A
+  selective rerun of this job must not fail for that reason.
+
+The action currently requests all the App's permissions on the tap, and its
+commit fails when the formula is unchanged. Correct both in
+`tylerbutler/actions` and pin that revision before the implementation merges.
+
+### Doctor and status
+
+- Doctor checks that the tap exists and that both secret names are present. It
+  never reads a secret value. It reports App installation, App permissions and
+  tap branch rules as `UNVERIFIED`. It does not check `HOMEBREW_TAP_TOKEN`.
+- Status reports this job's conclusion as `tap_publication`, not in
+  `custom_publish_jobs`. The recovery guidance for a failed tap applies: do not
+  roll back the GitHub Release.
+
+### Turning it off
+
+To take over the workflow, copy it to a project-owned name, change the
+`publish-jobs` entry to that name and regenerate `release.yml`. Then set
+`homebrew_publisher = "cargo-dist"` or remove the setting. Sync removes the owned
+workflow only after project files stop referencing it.
+
+### Bounded task and acceptance
+
+Implement this amendment as one task after owner approval and the prerequisites
+above. Tests must show that:
+
+1. Default output is unchanged, and the schema rejects each invalid combination
+   under "Settings".
+2. Sync renders the workflow with the configured tap and secret names. Each
+   preflight condition fails before any write.
+3. The pinned cargo-dist generates the expected job, with and without
+   `macos_builder = "zigbuild"` and with another project publish job.
+4. Doctor and status report the results above, including a failed tap job after
+   a published GitHub Release.
+5. Turning the option off follows the ownership rules above.
+
+A hosted publication to a real tap needs separate owner approval. Until then,
+report it as unverified.
+
+Non-goals are an Acme-owned crates.io publisher, settings for formula content,
+commit identity or `brew style`, and provisioning the tap, App or secrets. A
+project that needs those settings must own its job.
+
 **Status: existing release contract, with the owner-approved factory-settings
 amendment tracked in [#281](https://github.com/tylerbutler/acme/issues/281).
 The amendment does not activate or publish releases.**
