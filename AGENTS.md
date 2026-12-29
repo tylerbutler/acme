@@ -303,7 +303,7 @@ dispatched, the assigned builder applies "Builder-time checks" for that bounded
 issue.
 
 1. **Label (`ready-for-agent`).** The owner applies `ready-for-agent`.
-   Build-cloud checks the owner identity, both variable gates, and
+   Build-cloud checks the owner identity and
    `scripts/check-build-approval.py` eligibility (no `needs-spec` label, plus
    verification of any linked spec and optional `Spec PR`, or documentation-only
    `spec-authoring` eligibility) before it assigns Copilot. That dispatch
@@ -313,7 +313,7 @@ issue.
    set or the owner wants a spec first. The owner explicitly approves building
    a bounded issue by assigning Copilot directly in GitHub or by explicitly
    instructing an agent to assign Copilot. Direct assignment does not run
-   Build-cloud or apply its workflow eligibility check, variable gates or
+   Build-cloud or apply its workflow eligibility check or
    5000-credit cap. When the owner assigns Copilot directly, that assignment
    establishes build authorization for the assigned bounded issue, and the
    builder applies only "Builder-time checks" above. When an agent assigns at
@@ -468,13 +468,13 @@ Do not claim those checks exist yet.
 Copilot is the configured engine for every stage.
 Review is deferred; its model must differ from the builder's model.
 The owner approved continuous operation of Intake and Build-cloud.
-Both workflows and their variable gates are enabled. Safe outputs are live;
+Both workflows are enabled. Safe outputs are live;
 the agent jobs stay read-only.
 Intake cannot apply `ready-for-agent` or assign a builder.
 Owner-triggered routes (the owner's ready-label route or direct owner
 approval, including owner-directed agent assignment) and the merged-spec route
 authorize builds under the policy above. No build route authorizes code merge.
-Do not change workflow enablement, variable gates or staging without explicit
+Do not change workflow enablement or staging without explicit
 owner approval. Normal issue events can use paid inference under the owner's
 continuous-operation approval.
 Each workflow's main agent has a 5000-AI-credit limit, by owner decision.

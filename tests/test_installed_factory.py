@@ -100,6 +100,34 @@ class InstalledFactoryTests(unittest.TestCase):
                          ["prepare-release", "--check", "--config", self.config.name])
         self.assertEqual(self.config.read_bytes(), before)
 
+    def test_schema_two_selects_the_root_version_without_rewriting_config(self):
+        self.binary()
+        self.config.write_text('[acme]\nschema_version = 2\nversion = "0.10.3"\n')
+        before = self.config.read_bytes()
+        result = self.run_helper()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.root / "invocation.json").read_text()),
+                         ["prepare-release", "--check", "--config", self.config.name])
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_schema_two_rejects_missing_unreleased_and_retired_pins(self):
+        self.binary()
+        root = '[acme]\nschema_version = 2\n'
+        pinned = root + 'version = "0.10.3"\n'
+        for config, message in [
+            (root, "invalid Acme pin"),
+            (root + 'version = "HEAD"\n', "concrete released Acme pin"),
+            (pinned + '[acme.toolchain.acme]\nbootstrap = false\nversion = "0.10.3"\n',
+             "schema 2"),
+            (pinned + "bootstrap = true\n", "schema 2"),
+        ]:
+            with self.subTest(config=config):
+                self.config.write_text(config)
+                result = self.run_helper()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse((self.root / "invocation.json").exists())
+
     def test_rejects_wrong_pin_layout_before_running_binary(self):
         self.binary()
         for schema, key, other in [(0, "target_version", "version"),
@@ -117,7 +145,7 @@ class InstalledFactoryTests(unittest.TestCase):
 
     def test_rejects_unsupported_schema_before_running_binary(self):
         self.binary()
-        for value in ["2", "-1", '"1"', "true", "0.0"]:
+        for value in ["3", "-1", '"1"', "true", "0.0"]:
             with self.subTest(value=value):
                 self.config.write_text(CONFIG.replace("schema_version = 0",
                                                       f"schema_version = {value}"))

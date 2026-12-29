@@ -27,8 +27,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
-          toolchain: "1.85"
-          components: rustfmt,clippy
+          toolchain: "1.88"
+          components: rustfmt,clippy,llvm-tools-preview
       - name: Installed release compatibility
         run: python3 .github/acme/prepare-release.py --config 'factory/factory.toml'
       - name: Release snapshot freshness

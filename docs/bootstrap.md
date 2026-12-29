@@ -39,13 +39,13 @@ access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-The factory pins Acme v0.12.0, published from release tag `v0.12.0`, and delegates
+The factory pins Acme v0.14.0 and delegates
 packaging and publication to project-owned `dist-workspace.toml` and
 cargo-dist-generated `.github/workflows/release.yml`. The approved ownership
 handoff removes only `dist-workspace.toml` from Acme's managed inventory;
 `factory/external-files.json` records cargo-dist inputs and generated output.
-The config enables `automatic_handoff_enabled`, which controls Acme dispatch,
-not direct manual cargo-dist releases. Publication targets GitHub only:
+Selecting the `cargo_dist` release module enables Acme dispatch. It does not
+control direct manual cargo-dist releases. Publication targets GitHub only:
 `Cargo.toml` retains `publish = false`, and no crates.io or tap publisher is
 selected. Acme manages the handoff, integration-check and status workflows
 and their helper. These changes take effect after human merge. See
@@ -54,11 +54,9 @@ and their helper. These changes take effect after human merge. See
 **Before publishing**, the owner must provide the `release` label in GitHub.
 The selected cargo-dist integration contributes it to the combined label fixture, but sync
 does not provision remote labels. Verify squash-only merges, required `CI`, no
-ruleset bypasses and no competing publisher. The owner approved
-`acme.modules.release.automatic_handoff_enabled = true` for this adoption.
-Both current config and the approved release merge must enable it.
-False or omitted blocks new Acme dispatch, not direct cargo-dist releases or
-runs already dispatched. The old repository variable does not control this path.
+ruleset bypasses and no competing publisher. Both current config and the
+approved release merge must select the release module. Disabling it blocks new
+Acme dispatch, not direct cargo-dist releases or runs already dispatched.
 
 1. Review the App's `release/next` PR into `main`. Check that the new
    `CHANGELOG.md` section matches the increased root `package.version`
@@ -96,9 +94,7 @@ tag, not a later `main` at the same package version. For `v0.12.0`, check that
 `git rev-parse 'v0.12.0^{commit}'` and `git rev-parse HEAD` both print
 `8b7641857a4f42713bf954ab53d86d403698f179`. Run
 `cargo build --locked --release --bin acme` and set `ACME` to that binary's
-absolute path. Update
-`acme.toolchain.acme.target_version` in the adoption checkout. Keep
-`bootstrap = false`.
+absolute path. Update `acme.version` in the adoption checkout.
 
 From the adoption checkout, use the [compiler prerequisites](../README.md#agent-workflow-compilation)
 and fresh directories outside the repository:
@@ -259,7 +255,7 @@ repository owner. Only the `ready-for-agent` label can trigger this workflow's
 assignment. The owner can also direct an agent to assign a specific task
 or assign Copilot directly. Follow [Build routes](../AGENTS.md#build-routes)
 for owner approval and agent assignment checks. Direct assignment skips the
-workflow approval job, variable gates and credit cap. Do not impersonate
+workflow approval job and credit cap. Do not impersonate
 the owner or bypass workflow checks.
 
 Before inference, a read-only approval job checks that linked specs exist on
@@ -341,8 +337,8 @@ assigning-agent, builder and human-review obligations, not a mechanical scope
 or changed-path gate.
 
 Use the direct route only. Build-cloud does not capture or validate amendment
-approval, even when its base-spec check passes. Its actor, ready-label and
-variable gates are unchanged. Direct assignment does not inherit those gates
+approval, even when its base-spec check passes. Its actor and
+ready-label gates are unchanged. Direct assignment does not inherit those gates
 or the workflow's credit cap. Intake still assesses default-branch coverage
 and may report a gap; its advisory label does not establish or revoke the
 separately verified direct approval. Report that limitation without claiming
@@ -371,7 +367,7 @@ not code, tests, configuration or workflow changes. The workflow and builder
 prompts carry this restriction; no mechanical changed-path policy is added.
 It does not grant
 implementation approval. Owner approval, the ready-label workflow route,
-actor and variable gates, prerequisites and all other boundaries still apply.
+actor gates, prerequisites and all other boundaries still apply.
 Unmarked tasks keep their existing spec checks and role convention.
 
 ### Enforcement gaps and follow-up
@@ -397,10 +393,10 @@ work, migrate existing issues or repair the enforcement gaps above.
 
 ### Continuous operation
 
-The owner approved leaving both agent workflows enabled with live safe outputs
-and both enablement variables set to `true`. Intake handles admin-opened issues.
+The owner approved leaving both agent workflows enabled with live safe outputs. Intake handles admin-opened issues.
 Build-cloud still requires the owner to add `ready-for-agent`.
-Enabling a workflow without its variable gates leaves its jobs skipped.
+Since v0.14.0, the workflows do not read the `ACME_AGENT_WORKFLOWS_ENABLED` and
+`ACME_CLOUD_ASSIGNMENT_ENABLED` variables. To stop a stage, disable its workflow.
 `max-ai-credits: 5000` caps each main agent run. The pinned firewall rejects the
 negative no-cap value before inference, so this limit must be positive.
 `max-daily-ai-credits: -1` keeps the daily cap off.
@@ -510,8 +506,6 @@ Authenticate `gh` as the repository owner and enable the approved stages:
 ```sh
 gh workflow enable intake.lock.yml --repo tylerbutler/acme
 gh workflow enable build-cloud.lock.yml --repo tylerbutler/acme
-gh variable set ACME_AGENT_WORKFLOWS_ENABLED --repo tylerbutler/acme --body true
-gh variable set ACME_CLOUD_ASSIGNMENT_ENABLED --repo tylerbutler/acme --body true
 ```
 
 Leave these settings on between normal runs. Intake can apply its allowed
