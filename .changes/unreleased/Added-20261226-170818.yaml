@@ -1,3 +1,0 @@
-kind: Added
-body: Use `acme map` to see configured modules, their main inputs and outputs, and which steps rely on people, agents or automation. Use `--details` or `--module NAME` to inspect the handoffs offline.
-time: 2026-12-26T17:08:18.257747249-08:00

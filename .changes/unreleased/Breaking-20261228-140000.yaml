@@ -1,3 +1,0 @@
-kind: Breaking
-body: 'Use the workflows that Trellis generates: `release_intent` and `release` now accept `implementation = "trellis"` with no other settings, and `acme sync` checks and records the workflows. This replaces `trellis_hex` and the `[acme.modules.release_intent.trellis]` table, and requires Trellis 1.11.0.'
-time: 2026-12-28T14:00:00.000000000-08:00
