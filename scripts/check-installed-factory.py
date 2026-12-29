@@ -41,16 +41,21 @@ def approved_pins(root, config_path):
     try:
         config = read_document(root, config_path)["acme"]
         schema_version = config["schema_version"]
-        if type(schema_version) is not int or schema_version not in (0, 1):
-            raise CheckError("acme.schema_version must be 0 or 1")
-        version_key = "target_version" if schema_version == 0 else "version"
-        pin = config["toolchain"]["acme"]
-        if not isinstance(pin, dict) or set(pin) != {"bootstrap", version_key}:
-            raise CheckError(
-                f"acme.toolchain.acme accepts only bootstrap and {version_key} "
-                f"for schema {schema_version}"
-            )
-        bootstrap, version = pin["bootstrap"], pin[version_key]
+        if type(schema_version) is not int or schema_version not in (0, 1, 2):
+            raise CheckError("acme.schema_version must be 0, 1 or 2")
+        if schema_version == 2:
+            if "toolchain" in config or "bootstrap" in config:
+                raise CheckError("schema 2 accepts only the root acme.version pin")
+            bootstrap, version = False, config["version"]
+        else:
+            version_key = "target_version" if schema_version == 0 else "version"
+            pin = config["toolchain"]["acme"]
+            if not isinstance(pin, dict) or set(pin) != {"bootstrap", version_key}:
+                raise CheckError(
+                    f"acme.toolchain.acme accepts only bootstrap and {version_key} "
+                    f"for schema {schema_version}"
+                )
+            bootstrap, version = pin["bootstrap"], pin[version_key]
         channel = read_document(root, "rust-toolchain.toml")["toolchain"]["channel"]
     except (KeyError, TypeError) as error:
         raise CheckError("missing or invalid Acme pin or Rust channel") from error

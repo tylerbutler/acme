@@ -16,9 +16,7 @@ The schema-2 source contract is defined in
 [spec 0035](specs/0035-factory-config-v1.md#schema-2-amendment). Follow the
 [schema-2 migration](#manual-migration-from-schema-1-to-2) only with a supporting
 released binary or an explicitly reviewed source build.
-This repository's installed factory uses schema 1 and released
-Acme v0.13.0 after the [onboarding rehearsal](https://github.com/tylerbutler/acme/pull/358)
-and a separate released-version upgrade.
+This repository's installed factory uses schema 2 and pins Acme v0.14.0.
 
 ## Manual migration from schema 1 to 2
 

@@ -33,9 +33,9 @@ records. The first run needs network access to install the pinned Rust channel
 and Acme tag. Tools are cached outside the checkout under
 `$XDG_CACHE_HOME/acme/release-preparation/` (or `~/.cache/acme/release-preparation/`).
 A failed installation or incompatible config fails the check; there is no
-source-build fallback. This checker remains compatible with the installed
-schema-0 factory. The bundled generated CI and release-intent integration use
-a separate schema-1 helper for supported cargo-dist/Changie configurations.
+source-build fallback. This checker accepts installed schema-0, schema-1
+and schema-2 pins. The generated CI and release-intent integration use a
+separate schema-2 helper for supported cargo-dist/Changie configurations.
 Installed workflows gain changes only through a later released-version factory
 upgrade; never migrate installed config or ownership hashes in a source fix.
 
@@ -115,7 +115,7 @@ Do not enable an agent workflow or create a secret as part of an unrelated PR.
 
 The repository owner approves a build by adding `ready-for-agent`, which runs
 the gated Build-cloud workflow, or by assigning Copilot to the issue directly.
-Direct assignment skips the workflow's spec check and variable gates. Human
+Direct assignment skips the workflow's spec check. Human
 merge of spec 0033 or a later spec also authorizes the bounded tasks that the
 spec defines; any agent may then start a covered `task` issue through the
 merged-spec route. Each route approves a build, not a merge. See

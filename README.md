@@ -133,8 +133,8 @@ after changing config to refresh a pasted diagram.
 
 ## Modules and implementations
 
-This catalog describes the schema-2 source contract, not this repository's
-installed schema-1 factory. Use a supporting released binary or an explicitly
+This catalog describes the schema-2 source contract, which this repository's
+installed factory also uses. Use a supporting released binary or an explicitly
 reviewed source build; see [migration](docs/adoption.md#manual-migration-from-schema-1-to-2).
 Configure modules under `[acme.modules]`. Each module declares its labels;
 Acme combines them into one factory-owned `.github/labels.yml`. Forms are
@@ -198,10 +198,9 @@ owned settings and a concrete root `acme.version`. Schema 0/1 and mixed layouts 
 there is no compatibility reader or automatic rewrite. See the
 [manual migration guide](docs/adoption.md#manual-migration-from-schema-1-to-2)
 and the [no-agent v2 fixture](tests/fixtures/factory-v2-no-agents.toml).
-This repository's installed `factory/factory.toml` remains schema 1 on released
-Acme v0.13.0 until a separate released-version factory upgrade. That tag does
-not support schema 2; equal source and released version strings do not prove
-feature compatibility.
+This repository's installed `factory/factory.toml` uses schema 2 and pins Acme
+v0.14.0, the first release that supports it. Equal source and released version
+strings do not prove feature compatibility.
 
 Omit an off module or declare only `enabled = false`. Other disabled settings
 must form a complete, locally valid retained configuration. They supply no
@@ -343,7 +342,7 @@ cargo run -- doctor --config /path/to/approved-v2.toml --compiled-inputs /tmp/ac
 `acme doctor` runs read-only checks against local assets, native prerequisites,
 compiled agent inputs (if supplied), GitHub repository settings/workflows, and
 secret-name presence. It does not check retired source workflow-gate variables.
-Installed schema-1 workflows and their operational gates remain unchanged.
+Workflows installed by schema-1 releases keep their gates until upgraded.
 It does not read secret values, verify token scopes, run CI, enforce path-author
 policy or model separation, or prove authored CI execution. Uncheckable areas
 report as `UNVERIFIED`.

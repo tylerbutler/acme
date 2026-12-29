@@ -1,148 +1,61 @@
 # Approved acme settings in the shared factory document.
 [acme]
-schema_version = 1
+schema_version = 2
+version = "0.14.0"
 repository = "tylerbutler/acme"
-profile = "cli"
-languages = ["rust"]
-autonomy = "L3"
-solo = true
 
-[acme.github.issue_forms]
-blank_issues_enabled = false
-
-[acme.toolchain.acme]
-bootstrap = false
-version = "0.13.0"
-
-[acme.budget]
-enforce_monthly = false
-enforce_ai_credits = true
-max_ai_credits_per_run = 5000
-reason = "Owner approved 5000 AI credits per main agent run; monthly and daily budgets remain off."
+[acme.modules.toolchain]
+enabled = true
+implementation = "mise"
 
 [acme.modules.issue_forms]
 enabled = true
+blank_issues_enabled = false
 
 [acme.modules.intake]
 enabled = true
-staged = false
-workflow_enabled = true
 roles = ["admin"]
 
 [acme.modules.intake.engine]
 provider = "copilot"
 inference_token_secret = "GH_PAT"
-
-[acme.modules.spec]
-enabled = true
+# The owner approved 5000 AI credits for each main agent run.
+max_ai_credits_per_run = 5000
 
 [acme.modules.build_cloud]
 enabled = true
-staged = false
-workflow_enabled = true
-assignment_enabled = true
+# This selects the issue-assigned builder, not the workflow controller.
+builder_model = "gpt-6.1-sol"
 assignment_token_secret = "GH_PAT"
-token_configured = true
-token_verified = true
-max_repositories = 1
-max_pull_requests = 1
-target_minutes = 59
 
 [acme.modules.build_cloud.engine]
 provider = "copilot"
-# This selects the issue-assigned builder, not the workflow controller.
-builder_model = "gpt-6.1-sol"
 inference_token_secret = "GH_PAT"
+# The owner approved 5000 AI credits for each main agent run.
+max_ai_credits_per_run = 5000
 
 [acme.modules.ci]
 enabled = true
 implementation = "rust"
-required_checks = ["CI"]
-commands = [
-  "cargo fmt --all -- --check",
-  "cargo clippy --locked --all-targets --all-features -- -D warnings",
-  "cargo test --locked --all-features",
-  "cargo run --quiet --locked --bin generate-schema -- --check",
-  "python3 scripts/check-configs-sync.py",
-  "python3 -m unittest discover -s tests -p 'test_*.py'",
-]
-step_names = [
-  "Check formatting",
-  "Clippy",
-  "Rust tests",
-  "Factory schema freshness",
-  "Commit-config consistency",
-  "Bootstrap tool tests",
+steps = [
+  { name = "Check formatting", command = "cargo fmt --all -- --check" },
+  { name = "Clippy", command = "cargo clippy --locked --all-targets --all-features -- -D warnings" },
+  { name = "Rust tests", command = "cargo test --locked --all-features" },
+  { name = "Factory schema freshness", command = "cargo run --quiet --locked --bin generate-schema -- --check" },
+  { name = "Commit-config consistency", command = "python3 scripts/check-configs-sync.py" },
+  { name = "Bootstrap tool tests", command = "python3 -m unittest discover -s tests -p 'test_*.py'" },
 ]
 
 [acme.modules.merge]
 enabled = true
 required_approvals = 0
 require_extra_approval_for_unattributed_changes = false
-auto_merge = false
-
-[acme.modules.review]
-enabled = false
-
-[acme.modules.review.engine]
-provider = "copilot"
-model_policy = "different-from-builder"
-
-[acme.modules.holdout]
-enabled = false
-
-[acme.modules.build_local]
-enabled = false
 
 [acme.modules.release_intent]
 enabled = true
 implementation = "changie"
-
-[acme.modules.release_intent.changie]
-version_files = ["Cargo.toml:package.version"]
-update_cargo_lock = true
 pr_title_template = "chore: release acme {version}"
 
 [acme.modules.release]
 enabled = true
 implementation = "cargo_dist"
-
-[acme.modules.release.cargo_dist]
-automatic_handoff_enabled = true
-release_label = "release"
-
-[acme.modules.ops]
-enabled = false
-
-[acme.risk]
-default = "human-merge"
-auto_merge = []
-human_merge = [
-  "schema/**",
-  "modules/**",
-  "src/render/**",
-  "src/render.rs",
-  ".github/**",
-  "factory/**",
-  "scripts/**",
-]
-never_agent = [
-  "**/.env",
-  "**/.env.*",
-  "secrets/**",
-  "credentials/**",
-  "scenarios/private/**",
-]
-path_gate_enforced = false
-
-[acme.bootstrap]
-milestone = "M0"
-golden_source = "hand-built"
-live_loop_verified = true
-deferred = [
-  "CLI schema and module manifest types",
-  "doctor and enforced path policy",
-  "render and sync",
-  "first release-tag pin",
-  "second template repository",
-]

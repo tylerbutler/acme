@@ -30,7 +30,7 @@ Secrets and private holdout scenarios must never be changed or exposed by agents
 
 Use a 5000-AI-credit cap per main agent run. Do not configure monthly or daily
 budgets at this stage. The owner approved leaving Intake and Build-cloud enabled
-with live safe outputs and both variable gates on. Qualifying events can use
+with live safe outputs. Qualifying events can use
 paid inference. Build-cloud still requires an owner-applied ready label.
 [Spec 0031](../docs/specs/0031-intake-validated-bug-assignment.md) proposes
 opt-in assignment of Intake-validated bugs.
