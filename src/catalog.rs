@@ -28,6 +28,9 @@ impl ModuleAsset {
             ".github/workflows/acme-release-check.yml" => include_bytes!(
                 "../modules/github-release-execution/assets/acme-release-check.yml.tmpl"
             ),
+            ".github/workflows/acme-release-build.yml" => include_bytes!(
+                "../modules/github-release-execution/assets/acme-release-build.yml.tmpl"
+            ),
             _ => self.contents,
         }
     }
@@ -130,6 +133,12 @@ const MODULES: [BuiltinModule; 7] = [
                 output_path: ".github/workflows/acme-release-check.yml",
                 contents: include_bytes!(
                     "../modules/github-release-execution/assets/acme-release-check.yml"
+                ),
+            },
+            ModuleAsset {
+                output_path: ".github/workflows/acme-release-build.yml",
+                contents: include_bytes!(
+                    "../modules/github-release-execution/assets/acme-release-build.yml"
                 ),
             },
             ModuleAsset {

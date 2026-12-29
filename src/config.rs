@@ -1482,13 +1482,37 @@ pub struct ReleaseModuleConfig {
 #[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(tag = "implementation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReleaseSettings {
-    CargoDist {},
+    CargoDist {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cargo_dist: Option<CargoDistReleaseConfig>,
+    },
     RustCoordinated {
         rust_coordinated: RustCoordinatedReleaseConfig,
     },
     TrellisHex {
         trellis_hex: TrellisHexReleaseConfig,
     },
+}
+
+/// Optional settings for the `cargo_dist` release implementation.
+/// An empty table is rejected, so the table always states a choice.
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CargoDistReleaseConfig {
+    /// Select the tool that builds the macOS release archives.
+    pub macos_builder: MacosBuilder,
+}
+
+/// The builder for macOS release archives.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub enum MacosBuilder {
+    /// cargo-dist builds the macOS targets on macOS runners.
+    #[default]
+    #[serde(rename = "cargo-dist")]
+    CargoDist,
+    /// An Acme build job cross-builds the macOS targets on Linux with cargo-zigbuild.
+    #[serde(rename = "zigbuild")]
+    Zigbuild,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1935,6 +1959,26 @@ impl Module<ReleaseModuleConfig> {
     #[must_use]
     pub fn implementation(&self) -> Option<ReleaseImplementation> {
         self.as_ref().map(ReleaseModuleConfig::implementation)
+    }
+
+    /// Return the macOS builder of an enabled `cargo_dist` release.
+    #[must_use]
+    pub fn macos_builder(&self) -> Option<MacosBuilder> {
+        self.as_ref()
+            .filter(|release| release.enabled)
+            .and_then(|release| match &release.settings {
+                ReleaseSettings::CargoDist { cargo_dist } => Some(
+                    cargo_dist
+                        .as_ref()
+                        .map_or_else(MacosBuilder::default, |options| options.macos_builder),
+                ),
+                _ => None,
+            })
+    }
+
+    #[must_use]
+    pub fn zigbuild_selected(&self) -> bool {
+        self.macos_builder() == Some(MacosBuilder::Zigbuild)
     }
 
     #[must_use]

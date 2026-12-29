@@ -124,6 +124,11 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
                 .as_slice(),
         ),
         (
+            ".github/workflows/acme-release-build.yml",
+            include_bytes!("../modules/github-release-execution/assets/acme-release-build.yml")
+                .as_slice(),
+        ),
+        (
             ".github/workflows/acme-release-status.yml",
             include_bytes!("../modules/github-release-execution/assets/acme-release-status.yml")
                 .as_slice(),
