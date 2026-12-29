@@ -10,6 +10,8 @@ trigger = "Human merges a qualifying release PR"
 
 [dependencies]
 cargo-dist = "=0.34.0"
+cargo-zigbuild = "=0.25.1"
+zig = "=0.17.1"
 trellis = "=1.11.0"
 
 [[labels]]

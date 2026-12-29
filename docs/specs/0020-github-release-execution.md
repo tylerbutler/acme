@@ -14,6 +14,60 @@ Tool-provisioning Mise pins belong to optional toolchain management;
 release retains publishing-setting ownership. Other release variants remain.
 This changes bundled sources only, not installed activation or publication.
 
+## Approved zigbuild macOS builder amendment
+
+The owner approved this concrete amendment and its bounded implementation for
+[#397](https://github.com/tylerbutler/acme/issues/397) through a verified
+coordinator relay on 2026-12-28. The accepted proposal is recorded in that
+issue. Its base is `f6fc313e0deb0595bb4505cfb3bba742aef41bc2`. This amendment
+changes bundled sources only. It does not authorize installed-asset upgrades,
+target adoption, activation, credentials or publication.
+
+`[acme.modules.release.cargo_dist]` takes one optional field, `macos_builder`.
+Its values are `"cargo-dist"` and `"zigbuild"`. Omission means
+`"cargo-dist"`, and then render, sync and the managed settings stay exactly as
+before. An empty `cargo_dist` table, other fields and use with other release
+implementations are rejected.
+
+With `macos_builder = "zigbuild"`:
+
+- The "cross compilation" and "custom build commands" exclusions in
+  [Selected tooling and scope](#selected-tooling-and-scope) do not apply to the
+  Acme build job below. Workspaces, libraries and the other exclusions stay.
+- Acme owns `.github/workflows/acme-release-build.yml`. Cargo-dist calls it as
+  its only local-artifacts job, with the plan manifest as the `plan` input.
+  It builds every selected target and uploads `artifacts-build-local-*`
+  artifacts. It never creates, edits or uploads to a GitHub Release.
+  Cargo-dist's global and host jobs still make the checksums, manifest,
+  installers and release.
+- macOS targets build on `ubuntu-24.04` with `cargo zigbuild --locked
+  --profile dist`. `.github/acme/release.py package-zigbuild` writes the
+  archive, `.sha256` file and local manifest with the names, layout and
+  contents that the plan lists. It rejects an executable that is not a
+  64-bit Mach-O file. Other targets run the pinned `dist build` with the plan's
+  runner and arguments.
+- Acme manages two more settings in `dist-workspace.toml`, as in
+  [spec 0033](0033-managed-config-settings.md): `build-local-artifacts = false`
+  and `local-artifacts-jobs = ["./acme-release-build"]`. The owner regenerates
+  `release.yml` with the pinned generator. Cargo-dist emits the
+  self-repository call `$/.github/workflows/acme-release-build.yml`, and the
+  Action check accepts only that exact path. Without zigbuild, both settings
+  are rejected in project config.
+- `modules/github-release-execution/module.toml` declares `zig = "=0.17.1"` and
+  `cargo-zigbuild = "=0.25.1"`. They resolve only with zigbuild. Zig installs
+  from the reviewed PyPI `ziglang` wheel with a pinned SHA-256 hash. A change of
+  the zig version needs a new reviewed hash in the renderer.
+- On `pull_request`, the build workflow plans with the pinned cargo-dist and
+  cross-builds and packages only the macOS targets. It keeps the archives for
+  three days and publishes nothing.
+- No Developer ID signing or notarization is added. Zig applies an ad-hoc
+  signature to `aarch64-apple-darwin`; `x86_64-apple-darwin` stays unsigned,
+  as before.
+
+Switching back to `"cargo-dist"` removes the owned build workflow only after
+project files stop referencing it. Relinquished hook settings stay in
+project config until the owner removes them and regenerates `release.yml`.
+
 **Status: existing release contract, with the owner-approved factory-settings
 amendment tracked in [#281](https://github.com/tylerbutler/acme/issues/281).
 The amendment does not activate or publish releases.**

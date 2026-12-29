@@ -1,0 +1,171 @@
+name: Acme release build
+
+# cargo-dist calls this workflow as its local-artifacts job when macos_builder = "zigbuild".
+# A pull request runs only the macOS cross-builds as a non-publishing check.
+on:
+  workflow_call:
+    inputs:
+      plan:
+        description: cargo-dist plan manifest JSON
+        required: true
+        type: string
+  pull_request:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  matrix:
+    name: Split the cargo-dist build matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      native: ${{ steps.split.outputs.native }}
+      macos: ${{ steps.split.outputs.macos }}
+      tag: ${{ steps.split.outputs.tag }}
+    steps:
+      - uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
+        with:
+          persist-credentials: false
+      - name: Install qualified cargo-dist for a pull request plan
+        if: inputs.plan == ''
+        run: cargo +stable install cargo-dist --version @@ACME_DIST_VERSION@@ --locked
+      - id: split
+        name: Split native and macOS targets
+        env:
+          PLAN: ${{ inputs.plan }}
+        run: |
+          if [ -z "$PLAN" ]; then
+            dist plan --output-format=json > "$RUNNER_TEMP/plan.json"
+          else
+            printf '%s' "$PLAN" > "$RUNNER_TEMP/plan.json"
+          fi
+          mode=release
+          if [ -z "$PLAN" ]; then mode=check; fi
+          python3 .github/acme/release.py build-matrix --plan "$RUNNER_TEMP/plan.json" --mode "$mode" >> "$GITHUB_OUTPUT"
+      - name: Keep the plan for the macOS jobs
+        uses: @@ACME_PIN_ACTIONS_UPLOAD_ARTIFACT@@
+        with:
+          name: acme-release-build-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan.json
+          retention-days: 3
+
+  native:
+    name: build-local-artifacts (${{ join(matrix.targets, ', ') }})
+    needs: matrix
+    if: fromJSON(needs.matrix.outputs.native).include[0] != null
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.native) }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container && matrix.container.image || null }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
+      TAG: ${{ needs.matrix.outputs.tag }}
+    steps:
+      - name: Enable Windows long paths
+        run: git config --global core.longpaths true
+      - uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Install Rust in a container
+        if: ${{ matrix.container }}
+        run: |
+          if ! command -v cargo > /dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Install dist
+        run: ${{ matrix.install_dist.run }}
+      - name: Fetch local artifacts
+        uses: @@ACME_PIN_ACTIONS_DOWNLOAD_ARTIFACT@@
+        with:
+          pattern: artifacts-*
+          path: target/distrib/
+          merge-multiple: true
+      - name: Install dependencies
+        run: |
+          ${{ matrix.packages_install }}
+      - name: Build artifacts
+        env:
+          DIST_ARGS: ${{ matrix.dist_args }}
+        run: |
+          # DIST_ARGS holds several flags from the cargo-dist plan. Split it into words.
+          # shellcheck disable=SC2086
+          dist build "--tag=$TAG" --print=linkage --output-format=json $DIST_ARGS > dist-manifest.json
+      - id: cargo-dist
+        name: Post-build
+        run: |
+          echo "paths<<EOF" >> "$GITHUB_OUTPUT"
+          dist print-upload-files-from-manifest --manifest dist-manifest.json >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+          cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+      - name: Upload artifacts
+        uses: @@ACME_PIN_ACTIONS_UPLOAD_ARTIFACT@@
+        with:
+          name: artifacts-build-local-${{ join(matrix.targets, '_') }}
+          path: |
+            ${{ steps.cargo-dist.outputs.paths }}
+            ${{ env.BUILD_MANIFEST_NAME }}
+
+  macos:
+    name: Cross-build ${{ matrix.target }} with cargo-zigbuild
+    needs: matrix
+    if: needs.matrix.outputs.macos != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.matrix.outputs.macos) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Fetch the plan
+        uses: @@ACME_PIN_ACTIONS_DOWNLOAD_ARTIFACT@@
+        with:
+          name: acme-release-build-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plan
+      - name: Install qualified zig
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          printf '%s\n' 'ziglang==@@ACME_ZIG_VERSION@@ --hash=sha256:@@ACME_ZIG_WHEEL_SHA256@@' > "$RUNNER_TEMP/zig-requirements.txt"
+          "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/zig-requirements.txt"
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      - name: Install qualified cargo-zigbuild
+        run: cargo +stable install cargo-zigbuild --version @@ACME_CARGO_ZIGBUILD_VERSION@@ --locked
+      - name: Add Rust target
+        run: rustup target add "$TARGET"
+      - name: Cross-build with the dist profile
+        run: cargo zigbuild --locked --profile dist --target "$TARGET"
+      - name: Package in the cargo-dist format
+        run: |
+          python3 .github/acme/release.py package-zigbuild --plan "$RUNNER_TEMP/plan/plan.json" \
+            --target "$TARGET" --binaries "target/$TARGET/dist" --output target/distrib
+          ls -l target/distrib
+      - name: Upload artifacts
+        uses: @@ACME_PIN_ACTIONS_UPLOAD_ARTIFACT@@
+        with:
+          name: artifacts-build-local-${{ matrix.target }}
+          path: |
+            target/distrib/*.tar.xz
+            target/distrib/*.tar.xz.sha256
+            target/distrib/*-dist-manifest.json
+          if-no-files-found: error
+          retention-days: ${{ inputs.plan == '' && 3 || 0 }}

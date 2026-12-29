@@ -130,6 +130,9 @@ pub fn resolve_dependencies<'a>(
                 || manifest.name == "github-release-execution"
                     && matches!(tool.as_str(), "cargo-dist" | "trellis"))
                 && selected != Some(tool.as_str())
+                || manifest.name == "github-release-execution"
+                    && matches!(tool.as_str(), "cargo-zigbuild" | "zig")
+                    && !config.modules.release.zigbuild_selected()
             {
                 continue;
             }

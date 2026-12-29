@@ -671,6 +671,13 @@ endings to make hashes match.
 In addition to the managed settings, Acme owns `.github/workflows/acme-release.yml`,
 `.github/workflows/acme-release-check.yml`,
 `.github/workflows/acme-release-status.yml` and `.github/acme/release.py`.
+With `macos_builder = "zigbuild"` in `[acme.modules.release.cargo_dist]`, Acme
+also owns `.github/workflows/acme-release-build.yml` and manages
+`build-local-artifacts` and `local-artifacts-jobs` in `dist-workspace.toml`.
+That job cross-builds the macOS targets on Linux with cargo-zigbuild and runs
+`dist build` for the other targets. Run `acme sync`, then regenerate
+`release.yml` with the pinned `dist generate --mode ci`. Cargo-dist still
+uploads every asset.
 Render and sync do not generate or reconcile cargo-dist's publisher. Disabling Acme
 does not disable cargo-dist's publisher. Use the same render/check/review/sync
 flow as above for Acme integration assets.

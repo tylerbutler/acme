@@ -118,3 +118,37 @@ fn cargo_dist_fixture_matches_parser_and_schema_after_migration() {
     let document = include_str!("fixtures/factory-cargo-dist.toml");
     assert_parser_and_schema(document, true);
 }
+
+#[test]
+fn cargo_dist_macos_builder_is_optional_and_explicit() {
+    let base = "enabled = true\nimplementation = \"cargo_dist\"";
+    for (table, builder) in [
+        ("", acme::config::MacosBuilder::CargoDist),
+        (
+            "\n[acme.modules.release.cargo_dist]\nmacos_builder = \"cargo-dist\"",
+            acme::config::MacosBuilder::CargoDist,
+        ),
+        (
+            "\n[acme.modules.release.cargo_dist]\nmacos_builder = \"zigbuild\"",
+            acme::config::MacosBuilder::Zigbuild,
+        ),
+    ] {
+        let document = release_document(&format!("{base}{table}"));
+        assert_parser_and_schema(&document, true);
+        let config = FactoryConfig::from_toml(&document).unwrap();
+        assert_eq!(config.modules.release.macos_builder(), Some(builder));
+    }
+    for invalid in [
+        "\n[acme.modules.release.cargo_dist]",
+        "\n[acme.modules.release.cargo_dist]\nmacos_builder = \"xcode\"",
+        "\n[acme.modules.release.cargo_dist]\nmacos_builder = \"zigbuild\"\nextra = true",
+    ] {
+        assert_parser_and_schema(&release_document(&format!("{base}{invalid}")), false);
+    }
+    assert_parser_and_schema(
+        &release_document(
+            "enabled = true\nimplementation = \"trellis_hex\"\n[acme.modules.release.trellis_hex]\n[acme.modules.release.cargo_dist]\nmacos_builder = \"zigbuild\"",
+        ),
+        false,
+    );
+}
