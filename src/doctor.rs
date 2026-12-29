@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-mod agents;
+pub(crate) mod agents;
 mod release;
 mod release_intent;
 mod repair;

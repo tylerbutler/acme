@@ -117,7 +117,9 @@ pub fn resolve_dependencies<'a>(
                 ));
             }
         }
-        if matches!(manifest.name.as_str(), "intake" | "build_cloud")
+        if crate::agent_catalog::agent_modules()
+            .iter()
+            .any(|module| module.module.name() == manifest.name)
             && !manifest.dependencies.contains_key("gh-aw")
         {
             return Err(format!(

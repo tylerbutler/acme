@@ -1,3 +1,4 @@
+use crate::agent_catalog::{AgentModuleDefinition, agent_modules};
 use crate::config::{
     BypassActorConfig, CiImplementation, CiManagement, CiProjectCheck, CiReusableWorkflowCall,
     GleamCiConfig, ReleaseImplementation, ReleaseIntentModuleConfig, RequiredStatusCheckConfig,
@@ -9,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-mod agent_sources;
-mod compiled;
+pub(crate) mod agent_sources;
+pub(crate) mod compiled;
 mod init;
 mod output;
 pub(crate) mod resources;
@@ -151,8 +152,17 @@ pub(crate) fn m2_byte_plan(
     root: &Path,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<BytePlan, RenderPlanError> {
+    m2_byte_plan_with_agents(config, root, settings, agent_modules())
+}
+
+fn m2_byte_plan_with_agents(
+    config: &FactoryConfig,
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+    agents: &[AgentModuleDefinition],
+) -> Result<BytePlan, RenderPlanError> {
     validate_config(config)?;
-    let plan = build_render_plan_for_root(config, root)?;
+    let plan = build_render_plan_for_root_with_agents(config, root, agents)?;
     let removed_references = crate::release::ownership_handoff(config, root)
         .map_err(|error| RenderPlanError(error.to_string()))?;
     if config.modules.release.enabled() {
@@ -182,18 +192,34 @@ fn final_byte_plan(
     compiled_inputs: Option<&Path>,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<BytePlan, RenderPlanError> {
-    let mut plan = m2_byte_plan(config, repository, settings)?;
-    if (config.modules.intake.enabled() || config.modules.build_cloud.enabled())
-        && compiled_inputs.is_none()
-    {
+    final_byte_plan_with_agents(
+        config,
+        repository,
+        compiled_inputs,
+        settings,
+        agent_modules(),
+    )
+}
+
+fn final_byte_plan_with_agents(
+    config: &FactoryConfig,
+    repository: &Path,
+    compiled_inputs: Option<&Path>,
+    settings: &BTreeMap<String, Vec<u8>>,
+    agents: &[AgentModuleDefinition],
+) -> Result<BytePlan, RenderPlanError> {
+    crate::agent_catalog::validate(agents, builtin_modules())?;
+    let mut plan = m2_byte_plan_with_agents(config, repository, settings, agents)?;
+    if agents.iter().any(|module| module.enabled(config)) && compiled_inputs.is_none() {
         return Err(RenderPlanError(
             "enabled agent modules require --compiled-inputs DIR; explicitly compile and review approved inputs first"
                 .to_owned(),
         ));
     }
     if let Some(directory) = compiled_inputs {
-        let validated = validate_compiled_inputs(config, repository, directory)
-            .map_err(|error| RenderPlanError(error.to_string()))?;
+        let validated =
+            compiled::validate_compiled_inputs_with_modules(config, repository, directory, agents)
+                .map_err(|error| RenderPlanError(error.to_string()))?;
         plan.outputs
             .extend(validated.outputs.into_iter().map(|output| ByteOutput {
                 module: output.ownership.module.name().to_owned(),
@@ -289,7 +315,15 @@ pub(crate) fn build_render_plan_for_root(
     config: &FactoryConfig,
     root: &Path,
 ) -> Result<RenderPlan, RenderPlanError> {
-    let mut plan = build_render_plan(config)?;
+    build_render_plan_for_root_with_agents(config, root, agent_modules())
+}
+
+fn build_render_plan_for_root_with_agents(
+    config: &FactoryConfig,
+    root: &Path,
+    agents: &[AgentModuleDefinition],
+) -> Result<RenderPlan, RenderPlanError> {
+    let mut plan = build_render_plan_with_agents(config, builtin_modules(), agents)?;
     if let Some(source) = &config.source_path {
         for output in &mut plan.outputs {
             let preparation_config_path = match &mut output.inputs {
@@ -597,8 +631,16 @@ pub fn build_render_plan_with_catalog(
     config: &FactoryConfig,
     catalog: &[BuiltinModule],
 ) -> Result<RenderPlan, RenderPlanError> {
+    build_render_plan_with_agents(config, catalog, agent_modules())
+}
+
+pub(crate) fn build_render_plan_with_agents(
+    config: &FactoryConfig,
+    catalog: &[BuiltinModule],
+    agents: &[AgentModuleDefinition],
+) -> Result<RenderPlan, RenderPlanError> {
     validate_config(config)?;
-    plan_with_catalog(config, catalog)
+    plan_with_catalog(config, catalog, agents)
 }
 
 /// Inspect the selected modules without requiring the installed version of Acme.
@@ -606,7 +648,7 @@ pub fn build_render_plan_with_catalog(
 pub fn configured_modules(config: &FactoryConfig) -> Result<Vec<ModuleManifest>, RenderPlanError> {
     validate_module_settings(config)?;
     crate::presets::select(config)?;
-    let plan = plan_with_catalog(config, builtin_modules())?;
+    let plan = plan_with_catalog(config, builtin_modules(), agent_modules())?;
     Ok(plan
         .modules
         .into_iter()
@@ -617,7 +659,9 @@ pub fn configured_modules(config: &FactoryConfig) -> Result<Vec<ModuleManifest>,
 fn plan_with_catalog(
     config: &FactoryConfig,
     catalog: &[BuiltinModule],
+    agents: &[AgentModuleDefinition],
 ) -> Result<RenderPlan, RenderPlanError> {
+    crate::agent_catalog::validate(agents, catalog)?;
     let mut modules = BTreeMap::new();
     for module in catalog {
         let mut manifest = module
@@ -646,7 +690,7 @@ fn plan_with_catalog(
         ));
     }
 
-    let mut external_stages = external_stages(config)?;
+    let mut external_stages = external_stages(config, agents)?;
     let mut nodes = BTreeMap::new();
     for (_, manifest, enabled) in modules.values_mut() {
         if *enabled {
@@ -852,30 +896,27 @@ pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPl
     crate::presets::select(config)
 }
 
-fn external_stages(config: &FactoryConfig) -> Result<Vec<ModuleManifest>, RenderPlanError> {
-    let modules = &config.modules;
-    [
-        ("build_cloud", modules.build_cloud.enabled()),
-        ("intake", modules.intake.enabled()),
-        ("merge", modules.merge.enabled()),
-    ]
-    .into_iter()
-    .map(|(name, enabled)| {
-        let source = match name {
-            "intake" => include_str!("../modules/intake/module.toml"),
-            "build_cloud" => include_str!("../modules/build-cloud/module.toml"),
-            "merge" => include_str!("../modules/merge/module.toml"),
-            _ => unreachable!(),
-        };
-        let manifest = ModuleManifest::from_toml(source)
-            .map_err(|error| RenderPlanError(error.to_string()))?;
-        if !enabled {
-            return Ok(None);
-        }
-        Ok(Some(manifest))
-    })
-    .collect::<Result<Vec<_>, _>>()
-    .map(|stages| stages.into_iter().flatten().collect())
+fn external_stages(
+    config: &FactoryConfig,
+    agents: &[AgentModuleDefinition],
+) -> Result<Vec<ModuleManifest>, RenderPlanError> {
+    let mut stages = agents
+        .iter()
+        .filter(|module| module.enabled(config))
+        .map(|module| {
+            module
+                .manifest()
+                .map_err(|error| RenderPlanError(error.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if config.modules.merge.enabled() {
+        stages.push(
+            ModuleManifest::from_toml(include_str!("../modules/merge/module.toml"))
+                .map_err(|error| RenderPlanError(error.to_string()))?,
+        );
+    }
+    stages.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(stages)
 }
 
 fn normalize(manifest: &mut ModuleManifest) -> Result<(), RenderPlanError> {
@@ -1073,7 +1114,7 @@ fn release_template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs
     }
 }
 
-fn validate_output_paths<'a>(
+pub(crate) fn validate_output_paths<'a>(
     outputs: impl IntoIterator<Item = &'a str>,
 ) -> Result<(), RenderPlanError> {
     let mut paths = BTreeSet::new();

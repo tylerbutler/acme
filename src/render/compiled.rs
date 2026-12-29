@@ -1,7 +1,7 @@
 //! Explicit, offline compilation and the reusable review-directory trust boundary.
 use super::{AgentSourcePlan, build_agent_source_plan};
 use crate::FactoryConfig;
-use crate::agent_catalog::{AgentOwnedPath, AgentPathKind, agent_modules};
+use crate::agent_catalog::{AgentModuleDefinition, AgentOwnedPath, AgentPathKind, agent_modules};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -209,7 +209,7 @@ pub fn compile_agent_workflows(
             return Err(error("compilation tools mutated the private Git marker"));
         }
     }
-    let record = make_record(config, &plan, &outputs)?;
+    let record = make_record(config, &plan, &outputs, agent_modules())?;
     let record_bytes = json(&record)?;
     require_empty(&destination)?;
     create_directories(&destination)?;
@@ -231,7 +231,20 @@ pub fn validate_compiled_inputs(
     repository: &Path,
     directory: &Path,
 ) -> Result<ValidatedCompiledInputs, CompileError> {
-    let plan = source_plan(config, repository)?;
+    validate_compiled_inputs_with_modules(config, repository, directory, agent_modules())
+}
+
+pub fn validate_compiled_inputs_with_modules(
+    config: &FactoryConfig,
+    repository: &Path,
+    directory: &Path,
+    agents: &[AgentModuleDefinition],
+) -> Result<ValidatedCompiledInputs, CompileError> {
+    let repository = safe_absolute(repository)?;
+    check_directories(&repository)?;
+    let plan =
+        super::agent_sources::build_agent_source_plan_with_modules(config, &repository, agents)
+            .map_err(|source| error(source.to_string()))?;
     let directory = safe_absolute(directory)?;
     let mut expected = expected_paths(&plan);
     expected.insert(RECORD.to_owned());
@@ -239,7 +252,7 @@ pub fn validate_compiled_inputs(
     let record: CompilationRecord = serde_json::from_slice(&read_regular(&directory.join(RECORD))?)
         .map_err(|source| error(format!("invalid {RECORD}: {source}")))?;
     let outputs = read_outputs(&plan, &directory)?;
-    if record != make_record(config, &plan, &outputs)? {
+    if record != make_record(config, &plan, &outputs, agents)? {
         return Err(error(
             "compiled inputs are stale, edited or incompatible; explicitly recompile approved config",
         ));
@@ -257,6 +270,7 @@ fn make_record(
     config: &FactoryConfig,
     plan: &AgentSourcePlan,
     outputs: &[CompiledAgentOutput],
+    agents: &[AgentModuleDefinition],
 ) -> Result<CompilationRecord, CompileError> {
     let mut assets = BTreeMap::new();
     // Include capability-provider manifests too: their dependency declarations
@@ -291,7 +305,7 @@ fn make_record(
             }
         }
     }
-    for module in agent_modules() {
+    for module in agents {
         assets.insert(
             format!("module:{}", module.module.name()),
             hash(module.manifest_toml.as_bytes()),
@@ -702,6 +716,9 @@ fn io_error(source: impl fmt::Display) -> CompileError {
         "compile I/O failure: {source}; output may be incomplete"
     ))
 }
+
+#[cfg(test)]
+mod module_tests;
 
 #[cfg(test)]
 mod tests {

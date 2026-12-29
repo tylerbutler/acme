@@ -28,8 +28,7 @@ pub fn render_to_directory(config: &FactoryConfig, destination: &Path) -> Result
         || config.modules.toolchain.enabled()
         || config.modules.release.enabled()
         || config.modules.release_intent.enabled()
-        || config.modules.intake.enabled()
-        || config.modules.build_cloud.enabled()
+        || crate::agent_catalog::enabled(config)
         || !config.settings.is_empty()
     {
         return Err(RenderError(

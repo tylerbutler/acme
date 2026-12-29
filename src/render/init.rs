@@ -11,8 +11,7 @@ pub(super) fn validate_config(config: &FactoryConfig) -> Result<(), SyncError> {
             "init requires acme.coordinator.automatic_dispatch = false",
         ));
     }
-    let modules = &config.modules;
-    if modules.intake.enabled() || modules.build_cloud.enabled() {
+    if crate::agent_catalog::enabled(config) {
         return Err(error("init requires agent modules disabled"));
     }
     Ok(())
