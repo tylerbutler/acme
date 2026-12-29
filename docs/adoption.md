@@ -738,6 +738,15 @@ branch rules. Acme never reads its value; secret-name visibility does not prove
 access. An unselected tap adds no credential requirement. Report GitHub success
 separately if the tap fails; do not roll back GitHub publication.
 
+To use your own job instead, for example to authenticate to the tap with a
+GitHub App, name it in a cargo-dist custom job setting such as
+`publish-jobs = ["./publish-homebrew-tap"]`. Acme accepts the workflow that each
+`./NAME` entry in `plan-jobs`, `global-artifacts-jobs`, `host-jobs`,
+`publish-jobs` or `post-announce-jobs` selects. The project owns that workflow,
+its credentials and its retry behavior. Acme does not record its hash or check
+what it does. Status reports the conclusion of each custom publish job. A
+publisher workflow that these settings do not name still needs a handoff.
+
 When Changie intent and cargo-dist execution are both selected, preparation
 applies `release_label`. The selected cargo-dist integration contributes that
 label to the combined fixture. Matching definitions coalesce; conflicting
