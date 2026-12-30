@@ -54,6 +54,11 @@
     },
     {
       "module": "github-release-execution",
+      "path": ".github/workflows/acme-release-build.yml",
+      "sha256": "e9445a6a5b62c1093e927aa4b2a85a4df6e84824edb5aebee90d39ad0f085bc5"
+    },
+    {
+      "module": "github-release-execution",
       "path": ".github/workflows/acme-release-check.yml",
       "sha256": "da7956b2d5b3e9556f157ba873c87253fdfca21eebcd06178994399fd1485ca0"
     },
@@ -116,6 +121,16 @@
   "settings": [
     {
       "owner": "release",
+      "setting": "build-local-artifacts",
+      "path": "dist-workspace.toml",
+      "key": [
+        "dist",
+        "build-local-artifacts"
+      ],
+      "last_value": false
+    },
+    {
+      "owner": "release",
       "setting": "cargo-dist-version",
       "path": "dist-workspace.toml",
       "key": [
@@ -133,6 +148,18 @@
         "dispatch-releases"
       ],
       "last_value": true
+    },
+    {
+      "owner": "release",
+      "setting": "local-artifacts-jobs",
+      "path": "dist-workspace.toml",
+      "key": [
+        "dist",
+        "local-artifacts-jobs"
+      ],
+      "last_value": [
+        "./acme-release-build"
+      ]
     },
     {
       "owner": "toolchain",
