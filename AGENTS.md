@@ -426,8 +426,10 @@ Keep issues short. Standing rules in this file always apply; do not repeat them.
 - For managed files listed in `factory/managed-files.json`, name the bundled
   source under `modules/`, not the installed copy. Do not require the two to
   match: installed copies change only in a later released-version upgrade.
-- Link prerequisite issues, and link a governing spec when one applies. Do not
-  copy spec text into the issue.
+- Set a GitHub "blocked by" link for each prerequisite issue. Use issue text
+  only for prerequisites that are not issues; the approval check does not parse
+  prerequisite prose. Link a governing spec when one applies. Do not copy spec
+  text into the issue.
 
 When linking a spec, use a full GitHub file URL:
 `https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md`.

@@ -49,6 +49,19 @@
       "labels": [{"name": "ready-for-agent"}],
       "assignees": []
     },
+    "repos/owner/acme/issues/42/dependencies/blocked_by?per_page=100&page=1": [],
+    "graphql:closing-pull-requests": {
+      "data": {
+        "repository": {
+          "issue": {
+            "timelineItems": {
+              "nodes": [],
+              "pageInfo": {"hasNextPage": false, "endCursor": null}
+            }
+          }
+        }
+      }
+    },
     "repos/owner/acme/contents/docs/specs/0006-m5.md?ref=main": {
       "type": "file",
       "path": "docs/specs/0006-m5.md",
