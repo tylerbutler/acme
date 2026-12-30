@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.15.0] - 2026-12-30
+
+### Added
+
+- Use your own cargo-dist custom jobs in a binary release, such as a Homebrew publisher that authenticates with a GitHub App. Acme accepts each workflow that a cargo-dist job setting names, and release status reports custom publish jobs.
+
+### Changed
+
+- Simplify generated Changie workflows and manage the release-preparation Acme mise pin.
+
+### Removed
+
+- Remove `ubuntu-22.04` from the release-intent `runs_on` values. The Changie actions need Python 3.11 or later. Use `ubuntu-24.04` or `ubuntu-26.04` instead.
+
+### Fixed
+
+- Stop `acme doctor` from rejecting the generated release workflow when `macos_builder = "zigbuild"` is selected.
+
 ## [0.14.0] - 2026-12-29
 
 ### Breaking
