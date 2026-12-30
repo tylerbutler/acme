@@ -1155,6 +1155,40 @@ class SetupTests(HandoffFixture):
             release.check(self.root, lambda args, root: "cargo-dist 0.34.0" if "--version" in args
                           else release.require(False, "stale"))
 
+    def test_custom_jobs_accept_only_their_own_self_repository_calls(self):
+        path, original = self.root / "dist-workspace.toml", self.dist_config()
+        generated = self.root / release.DIST_WORKFLOW
+
+        def command(args, root):
+            return "cargo-dist 0.34.0" if "--version" in args else (
+                json.dumps({"dist_version": "0.34.0"}) if "plan" in args else "")
+
+        for key in ("plan-jobs", "global-artifacts-jobs", "host-jobs", "publish-jobs", "post-announce-jobs"):
+            with self.subTest(key=key):
+                path.write_text(original.replace("installers=[]", f'installers=[]\n{key}=["./publish-tap"]'))
+                generated.write_text("jobs:\n  custom:\n    uses: $/.github/workflows/publish-tap.yml\n")
+                self.record_external()
+                self.assertEqual(release.check(self.root, command)["plan"], "success")
+                generated.write_text("jobs:\n  custom:\n    uses: $/.github/workflows/other.yml\n")
+                self.record_external()
+                with self.assertRaisesRegex(release.ReleaseError, "pins"):
+                    release.check(self.root, command)
+
+    def test_status_reports_custom_publish_jobs(self):
+        path = self.root / "dist-workspace.toml"
+        path.write_text(path.read_text().replace("installers=[]", 'installers=[]\npublish-jobs=["./publish-tap"]'))
+        self.record_external()
+        self.git("add", ".")
+        self.git("commit", "--amend", "--quiet", "--no-edit")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.origin["head_sha"] = self.observed["head_sha"] = self.revision
+        self.refresh()
+        self.publication()
+        self.assertEqual(self.observe()["custom_publish_jobs"], {"publish-tap": "unknown"})
+        self.api.collection("/actions/runs/100/attempts/1/jobs", [
+            {"name": "custom-publish-tap / publish", "conclusion": "failure"}], "jobs")
+        self.assertEqual(self.observe()["custom_publish_jobs"], {"publish-tap": "failure"})
+
     def test_selected_generated_actions_need_complete_sha_pin_coverage(self):
         (self.root / release.DIST_WORKFLOW).write_text("- uses: selected/custom-action@v1\n")
         self.record_external()

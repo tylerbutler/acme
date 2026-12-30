@@ -25,6 +25,10 @@ DIST_WORKFLOW = ".github/workflows/release.yml"
 HANDOFF_WORKFLOW = ".github/workflows/acme-release.yml"
 ZIGBUILD_JOB = "./acme-release-build"
 ZIGBUILD_WORKFLOW = ".github/workflows/acme-release-build.yml"
+INTEGRATION_JOBS = ("release", "acme-release", "acme-release-check", "acme-release-build",
+                    "acme-release-status")
+CUSTOM_JOB_SETTINGS = ("plan-jobs", "global-artifacts-jobs", "host-jobs", "publish-jobs",
+                       "post-announce-jobs")
 MACOS_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 TARGETS = (
     "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
@@ -260,6 +264,16 @@ def repository_name(config):
     return f"{owner}/{name}" if owner and name else repository.get("full_name")
 
 
+def custom_job_names(dist, key):
+    jobs = dist.get(key, [])
+    require(isinstance(jobs, list) and all(isinstance(job, str) for job in jobs),
+            f"{key} must be an array of strings")
+    names = [job[2:] for job in jobs if job.startswith("./")]
+    require(all(re.fullmatch(r"[A-Za-z0-9_-]+", name) and name not in INTEGRATION_JOBS for name in names),
+            f"{key} custom jobs must be ./NAME and must not name an integration workflow")
+    return names
+
+
 def project_dist(read, exists):
     cargo = tomllib.loads(read("Cargo.toml").decode())
     require("workspace" not in cargo and "package" in cargo, "Cargo workspaces are unsupported")
@@ -303,8 +317,7 @@ def project_dist(read, exists):
                 and re.fullmatch(r"\./[A-Za-z0-9_-]+", jobs[0]),
                 "library requires one local publish-jobs entry ./NAME with no extension or path")
         slug = jobs[0][2:]
-        require(slug not in ("release", "acme-release", "acme-release-check",
-                             "acme-release-build", "acme-release-status"),
+        require(slug not in INTEGRATION_JOBS,
                 "library publisher conflicts with an integration workflow")
         publisher = f".github/workflows/{slug}.yml"
         require(read(publisher).strip(), "library publisher must be a nonempty regular file")
@@ -356,7 +369,11 @@ def project_dist(read, exists):
             f"({', '.join(sorted(actions))}), then {REGENERATE}")
     return {"source": source, "settings": dist, "package": package,
             "targets": targets, "tap_selected": tap, "library": library, "publisher": publisher,
-            "zigbuild": zigbuild}
+            "zigbuild": zigbuild,
+            "custom_jobs": [] if library else [
+                f".github/workflows/{name}.yml"
+                for key in CUSTOM_JOB_SETTINGS for name in custom_job_names(dist, key)],
+            "custom_publish_jobs": [] if library else custom_job_names(dist, "publish-jobs")}
 
 
 def release_tag(dist):
@@ -537,6 +554,7 @@ def check(root, command=run):
     uses = re.findall(r"(?m)^\s*(?:-\s*)?uses:\s*([^\n]+)", generated)
     require(uses and all(value.startswith("./")
                         or config["library"] and value.strip() == "$/" + config["publisher"]
+                        or value.strip() in ["$/" + path for path in config["custom_jobs"]]
                         or config["zigbuild"] and value.strip() == "$/" + ZIGBUILD_WORKFLOW
                         or re.fullmatch(
         r"([^@\s]+)@[0-9a-f]{40}\s+#\s*ratchet:\1@\S+\s*", value) for value in uses),
@@ -1121,6 +1139,11 @@ def observe(api, root, repository, run_id):
         if dist["tap_selected"]:
             result["tap_publication"] = job_outcome(jobs, lambda name: name == "publish-homebrew-formula")
             result["tap_scope"] = "authenticated cargo-dist job conclusion; tap installation is unverified"
+        if dist["custom_publish_jobs"]:
+            result["custom_publish_jobs"] = {
+                name: job_outcome(jobs, lambda job, prefix="custom-" + name:
+                                  job == prefix or job.startswith(prefix + " / "))
+                for name in dist["custom_publish_jobs"]}
         if dist["library"]:
             publisher_job = "custom-" + Path(dist["publisher"]).stem
             result["publisher_job"] = job_outcome(

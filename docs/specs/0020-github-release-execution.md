@@ -14,6 +14,27 @@ Tool-provisioning Mise pins belong to optional toolchain management;
 release retains publishing-setting ownership. Other release variants remain.
 This changes bundled sources only, not installed activation or publication.
 
+## Custom job amendment for binary releases
+
+If cargo-dist supports a custom job, Acme must not prevent its use. This
+amendment applies to binary releases. Library releases keep their contract of
+exactly one custom publish job.
+
+- Read `./NAME` entries from `plan-jobs`, `global-artifacts-jobs`, `host-jobs`,
+  `publish-jobs` and `post-announce-jobs`. `NAME` contains only ASCII letters,
+  digits, underscores and hyphens, and must not be an integration workflow name.
+- Exempt only the selected `.github/workflows/NAME.yml` files from the
+  overlapping-publisher check. Other known publishers still need a handoff.
+- The generated-Action checks accept the exact call
+  `$/.github/workflows/NAME.yml` for each selected job. With
+  `macos_builder = "zigbuild"`, doctor also accepts the build workflow call.
+- The project owns each workflow, its credentials, permissions and retry policy.
+  Acme does not render, hash or certify it. The external snapshot format does
+  not change.
+- Status adds `custom_publish_jobs`, with the job conclusion for each custom
+  publish job. A successful conclusion does not prove registry or tap contents.
+- `local-artifacts-jobs` remains reserved for `macos_builder = "zigbuild"`.
+
 ## Approved zigbuild macOS builder amendment
 
 The owner approved this concrete amendment and its bounded implementation for

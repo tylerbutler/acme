@@ -294,6 +294,40 @@ fn doctor_accepts_only_the_configured_library_self_reference() {
 }
 
 #[test]
+fn doctor_accepts_the_build_workflow_call_only_with_zigbuild() {
+    for zigbuild in [true, false] {
+        let project = Project::new();
+        let mut document =
+            toml::to_string(&std::collections::BTreeMap::from([("acme", config())])).unwrap();
+        if zigbuild {
+            document
+                .push_str("\n[acme.modules.release.cargo_dist]\nmacos_builder = \"zigbuild\"\n");
+            project.write(
+                "dist-workspace.toml",
+                &STARTER.replace(
+                    "installers = []",
+                    "installers = []\nbuild-local-artifacts = false\nlocal-artifacts-jobs = [\"./acme-release-build\"]",
+                ),
+            );
+        }
+        let config = FactoryConfig::from_toml(&document).unwrap();
+        project.write(
+            ".github/workflows/release.yml",
+            &format!(
+                "{GENERATED}  custom:\n    uses: $/.github/workflows/acme-release-build.yml\n"
+            ),
+        );
+        let report = acme::run_doctor(&config, &project.0, &Unavailable);
+        let check = report
+            .checks
+            .iter()
+            .find(|check| check.id == "local.release.cargo-dist-workflow")
+            .unwrap();
+        assert_eq!(check.passed, zigbuild, "{report}");
+    }
+}
+
+#[test]
 fn doctor_retains_homebrew_checks_for_a_cli_with_library_and_auto_binary() {
     let project = Project::new();
     fs::remove_file(project.0.join("src/main.rs")).unwrap();
@@ -1282,6 +1316,59 @@ fn unowned_workflow_cannot_keep_a_reference_to_removed_helper() {
             .unwrap_err()
             .to_string();
         assert!(error.contains("reference handoff"), "{error}");
+    }
+}
+
+#[test]
+fn custom_jobs_named_in_cargo_dist_config_are_not_overlapping_publishers() {
+    for key in [
+        "plan-jobs",
+        "global-artifacts-jobs",
+        "host-jobs",
+        "publish-jobs",
+        "post-announce-jobs",
+    ] {
+        let project = Project::new();
+        project.write(
+            ".github/workflows/publish-homebrew-tap.yml",
+            "# release-plz publishes the crate\nwith:\n  tap-repo: owner/homebrew-tap\n",
+        );
+        project.write(
+            "dist-workspace.toml",
+            &STARTER.replace(
+                "installers = []",
+                &format!("installers = []\n{key} = [\"./publish-homebrew-tap\"]"),
+            ),
+        );
+        project.write(
+            ".github/workflows/release.yml",
+            &format!(
+                "{GENERATED}  custom:\n    uses: $/.github/workflows/publish-homebrew-tap.yml\n"
+            ),
+        );
+        let config = config();
+        sync_repository(&config, &project.0, false).unwrap();
+        let report = acme::run_doctor(&config, &project.0, &Unavailable);
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.id == "local.release.cargo-dist-workflow" && check.passed),
+            "{key}: {report}"
+        );
+
+        // Only the named workflow is accepted.
+        project.write(
+            ".github/workflows/other.yml",
+            "with:\n  tap-repo: owner/homebrew-tap\n",
+        );
+        let error = sync_repository(&config, &project.0, false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("overlapping publisher") && error.contains("other.yml"),
+            "{key}: {error}"
+        );
     }
 }
 

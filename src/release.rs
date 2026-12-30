@@ -7,6 +7,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 use toml::Value;
 
+const BUILD_WORKFLOW: &str = ".github/workflows/acme-release-build.yml";
+/// The cargo-dist settings that select project-owned custom jobs.
+const CUSTOM_JOB_SETTINGS: [&str; 5] = [
+    "plan-jobs",
+    "global-artifacts-jobs",
+    "host-jobs",
+    "publish-jobs",
+    "post-announce-jobs",
+];
 /// The cargo-dist local-artifacts job that the zigbuild macOS builder installs.
 pub const ZIGBUILD_JOB: &str = "./acme-release-build";
 
@@ -171,6 +180,19 @@ pub fn package_tag(package: &toml::Table, library: bool) -> Result<String, SyncE
     }
 }
 
+/// Return the workflow path for each custom job in a binary release.
+fn custom_job_paths(dist: &toml::Table) -> Result<Vec<String>, SyncError> {
+    let mut paths = Vec::new();
+    for key in CUSTOM_JOB_SETTINGS {
+        for job in strings(dist, key)? {
+            if job.starts_with("./") {
+                paths.push(library_publisher_path(job)?);
+            }
+        }
+    }
+    Ok(paths)
+}
+
 fn library_publisher(dist: &toml::Table) -> Result<String, SyncError> {
     let jobs = strings(dist, "publish-jobs")?;
     let [job] = jobs.as_slice() else {
@@ -183,7 +205,7 @@ pub fn library_publisher_path(job: &str) -> Result<String, SyncError> {
     let slug = job
         .strip_prefix("./")
         .filter(|slug| name(slug))
-        .ok_or_else(|| error("library publisher must be ./NAME with no extension or path"))?;
+        .ok_or_else(|| error("custom job must be ./NAME with no extension or path"))?;
     if matches!(
         slug,
         "release"
@@ -192,9 +214,7 @@ pub fn library_publisher_path(job: &str) -> Result<String, SyncError> {
             | "acme-release-build"
             | "acme-release-status"
     ) {
-        return Err(error(
-            "library publisher conflicts with an integration workflow",
-        ));
+        return Err(error("custom job conflicts with an integration workflow"));
     }
     Ok(format!(".github/workflows/{slug}.yml"))
 }
@@ -278,7 +298,8 @@ pub struct DistIntegration {
     pub version: String,
     pub targets: Vec<String>,
     pub tap: Option<String>,
-    pub publisher: Option<String>,
+    /// Local workflows that the generated workflow can call.
+    pub called_workflows: Vec<String>,
 }
 
 pub fn effective_dist(config: &FactoryConfig, root: &Path) -> Result<DistIntegration, SyncError> {
@@ -299,6 +320,14 @@ pub fn effective_dist(config: &FactoryConfig, root: &Path) -> Result<DistIntegra
     validate_dist(&table, library, config.modules.release.zigbuild_selected()).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
+    let mut called_workflows = if library {
+        vec![library_publisher(&table)?]
+    } else {
+        custom_job_paths(&table)?
+    };
+    if config.modules.release.zigbuild_selected() {
+        called_workflows.push(BUILD_WORKFLOW.into());
+    }
     Ok(DistIntegration {
         source,
         version: dist_version().to_owned(),
@@ -307,7 +336,7 @@ pub fn effective_dist(config: &FactoryConfig, root: &Path) -> Result<DistIntegra
             .map(str::to_owned)
             .collect(),
         tap: selected_tap(&table)?,
-        publisher: library.then(|| library_publisher(&table)).transpose()?,
+        called_workflows,
     })
 }
 
@@ -413,7 +442,12 @@ pub fn preflight_with_settings(
     if inputs.required("CHANGELOG.md")?.is_empty() {
         return Err(error("changelog must be nonempty"));
     }
-    overlapping_publishers(&root)?;
+    let custom_jobs = if library {
+        Vec::new()
+    } else {
+        custom_job_paths(&effective)?
+    };
+    overlapping_publishers(&root, &custom_jobs)?;
     Ok(())
 }
 
@@ -884,7 +918,7 @@ pub fn check_references(path: &Path, bytes: &[u8], removed: &[&str]) -> Result<(
     Ok(())
 }
 
-fn overlapping_publishers(root: &Path) -> Result<(), SyncError> {
+fn overlapping_publishers(root: &Path, custom_jobs: &[String]) -> Result<(), SyncError> {
     let directory = root.join(".github/workflows");
     check_directories(&directory)?;
     if !directory.is_dir() {
@@ -897,6 +931,9 @@ fn overlapping_publishers(root: &Path) -> Result<(), SyncError> {
         .map_err(|source| error(&source.to_string()))?;
     paths.sort();
     for path in paths {
+        if custom_jobs.iter().any(|job| path == root.join(job)) {
+            continue;
+        }
         if path.file_name().is_some_and(|name| {
             matches!(
                 name.to_str(),
