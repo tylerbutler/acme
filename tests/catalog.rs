@@ -93,27 +93,27 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         ),
         (
             ".github/actions/setup-rust/action.yml",
-            include_bytes!("../.github/actions/setup-rust/action.yml").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/actions/setup-rust/action.yml").as_slice(),
         ),
         (
             ".github/rulesets/main.json",
-            include_bytes!("../.github/rulesets/main.json").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/rulesets/main.json").as_slice(),
         ),
         (
             ".github/ISSUE_TEMPLATE/idea.yml",
-            include_bytes!("../.github/ISSUE_TEMPLATE/idea.yml").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/ISSUE_TEMPLATE/idea.yml").as_slice(),
         ),
         (
             ".github/ISSUE_TEMPLATE/bug.yml",
-            include_bytes!("../.github/ISSUE_TEMPLATE/bug.yml").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/ISSUE_TEMPLATE/bug.yml").as_slice(),
         ),
         (
             ".github/ISSUE_TEMPLATE/spec-request.yml",
-            include_bytes!("../modules/issue-forms/assets/spec-request.yml").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/ISSUE_TEMPLATE/spec-request.yml").as_slice(),
         ),
         (
             ".github/ISSUE_TEMPLATE/tracking.yml",
-            include_bytes!("../.github/ISSUE_TEMPLATE/tracking.yml").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/ISSUE_TEMPLATE/tracking.yml").as_slice(),
         ),
         (
             ".github/workflows/acme-release.yml",

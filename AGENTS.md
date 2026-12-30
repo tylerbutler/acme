@@ -425,6 +425,9 @@ Keep issues short. Standing rules in this file always apply; do not repeat them.
 - Acceptance scenarios: three to five concrete checks. Split the issue if it
   needs more.
 - Non-goals: only the exclusions specific to this issue.
+- For managed files listed in `factory/managed-files.json`, name the bundled
+  source under `modules/`, not the installed copy. Do not require the two to
+  match: installed copies change only in a later released-version upgrade.
 - Link prerequisite issues, and link a governing spec when one applies. Do not
   copy spec text into the issue.
 
@@ -524,6 +527,8 @@ then apply the fix here through a separate upgrade to a released Acme version.
 Do not hotfix installed managed assets or edit ownership hashes to match
 unreleased changes. Keep installed assets on the approved version until that
 upgrade. `just check` verifies their recorded ownership through the Rust tests.
+Tests must compare against `modules/*/assets/` or `tests/fixtures/`, never this
+repository's installed managed files. The ownership check is the only exception.
 Removing a module must remove only files owned by that module.
 Use SHA-pinned Actions with ratchet comments in authored workflows.
 Recompile gh-aw sources with the pinned compiler.

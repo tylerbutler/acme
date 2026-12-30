@@ -441,7 +441,7 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
 
 #[test]
 fn tracking_adoption_requires_exact_bytes_before_any_writes() {
-    let expected = include_bytes!("../.github/ISSUE_TEMPLATE/tracking.yml");
+    let expected = include_bytes!("fixtures/source-v2/.github/ISSUE_TEMPLATE/tracking.yml");
     for matches in [true, false] {
         let workspace = Workspace::new();
         let path = workspace.0.join(TRACKING);
@@ -478,19 +478,19 @@ fn previous_owned_forms_update_only_when_recorded_bytes_are_unchanged() {
     let forms = [
         (
             ".github/ISSUE_TEMPLATE/bug.yml",
-            include_str!("../.github/ISSUE_TEMPLATE/bug.yml"),
+            include_str!("fixtures/source-v2/.github/ISSUE_TEMPLATE/bug.yml"),
             "Report one bug with a reproducible case. Use Tracking issue to coordinate multiple tasks.",
             "Report incorrect behavior with a reproducible case.",
         ),
         (
             ".github/ISSUE_TEMPLATE/idea.yml",
-            include_str!("../.github/ISSUE_TEMPLATE/idea.yml"),
+            include_str!("fixtures/source-v2/.github/ISSUE_TEMPLATE/idea.yml"),
             "Propose one change before writing a spec. Use Tracking issue to coordinate multiple tasks.",
             "Propose a change before writing a spec.",
         ),
         (
             ".github/ISSUE_TEMPLATE/spec-request.yml",
-            include_str!("../modules/issue-forms/assets/spec-request.yml"),
+            include_str!("fixtures/source-v2/.github/ISSUE_TEMPLATE/spec-request.yml"),
             "Define one task for a human-approved spec. Use Tracking issue to coordinate multiple tasks.",
             "Define a bounded task for a human-approved spec.",
         ),
