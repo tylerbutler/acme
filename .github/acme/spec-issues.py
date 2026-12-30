@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that each changed spec names its implementation issue, and link its prerequisites."""
+"""Check implementation issues, link prerequisites, and remove stale needs-spec labels."""
 
 import argparse
 from http.client import HTTPException, HTTPSConnection
@@ -124,6 +124,22 @@ def changed_specs(base):
     return specs
 
 
+def previously_named(repository, base):
+    """Return local implementation issue numbers from every spec at the base commit."""
+    numbers = set()
+    paths = git("ls-tree", "-r", "--name-only", "-z", base, "--", "docs/specs").split("\0")
+    for path in paths:
+        name = path.rsplit("/", 1)[-1].casefold()
+        if not name.endswith(".md") or name == "readme.md":
+            continue
+        for value in declarations(git("show", f"{base}:{path}")):
+            if re.match(r"none\b", value, re.IGNORECASE):
+                continue
+            numbers.update(int(number) for owner, kind, number in LINK.findall(value)
+                           if owner.casefold() == repository.casefold() and kind == "issues")
+    return numbers
+
+
 def send(method, endpoint, data):
     if not os.environ.get("GH_TOKEN"):
         raise APIError("Set GH_TOKEN to a GitHub token")
@@ -148,16 +164,23 @@ def send(method, endpoint, data):
 
 
 class GitHub:
-    """Read issues, and write only "blocked by" links, in one repository."""
+    """Read issues, add "blocked by" links, and remove only eligible needs-spec labels."""
 
     def __init__(self, repository):
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", repository):
             raise SpecError("Repository must be OWNER/REPO")
         self.repository, self.known = repository, {}
+        self.label_targets = set()
 
     def request(self, method, endpoint, data=None):
         path = rf"repos/{re.escape(self.repository)}/issues/[1-9]\d*"
         allowed = {"GET": rf"{path}(?:/dependencies/blocked_by\?[\w=&]+)?", "POST": rf"{path}/dependencies/blocked_by"}
+        if method == "DELETE":
+            if data is not None or endpoint not in {
+                f"repos/{self.repository}/issues/{number}/labels/needs-spec" for number in self.label_targets
+            }:
+                raise SpecError(f"{method} {endpoint} is outside this workflow")
+            return send(method, endpoint, data)
         if not re.fullmatch(allowed.get(method, r"(?!)"), endpoint):
             raise SpecError(f"{method} {endpoint} is outside this workflow")
         return send(method, endpoint, data)
@@ -201,6 +224,30 @@ class GitHub:
             return True
         except APIError as error:
             raise SpecError(f"Cannot link {self.url(number)} to {self.url(blocker['number'])}: {error}. "
+                            "Correct the cause, then run this job again") from error
+
+    def needs_spec(self, number):
+        issue = self.request("GET", f"repos/{self.repository}/issues/{number}")
+        return (issue["state"] == "open" and "pull_request" not in issue
+                and any(label["name"] == "needs-spec" for label in issue["labels"]))
+
+    def clear_needs_spec(self, number, write):
+        """Remove the label only after the caller validates the spec and its links."""
+        if number not in self.label_targets:
+            raise SpecError(f"{self.url(number)} is not eligible for needs-spec removal")
+        try:
+            if not self.needs_spec(number):
+                return False
+            if write:
+                try:
+                    self.request("DELETE", f"repos/{self.repository}/issues/{number}/labels/needs-spec")
+                except APIError:
+                    # Read fresh labels after an uncertain write or a concurrent removal.
+                    if self.needs_spec(number):
+                        raise
+            return True
+        except APIError as error:
+            raise SpecError(f"Cannot remove needs-spec from {self.url(number)}: {error}. "
                             "Correct the cause, then run this job again") from error
 
 
@@ -258,13 +305,14 @@ def implementation_issues(api, text, must_be_open):
 
 def process(api, spec, text, new, write, report):
     issues, warning = implementation_issues(api, text, new and not write)
-    targets = [issue["number"] for issue in issues if issue["state"] == "open"]
+    targets = {issue["number"] for issue in issues if issue["state"] == "open"}
+    failed = set()
     names = ", ".join(api.url(issue["number"]) for issue in issues)
     report.add("note", f"{spec}: " + (f"tracked by {names}" if issues else "needs no implementation issue"))
     if warning:
         report.add("warning", f"{spec}: {warning}")
     if not issues:
-        return
+        return targets, failed
     items = [LINK.findall(item) for item in prerequisites(text)]
     if manual := items.count([]):
         words = "prerequisite has" if manual == 1 else "prerequisites have"
@@ -283,18 +331,21 @@ def process(api, spec, text, new, write, report):
                 continue
         except SpecError as error:
             report.add("error", f"{spec}: {error}")
+            failed.update(targets)
             continue
-        for target in targets:
+        for target in sorted(targets):
             try:
                 state = "will be" if not write else "is now" if api.block(target, blocker) else "is already"
                 report.add("note", f"{spec}: {api.url(target)} {state} blocked by {url}")
             except SpecError as error:
                 report.add("error", f"{spec}: {error}")
+                failed.add(target)
+    return targets, failed
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "link"), help="link also writes the links to GitHub")
+    parser.add_argument("command", choices=("check", "link"), help="link also adds links and removes needs-spec on GitHub")
     parser.add_argument("--repository", required=True, metavar="OWNER/REPO")
     parser.add_argument("--base", required=True, help="commit to compare with HEAD")
     arguments = parser.parse_args(argv)
@@ -303,14 +354,33 @@ def main(argv=None):
         api, specs = GitHub(arguments.repository), changed_specs(arguments.base)
         if not specs:
             report.add("note", "No spec changed")
+            return report.finish()
+        write = arguments.command == "link"
+        base = arguments.base if write else git("merge-base", arguments.base, "HEAD").strip()
+        previous = previously_named(api.repository, base)
+        targets, failed, incomplete = set(), set(), False
         for path, new in specs.items():
             spec = re.sub(r"[^\w ./-]", "?", path)
             try:
-                process(api, spec, git("show", f"HEAD:{path}"), new, arguments.command == "link", report)
+                named, errors = process(api, spec, git("show", f"HEAD:{path}"), new, write, report)
+                targets.update(named)
+                failed.update(errors)
             except SpecError as error:
                 report.add("error", f"{spec}: {error}")
+                incomplete = True
             except (AttributeError, KeyError, TypeError):
                 report.add("error", f"{spec}: GitHub returned incomplete data")
+                incomplete = True
+        api.label_targets = targets - previous - failed if not incomplete else set()
+        for number in sorted(api.label_targets):
+            try:
+                if api.clear_needs_spec(number, write):
+                    state = "no longer has" if write else "will lose"
+                    report.add("note", f"{api.url(number)} {state} needs-spec")
+            except SpecError as error:
+                report.add("error", str(error))
+            except (AttributeError, KeyError, TypeError):
+                report.add("error", f"{api.url(number)}: GitHub returned incomplete data")
     except SpecError as error:
         report.add("error", str(error))
     return report.finish()

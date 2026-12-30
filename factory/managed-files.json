@@ -1,6 +1,6 @@
 {
   "format_version": 2,
-  "acme_version": "0.16.0",
+  "acme_version": "0.17.0",
   "entries": [
     {
       "module": "issue-forms",
@@ -30,12 +30,12 @@
     {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
-      "sha256": "a78b08cb6befe7cec628e05473e50c02b9a7e0b3383a32174d4f273f1bce7767"
+      "sha256": "70639532a3c3a947b682962b385a9eb69cb1ac134e91412f7ce92722d7c024b6"
     },
     {
       "module": "spec-issues",
       "path": ".github/acme/spec-issues.py",
-      "sha256": "7cc6133e9f16d87b4313e9f6baa52fb882db18fc0194d5899bd989ddd29eed26"
+      "sha256": "69b8b9329de0e2f223dc4ea51aa29917535e5cf4761024f69a00b533a8823c41"
     },
     {
       "module": "ci",
@@ -70,7 +70,7 @@
     {
       "module": "spec-issues",
       "path": ".github/workflows/acme-spec-issues.yml",
-      "sha256": "4d187a0e34820ccb008df56772d4d097eba30d40a9219d9ed7d635356c328e40"
+      "sha256": "8dc11fb1ed16d637ad59bd7317ea668cc7773351a17e58f7eb368bfbd6f6c7e5"
     },
     {
       "module": "build_cloud",
@@ -110,7 +110,7 @@
     {
       "module": "build_cloud",
       "path": "scripts/check-build-approval.py",
-      "sha256": "f64f413339e14481f83d96996195b3604dd4cbd37e479c9d0f28d5b25caf3a50"
+      "sha256": "c54bb283b87452df342871d91bb1db1b6a15c8feeb6b339df1013351f5163f13"
     }
   ],
   "settings": [
@@ -162,7 +162,7 @@
         "tools",
         "github:tylerbutler/acme"
       ],
-      "last_value": "0.16.0"
+      "last_value": "0.17.0"
     }
   ]
 }
