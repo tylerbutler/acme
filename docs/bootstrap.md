@@ -39,11 +39,13 @@ access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-The factory pins Acme v0.14.0 and delegates
+The factory pins Acme v0.17.0 and delegates
 packaging and publication to project-owned `dist-workspace.toml` and
 cargo-dist-generated `.github/workflows/release.yml`. The approved ownership
 handoff removes only `dist-workspace.toml` from Acme's managed inventory;
 `factory/external-files.json` records cargo-dist inputs and generated output.
+The factory sets `macos_builder = "zigbuild"`, so Linux runners cross-build the macOS
+archives. A PR runs only those builds and publishes nothing.
 Selecting the `cargo_dist` release module enables Acme dispatch. It does not
 control direct manual cargo-dist releases. Publication targets GitHub only:
 `Cargo.toml` retains `publish = false`, and no crates.io or tap publisher is
