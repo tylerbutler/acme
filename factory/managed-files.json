@@ -28,6 +28,56 @@
       "sha256": "7a813c03383f578bd8cf212d497de7bf24236657a55a732043101a1f7c30ab2a"
     },
     {
+      "module": "issue-management",
+      "path": ".github/acme/issue-management.py",
+      "sha256": "00d08d8a35dc6a705532bd9f71463b1879dcaee6d397fd2bba429feef43cfe81"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/evidence.py",
+      "sha256": "bb758faae5d2e43276b3f00acf2fe40ff93f75baadda09d21b833b9fcb713caa"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/executor.py",
+      "sha256": "a65f62eea05f68514c9eab288962062f63847e32030d16edac4378a8a7605265"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/github.py",
+      "sha256": "340c66827d7a6eaa71e597782411b08002753c18c183aa1ac260dea097f3677f"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/inventory.py",
+      "sha256": "6439125f4cd4a53fa655873c6b4129567ef37f3f431fa31b1eeb6e208b41ebd3"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/reasoning.py",
+      "sha256": "cc6204fd9e05f932b7cea39e7c6796d20a983c8d8757bb71374bfc946bd37633"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/reconcile.py",
+      "sha256": "d30dc2ddcb4a884f5096ee5ee664e787f18c44242986037e5552149cc316aacd"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/runtime.py",
+      "sha256": "3fbe127758da11da12b9e0084ddfb1a4f24fe773202e50fb5c0faf589626a2a4"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/settings.json",
+      "sha256": "8c4e1f637d80cd84e12e442ee5201cef4a1414e362e1ccf40533fb4e989dcb00"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/task.txt",
+      "sha256": "fc5e201105853313b55ec664b694427d98ceea9cb52fe06bfbef7cc1e4a28f6f"
+    },
+    {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
       "sha256": "70639532a3c3a947b682962b385a9eb69cb1ac134e91412f7ce92722d7c024b6"
@@ -106,6 +156,11 @@
       "module": "intake",
       "path": ".github/workflows/intake.md",
       "sha256": "da5796fc670a6b310ccf5ca60edf9c2c1983dbf29017441a6332761c97152dc7"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/workflows/issue-management.yml",
+      "sha256": "ce77917dab61b0756c7a45e1b6b0eb2a833dafc3cd5e87b6aa0ec419c2589716"
     },
     {
       "module": "release_intent",
