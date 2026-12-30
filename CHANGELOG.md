@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.16.0] - 2026-12-30
+
+### Added
+
+- Select a label in a manual issue-management run to assess only the open issues that have it.
+- Set `inference_token_secret` in `[acme.modules.issue_management]` to select the repository secret for the assessment step. The default is still `ACME_ISSUE_COPILOT_TOKEN`. Read-only `acme doctor` now checks that the selected secret exists.
+- Enable `[acme.modules.spec_issues]` to check that each new or edited spec names its implementation issue, and to add "blocked by" links for the spec's prerequisites after the merge. The module uses no model or stored secret.
+
+### Changed
+
+- The spec request form now asks for checks of the spec, and leaves implementation checks to the spec itself.
+
+### Removed
+
+- Remove tracker creation for specs from issue management, which now assesses open issues only. Delete the `[acme.modules.issue_management.coverage]` table from your config; a config that keeps it fails validation.
+
+### Fixed
+
+- Let issue management assess a large repository. A run captures evidence with fewer requests, gives the model the open issues in a bounded prompt, and lets it open the other issues, specs and PRs as local read-only files. The assessment step now uses arguments that the pinned Copilot CLI accepts.
+
 ## [0.15.0] - 2026-12-30
 
 ### Added
