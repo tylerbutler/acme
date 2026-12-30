@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const TRELLIS: &str = "github:tylerbutler/trellis";
+pub const ACME: &str = "github:tylerbutler/acme";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MiseManagement {
@@ -32,7 +33,7 @@ pub fn plan_mise_with_settings(
 ) -> Result<MisePlan, SyncError> {
     let requirements: BTreeMap<_, _> = requirements
         .iter()
-        .filter(|(name, _)| matches!(name.as_str(), "changie" | "trellis" | "cargo-dist"))
+        .filter(|(name, _)| matches!(name.as_str(), "changie" | "trellis" | "cargo-dist" | ACME))
         .collect();
     if requirements.is_empty() {
         return Ok(MisePlan::default());

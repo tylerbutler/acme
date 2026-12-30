@@ -144,8 +144,12 @@ fn implementation_selection_ignores_alternatives_and_requires_the_selected_decla
     ))
     .unwrap();
     let resolved = acme::manifest::resolve_dependencies(&config, [&intent, &release]).unwrap();
-    assert_eq!(resolved.len(), 2);
+    assert_eq!(resolved.len(), 3);
     assert_eq!(resolved["changie"].to_string(), "1.27.0");
+    assert_eq!(
+        resolved["github:tylerbutler/acme"].to_string(),
+        config.version
+    );
     assert!(!resolved.contains_key("trellis"));
     config.modules.release_intent.as_mut().unwrap().settings =
         acme::config::ReleaseIntentSettings::Trellis {};

@@ -487,7 +487,7 @@ mod tool_dependency_tests {
             .find(|output| output.path == ".github/workflows/changelog-check.yml")
             .unwrap();
         let text = std::str::from_utf8(&check.contents).unwrap();
-        assert!(text.contains("version.removeprefix(\"v\") != \"1.28.1-rc.2+reviewed\""));
+        assert!(text.contains("changie-version: v1.28.1-rc.2+reviewed"));
         let preparation = bytes
             .outputs
             .iter()
@@ -496,7 +496,7 @@ mod tool_dependency_tests {
         assert!(
             std::str::from_utf8(&preparation.contents)
                 .unwrap()
-                .contains("EXPECTED_DIST_VERSION: \"0.33.1-rc.2+reviewed\"")
+                .contains("changie-version: v1.28.1-rc.2+reviewed")
         );
         let project = Project(
             std::env::temp_dir()
@@ -529,6 +529,10 @@ mod tool_dependency_tests {
         assert_eq!(
             mise["tools"]["cargo-dist"].as_str(),
             Some("0.33.1-rc.2+reviewed")
+        );
+        assert_eq!(
+            mise["tools"]["github:tylerbutler/acme"].as_str(),
+            Some(config.version.as_str())
         );
         let dist: toml::Value =
             toml::from_str(std::str::from_utf8(&native.after["dist-workspace.toml"]).unwrap())
@@ -755,25 +759,8 @@ fn module_asset_selected(config: &FactoryConfig, module: &str, path: &str) -> bo
                     || config.modules.ci.effective_implementation() == CiImplementation::Rust)
         }
         "github-release-execution" => release_asset_selected(config, path),
-        "release_intent" if path == ".github/acme/prepare-release.py" => {
-            release_preparation_enabled(config)
-        }
         _ => true,
     }
-}
-
-fn release_preparation_enabled(config: &FactoryConfig) -> bool {
-    config.modules.release.enabled()
-        && config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
-        && config
-            .modules
-            .release_intent
-            .as_ref()
-            .is_some_and(|intent| {
-                intent.enabled
-                    && intent.implementation()
-                        == crate::config::ReleaseIntentImplementation::Changie
-            })
 }
 
 fn release_asset_selected(config: &FactoryConfig, path: &str) -> bool {
@@ -1072,7 +1059,7 @@ fn ci_template_inputs(config: &FactoryConfig) -> TemplateInputs {
     steps.extend_from_slice(ci.steps());
     TemplateInputs::Ci {
         required_check: ci.declared_checks()[0].to_string(),
-        preparation_config_path: release_preparation_enabled(config)
+        preparation_config_path: crate::release_intent::preparation_enabled(config)
             .then(|| "factory/factory.toml".to_owned()),
         steps,
         implementation: ci.effective_implementation(),
@@ -1157,7 +1144,6 @@ fn validate_paths(
         .rust_coordinated()
         .and_then(|cfg| cfg.cargo_dist);
     let release_implementation = config.modules.release.implementation();
-    let release_preparation = release_preparation_enabled(config);
     let chooser = config
         .modules
         .issue_forms
@@ -1183,9 +1169,6 @@ fn validate_paths(
             continue;
         }
         if crate::trellis::selected(config, &owner) {
-            continue;
-        }
-        if path == ".github/acme/prepare-release.py" && !release_preparation {
             continue;
         }
         if owner == "ci" && ci_management == CiManagement::Existing {

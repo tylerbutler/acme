@@ -151,110 +151,6 @@ fn assert_workflow_pins(workflow: &str) {
 }
 
 #[test]
-fn rendered_checks_require_the_manifest_pin_from_the_trusted_base() {
-    for (tool, expected, config) in [("changie", "1.27.0", changie_config(true, "ubuntu-24.04"))] {
-        let project = TempProject::new();
-        changie_project(
-            &project,
-            "mise.toml",
-            &format!("[tools]\n{tool} = '{expected}'\n"),
-        );
-        let rendered = project.0.join("rendered");
-        render(&config, &project.0, &rendered).unwrap();
-        for filename in ["changelog-check.yml", "release-intent.yml"] {
-            let workflow =
-                fs::read_to_string(rendered.join(".github/workflows").join(filename)).unwrap();
-            let step = workflow
-                .split("      - name: ")
-                .find(|step| {
-                    step.starts_with("Validate trusted ") && step.contains("id: trusted-version")
-                })
-                .unwrap();
-            let script = literal_block_scalar(step, "run").unwrap();
-            for (trusted, valid) in [
-                (format!("[tools]\n{tool} = '{expected}'\n"), true),
-                (format!("[tools]\n{tool} = 'v{expected}'\n"), true),
-                (
-                    format!("[tools]\n{tool} = {{ version = '{expected}', source = 'keep' }}\n"),
-                    true,
-                ),
-                ("[tools]\n".to_owned(), false),
-                (format!("[tools]\n{tool} = '1.2.3'\n"), false),
-                (format!("[tools]\n{tool} = 'latest'\n"), false),
-                (format!("[tools]\n{tool} = '{expected}-01'\n"), false),
-                (
-                    format!("[tools]\n{tool} = '{expected}+unexpected'\n"),
-                    false,
-                ),
-            ] {
-                let (result, tool_used) = run_trusted_pin_validation(
-                    &project,
-                    tool,
-                    &script,
-                    &trusted,
-                    filename == "release-intent.yml",
-                );
-                assert_eq!(
-                    result.status.success(),
-                    valid,
-                    "{tool}: {trusted}: {}",
-                    String::from_utf8_lossy(&result.stderr)
-                );
-                assert_eq!(tool_used, valid, "{tool}: {filename}: {trusted}");
-            }
-        }
-    }
-}
-
-fn run_trusted_pin_validation(
-    project: &TempProject,
-    tool: &str,
-    script: &str,
-    trusted: &str,
-    release: bool,
-) -> (std::process::Output, bool) {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    let runner = TempProject::new();
-    runner.write("acme-trusted-mise.toml", trusted);
-    if release {
-        project.write("mise.toml", trusted);
-    }
-    let python = Command::new("python3")
-        .args(["-c", "import sys; print(sys.executable)"])
-        .output()
-        .unwrap();
-    assert!(python.status.success());
-    runner.write("mise", format!(
-        "#!/bin/sh\nif [ \"$1\" = install ] && [ \"$2\" = {tool} ]; then : > \"$RUNNER_TEMP/tool-used\"; exit 0; fi\n[ \"$1\" = '-C' ] && [ \"$3\" = 'which' ] && [ \"$4\" = 'python3' ] || exit 99\nprintf '%s\\n' '{}'\n",
-        String::from_utf8(python.stdout).unwrap().trim()
-    ));
-    fs::set_permissions(runner.0.join("mise"), fs::Permissions::from_mode(0o755)).unwrap();
-    symlink("/bin/cp", runner.0.join("cp")).unwrap();
-    let result = Command::new("/bin/bash")
-        .args([
-            "-euo",
-            "pipefail",
-            "-c",
-            &format!("{script}\nmise install {tool}\n"),
-        ])
-        .current_dir(&project.0)
-        .env("PATH", &runner.0)
-        .env("RUNNER_TEMP", &runner.0)
-        .env("GITHUB_WORKSPACE", &project.0)
-        .env("GITHUB_ENV", runner.0.join("env"))
-        .env("GITHUB_OUTPUT", runner.0.join("output"))
-        .output()
-        .unwrap();
-    if !result.status.success() {
-        assert!(
-            !runner.0.join("output").exists(),
-            "bad trusted pin reached downstream tool setup"
-        );
-    }
-    (result, runner.0.join("tool-used").exists())
-}
-
-#[test]
 fn sync_migrates_old_guidance_and_preserves_user_comments_and_table_options() {
     let project = TempProject::new();
     let original = "[tools]\n# My comment\n# Managed by Acme. Edit acme.modules.release_intent.settings.changie in the factory config (default: factory/factory.toml).\nchangie = { version = '1.26.0', source = 'keep' } # keep\n";
@@ -421,85 +317,9 @@ fn conflicting_claims_fail_before_installing_any_outputs() {
     }
 }
 
-#[cfg(unix)]
-#[test]
-fn changelog_check_rejects_a_head_only_pin_when_the_trusted_base_is_latest() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let project = TempProject::new();
-    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
-    let output = project.0.join("rendered");
-    render(&changie_config(true, "ubuntu-24.04"), &project.0, &output).unwrap();
-    let workflow =
-        fs::read_to_string(output.join(".github/workflows/changelog-check.yml")).unwrap();
-    let step = workflow
-        .split("      - name: ")
-        .find(|step| step.starts_with("Validate trusted Changie pin before setup\n"))
-        .unwrap();
-    let script = literal_block_scalar(step, "run").unwrap();
-    let runner = TempProject::new();
-    runner.write("acme-trusted-mise.toml", "[tools]\nchangie = \"latest\"\n");
-    let python = Command::new("python3")
-        .args(["-c", "import sys; print(sys.executable)"])
-        .output()
-        .unwrap();
-    assert!(python.status.success());
-    let python = String::from_utf8(python.stdout).unwrap();
-    runner.write(
-        "mise",
-        format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", python.trim()),
-    );
-    fs::set_permissions(runner.0.join("mise"), fs::Permissions::from_mode(0o755)).unwrap();
-    let output = Command::new("/bin/bash")
-        .args(["-euo", "pipefail", "-c", &script])
-        .current_dir(&project.0)
-        .env("PATH", &runner.0)
-        .env("RUNNER_TEMP", &runner.0)
-        .env("GITHUB_WORKSPACE", &project.0)
-        .env("GITHUB_ENV", runner.0.join("github-env"))
-        .env("GITHUB_OUTPUT", runner.0.join("github-output"))
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("Trusted mise config must define one exact Changie version.")
-    );
-}
-
-fn literal_block_scalar(yaml: &str, key: &str) -> Option<String> {
-    let lines: Vec<_> = yaml.lines().collect();
-    let key_line = lines
-        .iter()
-        .position(|line| line.trim_start() == format!("{key}: |"))?;
-    let parent_indent = lines[key_line].len() - lines[key_line].trim_start().len();
-    let content_lines: Vec<_> = lines
-        .iter()
-        .skip(key_line + 1)
-        .take_while(|line| {
-            line.trim().is_empty() || line.len() - line.trim_start().len() > parent_indent
-        })
-        .copied()
-        .collect();
-    let content_indent = content_lines
-        .iter()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| line.len() - line.trim_start().len())
-        .min()?;
-    Some(format!(
-        "{}\n",
-        content_lines
-            .iter()
-            .map(|line| {
-                if line.trim().is_empty() {
-                    ""
-                } else {
-                    line.get(content_indent..).unwrap_or("")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    ))
+fn workflow_steps(workflow: &str, job: &str) -> Vec<Value> {
+    let document: Value = serde_yaml_ng::from_str(workflow).unwrap();
+    document["jobs"][job]["steps"].as_array().unwrap().clone()
 }
 
 #[test]
@@ -558,7 +378,202 @@ fn cargo_dist_changie_project() -> (TempProject, String) {
         "dist-workspace.toml",
         include_str!("../modules/github-release-execution/assets/dist-workspace.toml"),
     );
+    project.write(
+        ".github/workflows/release.yml",
+        "# This file was autogenerated by dist: https://axodotdev.github.io/cargo-dist\non:\n  workflow_dispatch:\njobs:\n  plan:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7\n",
+    );
     (project, document)
+}
+
+fn sync_cargo_dist(config: &str, root: &Path, check: bool) -> acme::render::SyncReport {
+    struct CheckedDist;
+    impl acme::external::ExternalToolRunner for CheckedDist {
+        fn run(&self, _: &Path, executable: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+            assert_eq!(executable, "dist");
+            match args {
+                ["--version"] => Ok(b"cargo-dist 0.34.0\n".to_vec()),
+                ["generate", "--mode", "ci", "--check"] => Ok(Vec::new()),
+                _ => panic!("unexpected cargo-dist command: {args:?}"),
+            }
+        }
+    }
+    let config = FactoryConfig::from_toml(config).unwrap();
+    acme::render::sync_repository_with_tools(&config, root, check, None, &CheckedDist).unwrap()
+}
+
+#[test]
+fn sync_manages_acme_pin_and_releases_it_without_changing_unrelated_bytes() {
+    let (project, document) = cargo_dist_changie_project();
+    let original = "# Project tools\r\n[tools]\r\njust = '1.43.0' # keep\r\n";
+    project.write("mise.toml", original);
+    sync_cargo_dist(&document, &project.0, false);
+    let path = project.0.join("mise.toml");
+    let managed = fs::read_to_string(&path).unwrap();
+    assert!(managed.starts_with("# Project tools\r\n[tools]\r\n"));
+    assert!(managed.contains("just = '1.43.0' # keep\r\n"));
+    let parsed: toml::Value = toml::from_str(&managed).unwrap();
+    assert_eq!(
+        parsed["tools"]["github:tylerbutler/acme"].as_str(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+    assert!(sync_cargo_dist(&document, &project.0, true).is_clean());
+
+    let record_path = project.0.join("factory/managed-files.json");
+    let mut record: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+    let pin = record["settings"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|claim| claim["setting"] == "github:tylerbutler/acme")
+        .unwrap();
+    assert_eq!(pin["owner"], "toolchain");
+    assert_eq!(pin["key"], json!(["tools", "github:tylerbutler/acme"]));
+    pin["last_value"] = "0.0.1".into();
+    project.write(
+        "factory/managed-files.json",
+        serde_json::to_vec_pretty(&record).unwrap(),
+    );
+    let managed = managed.replace(
+        &format!("\"{}\"", env!("CARGO_PKG_VERSION")),
+        &format!(
+            "{{ version = '{}', asset_pattern = 'keep' }}",
+            env!("CARGO_PKG_VERSION")
+        ),
+    );
+    let previous = managed.replace(env!("CARGO_PKG_VERSION"), "0.0.1");
+    project.write("mise.toml", &previous);
+    assert!(!sync_cargo_dist(&document, &project.0, true).is_clean());
+    assert_eq!(fs::read_to_string(&path).unwrap(), previous);
+    let github = ReleaseGitHub {
+        response: Ok(vec![]),
+        calls: RefCell::new(vec![]),
+    };
+    let config = FactoryConfig::from_toml(&document).unwrap();
+    let doctor = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
+    assert!(doctor.checks.iter().any(|check| {
+        check.id == "local.settings"
+            && !check.passed
+            && check.observed.contains("github:tylerbutler/acme")
+    }));
+    sync_cargo_dist(&document, &project.0, false);
+    assert_eq!(fs::read_to_string(&path).unwrap(), managed);
+    let doctor = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
+    assert!(
+        doctor
+            .checks
+            .iter()
+            .filter(|check| check.id == "local.settings")
+            .all(|check| check.passed)
+    );
+
+    let mut disabled: toml::Value = toml::from_str(&document).unwrap();
+    disabled["acme"]["modules"]["release_intent"]["enabled"] = false.into();
+    sync_cargo_dist(&toml::to_string(&disabled).unwrap(), &project.0, false);
+    let released = fs::read_to_string(&path).unwrap();
+    assert_eq!(released, managed.replace("# Managed by Acme. Set acme.version in the factory config.\r\n", "")
+        .replace("# Managed by Acme. The changie release-intent integration requires this version.\r\n", ""));
+    let record: Value = serde_json::from_slice(&fs::read(record_path).unwrap()).unwrap();
+    assert!(
+        !record["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|claim| claim["setting"] == "github:tylerbutler/acme")
+    );
+}
+
+#[test]
+fn unmanaged_acme_pin_must_match_before_render_or_sync_writes() {
+    for tool in [
+        String::new(),
+        "\"github:tylerbutler/acme\" = '0.0.1'\n".into(),
+        "\"github:tylerbutler/acme\" = 'latest'\n".into(),
+        "\"github:tylerbutler/acme\" = ['0.0.1']\n".into(),
+    ] {
+        let (project, document) = cargo_dist_changie_project();
+        let document = unmanaged(&document);
+        let original = format!("[tools]\nchangie = '1.27.0'\ncargo-dist = '0.34.0'\n{tool}");
+        project.write("mise.toml", &original);
+        let dist = fs::read(project.0.join("dist-workspace.toml")).unwrap();
+        for check in [true, false] {
+            let error = sync(&document, &project.0, check).unwrap_err();
+            assert!(error.contains("github:tylerbutler/acme"), "{error}");
+        }
+        let out = project.0.join("out");
+        assert!(render(&document, &project.0, &out).is_err());
+        assert!(!out.exists());
+        assert!(!project.0.join("factory").exists());
+        assert!(
+            !project
+                .0
+                .join(".github/workflows/release-intent.yml")
+                .exists()
+        );
+        assert_eq!(
+            fs::read_to_string(project.0.join("mise.toml")).unwrap(),
+            original
+        );
+        assert_eq!(
+            fs::read(project.0.join("dist-workspace.toml")).unwrap(),
+            dist
+        );
+        project.write("mise.toml", format!(
+            "[tools]\nchangie = '1.27.0'\n\"github:tylerbutler/acme\" = {{ version = 'v{}', asset_pattern = 'keep' }}\n",
+            env!("CARGO_PKG_VERSION")
+        ));
+        render(&document, &project.0, &out).unwrap();
+    }
+}
+
+#[test]
+fn sync_retires_only_the_unedited_owned_preparation_helper() {
+    use sha2::{Digest, Sha256};
+    for edited in [false, true] {
+        let project = TempProject::new();
+        changie_project(&project, "mise.toml", "[tools]\nchangie = '1.27.0'\n");
+        let config = changie_config(true, "ubuntu-24.04");
+        sync(&config, &project.0, false).unwrap();
+        let helper = ".github/acme/prepare-release.py";
+        let original = b"# Previous managed release helper\n";
+        project.write(helper, original);
+        let record_path = project.0.join("factory/managed-files.json");
+        let mut record: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+        let entries = record["entries"].as_array_mut().unwrap();
+        entries.push(json!({
+            "module": "release_intent", "path": helper, "sha256": hex::encode(Sha256::digest(original))
+        }));
+        entries.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+        project.write(
+            "factory/managed-files.json",
+            serde_json::to_vec_pretty(&record).unwrap(),
+        );
+        let record_before = fs::read(&record_path).unwrap();
+        let workflow_before =
+            fs::read(project.0.join(".github/workflows/release-intent.yml")).unwrap();
+        if edited {
+            project.write(helper, "# Local edit\n");
+            for check in [true, false] {
+                assert!(
+                    sync(&config, &project.0, check)
+                        .unwrap_err()
+                        .contains(helper)
+                );
+            }
+            assert_eq!(fs::read(project.0.join(helper)).unwrap(), b"# Local edit\n");
+            assert_eq!(fs::read(record_path).unwrap(), record_before);
+            assert_eq!(
+                fs::read(project.0.join(".github/workflows/release-intent.yml")).unwrap(),
+                workflow_before
+            );
+        } else {
+            assert_eq!(sync(&config, &project.0, true).unwrap().removals, [helper]);
+            assert_eq!(fs::read(project.0.join(helper)).unwrap(), original);
+            assert_eq!(fs::read(&record_path).unwrap(), record_before);
+            assert_eq!(sync(&config, &project.0, false).unwrap().removals, [helper]);
+            assert!(!project.0.join(helper).exists());
+            assert!(sync(&config, &project.0, true).unwrap().is_clean());
+        }
+    }
 }
 
 #[test]
@@ -628,6 +643,7 @@ fn run_post_batch(
              if [ -n \"$EXPECTED_CONFIG_PATH\" ]; then\n\
                [ \"$#\" = 2 ] && [ \"$1\" = --config ] && [ \"$2\" = \"$EXPECTED_CONFIG_PATH\" ] || exit 98\n\
              else [ \"$#\" = 0 ] || exit 98; fi\n\
+             [ \"$FAIL_ACME\" != true ] || exit 23\n\
              printf 'snapshot\\n' >> \"$ORDER\"\n",
         ),
     ] {
@@ -643,9 +659,9 @@ fn run_post_batch(
     Command::new("bash")
         .args(["-c", &command])
         .env("PATH", std::env::join_paths(path).unwrap())
-        .env("ACME_PREPARATION_BIN", project.0.join("tools/acme"))
         .env("ORDER", project.0.join("order"))
         .env("FAIL_LOCK", if fail_lock { "true" } else { "false" })
+        .env("FAIL_ACME", "false")
         .env("EXPECTED_CONFIG_PATH", expected_config.unwrap_or(""))
         .env("EXPECTED_RUSTUP_TOOLCHAIN", "")
         .env("RUSTUP_TOOLCHAIN", "nightly")
@@ -688,53 +704,18 @@ fn cargo_dist_post_batch_stops_before_snapshot_when_native_preparation_fails() {
             .unwrap_or_default()
             .is_empty()
     );
-}
-
-#[cfg(unix)]
-fn isolated_python_tools(project: &TempProject, runner: &TempProject) -> std::ffi::OsString {
-    use std::os::unix::fs::PermissionsExt;
-
-    let python = Command::new("python3")
-        .args(["-c", "import sys; print(sys.executable)"])
-        .output()
-        .unwrap();
-    assert!(python.status.success());
-    let python = String::from_utf8(python.stdout).unwrap();
-    project.write("tools/python3", "#!/bin/sh\nexit 87\n");
-    project.write(
-        "tools/mise",
-        format!(
-            "#!{}\nimport os, sys\n\
-             assert sys.argv[1:] == ['-C', os.environ['RUNNER_TEMP'], 'which', 'python3']\n\
-             expected = os.path.join(os.environ['RUNNER_TEMP'], '.tool-versions')\n\
-             assert os.environ['MISE_CONFIG_FILE'] == expected\n\
-             assert os.environ['MISE_GLOBAL_CONFIG_FILE'] == expected\n\
-             assert os.environ['MISE_CEILING_PATHS'] == os.environ['RUNNER_TEMP']\n\
-             assert os.environ['MISE_IGNORED_CONFIG_PATHS'] == os.getcwd()\n\
-             print(sys.executable)\n",
-            python.trim(),
-        ),
+    let result = run_post_batch(&project, &workflow, false, None, &[("FAIL_ACME", "true")]);
+    assert_eq!(result.status.code(), Some(23));
+    assert_eq!(
+        fs::read_to_string(project.0.join("order")).unwrap(),
+        "lock\n"
     );
-    for name in ["python3", "mise"] {
-        fs::set_permissions(
-            project.0.join(format!("tools/{name}")),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
-    }
-    runner.write(".tool-versions", "python 3.11.13\n");
-    let original = std::env::var_os("PATH").unwrap();
-    std::env::join_paths(
-        std::iter::once(project.0.join("tools")).chain(std::env::split_paths(&original)),
-    )
-    .unwrap()
 }
 
 #[cfg(unix)]
 #[test]
 fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
     let (project, document) = cargo_dist_changie_project();
-    let document = document.replace("update_cargo_lock = false", "update_cargo_lock = true");
     project.write(
         "mise.toml",
         "[tools]\nchangie = \"1.27.0\"\npython = \"3.10.18\"\n",
@@ -754,61 +735,46 @@ fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
         String::from_utf8_lossy(&result.stderr)
     );
     let workflow = fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
+    assert!(!workflow.to_ascii_lowercase().contains("python"));
+    let steps = workflow_steps(&workflow, "release");
+    let baseline = steps
+        .iter()
+        .position(|step| step["name"] == "Validate release preparation baseline")
+        .unwrap();
+    let token = steps
+        .iter()
+        .position(|step| step["id"] == "app-token")
+        .unwrap();
+    assert!(baseline < token);
     let result = run_post_batch(&project, &workflow, false, Some(config_path), &[]);
     assert!(result.status.success(), "{result:?}");
-    let (_, preflight) = workflow
-        .split_once("      - name: Validate release preparation baseline\n")
-        .unwrap();
-    let release_script = literal_block_scalar(preflight, "run").unwrap();
     let ci = fs::read_to_string(out.join(".github/workflows/ci.yml")).unwrap();
-    let (_, check) = ci
-        .split_once("name: Installed release compatibility\n")
-        .expect("generated CI must check installed release compatibility");
-    let command = check
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("run: "))
-        .unwrap();
-    let ci_script = if command.starts_with('"') {
-        serde_json::from_str::<String>(command).unwrap()
-    } else {
-        command.to_owned()
-    };
-    project.write(
-        ".github/acme/prepare-release.py",
-        fs::read(out.join(".github/acme/prepare-release.py")).unwrap(),
-    );
-    let cache = TempProject::new();
-    for path in [
-        "acme-release-preparation/bin/acme".to_owned(),
-        format!(
-            "acme/release-preparation/{}/1.85/bin/acme",
-            env!("CARGO_PKG_VERSION")
+    let original = std::env::var_os("PATH").unwrap();
+    let paths = std::iter::once(project.0.join("tools")).chain(std::env::split_paths(&original));
+    let path = std::env::join_paths(paths).unwrap();
+    for (yaml, job, name) in [
+        (
+            &workflow,
+            "release",
+            "Validate release preparation baseline",
         ),
+        (&ci, "ci", "Installed release compatibility"),
     ] {
-        cache.write(&path, fs::read(project.0.join("tools/acme")).unwrap());
-        fs::set_permissions(
-            cache.0.join(path),
-            fs::metadata(project.0.join("tools/acme"))
+        let steps = workflow_steps(yaml, job);
+        let index = steps.iter().position(|step| step["name"] == name).unwrap();
+        assert!(
+            steps[index - 1]["uses"]
+                .as_str()
                 .unwrap()
-                .permissions(),
-        )
-        .unwrap();
-    }
-    for (script, path) in [
-        (release_script, isolated_python_tools(&project, &cache)),
-        (ci_script, std::env::var_os("PATH").unwrap()),
-    ] {
+                .starts_with("jdx/mise-action@")
+        );
+        let script = steps[index]["run"].as_str().unwrap();
+        assert!(script.contains("prepare-release --check"));
         let result = Command::new("bash")
-            .args(["-c", &script])
-            .env("PATH", path)
-            .env("GITHUB_WORKSPACE", &project.0)
-            .env("RUNNER_TEMP", &cache.0)
-            .env("XDG_CACHE_HOME", &cache.0)
-            .env("GITHUB_ENV", cache.0.join("github-env"))
-            .env("GITHUB_PATH", cache.0.join("github-path"))
+            .args(["-c", script])
+            .env("PATH", &path)
             .env("ORDER", project.0.join("order"))
             .env("EXPECTED_CONFIG_PATH", config_path)
-            .env("EXPECTED_ACME_VERSION", env!("CARGO_PKG_VERSION"))
             .current_dir(&project.0)
             .output()
             .unwrap();
@@ -818,20 +784,17 @@ fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
             result.status,
             String::from_utf8_lossy(&result.stderr)
         );
+        let failed = Command::new("bash")
+            .args(["-c", script])
+            .env("PATH", &path)
+            .env("ORDER", project.0.join("order"))
+            .env("EXPECTED_CONFIG_PATH", config_path)
+            .env("FAIL_ACME", "true")
+            .current_dir(&project.0)
+            .output()
+            .unwrap();
+        assert_eq!(failed.status.code(), Some(23));
     }
-    let exported = fs::read_to_string(cache.0.join("github-env")).unwrap();
-    let mut environment: Vec<_> = exported
-        .lines()
-        .map(|line| line.split_once('=').unwrap())
-        .collect();
-    environment.push(("EXPECTED_RUSTUP_TOOLCHAIN", "1.85"));
-    let result = run_post_batch(&project, &workflow, false, Some(config_path), &environment);
-    assert!(
-        result.status.success(),
-        "post-batch lost the provisioned Rust channel: {}: {}",
-        result.status,
-        String::from_utf8_lossy(&result.stderr)
-    );
 }
 
 #[test]
@@ -847,7 +810,7 @@ fn cargo_dist_snapshot_preparation_requires_the_running_acme_pin() {
 }
 
 #[test]
-fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
+fn changie_render_uses_manifest_versions_without_project_tools_and_is_deterministic() {
     for (mise_name, tool) in [
         ("mise.toml", "changie = \"1.27.0\""),
         (
@@ -872,32 +835,10 @@ fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
             assert_eq!(first_bytes, fs::read(second.join(path)).unwrap());
             let workflow = String::from_utf8(first_bytes).unwrap();
             assert!(workflow.contains("runs-on: ubuntu-26.04"));
-            assert!(
-                workflow.contains(
-                    "changie-version: ${{ steps.trusted-version.outputs.action-version }}"
-                )
-            );
-            assert!(workflow.contains("action_version=\"v${version#v}\""));
-            let version_check = workflow
-                .find("Validate trusted mise config and Changie pin")
-                .or_else(|| workflow.find("Validate trusted Changie pin before setup"))
-                .unwrap_or_else(|| panic!("missing runtime pin check in:\n{workflow}"));
-            let mise_setup = workflow
-                .find("Set up trusted")
-                .or_else(|| workflow.find("Set up project tools"))
-                .unwrap();
-            assert!(version_check < mise_setup);
-            assert!(workflow.contains("! -L mise.toml"));
-            assert!(workflow.contains("requested_version"));
-            assert!(workflow.contains("tomllib.load"));
-            assert!(workflow.contains("jdx/mise-action@"));
-            assert!(workflow.contains("# ratchet:jdx/mise-action@"));
-            assert!(workflow.contains("working_directory: ${{ runner.temp }}"));
-            assert!(!workflow.contains("tylerbutler/actions/mise-setup"));
-            assert!(workflow.contains("MISE_CONFIG_FILE: ${{ runner.temp }}/.tool-versions"));
-            assert!(workflow.contains("MISE_GLOBAL_CONFIG_FILE:"));
-            assert!(workflow.contains("MISE_IGNORED_CONFIG_PATHS:"));
-            assert!(!workflow.contains("MISE_CONFIG_FILE: /dev/null"));
+            assert!(workflow.contains("changie-version: v1.27.0"));
+            assert!(!workflow.to_ascii_lowercase().contains("python"));
+            assert!(!workflow.contains("mise"));
+            assert!(!workflow.contains("acme prepare-release"));
             assert!(!workflow.ends_with("\n\n"));
             assert_workflow_pins(&workflow);
             if path == ".github/workflows/release-intent.yml" {
@@ -911,87 +852,6 @@ fn changie_render_uses_validated_mise_versions_and_is_deterministic() {
                 .contains("${{ secrets.RELEASE_APP_ID }}")
         );
     }
-}
-
-fn assert_python_config_is_isolated(project: &TempProject, config: &str, workflow_path: &str) {
-    project.write(".tool-versions", "nodejs 22.14.0\n");
-    let output = project.0.join("rendered");
-    render(config, &project.0, &output).unwrap();
-    let workflow = fs::read_to_string(output.join(workflow_path)).unwrap();
-    let runner = TempProject::new();
-    let runner_temp = runner.0.join("runner temp");
-    fs::create_dir(&runner_temp).unwrap();
-
-    for step in workflow.split("      - name: ").skip(1) {
-        if step.starts_with("Provision isolated Python TOML parser\n") {
-            for key in ["MISE_CONFIG_FILE", "MISE_GLOBAL_CONFIG_FILE"] {
-                let value = step
-                    .lines()
-                    .find_map(|line| line.trim().strip_prefix(&format!("{key}: ")))
-                    .expect("provisioning must select the isolated config");
-                let config_path =
-                    value.replace("${{ runner.temp }}", runner_temp.to_str().unwrap());
-                assert_eq!(
-                    fs::read_to_string(&config_path)
-                        .unwrap_or_else(|error| panic!("{workflow_path}: {config_path}: {error}")),
-                    "python 3.11.13\n",
-                    "Python must be discoverable before mise setup"
-                );
-            }
-            assert!(
-                !step
-                    .lines()
-                    .any(|line| line.trim_start().starts_with("tool_versions:")),
-                "mise-action writes tool_versions into the checkout, not working_directory"
-            );
-            assert_eq!(
-                fs::read_to_string(project.0.join(".tool-versions")).unwrap(),
-                "nodejs 22.14.0\n",
-                "isolated provisioning must preserve checkout configuration"
-            );
-            return;
-        }
-        if let Some(script) = literal_block_scalar(step, "run") {
-            let result = Command::new("bash")
-                .args(["-euo", "pipefail", "-c", &script])
-                .current_dir(&project.0)
-                .env("RUNNER_TEMP", &runner_temp)
-                .env("GITHUB_WORKSPACE", &project.0)
-                .env("GITHUB_ENV", runner_temp.join("github-env"))
-                .env("GITHUB_OUTPUT", runner_temp.join("github-output"))
-                .env("EVENT_NAME", "push")
-                .env("REQUESTED_REF", "refs/heads/main")
-                .env("TRELLIS_BASE_BRANCH", "main")
-                .output()
-                .expect("bash must run workflow preparation");
-            assert!(
-                result.status.success(),
-                "{workflow_path}: {}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-        }
-    }
-    panic!("{workflow_path}: missing isolated Python provisioning");
-}
-
-fn assert_changie_python_config_is_isolated(workflow_path: &str) {
-    let project = TempProject::new();
-    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
-    assert_python_config_is_isolated(
-        &project,
-        &changie_config(true, "ubuntu-24.04"),
-        workflow_path,
-    );
-}
-
-#[test]
-fn changie_changelog_prepares_python_config_at_the_provisioning_path() {
-    assert_changie_python_config_is_isolated(".github/workflows/changelog-check.yml");
-}
-
-#[test]
-fn changie_release_prepares_python_config_at_the_provisioning_path() {
-    assert_changie_python_config_is_isolated(".github/workflows/release-intent.yml");
 }
 
 #[test]
@@ -1438,75 +1298,39 @@ fn changie_lock_refresh_renders_fixed_command_and_requires_pinned_toolchain() {
 }
 
 #[test]
-fn sticky_comment_builders_handle_failures_and_escape_untrusted_text() {
-    let extract_python = |template: &str| -> String {
-        let (_, rest) = template
-            .split_once("\"${ACME_PYTHON_BIN:-python3}\" -c '")
-            .expect("template must contain sticky comment builder");
-        let (script, _) = rest
-            .split_once("'\n")
-            .expect("sticky comment script must end with quote");
-        script.to_owned()
-    };
-
-    let changie_script = extract_python(include_str!(
-        "../modules/release-intent/assets/changelog-check-changie.yml.tmpl"
-    ));
-    let runner_temp = TempProject::new();
-    let run_changie =
-        |outcome: &str, has_entries: &str, needs: &str, hint: &str, preview: &str| -> String {
-            let status = Command::new("python3")
-                .args(["-c", &changie_script])
-                .env("RUNNER_TEMP", &runner_temp.0)
-                .env("CHECK_OUTCOME", outcome)
-                .env("HAS_ENTRIES", has_entries)
-                .env("NEEDS_ENTRY", needs)
-                .env("MISSING_HINT", hint)
-                .env("PREVIEW", preview)
-                .status()
-                .expect("python3 must run sticky comment script");
-            assert!(status.success());
-            fs::read_to_string(runner_temp.0.join("acme-changelog-comment.md")).unwrap()
-        };
-
-    let failed = run_changie("failure", "true", "", "Add entry", "");
-    assert!(failed.contains("failed before completing"));
-    assert!(!failed.contains("passed"));
-
-    let skipped = run_changie("skipped", "", "", "Add entry", "");
-    assert!(skipped.contains("failed before completing"));
-    assert!(!skipped.contains("passed"));
-
-    // When the PR adds an entry, the action skips its requirement step.
-    // Then `needs-entry` is empty, and only `has-entries` shows the result.
-    let with_entry = run_changie("success", "true", "", "Add entry", "### Added");
+fn changelog_comment_uses_action_output_with_failure_fallback_before_failing() {
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = '1.27.0'\n");
+    let out = project.0.join("out");
+    render(&changie_config(true, "ubuntu-24.04"), &project.0, &out).unwrap();
+    let workflow = fs::read_to_string(out.join(".github/workflows/changelog-check.yml")).unwrap();
+    let steps = workflow_steps(&workflow, "changelog");
+    assert_eq!(steps.len(), 4);
+    assert_eq!(
+        steps[0]["with"]["ref"],
+        "${{ github.event.pull_request.head.sha }}"
+    );
+    assert_eq!(steps[0]["with"]["fetch-depth"], 0);
+    assert_eq!(steps[0]["with"]["persist-credentials"], false);
     assert!(
-        with_entry.contains("The changelog check passed"),
-        "{with_entry}"
+        steps[1]["uses"]
+            .as_str()
+            .unwrap()
+            .ends_with("@a083de136dd121b00464e64e0ae745ed87ae9289")
     );
-    assert!(!with_entry.contains("failed before completing"));
-    assert!(with_entry.contains("Added"));
-
-    let missing_outputs = run_changie("success", "", "", "Add entry", "");
-    assert!(missing_outputs.contains("failed before completing"));
-    assert!(!missing_outputs.contains("passed"));
-
-    let needs_entry = run_changie(
-        "success",
-        "false",
-        "true",
-        "Ping @team to run `changie new`",
-        "<script>@evil</script> [link](https://example.com)",
+    assert_eq!(
+        steps[2]["if"],
+        "always() && github.event.pull_request.head.repo.full_name == github.repository"
     );
-    assert!(needs_entry.contains("A changelog entry is required"));
-    assert!(!needs_entry.contains("Ping"));
-    assert!(needs_entry.contains("@\u{200b}evil"));
-    assert!(needs_entry.contains("&lt;script&gt;"));
-    assert!(!needs_entry.contains("<script>"));
-
-    let passed = run_changie("success", "false", "false", "Add entry", "### Added");
-    assert!(passed.contains("The changelog check passed"));
-    assert!(!passed.contains("Add entry"));
+    assert_eq!(
+        steps[2]["with"]["message"],
+        "${{ steps.changie-check.outputs.comment || 'The changelog check failed before completing.' }}"
+    );
+    assert_eq!(
+        steps[3]["if"],
+        "steps.changie-check.outputs.needs-entry == 'true'"
+    );
+    assert_eq!(steps[3]["run"], "exit 1");
 }
 
 #[test]
