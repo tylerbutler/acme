@@ -1,8 +1,9 @@
 # From an approved issue to a PR the owner can assess
 
-**Status:** The pilot is running, with [PR #143](https://github.com/tylerbutler/acme/pull/143)
-and [PR #147](https://github.com/tylerbutler/acme/pull/147) as the first pilot PRs.
-This spec does not approve implementation or claim time savings.
+**Status:** The pilot is complete. On 2026-12-13 the owner
+[decided to keep the practice](../bootstrap.md#pr-review-pilot-first-checkpoint).
+On 2026-12-29 the owner dropped the remaining timing comparison, so time savings are
+unproven.
 
 ## Decision and basis
 

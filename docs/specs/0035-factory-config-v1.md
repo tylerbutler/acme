@@ -1,5 +1,8 @@
 # Factory configuration: module-local settings
 
+**Status: schema 2 is implemented in [#376](https://github.com/tylerbutler/acme/pull/376)
+and replaces schema 1.**
+
 ## Schema 2 amendment
 
 The owner approved this concrete amendment and its bounded implementation for
@@ -146,10 +149,9 @@ arbitrary hooks/tool installation, dispatch, paid/live tests and target rollout.
 
 ## Historical schema 1 proposal
 
-**Proposed contract for [#257](https://github.com/tylerbutler/acme/issues/257).
-Documentation only. This spec does not authorize implementation.** Use
-separately approved tasks after human review and merge. The installed factory
-and current reader still use schema version 0.
+**Historical contract for [#257](https://github.com/tylerbutler/acme/issues/257),
+implemented in [#354](https://github.com/tylerbutler/acme/pull/354).** Schema 2 replaced it.
+The current reader rejects schema versions 0 and 1.
 
 ## Goal
 
