@@ -34,14 +34,16 @@ jobs:
           persist-credentials: false
       - name: Install qualified cargo-dist for a pull request plan
         if: inputs.plan == ''
-        run: cargo +stable install cargo-dist --version @@ACME_DIST_VERSION@@ --locked
+        uses: @@ACME_PIN_JDX_MISE_ACTION@@
+        with:
+          install_args: cargo-dist@@@ACME_DIST_VERSION@@
       - id: split
         name: Split native and macOS targets
         env:
           PLAN: ${{ inputs.plan }}
         run: |
           if [ -z "$PLAN" ]; then
-            dist plan --output-format=json > "$RUNNER_TEMP/plan.json"
+            mise exec cargo-dist@@@ACME_DIST_VERSION@@ -- dist plan --output-format=json > "$RUNNER_TEMP/plan.json"
           else
             printf '%s' "$PLAN" > "$RUNNER_TEMP/plan.json"
           fi
@@ -151,11 +153,13 @@ jobs:
           "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/zig-requirements.txt"
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
       - name: Install qualified cargo-zigbuild
-        run: cargo +stable install cargo-zigbuild --version @@ACME_CARGO_ZIGBUILD_VERSION@@ --locked
+        uses: @@ACME_PIN_JDX_MISE_ACTION@@
+        with:
+          install_args: cargo-zigbuild@@@ACME_CARGO_ZIGBUILD_VERSION@@
       - name: Add Rust target
         run: rustup target add "$TARGET"
       - name: Cross-build with the dist profile
-        run: cargo zigbuild --locked --profile dist --target "$TARGET"
+        run: mise exec cargo-zigbuild@@@ACME_CARGO_ZIGBUILD_VERSION@@ -- cargo zigbuild --locked --profile dist --target "$TARGET"
       - name: Package in the cargo-dist format
         run: |
           python3 .github/acme/release.py package-zigbuild --plan "$RUNNER_TEMP/plan/plan.json" \

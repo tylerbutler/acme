@@ -34,7 +34,12 @@ pub fn plan_mise_with_settings(
     let preparation = requirements.contains_key(ACME);
     let requirements: BTreeMap<_, _> = requirements
         .iter()
-        .filter(|(name, _)| matches!(name.as_str(), "changie" | "trellis" | "cargo-dist" | ACME))
+        .filter(|(name, _)| match name.as_str() {
+            "changie" | "trellis" | "cargo-dist" | ACME => true,
+            // Only the generated workflow uses this tool, and it names the version.
+            "cargo-zigbuild" => mode == MiseManagement::Managed,
+            _ => false,
+        })
         .collect();
     if requirements.is_empty() {
         return Ok(MisePlan::default());
@@ -215,6 +220,22 @@ mod tests {
         let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
         assert!(plan.pins.is_empty());
         assert_eq!(fs::read_to_string(file).unwrap(), source);
+    }
+
+    #[test]
+    fn mise_manages_the_cargo_zigbuild_pin_only_when_selected() {
+        let root = Root::new();
+        let versions = requirements("cargo-zigbuild", "0.25.1");
+        let plan = plan_mise(&root.0, MiseManagement::Managed, &versions).unwrap();
+        assert_eq!(plan.pins, versions);
+        // The generated workflow names its version, so a project pin does not matter.
+        fs::write(
+            root.0.join("mise.toml"),
+            "[tools]\ncargo-zigbuild = \"0.20.0\"\n",
+        )
+        .unwrap();
+        let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
+        assert!(plan.pins.is_empty());
     }
 
     #[test]
