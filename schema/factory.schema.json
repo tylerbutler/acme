@@ -582,19 +582,6 @@
     "IssueManagementConfig": {
       "type": "object",
       "properties": {
-        "coverage": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "integer",
-            "format": "uint32",
-            "minimum": 1
-          },
-          "default": {},
-          "propertyNames": {
-            "maxLength": 300,
-            "pattern": "^docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\\.md$"
-          }
-        },
         "enabled": {
           "type": "boolean"
         },

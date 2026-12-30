@@ -196,10 +196,10 @@ fn issue_management_is_opt_in_and_scoped_to_each_repository() {
         build_render_plan(&disabled).unwrap()
     );
 
-    for (repository, report, known) in [("example/first", 42, 43), ("other/second", 12, 13)] {
+    for (repository, report) in [("example/first", 42), ("other/second", 12)] {
         doc["acme"]["repository"] = repository.into();
         doc["acme"]["modules"]["issue_management"] = toml::from_str(&format!(
-            "enabled = true\nreport_issue = {report}\nschedule = {{ day = 2, hour = 6, minute = 15 }}\n[coverage]\n\"docs/specs/demo.md\" = {known}"
+            "enabled = true\nreport_issue = {report}\nschedule = {{ day = 2, hour = 6, minute = 15 }}\n"
         )).unwrap();
         let config = parse(&doc);
         let root = TempDir::new("issue-management");
@@ -215,7 +215,7 @@ fn issue_management_is_opt_in_and_scoped_to_each_repository() {
         .unwrap();
         assert_eq!(local["repository"], repository);
         assert_eq!(local["report_issue"], report);
-        assert_eq!(local["coverage"]["docs/specs/demo.md"], known);
+        assert!(local.get("coverage").is_none());
         let output = std::process::Command::new("python3")
             .current_dir(&tools)
             .args(["-B", "issue-management.py", "task"])
@@ -242,6 +242,33 @@ fn issue_management_is_opt_in_and_scoped_to_each_repository() {
 }
 
 #[test]
+fn issue_management_coverage_table_must_be_deleted() {
+    let mut doc = base_document();
+    for (enabled, coverage) in [
+        (true, "\n\"docs/specs/demo.md\" = 43"),
+        (true, ""),
+        (false, ""),
+    ] {
+        insert_key(
+            &mut doc["acme"]["modules"],
+            "issue_management",
+            toml::from_str::<toml::Value>(&format!(
+                "enabled = {enabled}\nreport_issue = 42\n[coverage]{coverage}"
+            ))
+            .unwrap(),
+        );
+        let error = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("[acme.modules.issue_management.coverage]")
+                && error.contains("delete that table"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn issue_management_rejects_unsafe_bindings_and_missing_providers() {
     let mut doc = base_document();
     let parse = |doc: &toml::Value| FactoryConfig::from_toml(&toml::to_string(doc).unwrap());
@@ -249,7 +276,6 @@ fn issue_management_rejects_unsafe_bindings_and_missing_providers() {
         "",
         "report_issue = 0",
         "report_issue = 1\nschedule = {day=7,hour=0,minute=0}",
-        "report_issue = 1\n[coverage]\n\"../evil.md\" = 3",
     ] {
         insert_key(
             &mut doc["acme"]["modules"],

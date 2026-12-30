@@ -47,18 +47,6 @@ pub(super) fn close_flattened_variants(schema: &mut Schema) {
     }
 }
 
-pub(super) fn coverage_schema(generator: &mut SchemaGenerator) -> Schema {
-    let mut schema =
-        std::collections::BTreeMap::<String, std::num::NonZeroU32>::json_schema(generator);
-    schema.insert(
-        "propertyNames".into(),
-        json!({
-            "pattern": "^docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\\.md$", "maxLength": 300
-        }),
-    );
-    schema
-}
-
 pub(super) fn changie_title_schema(generator: &mut SchemaGenerator) -> Schema {
     let mut schema = String::json_schema(generator);
     schema.insert("minLength".into(), json!(1));

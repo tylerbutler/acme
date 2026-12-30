@@ -189,6 +189,7 @@ const MODULES: [BuiltinModule; 7] = [
             },
             issue_tool!("issue-management.py"),
             issue_tool!("issue_management/inventory.py"),
+            issue_tool!("issue_management/evidence.py"),
             issue_tool!("issue_management/reasoning.py"),
             issue_tool!("issue_management/executor.py"),
             issue_tool!("issue_management/reconcile.py"),

@@ -173,19 +173,20 @@ For example, in the approved factory config:
 enabled = true
 report_issue = 42
 schedule = { day = 2, hour = 6, minute = 15 }
-
-[acme.modules.issue_management.coverage]
-"docs/specs/demo.md" = 43
 ```
 
-Use your own issue numbers. Omit `coverage` if you have no known mappings.
+Use your own issue number. If your config has an
+`[acme.modules.issue_management.coverage]` table, delete it. The module assesses open
+issues only and does not create issues for specs.
 The example schedules Tuesday at 06:15 UTC (Sunday is 0). Omit `schedule`
 for manual runs only. Review the `acme render` output before adoption.
 `acme sync --check` and read-only `acme doctor` detect local drift. Disabling
 the module removes its unchanged managed files on the next sync.
 
 The installed workflow reads `AGENTS.md` and `docs/specs/` from the default
-branch. Manual runs default to preview. Preview makes no issue writes but
+branch. Manual runs default to preview, and can select a label to assess only the open
+issues that have it. If the open issues do not fit in one prompt, the report lists the
+issues that the run did not assess and the run is `incomplete`. Preview makes no issue writes but
 uses paid inference. The owner must approve each [operational gate](docs/specs/0023-scheduled-issue-management.md#workflow-installation-and-qualification-193)
 before use. The Rust CLI never runs Copilot.
 

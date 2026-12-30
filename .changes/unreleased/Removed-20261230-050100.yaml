@@ -1,0 +1,3 @@
+kind: Removed
+body: Remove tracker creation for specs from issue management, which now assesses open issues only. Delete the `[acme.modules.issue_management.coverage]` table from your config; a config that keeps it fails validation.
+time: 2026-12-30T05:01:00.000000000Z
