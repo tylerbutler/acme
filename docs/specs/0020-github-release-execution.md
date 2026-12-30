@@ -71,8 +71,9 @@ project config until the owner removes them and regenerates `release.yml`.
 ## Proposed Homebrew GitHub App publisher amendment
 
 **Status: proposed for [#401](https://github.com/tylerbutler/acme/issues/401).
-This text does not authorize implementation, activation, credentials or
-publication.** Its base is `5aa56971764117a7a1fb7b6040eba1d20887bc66`.
+Merging this amendment authorizes the one task under
+[Bounded task and acceptance](#bounded-task-and-acceptance). It does not cover
+activation, credentials or publication.** Its base is `5aa56971764117a7a1fb7b6040eba1d20887bc66`.
 It requires the project-owned custom job support in
 [#400](https://github.com/tylerbutler/acme/pull/400).
 
@@ -162,8 +163,8 @@ workflow only after project files stop referencing it.
 
 ### Bounded task and acceptance
 
-Implement this amendment as one task after owner approval and the prerequisites
-above. Tests must show that:
+Implement this amendment as one task after the prerequisites above are met. No
+further owner approval is needed to start it. Tests must show that:
 
 1. Default output is unchanged, and the schema rejects each invalid combination
    under "Settings".
