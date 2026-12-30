@@ -617,7 +617,8 @@ or updated. Normal generated version/lockfile bumps need no manual sync.
 With Changie and cargo-dist enabled, sync manages `github:tylerbutler/acme`
 in the root mise config from `[acme].version`, alongside the module-declared
 Changie and cargo-dist pins. If toolchain management is disabled, the project
-must supply the same exact Acme pin; a mismatch fails before any write.
+must supply the same exact Acme and cargo-dist pins; a missing pin or mismatch
+fails before any write.
 Disabling either module releases ownership of the Acme pin but leaves its value.
 
 The workflow runs one pinned mise setup before it checks release preparation

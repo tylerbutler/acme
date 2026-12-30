@@ -521,6 +521,24 @@ fn unmanaged_acme_pin_must_match_before_render_or_sync_writes() {
             "[tools]\nchangie = '1.27.0'\n\"github:tylerbutler/acme\" = {{ version = 'v{}', asset_pattern = 'keep' }}\n",
             env!("CARGO_PKG_VERSION")
         ));
+        for check in [true, false] {
+            assert!(
+                sync(&document, &project.0, check)
+                    .unwrap_err()
+                    .contains("cargo-dist")
+            );
+        }
+        assert!(
+            render(&document, &project.0, &out)
+                .unwrap_err()
+                .contains("cargo-dist")
+        );
+        assert!(!out.exists());
+        assert!(!project.0.join("factory").exists());
+        project.write("mise.toml", format!(
+            "[tools]\nchangie = '1.27.0'\ncargo-dist = '0.34.0'\n\"github:tylerbutler/acme\" = {{ version = 'v{}', asset_pattern = 'keep' }}\n",
+            env!("CARGO_PKG_VERSION")
+        ));
         render(&document, &project.0, &out).unwrap();
     }
 }

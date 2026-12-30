@@ -31,6 +31,7 @@ pub fn plan_mise_with_settings(
     requirements: &BTreeMap<String, semver::Version>,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<MisePlan, SyncError> {
+    let preparation = requirements.contains_key(ACME);
     let requirements: BTreeMap<_, _> = requirements
         .iter()
         .filter(|(name, _)| matches!(name.as_str(), "changie" | "trellis" | "cargo-dist" | ACME))
@@ -104,7 +105,7 @@ pub fn plan_mise_with_settings(
             )));
         }
         if mode == MiseManagement::Unmanaged {
-            if value.is_none() && name == "cargo-dist" {
+            if value.is_none() && name == "cargo-dist" && !preparation {
                 continue;
             }
             let version = value
