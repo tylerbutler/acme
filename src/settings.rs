@@ -38,7 +38,7 @@ impl Claim {
             Some(name)
                 if self.owner == "release"
                     || self.owner == "toolchain"
-                        && matches!(name, "cargo-dist" | "cargo-zigbuild") =>
+                        && matches!(name, "cargo-dist" | "cargo-zigbuild" | "zig") =>
             {
                 return format!("# Managed by Acme. The cargo-dist integration requires {name}.");
             }
@@ -80,6 +80,7 @@ impl Claim {
                     | "changie"
                     | "cargo-dist"
                     | "cargo-zigbuild"
+                    | "zig"
                     | crate::toolchain::ACME),
                 ),
             ) => {

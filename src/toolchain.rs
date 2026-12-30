@@ -36,8 +36,8 @@ pub fn plan_mise_with_settings(
         .iter()
         .filter(|(name, _)| match name.as_str() {
             "changie" | "trellis" | "cargo-dist" | ACME => true,
-            // Only the generated workflow uses this tool, and it names the version.
-            "cargo-zigbuild" => mode == MiseManagement::Managed,
+            // Only the generated workflow uses these tools, and it names the versions.
+            "cargo-zigbuild" | "zig" => mode == MiseManagement::Managed,
             _ => false,
         })
         .collect();
@@ -223,15 +223,16 @@ mod tests {
     }
 
     #[test]
-    fn mise_manages_the_cargo_zigbuild_pin_only_when_selected() {
+    fn mise_manages_the_macos_builder_pins_only_when_selected() {
         let root = Root::new();
-        let versions = requirements("cargo-zigbuild", "0.25.1");
+        let mut versions = requirements("cargo-zigbuild", "0.25.1");
+        versions.extend(requirements("zig", "0.17.1"));
         let plan = plan_mise(&root.0, MiseManagement::Managed, &versions).unwrap();
         assert_eq!(plan.pins, versions);
-        // The generated workflow names its version, so a project pin does not matter.
+        // The generated workflow names both versions, so project pins do not matter.
         fs::write(
             root.0.join("mise.toml"),
-            "[tools]\ncargo-zigbuild = \"0.20.0\"\n",
+            "[tools]\ncargo-zigbuild = \"0.20.0\"\nzig = \"0.13.0\"\n",
         )
         .unwrap();
         let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();

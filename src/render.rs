@@ -606,7 +606,9 @@ mod tool_dependency_tests {
             "# Managed by Acme. The cargo-dist integration requires cargo-zigbuild.\n\
              cargo-zigbuild = \"0.25.1\"\n"
         ));
-        assert!(!mise.contains("\nzig = "));
+        assert!(mise.contains(
+            "# Managed by Acme. The cargo-dist integration requires zig.\nzig = \"0.17.1\"\n"
+        ));
         let dist: toml::Value =
             toml::from_str(std::str::from_utf8(&plan.after["dist-workspace.toml"]).unwrap())
                 .unwrap();
@@ -617,7 +619,7 @@ mod tool_dependency_tests {
         );
         let unhooked = settings(&default_versions);
         let mise = std::str::from_utf8(&unhooked.after["mise.toml"]).unwrap();
-        assert!(!mise.contains("cargo-zigbuild"));
+        assert!(!mise.contains("zig"));
         let dist: toml::Value =
             toml::from_str(std::str::from_utf8(&unhooked.after["dist-workspace.toml"]).unwrap())
                 .unwrap();

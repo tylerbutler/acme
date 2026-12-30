@@ -78,13 +78,13 @@ With `macos_builder = "zigbuild"`:
   are rejected in project config.
 - `modules/github-release-execution/module.toml` declares `zig = "=0.17.1"` and
   `cargo-zigbuild = "=0.25.1"`. They resolve only with zigbuild. With Mise toolchain
-  management enabled, Acme also manages `tools.cargo-zigbuild`, as in
-  [spec 0034](0034-exact-tool-dependencies.md#selection-and-conflicts). Zig installs
-  from the reviewed PyPI `ziglang` wheel with a pinned SHA-256 hash. A change of
-  the zig version needs a new reviewed hash in the renderer.
-- The pinned mise setup action installs prebuilt cargo-dist and cargo-zigbuild for
-  the integration check and this workflow. Each command names its exact version with
-  `mise exec TOOL@VERSION`, so it does not depend on the project's mise config.
+  management enabled, Acme also manages `tools.cargo-zigbuild` and `tools.zig`, as in
+  [spec 0034](0034-exact-tool-dependencies.md#selection-and-conflicts).
+- The pinned mise setup action installs prebuilt cargo-dist, cargo-zigbuild and Zig
+  for the integration check and this workflow. Each command names its exact versions
+  with `mise exec TOOL@VERSION`, so it does not depend on the project's mise config.
+  mise checks the Zig download against the Zig Software Foundation's minisign key.
+  This replaces the PyPI `ziglang` wheel and its hash in the renderer, by owner decision.
 - On `pull_request`, the build workflow plans with the pinned cargo-dist and
   cross-builds and packages only the macOS targets. It keeps the archives for
   three days and publishes nothing.

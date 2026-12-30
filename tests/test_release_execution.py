@@ -1350,10 +1350,11 @@ class ZigbuildTests(HandoffFixture):
                 with self.subTest(name=name + suffix):
                     text = (assets / (name + suffix)).read_text()
                     self.assertNotIn("cargo +stable install", text)
-                    installed = re.findall(r"install_args: (\S+)", text)
+                    self.assertNotIn("ziglang", text)
+                    installed = re.findall(r"install_args: (.+)", text)
                     self.assertTrue(installed)
-                    for tool in installed:
-                        self.assertIn(f"mise exec {tool} -- ", text)
+                    for tools in installed:
+                        self.assertIn(f"mise exec {tools} -- ", text)
 
     def test_dist_hook_settings_require_the_owned_build_workflow(self):
         path = self.root / "dist-workspace.toml"
