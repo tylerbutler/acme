@@ -57,6 +57,141 @@ controls it.
 This replaces the separate approvals for inference, schedule and writes in earlier
 versions of this spec.
 
+## Amendment: run the assessment with gh-aw
+
+*Merging this amendment authorizes the one task below.*
+
+Implementation issue: https://github.com/tylerbutler/acme/issues/455
+
+This module calls the Copilot CLI directly. No version of this spec gave a reason for
+that. The owner decided on 2026-12-30 that Acme workflows that use Copilot should in
+general be gh-aw workflows, as Intake and Build-cloud are.
+
+The first [hosted preview](https://github.com/tylerbutler/acme/actions/runs/52853060792)
+also failed. The model assessed 26 open issues, and one quote that did not match its
+source discarded the complete result. The run did not keep the rejected output, so
+nobody can tell which quote was wrong.
+
+This amendment makes two changes. It moves the assessment to gh-aw, and it limits a bad
+quote to its own issue. The bounded write set, freshness checks, journal, model and run
+limits do not change.
+
+### Workflow
+
+Acme keeps the parts that decide what the model sees and what gets written. gh-aw runs
+the model between them.
+
+| Job | Owner | Work | GitHub access |
+| --- | --- | --- | --- |
+| Capture | Acme | Capture the evidence, write the files and record their digest as a job output | Read |
+| Agent | gh-aw | Read the files and submit one assessment | Contents read, not given to the agent |
+| Detection | gh-aw | Check the agent's output for threats | Contents read |
+| Check | Acme | Save and validate the assessment, then preview it | Read |
+| Apply | Acme | Reread the evidence and write bounded repairs, only if `apply` is selected or the run is scheduled | Issues write |
+
+- Build the workflow from a bundled gh-aw source, like the other agent modules. Declare
+  `gh-aw = "=1.4.8"` in the module manifest. A project then needs `acme compile` before
+  `acme sync`, even if this is its only agent module.
+- Install `.github/workflows/issue-management.md` and `issue-management.lock.yml`. Remove
+  an unmodified `issue-management.yml` through the normal ownership rules.
+- Keep the module's settings, their defaults and the default secret name. Existing
+  configs stay valid. The engine and model stay fixed.
+- Use `gpt-6-luna` for the agent and for detection, with model fallback off. Keep the
+  5,000-credit limit for the agent. Limit detection to 400 credits.
+- Detection must pass before Check or Apply starts. A detection failure ends the run.
+- Turn off every gh-aw feature that creates issues or comments, including failure
+  reports. The journal and the report issue stay the only written output.
+- Give the signing key only to Apply. Apply downloads the evidence that Capture uploaded,
+  not a copy from the agent job, and compares it with Capture's recorded digest.
+- Keep the maintainer check, the default-branch restriction, the same-attempt check and
+  the one-run-at-a-time group. The group covers the whole run.
+- Acme adds no repository variables. The compiled file reads gh-aw's own optional
+  `GH_AW_*` variables, as the other agent workflows do.
+
+### Agent limits
+
+The agent can use only `view`, `grep` and `glob`, plus one tool that submits the
+assessment. It gets no shell, file writes, GitHub tools, web access or allowed network
+domains. gh-aw's proxy holds the inference token outside the agent's container. Today the
+Copilot process has that token in its own environment.
+
+**Tradeoff:** the CLI currently can read only the evidence directory. Under gh-aw it can
+also read the workspace and gh-aw's working directory, and the container can see other
+runner files. Accept this because the container has no credentials and no open network
+access. Do not put a credential or the signing key in a file that the agent job can read.
+
+Before the rest of the work, prove these limits with the compiled command, the pinned CLI
+and a local fake model server. If the CLI offers any other tool, or a shell or write call
+succeeds, stop and report it. Do not relax the limits.
+
+### Evidence and submission
+
+gh-aw builds the prompt before Capture runs. Put the task and the trusted rules for the
+agent in the prompt. Put the instructions, the index and each open issue in evidence
+files, and name the file that lists the issues to assess. Apply the current 360,000-byte
+selection limit to the instructions, the index and the selected issue files together.
+
+The agent submits the assessment once, as one JSON string of at most 1,000,000 characters.
+
+### Rejected issue results
+
+Check saves the raw submission as a run artifact before it validates anything. It then
+decides as follows:
+
+| Problem | Result |
+| --- | --- |
+| No submission, more than one submission, or invalid JSON | The run fails |
+| Wrong repository, inventory digest or policy revision, or changed evidence | The run fails |
+| An operation kind, target or label that is not allowed | The run fails |
+| A wrong quote, an uncaptured source, a missing or invalid field, or a repeated result for one issue | Reject that issue |
+| An operation that its issue's assessment does not support | Reject that issue |
+| No result for an issue that was in scope | Report that issue as unassessed |
+
+- To reject an issue, drop its assessment and every operation and finding about it. Do
+  not repair the result, match quotes loosely or ask the model again.
+- List each rejected issue in the summary and `report.json`, with the reason and, for a
+  quote, its text and source URL.
+- A rejected issue does not change or resolve a finding that an earlier run published.
+- A run with a rejected or unassessed issue is `incomplete`. Repairs for the other issues
+  can still be applied. If every issue is rejected, the run is `failed`.
+
+### Existing journals
+
+The workflow file name is part of each journal record. New records use the new file.
+Accept a correctly signed record from the previous `issue-management.yml` file as history,
+after the same run checks. Do not accept a new run from that file.
+
+### Task
+
+One PR for the implementation issue delivers this amendment:
+
+- Update the workflow source, the Python stages, the module manifest, rendering, doctor
+  and their tests, and the affected guidance in `README.md` and `AGENTS.md`.
+- Update the sentence in [spec 0035](0035-factory-config-v1.md) that says this module does
+  not use the gh-aw compiler, and the
+  [installation notes](#workflow-installation-and-qualification-193) in this spec.
+- Add a **Breaking** changelog entry. It tells users to run `acme compile`, and to start
+  the workflow by its new file name.
+
+Checks:
+
+1. The compiled workflow gives issue write access only to Apply and to gh-aw's activation
+   job. That job runs before the model and has no step that writes issues. A preview skips
+   Apply.
+2. Runtime tests cover each row of the table above, with the raw submission kept.
+3. A two-issue fixture with one wrong quote applies the repair for the other issue only.
+4. Journal tests accept old signed records and reject a forged one and a new run from the
+   old file.
+5. The fake-model check in [Agent limits](#agent-limits) passes.
+
+**Evidence so far:** a throwaway workflow with this job order compiled with gh-aw v1.4.8.
+Its output had an empty network allowlist, kept `COPILOT_GITHUB_TOKEN` out of the agent's
+container, and passed the tool list to the CLI. It did not run, so the tool limits,
+detection's behavior on this evidence and the submission size are not proven.
+
+This amendment does not check quotes while the agent runs. Consider that only if previews
+reject many issues.
+
 ## Goal and basis
 
 Use a scheduled reasoning agent to find open issues with wrong labels, wrong
@@ -162,10 +297,9 @@ inference_token_secret = "GH_PAT"
 - Reject `ACME_ISSUE_JOURNAL_KEY`. The signing key must never reach the model step.
 - The setting has no `engine` table, because this module fixes its engine and model.
 
-The rendered workflow gives the selected secret only to the assessment step, as
-`COPILOT_GITHUB_TOKEN`. The capture, preview and apply steps keep using the
-repository `GITHUB_TOKEN`. The assessment step still runs the pinned CLI with no
-built-in MCP servers and only the [local lookup tools](#evidence-files-and-lookup).
+The rendered workflow gives the selected secret only to gh-aw, as
+`COPILOT_GITHUB_TOKEN`. The capture, check and apply jobs use the repository
+`GITHUB_TOKEN`. The agent has only the tools in [Agent limits](#agent-limits).
 
 Read-only doctor checks that the selected secret name exists. It reports
 `UNVERIFIED` when it cannot read the secret names. It cannot check the token's
@@ -222,22 +356,24 @@ Use the CLI's `default` context tier, and pass it explicitly. Never use the
 Confirm it before the first preview run. The CLI starts to compact a conversation at
 about 80% of the tier's size.
 
-Limit the prompt to 360,000 bytes. At three bytes for each token, that is about
-120,000 tokens, and leaves the rest for lookups and the response.
+Limit the prompt and the files that the agent must read to 360,000 bytes together. At
+three bytes for each token, that is about 120,000 tokens, and leaves the rest for
+lookups and the response.
 
-**Prompt**
+**Prompt and required files**
 
-The prompt contains the task, the trusted instructions, the full text and comments of
-the open issues, and an index of all other evidence. The index gives each closed
+The prompt contains the task. The files that the agent must read contain the trusted
+instructions, the full text and comments of the open issues, and an index of all other
+evidence. See [Evidence and submission](#evidence-and-submission). The index gives each closed
 issue's title, state and labels, each spec's path and title, each PR's title and
 state, and the evidence file for each item. It contains no spec text. Leave the
-executor's signed journal records in the report issue out of the prompt. They are
+executor's signed journal records in the report issue out of these files. They are
 executor data, not discussion, and they grow with each run.
 
-If the prompt is too large, first move the index to evidence files and tell the model
-where to search. If it is still too large, include the most recently updated issues
-that fit. The report lists every open issue that this run did not assess, and such a
-run is `incomplete`.
+If the total is too large, first tell the agent to search the index instead of reading
+all of it. If it is still too large, select the most recently updated issues that fit.
+The report lists every open issue that this run did not assess, and such a run is
+`incomplete`.
 
 A manual run can select a label. It then assesses only open issues with that label,
 under the same limit.
@@ -246,11 +382,10 @@ under the same limit.
 
 - Write the evidence as plain files in a new directory that contains nothing else.
   Use generated file names, not names from issue or PR text.
-- Run the pinned CLI in that directory with only its `view`, `grep` and `glob`
-  tools. Deny file access outside the directory, including the temporary directory.
-  Provide no shell, write, network, MCP or agent tools, and no live GitHub access.
-- Make the files read-only and check their digests after the model exits. A change
-  fails the run.
+- Give the agent only the tools in [Agent limits](#agent-limits), and no live GitHub
+  access.
+- Make the files read-only. Later jobs use the evidence that Capture uploaded and check
+  it against Capture's digest. A difference fails the run.
 - Lookups can still fill the context, and compaction can lose exact wording. Check
   every quote against the captured bytes.
 
@@ -259,9 +394,10 @@ cannot change which files, tools or targets are available.
 
 **Assessment**
 
-- Assess every open issue in the prompt, and nothing else. Use closed issues, specs
+- Assess every selected open issue, and nothing else. Use closed issues, specs
   and PRs only as evidence about those issues.
-- A quote must match the captured file. Removing `needs-spec` because a spec covers the
+- A quote must match the captured file, or that issue's result is
+  [rejected](#rejected-issue-results). Removing `needs-spec` because a spec covers the
   issue needs a quote from that default-branch spec.
 - If the model did not open the evidence for a claim, or the capture does not contain
   it, the result is `unverified`, never absence.
@@ -272,20 +408,20 @@ cannot change which files, tools or targets are available.
    limits. Fixtures at each limit, and one above it, show the stop before inference.
 2. A fixture with too many open issues for one prompt keeps to the limit and reports
    each issue that it did not assess. A label run assesses only matching issues.
-3. A stub CLI confirms the exact tool and directory arguments and the `default` tier.
-   Paths outside the evidence directory are not offered.
-4. Changed evidence files, wrong quotes and hostile issue text or file names fail
-   validation or have no effect on the arguments and evidence paths.
+3. The compiled workflow has the exact tool arguments and the `default` tier.
+4. Changed evidence files fail the run. A wrong quote rejects its issue. Hostile issue
+   text or file names have no effect on the arguments and evidence paths.
 5. A proposal to create an issue fails validation. The other write rules, freshness
    checks and journal behavior do not change.
 
-The offline checks use a stub CLI, so they do not prove that the CLI enforces its tool
-and path limits. The real v1.0.115 binary was also run once with the workflow's exact
-command, a local fake model server and a fake token. It offered the model only `view`,
-`rg` (its name for `grep`) and `glob`, read the evidence files, and refused the usage
-file, its home directory, `/etc/passwd` and a shell call. That run did not use GitHub
-authentication or GPT-6 Luna. Confirm the limits again in the first reviewed preview
-run, before writes are turned on.
+The checks above do not prove that the CLI enforces its tool limits; the fake-model
+check in [Agent limits](#agent-limits) does. Before the gh-aw amendment, the real
+v1.0.115 binary was run once with the direct workflow's exact command, a local fake
+model server and a fake token. It offered the model only `view`, `rg` (its name for
+`grep`) and `glob`, read the evidence files, and refused the usage file, its home
+directory, `/etc/passwd` and a shell call. That run did not use GitHub authentication or
+GPT-6 Luna. Confirm the limits again in the first reviewed preview run, before writes
+are turned on.
 
 ### Decision evidence
 
