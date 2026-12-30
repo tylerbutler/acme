@@ -40,6 +40,10 @@ check-release-snapshot:
 check-installed-factory:
     python3 scripts/check-installed-factory.py
 
+# Publishes a dev prerelease of origin/main and opens its adoption PR. Owner request only.
+trial:
+    python3 scripts/trial-acme.py
+
 update-action-pins *args:
     python3 scripts/update-action-pins.py {{args}}
 
