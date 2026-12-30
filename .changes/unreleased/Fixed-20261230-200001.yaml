@@ -1,0 +1,3 @@
+kind: Fixed
+body: When cargo-dist's generated workflow is stale, `acme sync` now names the `dist-workspace.toml` settings to add before you regenerate it.
+time: 2026-12-30T20:00:01.000000000Z

@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import subprocess
 import tomllib
 import unittest
@@ -1215,7 +1216,21 @@ if __name__ == "__main__":
     unittest.main()
 
 
-MACH_O = b"\xcf\xfa\xed\xfe" + b"\x00" * 60
+def mach_o(*commands):
+    """Return a 64-bit Mach-O header with the load commands."""
+    data = b"".join(struct.pack("<2I", kind, 8 + len(body)) + body for kind, body in commands)
+    return struct.pack("<8I", 0xFEEDFACF, 0, 0, 2, len(commands), len(data), 0, 0) + data
+
+
+def build_version(major, minor, platform=1):
+    return 0x32, struct.pack("<4I", platform, major << 16 | minor << 8, 0, 0)
+
+
+def version_min(major, minor):
+    return 0x24, struct.pack("<2I", major << 16 | minor << 8, 0)
+
+
+MACH_O = mach_o((0x19, b"\x00" * 64), build_version(11, 0))
 
 
 def zigbuild_plan():
@@ -1291,6 +1306,41 @@ class ZigbuildTests(HandoffFixture):
                 release.package_zigbuild(zigbuild_plan(), "x86_64-apple-darwin", "bin", "out")
             with self.assertRaisesRegex(release.ReleaseError, "unsupported zigbuild target"):
                 release.package_zigbuild(zigbuild_plan(), "x86_64-unknown-linux-gnu", "bin", "out")
+
+    def test_package_rejects_a_newer_or_unknown_minimum_macos_version(self):
+        binaries = self.root / "bin"
+        binaries.mkdir()
+        arm, intel = "aarch64-apple-darwin", "x86_64-apple-darwin"
+        cases = (
+            (arm, mach_o(build_version(11, 0)), None),
+            (intel, mach_o(build_version(10, 12)), None),
+            (intel, mach_o(version_min(10, 12)), None),
+            (arm, mach_o(build_version(15, 0)), "needs macOS 15.0.*allows 11.0"),
+            (arm, mach_o(build_version(11, 1)), "needs macOS 11.1"),
+            (intel, mach_o(version_min(10, 13)), "needs macOS 10.13.*allows 10.12"),
+            (intel, mach_o(build_version(10, 12), build_version(15, 0)), "needs macOS 15.0"),
+            (arm, mach_o(), "no minimum macOS version"),
+            (arm, mach_o(build_version(11, 0, platform=2)), "no minimum macOS version"),
+            (arm, mach_o(build_version(11, 0))[:-4], "invalid Mach-O load commands"),
+            (arm, mach_o((0x32, b"")), "invalid Mach-O load commands"),
+            (arm, struct.pack("<10I", 0xFEEDFACF, 0, 0, 2, 9, 8, 0, 0, 0x32, 0), "invalid Mach-O load commands"),
+        )
+        for target, data, message in cases:
+            with self.subTest(target=target, message=message), chdir(self.root):
+                (binaries / "tool").write_bytes(data)
+                if message is None:
+                    release.package_zigbuild(zigbuild_plan(), target, "bin", "out")
+                else:
+                    with self.assertRaisesRegex(release.ReleaseError, message):
+                        release.package_zigbuild(zigbuild_plan(), target, "bin", "out")
+
+    def test_build_workflow_sets_the_minimum_macos_versions_that_packaging_allows(self):
+        assets = Path(release.__file__).parent
+        for name in ("acme-release-build.yml", "acme-release-build.yml.tmpl"):
+            text = (assets / name).read_text()
+            for target, version in release.MACOS_MINIMUM.items():
+                self.assertIn(f"matrix.target == '{target}' && '{version[0]}.{version[1]}'", text)
+            self.assertIn("MACOSX_DEPLOYMENT_TARGET: ", text)
 
     def test_dist_hook_settings_require_the_owned_build_workflow(self):
         path = self.root / "dist-workspace.toml"

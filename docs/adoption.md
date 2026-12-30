@@ -682,9 +682,25 @@ With `macos_builder = "zigbuild"` in `[acme.modules.release.cargo_dist]`, Acme
 also owns `.github/workflows/acme-release-build.yml` and manages
 `build-local-artifacts` and `local-artifacts-jobs` in `dist-workspace.toml`.
 That job cross-builds the macOS targets on Linux with cargo-zigbuild and runs
-`dist build` for the other targets. Run `acme sync`, then regenerate
-`release.yml` with the pinned `dist generate --mode ci`. Cargo-dist still
-uploads every asset.
+`dist build` for the other targets. The binaries support macOS 11.0 (Apple
+silicon) and 10.12 (Intel) or later, and packaging fails if a binary needs a
+newer version. Cargo-dist still uploads every asset.
+
+To turn on zigbuild in a project that already has `release.yml`:
+
+1. Set `macos_builder = "zigbuild"` in the factory config.
+2. Add these settings to the `[dist]` table of `dist-workspace.toml`:
+
+   ```toml
+   build-local-artifacts = false
+   local-artifacts-jobs = ["./acme-release-build"]
+   ```
+
+3. Regenerate `release.yml` with the pinned `dist generate --mode ci`.
+4. Run `acme sync`. It takes over the two settings and adds the build workflow.
+
+If you run `sync` before step 2, it writes no files and its error names the settings.
+
 Render and sync do not generate or reconcile cargo-dist's publisher. Disabling Acme
 does not disable cargo-dist's publisher. Use the same render/check/review/sync
 flow as above for Acme integration assets.

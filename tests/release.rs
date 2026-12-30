@@ -1586,6 +1586,57 @@ fn failed_or_wrong_version_external_checker_does_not_accept_new_bytes() {
 }
 
 #[test]
+fn failed_generation_check_names_the_settings_to_add_first() {
+    struct StaleWorkflow;
+    impl acme::external::ExternalToolRunner for StaleWorkflow {
+        fn run(&self, _: &Path, _: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
+            if arguments == ["--version"] {
+                return Ok(b"cargo-dist 0.34.0".to_vec());
+            }
+            Err("generated files are stale".into())
+        }
+    }
+    let project = Project::new();
+    sync_repository(&config(), &project.0, false).unwrap();
+    let dist = fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap();
+    let stale = |config: &FactoryConfig| {
+        sync_repository_with_tools(config, &project.0, false, None, &StaleWorkflow)
+            .unwrap_err()
+            .to_string()
+    };
+    let hint = "set these values in the [dist] table of dist-workspace.toml";
+    project.write(".github/workflows/release.yml", "changed\n");
+    let error = stale(&config());
+    assert!(!error.contains(hint), "{error}");
+
+    let mut document =
+        toml::to_string(&std::collections::BTreeMap::from([("acme", config())])).unwrap();
+    document.push_str("\n[acme.modules.release.cargo_dist]\nmacos_builder = \"zigbuild\"\n");
+    let zigbuild = FactoryConfig::from_toml(&document).unwrap();
+    let error = stale(&zigbuild);
+    let settings =
+        "build-local-artifacts = false\nlocal-artifacts-jobs = [\"./acme-release-build\"]\n";
+    assert!(error.contains(hint) && error.contains(settings), "{error}");
+    assert!(!error.contains("\ncargo-dist-version = "), "{error}");
+    assert_eq!(
+        fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap(),
+        dist
+    );
+
+    // The printed settings are enough for the next sync.
+    project.write(
+        "dist-workspace.toml",
+        &dist.replace("[dist]\n", &format!("[dist]\n{settings}")),
+    );
+    sync_repository(&zigbuild, &project.0, false).unwrap();
+    assert!(
+        sync_repository(&zigbuild, &project.0, true)
+            .unwrap()
+            .is_clean()
+    );
+}
+
+#[test]
 fn malformed_external_records_are_not_overwritten_by_sync() {
     let project = Project::new();
     let config = config();
