@@ -263,6 +263,9 @@ pub enum TemplateInputs {
     IssueFormPolicy {
         blank_issues_enabled: bool,
     },
+    SpecHandoff {
+        repository: String,
+    },
     IssueManagement {
         repository: String,
         config: crate::config::IssueManagementConfig,
@@ -808,6 +811,11 @@ fn module_enabled(
             "enabled-issue-management",
             config.modules.issue_management_enabled(),
         ),
+        "spec-handoff" => (
+            ConfigBinding::ModuleSection("modules.spec_handoff"),
+            "enabled-spec-handoff",
+            config.modules.spec_handoff.enabled(),
+        ),
         "ruleset" => (
             ConfigBinding::HumanMerge,
             "human-merge",
@@ -850,7 +858,7 @@ fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanErro
     {
         module.validate().map_err(RenderPlanError)?;
     }
-    if config.modules.release.enabled() || config.modules.issue_management_enabled() {
+    if config.modules.release.enabled() || config.modules.issue_automation_enabled() {
         let valid_segment = |segment: &str| {
             !segment.is_empty()
                 && !matches!(segment, "." | "..")
@@ -975,6 +983,9 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         .then(|| modules.release.release_label())
         .flatten();
     match path {
+        ".github/workflows/acme-spec-handoff.yml" => TemplateInputs::SpecHandoff {
+            repository: config.repository.clone(),
+        },
         ".github/workflows/issue-management.yml"
         | ".github/acme/issue_management/settings.json" => TemplateInputs::IssueManagement {
             repository: config.repository.clone(),

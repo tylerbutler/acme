@@ -321,6 +321,34 @@ fn independent_config(labels: bool, forms: bool) -> FactoryConfig {
 }
 
 #[test]
+fn spec_handoff_doctor_reports_drift_without_writes() {
+    let mut config = independent_config(false, false);
+    config.modules.spec_handoff = serde_json::from_value(json!({"enabled": true})).unwrap();
+    let root = temporary_root();
+    fs::create_dir(&root).unwrap();
+    acme::render::sync_repository(&config, &root, false).unwrap();
+    let github = FakeGitHub::matching();
+    let clean = run_doctor(&config, &root, &github);
+    assert!(clean.is_success(), "{clean}");
+    assert!(!github.calls.borrow().iter().any(|call| call == SECRETS));
+    for path in [
+        ".github/acme/spec-handoff.py",
+        ".github/workflows/acme-spec-handoff.yml",
+    ] {
+        let approved = fs::read(root.join(path)).unwrap();
+        fs::write(root.join(path), "edited").unwrap();
+        let drift = run_doctor(&config, &root, &github);
+        assert!(!drift.is_success(), "{path}: {drift}");
+        assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "edited");
+        fs::write(root.join(path), approved).unwrap();
+    }
+    let fix = run_doctor_fix(&config, &root, &github, None);
+    assert!(fix.to_string().contains("spec_handoff"), "{fix}");
+    assert!(github.writes.borrow().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn issue_management_doctor_compares_rendered_repository_settings() {
     let config = independent_config(false, false);
     let input = format!(

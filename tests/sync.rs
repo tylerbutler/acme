@@ -490,7 +490,7 @@ fn previous_owned_forms_update_only_when_recorded_bytes_are_unchanged() {
         ),
         (
             ".github/ISSUE_TEMPLATE/spec-request.yml",
-            include_str!("../.github/ISSUE_TEMPLATE/spec-request.yml"),
+            include_str!("../modules/issue-forms/assets/spec-request.yml"),
             "Define one task for a human-approved spec. Use Tracking issue to coordinate multiple tasks.",
             "Define a bounded task for a human-approved spec.",
         ),

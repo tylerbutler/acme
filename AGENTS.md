@@ -185,7 +185,9 @@ Human merge of a spec authorizes implementation of the bounded tasks that the
 spec defines. A `task` issue that links the merged spec and stays inside that
 scope needs no further owner approval. Issues track that work. Any agent may
 open those issues and start them through the merged-spec route under
-"Build routes". Before opening an issue, check that no open issue already
+"Build routes". If a spec has an `Implementation handoff` section and the project
+has adopted the `spec_handoff` module, let the workflow open the issue. Open it by
+hand only after a maintainer reconciles a failed handoff. Before opening an issue, check that no open issue already
 covers that task. Each issue names the spec section or phase that it
 implements. A spec that does not define bounded tasks authorizes none;
 report it instead. Superseded or historical sections authorize nothing.
@@ -425,6 +427,15 @@ Keep issues short. Standing rules in this file always apply; do not repeat them.
 - Non-goals: only the exclusions specific to this issue.
 - Link prerequisite issues, and link a governing spec when one applies. Do not
   copy spec text into the issue.
+
+Keep spec authoring and implementation in separate `task` issues. The spec PR closes
+only the authoring issue. The implementation PR closes only the implementation issue,
+and links the authoring issue and spec PR without closing keywords. To have the
+workflow open the implementation issue, add the
+[`Implementation handoff` section](README.md#spec-handoff) to the spec. The source issue
+and that section identify the approved work before the issue has a number. The
+generated issue, its number and its marker add no scope or approval. An assigning
+agent still does the dispatch-time checks.
 
 When linking a spec, use a full GitHub file URL:
 `https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md`.

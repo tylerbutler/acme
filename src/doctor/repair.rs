@@ -172,6 +172,11 @@ fn unsupported_fix_reason(config: &FactoryConfig) -> Option<&'static str> {
             "doctor --fix does not support enabled issue_management; run read-only acme doctor.",
         );
     }
+    if config.modules.spec_handoff.enabled() {
+        return Some(
+            "doctor --fix does not support enabled spec_handoff; run read-only acme doctor.",
+        );
+    }
     if config.modules.release.enabled() {
         return Some(
             "doctor --fix does not support enabled release execution; run read-only acme doctor and apply reviewed settings changes manually.",

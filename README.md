@@ -147,6 +147,7 @@ independent, and Merge consumes CI's declared checks.
 | Issue intake | `intake`: bundled Copilot `gh-aw` workflow | `.github/workflows/intake.{md,lock.yml}`. Declares its labels; does not require forms. |
 | Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`; optional module-local chooser policy. Declares its static labels. |
 | Issue management | Optional `issue_management` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
+| Spec handoff | Optional `spec_handoff` | `.github/workflows/acme-spec-handoff.yml` and `.github/acme/spec-handoff.py`. See [setup](#spec-handoff). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Review and merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
 | Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). Trellis generates its own workflows; Acme owns none ([spec 0032](docs/specs/0032-trellis-release-execution.md)). |
@@ -189,6 +190,61 @@ issues that have it. If the open issues do not fit in one prompt, the report lis
 issues that the run did not assess and the run is `incomplete`. Preview makes no issue writes but
 uses paid inference. The owner must approve each [operational gate](docs/specs/0023-scheduled-issue-management.md#workflow-installation-and-qualification-193)
 before use. The Rust CLI never runs Copilot.
+
+### Spec handoff
+
+This optional module opens one implementation issue when a person merges a spec that
+asks for it. It uses no model and no stored secret.
+
+```toml
+[acme.modules.spec_handoff]
+enabled = true
+```
+
+The workflow starts to work after you merge the synced files. A spec opts in with this
+section:
+
+```markdown
+## Implementation handoff
+
+- Source issue: https://github.com/OWNER/REPO/issues/7
+- Implementation readiness: implementation-ready
+- Implementation title: Add the export command
+
+### Goal
+
+Let users export their data as JSON.
+
+### Acceptance scenarios
+
+1. The command writes valid JSON.
+2. An empty project gives an empty list.
+3. A failed write returns an error.
+
+### Non-goals
+
+Other formats.
+
+### Prerequisites
+
+- https://github.com/OWNER/REPO/issues/5
+- Manual evidence: The owner approves the sample output.
+```
+
+- Use exactly these fields and headings, and three to five scenarios.
+- Prerequisites are `None`, or a list. Each entry has one full issue or PR link, or starts
+  with `Manual evidence:` or `Paused:`.
+- The spec PR must close only the source issue, which needs the `task` label.
+- After adoption, run `python3 .github/acme/spec-handoff.py check --repository OWNER/REPO
+  docs/specs/NAME.md` to check the format before the merge.
+
+The new issue has no assignee. It gets `blocked` if a prerequisite is open, cannot be
+checked or needs a person. A comment on the source issue records the result.
+
+If a run fails, its summary gives the reason and the recovery step. To repeat a handoff, a
+maintainer runs the workflow by hand with the spec PR number. The workflow does not repeat
+a creation request with an unknown result. In that case, the maintainer gives the issue to
+use, or evidence that no issue exists. See [spec 0022](docs/specs/0022-spec-implementation-issue-lifecycle.md).
 
 ## Shared factory configuration
 

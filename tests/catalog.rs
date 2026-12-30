@@ -38,6 +38,11 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             "enabled-issue-management",
             ConfigBinding::ModuleSection("modules.issue_management"),
         ),
+        (
+            "spec-handoff",
+            "enabled-spec-handoff",
+            ConfigBinding::ModuleSection("modules.spec_handoff"),
+        ),
     ];
 
     assert_eq!(modules.len(), expected.len());
@@ -54,6 +59,7 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
                 "modules.toolchain" => assert!(config.modules.toolchain.enabled()),
                 "modules.issue_forms" => assert!(config.modules.issue_forms_enabled()),
                 "modules.issue_management" => assert!(!config.modules.issue_management_enabled()),
+                "modules.spec_handoff" => assert!(!config.modules.spec_handoff.enabled()),
                 "modules.release" => assert!(config.modules.release.enabled()),
                 "modules.release_intent" => {
                     assert!(config.modules.release_intent.as_ref().unwrap().enabled);
@@ -103,7 +109,7 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         ),
         (
             ".github/ISSUE_TEMPLATE/spec-request.yml",
-            include_bytes!("../.github/ISSUE_TEMPLATE/spec-request.yml").as_slice(),
+            include_bytes!("../modules/issue-forms/assets/spec-request.yml").as_slice(),
         ),
         (
             ".github/ISSUE_TEMPLATE/tracking.yml",
@@ -149,6 +155,14 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
             ".github/workflows/release-intent.yml",
             include_bytes!("../modules/release-intent/assets/release-intent-changie.yml.tmpl")
                 .as_slice(),
+        ),
+        (
+            ".github/workflows/acme-spec-handoff.yml",
+            include_bytes!("../modules/spec-handoff/assets/workflow.yml.tmpl").as_slice(),
+        ),
+        (
+            ".github/acme/spec-handoff.py",
+            include_bytes!("../modules/spec-handoff/assets/spec-handoff.py").as_slice(),
         ),
     ];
     let modules = builtin_modules();

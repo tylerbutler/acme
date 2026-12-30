@@ -167,6 +167,81 @@ fn retired_release_label_override_is_rejected() {
 }
 
 #[test]
+fn spec_handoff_is_opt_in_and_owns_only_its_files() {
+    use acme::render::sync_repository;
+
+    let mut doc = base_document();
+    doc["acme"]["modules"]["ci"]["enabled"] = false.into();
+    doc["acme"]["modules"]["merge"]["enabled"] = false.into();
+    let parse =
+        |doc: &toml::Value| FactoryConfig::from_toml(&toml::to_string(doc).unwrap()).unwrap();
+    let set = |doc: &mut toml::Value, enabled: bool| {
+        insert_key(
+            &mut doc["acme"]["modules"],
+            "spec_handoff",
+            toml::Value::Table(std::iter::once(("enabled".to_owned(), enabled.into())).collect()),
+        );
+    };
+    let omitted = parse(&doc);
+    set(&mut doc, false);
+    assert_eq!(
+        build_render_plan(&omitted).unwrap(),
+        build_render_plan(&parse(&doc)).unwrap()
+    );
+
+    for repository in ["example/first", "other/second"] {
+        doc["acme"]["repository"] = repository.into();
+        set(&mut doc, true);
+        let config = parse(&doc);
+        let paths = build_render_plan(&config)
+            .unwrap()
+            .outputs
+            .iter()
+            .map(|output| output.path)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paths,
+            [
+                ".github/acme/spec-handoff.py",
+                ".github/labels.yml",
+                ".github/workflows/acme-spec-handoff.yml",
+            ]
+        );
+
+        let root = TempDir::new("spec-handoff");
+        sync_repository(&config, &root.0, false).unwrap();
+        assert!(sync_repository(&config, &root.0, true).unwrap().is_clean());
+        let workflow = root.0.join(".github/workflows/acme-spec-handoff.yml");
+        let helper = root.0.join(".github/acme/spec-handoff.py");
+        let yaml = fs::read_to_string(&workflow).unwrap();
+        assert!(yaml.contains(&format!("ACME_REPOSITORY: '{repository}'")));
+        assert!(yaml.contains(&format!("github.repository == '{repository}'")));
+        assert!(!yaml.contains("@@") && !yaml.contains("tylerbutler"));
+        let labels: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.0.join(".github/labels.yml")).unwrap()).unwrap();
+        let names = labels
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|label| label["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["blocked", "task"]);
+
+        let approved = fs::read(&helper).unwrap();
+        fs::write(&helper, "edited").unwrap();
+        assert!(sync_repository(&config, &root.0, false).is_err());
+        assert_eq!(fs::read_to_string(&helper).unwrap(), "edited");
+        fs::write(&helper, approved).unwrap();
+
+        fs::write(root.0.join(".github/acme/unrelated"), "keep").unwrap();
+        set(&mut doc, false);
+        sync_repository(&parse(&doc), &root.0, false).unwrap();
+        assert!(!workflow.exists() && !helper.exists());
+        assert!(root.0.join(".github/acme/unrelated").exists());
+    }
+}
+
+#[test]
 fn issue_management_is_opt_in_and_scoped_to_each_repository() {
     use acme::render::sync_repository;
 

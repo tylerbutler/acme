@@ -1,0 +1,19 @@
+name = "spec-handoff"
+needs = []
+provides = ["spec-handoff"]
+gate = "enabled-spec-handoff"
+
+[map]
+input = "Merged spec PR"
+output = "Implementation issue"
+trigger = "Human merges a spec PR that has an implementation handoff"
+
+[[labels]]
+name = "task"
+color = "C5DEF5"
+description = "One work item; not build approval"
+
+[[labels]]
+name = "blocked"
+color = "B60205"
+description = "A human decision or prerequisite is missing"

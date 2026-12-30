@@ -636,6 +636,9 @@ fn output_substitutions(
             Ok(vec![("DIST_VERSION", tool_version(output, "cargo-dist")?)])
         }
         TemplateInputs::ReleaseBuild => release_build_substitutions(output),
+        TemplateInputs::SpecHandoff { repository } => {
+            Ok(vec![("HANDOFF_REPOSITORY", repository.clone())])
+        }
         TemplateInputs::IssueManagement { repository, config } => {
             let schedule = config.schedule.as_ref().map_or_else(String::new, |s| {
                 format!(
