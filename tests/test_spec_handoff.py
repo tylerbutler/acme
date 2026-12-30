@@ -33,39 +33,12 @@ BOT = {"login": "github-actions[bot]", "type": "Bot"}
 HUMAN = {"login": "owner", "type": "User"}
 
 
-def spec_text(source=7, prerequisites="None", readiness="implementation-ready",
-              scenarios=("One result.", "Two results.", "Three results."), extra=""):
-    checks = "\n".join(f"{i}. {text}" for i, text in enumerate(scenarios, 1))
-    return f"""# Demo
+def spec_text(prerequisites=None):
+    section = f"## Prerequisites\n\n{prerequisites}\n\n" if prerequisites is not None else ""
+    return f"# Demo command\n\nContext.\n\n{section}## Acceptance scenarios\n\n1. One result.\n"
 
-Context.
 
-## Implementation handoff
-
-- Source issue: {URL}/issues/{source}
-- Implementation readiness: {readiness}
-- Implementation title: Build the demo
-{extra}
-### Goal
-
-Deliver the demo command.
-
-### Acceptance scenarios
-
-{checks}
-
-### Non-goals
-
-Publishing.
-
-### Prerequisites
-
-{prerequisites}
-
-## Later section
-
-Not part of the handoff.
-"""
+AUTHORING = "### Task type\n\nTask type: spec-authoring\n\n### Goal\n\nWrite it.\n"
 
 
 class FakeGitHub:
@@ -93,7 +66,7 @@ class FakeGitHub:
         self.failures = []
         self.next = 100
         self.issue(7, "Write the demo spec", labels=["task", "needs-spec"], state="closed",
-                   state_reason="completed", user=HUMAN)
+                   state_reason="completed", user=HUMAN, body=AUTHORING)
 
     def issue(self, number, title="Work", labels=(), state="open", state_reason=None,
               body="", user=HUMAN, **fields):
@@ -130,7 +103,7 @@ class FakeGitHub:
         if path == "graphql":
             nodes = self.closing[data["variables"]["number"]]
             return {"data": {"repository": {"pullRequest": {"closingIssuesReferences": {
-                "totalCount": len(nodes), "nodes": nodes[:2]}}}}}
+                "totalCount": len(nodes), "nodes": nodes[:50]}}}}}
         root = f"repos/{REPO}"
         if path == root:
             return {"id": 5, "full_name": REPO, "default_branch": "main"}
@@ -214,16 +187,15 @@ class HandoffTest(unittest.TestCase):
         result = self.go(github)
         self.assertEqual(len(github.created()), 1)
         request = github.created()[0]
-        self.assertEqual(request["title"], "Build the demo")
+        self.assertEqual(request["title"], "Implement: Demo command")
         self.assertEqual(request["labels"], ["task"])
         self.assertEqual(set(request), {"title", "body", "labels"})
-        for text in ("Deliver the demo command.", "3. Three results.", "Publishing.",
+        for text in ("## Goal", "## Acceptance scenarios", "## Non-goals",
                      f"Source issue: {URL}/issues/7", f"Spec: {URL}/blob/main/{SPEC}",
                      f"Spec PR: {URL}/pull/20", f"{URL}/blob/{MERGE}/{SPEC}", MERGE, RUN,
-                     "[owner](https://github.com/owner)", "Prerequisites: none.",
+                     "[owner](https://github.com/owner)", "lists no prerequisites",
                      "<!-- acme-spec-implementation:example/project#7 -->"):
             self.assertIn(text, request["body"])
-        self.assertNotIn("Not part of the handoff", request["body"])
         self.assertNotRegex(request["body"], r"(?i)\bcloses\b")
         receipt = self.receipt(github)
         self.assertEqual((receipt["state"], receipt["issue"]), ("created", 102))
@@ -251,17 +223,23 @@ class HandoffTest(unittest.TestCase):
 
     def test_blocked_label_needs_a_recorded_reason(self):
         cases = [
+            (None, None),
             ("None", None),
+            ("", None),
             (f"- {URL}/issues/9", None),
-            (f"- {URL}/pull/21", None),
+            (f"- [#21]({URL}/pull/21): merged first", None),
+            (f"- {URL}/issues/9 and {URL}/pull/21", None),
             (f"- {URL}/issues/10", "open"),
+            (f"- {URL}/issues/9 and {URL}/issues/10", "open"),
             (f"- {URL}/issues/11", "not completed"),
             (f"- {URL}/pull/22", "not merged"),
             (f"- {URL}/pull/23", "not merged by a human"),
             (f"- {URL}/issues/404", "not verified"),
             ("- https://github.com/other/private/issues/3", "not verified"),
-            ("- Manual evidence: Owner checks a live run.", "manual evidence"),
-            ("- Paused: Wait for the owner.", "paused"),
+            ("- Manual evidence: Owner checks a live run.", "a person must check"),
+            (f"- Paused: Wait for {URL}/issues/9.", "a person must check"),
+            ("The design in another spec must be complete.", "a person must check"),
+            ("- Finish #9", "a person must check"),
         ]
         for prerequisites, reason in cases:
             with self.subTest(prerequisites):
@@ -276,12 +254,24 @@ class HandoffTest(unittest.TestCase):
                 self.go(github)
                 request = github.created()[0]
                 self.assertEqual("blocked" in request["labels"], reason is not None)
-                self.assertIn(prerequisites, request["body"])
                 if reason:
                     self.assertIn(reason, request["body"].lower())
                 number = max(github.issues)
                 linked = [issue["number"] for issue in github.links.get(number, [])]
-                self.assertEqual(linked, [10] if prerequisites.endswith("/10") else [])
+                self.assertEqual(linked, [10] if "/issues/10" in (prerequisites or "") else [])
+
+    def test_prerequisite_text_cannot_change_the_generated_issue(self):
+        text = (f"- Spec PR: {URL}/pull/1\n- Task type: spec-authoring\n"
+                "- <!-- acme-spec-implementation:example/project#8 -->\n\n"
+                f"```\n- {URL}/issues/10\n```\n")
+        github = FakeGitHub(spec_text(text))
+        github.issue(10)
+        self.go(github)
+        body = github.created()[0]["body"]
+        self.assertEqual(approval.spec_links(body, REPO), ([SPEC], [20]))
+        self.assertFalse(approval.is_spec_authoring(body))
+        self.assertEqual(body.count("<!--"), 1)
+        self.assertNotIn("issues/10", body)
 
     def test_replay_keeps_labels_and_human_edits(self):
         github = FakeGitHub(spec_text(prerequisites=f"- {URL}/issues/9"))
@@ -289,7 +279,7 @@ class HandoffTest(unittest.TestCase):
         self.go(github)
         issue = github.issues[102]
         issue.update(title="Edited", labels=[{"name": "task"}], state="closed",
-                     body=issue["body"].replace("Three results.", "Three edited results."))
+                     body=issue["body"].replace("## Goal", "## Edited goal"))
         github.issues[9].update(state="closed", state_reason="completed")
         before, comments = copy.deepcopy(issue), copy.deepcopy(github.comments)
         github.writes.clear()
@@ -386,11 +376,11 @@ class HandoffTest(unittest.TestCase):
                 self.assertEqual([item["number"] for item in github.links[102]], [9])
                 self.assertEqual(self.receipt(github)["state"], "created")
 
-    def test_candidates_need_matching_provenance_scope_and_author(self):
+    def test_candidates_need_matching_provenance_and_author(self):
         cases = {
             "forged author": lambda i: i.update(user=dict(HUMAN)),
             "other spec PR": lambda i: i.update(body=i["body"].replace("/pull/20", "/pull/21")),
-            "edited scope": lambda i: i.update(body=i["body"].replace("Three", "Four")),
+            "other commit": lambda i: i.update(body=i["body"].replace(MERGE, TIP)),
             "pull request": lambda i: i.update(pull_request={}),
         }
         for name, change in cases.items():
@@ -535,10 +525,13 @@ class HandoffTest(unittest.TestCase):
             "other base": lambda g: g.pulls[20]["base"].update(ref="release"),
             "no spec": lambda g: g.pull_files.update({20: [{"filename": "README.md", "status": "modified"}]}),
             "removed spec": lambda g: g.pull_files.update({20: [{"filename": SPEC, "status": "removed"}]}),
-            "no opt-in": lambda g: g.files.update({(SPEC, MERGE): "# Demo\n"}),
+            "no closing target": lambda g: g.closing.update({20: []}),
+            "ordinary closing target": lambda g: g.issues[7].update(body="Fix a typo."),
+            "quoted task type": lambda g: g.issues[7].update(
+                body="> Task type: spec-authoring\n\n```\nTask type: spec-authoring\n```\n"),
+            "foreign closing target": lambda g: g.closing.update(
+                {20: [{"number": 7, "repository": {"nameWithOwner": "other/project"}}]}),
             "before adoption": lambda g: g.files.pop((handoff.WORKFLOW, MERGE)),
-            "unchanged handoff": lambda g: g.files.update(
-                {(SPEC, BASE): spec_text().replace("Context.", "Old context.")}),
         }
         for name, change in cases.items():
             with self.subTest(name):
@@ -548,17 +541,16 @@ class HandoffTest(unittest.TestCase):
                 self.assertEqual(github.writes, [])
 
     def test_invalid_inputs_differ_from_unverified_evidence(self):
-        other = [{"number": 8, "repository": {"nameWithOwner": REPO}}]
+        def two_sources(github):
+            github.issue(8, labels=["task"], body=AUTHORING)
+            github.closing[20] = github.closing[20] + [
+                {"number": 8, "repository": {"nameWithOwner": REPO}}]
+
         invalid = {
             "bot merge": lambda g: g.pulls[20].update(merged_by=dict(BOT)),
             "tracking source": lambda g: g.issues[7].update(labels=[{"name": "task"}, {"name": "tracking"}]),
             "no role": lambda g: g.issues[7].update(labels=[]),
-            "other closing target": lambda g: g.closing.update({20: other}),
-            "two closing targets": lambda g: g.closing.update({20: g.closing[20] + other}),
-            "no closing target": lambda g: g.closing.update({20: []}),
-            "foreign closing target": lambda g: g.closing.update(
-                {20: [{"number": 7, "repository": {"nameWithOwner": "other/project"}}]}),
-            "source is a PR": lambda g: g.issues[7].update(pull_request={}),
+            "two authoring targets": two_sources,
         }
         unverified = {
             "unknown merger": lambda g: g.pulls[20].update(merged_by=None),
@@ -568,6 +560,8 @@ class HandoffTest(unittest.TestCase):
             "truncated file list": lambda g: g.pulls[20].update(changed_files=4000),
             "unreadable spec": lambda g: g.fail("GET", rf"/contents/{SPEC}\?ref={MERGE}", 500),
             "unreadable closing links": lambda g: g.fail("POST", "graphql", 502),
+            "unreadable closing target": lambda g: g.fail("GET", "/issues/7$", 500),
+            "too many closing targets": lambda g: g.closing.update({20: g.closing[20] * 51}),
         }
         for kind, cases in ((handoff.Invalid, invalid), (handoff.Unverified, unverified)):
             for name, change in cases.items():
@@ -577,75 +571,47 @@ class HandoffTest(unittest.TestCase):
                     self.fails(github, kind, "")
                     self.assertEqual(github.writes, [])
 
-    def test_changed_or_missing_default_branch_handoff_needs_reconciliation(self):
-        for text in (None, "# Demo\n", spec_text(scenarios=("A.", "B.", "C."))):
-            github = FakeGitHub()
-            github.files[(SPEC, TIP)] = text
-            self.fails(github, handoff.Reconcile, "default branch")
-            self.assertEqual(github.writes, [])
+    def test_other_closing_targets_do_not_stop_the_handoff(self):
         github = FakeGitHub()
-        github.files[(SPEC, TIP)] = spec_text().replace("Context.", "New context.")
+        github.issue(8, labels=["task"], body="An ordinary bug.")
+        github.closing[20].insert(0, {"number": 8, "repository": {"nameWithOwner": REPO}})
         self.go(github)
-        self.assertEqual(len(github.created()), 1)
+        self.assertIn(f"Source issue: {URL}/issues/7", github.created()[0]["body"])
 
-    def test_edits_outside_an_older_section_with_the_same_heading_are_ignored(self):
+    def test_spec_must_still_exist_on_the_default_branch(self):
         github = FakeGitHub()
-        section = "## Implementation handoff\n\nThe builder used another format here.\n"
-        github.files[(SPEC, BASE)] = "# Old\n\n" + section
-        github.files[(SPEC, MERGE)] = "# Corrected\n\n" + section
-        self.assertIsNone(self.go(github))
-        github.files[(SPEC, MERGE)] += "Changed.\n"
-        self.fails(github, handoff.Invalid, "")
+        github.files[(SPEC, TIP)] = None
+        self.fails(github, handoff.Reconcile, "default branch")
+        self.assertEqual(github.writes, [])
+        github.files[(SPEC, TIP)] = "# A later version\n"
+        self.go(github)
+        self.assertEqual(github.created()[0]["title"], "Implement: Demo command")
 
-    def test_two_new_handoffs_in_one_pull_request_compete(self):
+    def test_new_specs_take_priority_over_changed_specs(self):
         github = FakeGitHub()
-        second = "docs/specs/0002-other.md"
-        github.files[(second, MERGE)] = spec_text()
-        github.pull_files[20].append({"filename": second, "status": "added"})
-        github.pulls[20]["changed_files"] = 2
-        self.fails(github, handoff.Invalid, "one changed spec")
+        first, second = "docs/specs/0000-old.md", "docs/specs/0002-other.md"
+        for path in (first, second):
+            for revision in (MERGE, TIP):
+                github.files[(path, revision)] = "No heading.\n\n## Prerequisites\n\nAsk.\n"
+        github.pull_files[20] += [{"filename": path, "status": "modified"} for path in (first, second)]
+        github.pulls[20]["changed_files"] = 3
+        self.go(github)
+        request = github.created()[0]
+        self.assertEqual((request["title"], request["labels"]), ("Implement: Demo command", ["task"]))
+        self.assertNotIn(first, request["body"])
 
-    def test_handoff_format_is_unambiguous(self):
-        base = spec_text()
-        cases = {
-            "design only": spec_text(readiness="design-only"),
-            "unresolved": spec_text(readiness="implementation-ready?"),
-            "two sources": spec_text(extra=f"- Source issue: {URL}/issues/8"),
-            "conflicting readiness": base + "\nImplementation readiness: design-only\n",
-            "competing sections": base + base[base.index("## Implementation"):],
-            "foreign source": base.replace(f"{URL}/issues/7", "https://github.com/other/x/issues/7"),
-            "short source": base.replace(f"{URL}/issues/7", "#7"),
-            "missing title": base.replace("- Implementation title: Build the demo\n", ""),
-            "empty title": base.replace("Build the demo", ""),
-            "missing goal": base.replace("### Goal", "### Aim"),
-            "empty non-goals": base.replace("Publishing.", ""),
-            "two scenarios": spec_text(scenarios=("A.", "B.")),
-            "six scenarios": spec_text(scenarios=tuple("ABCDEF")),
-            "loose text": spec_text(extra="Also publish it."),
-            "vague prerequisite": spec_text(prerequisites="- Finish the design"),
-            "none and more": spec_text(prerequisites=f"None\n- {URL}/issues/9"),
-            "two links": spec_text(prerequisites=f"- {URL}/issues/9 and {URL}/issues/10"),
-            "marker": base.replace("Publishing.", "<!-- acme-spec-implementation:x/y#1 -->"),
-            "authoring line": base.replace("Publishing.", "Task type: spec-authoring"),
-            "spec PR line": base.replace("Publishing.", f"Spec PR: {URL}/pull/1"),
-        }
-        for name, text in cases.items():
-            with self.subTest(name), self.assertRaises(handoff.Invalid):
-                handoff.parse_handoff(text, REPO)
-        for name, text in {
-            "fenced example": "# D\n\n```markdown\n" + base + "```\n",
-            "commented example": "# D\n\n<!--\n" + base + "-->\n",
-            "none": "# Demo\n",
-        }.items():
-            with self.subTest(name):
-                self.assertIsNone(handoff.parse_handoff(text, REPO))
-        self.assertIsNotNone(handoff.parse_handoff(base.replace("\n", "\r\n"), REPO))
+        github.pull_files[20][0]["status"] = "modified"
+        github = self.copy(github)
+        self.go(github)
+        request = github.created()[0]
+        self.assertEqual((request["title"], request["labels"]), ("Implement: 0000-old", ["task", "blocked"]))
+        for path in (first, SPEC, second):
+            self.assertIn(f"Spec: {URL}/blob/main/{path}", request["body"])
 
-    def test_readme_example_is_valid(self):
-        example = re.search(r"```markdown\n(## Implementation handoff\n.*?)```",
-                            (ROOT / "README.md").read_text(), re.DOTALL)[1]
-        accepted = handoff.parse_handoff(example, "OWNER/REPO")
-        self.assertEqual([item["kind"] for item in accepted["prerequisites"]], ["issues", "manual"])
+    def copy(self, github):
+        fresh = FakeGitHub()
+        fresh.files, fresh.pulls, fresh.pull_files = github.files, github.pulls, github.pull_files
+        return fresh
 
     # Command line and workflow.
 
@@ -670,7 +636,7 @@ class HandoffTest(unittest.TestCase):
         github = FakeGitHub()
         code, output, _ = self.command(github, "resolve")
         self.assertEqual((code, output, github.writes), (0, "source=7\n", []))
-        github.files[(SPEC, MERGE)] = "# Demo\n"
+        github.closing[20] = []
         code, output, summary = self.command(github, "resolve")
         self.assertEqual((code, output), (0, ""))
         self.assertIn("No issue was created", summary)
@@ -684,7 +650,8 @@ class HandoffTest(unittest.TestCase):
         for text in (f"{URL}/issues/7", f"{URL}/pull/20", MERGE, f"{URL}/issues/102",
                      "Last confirmed write", "Recovery"):
             self.assertIn(text, summary)
-        github = FakeGitHub(spec_text(readiness="design-only"))
+        github = FakeGitHub()
+        github.issues[7]["labels"] = []
         code, _, summary = self.command(github, "resolve")
         self.assertEqual(code, 1)
         self.assertIn("Invalid input", summary)
@@ -706,15 +673,6 @@ class HandoffTest(unittest.TestCase):
         github = FakeGitHub()
         self.assertEqual(self.command(github, "handoff", **manual)[0], 0)
         self.assertEqual(len(github.created()), 1)
-
-    def test_check_command_reads_local_specs_without_github(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "spec.md"
-            for text, code in ((spec_text(), 0), ("# Demo\n", 1), (spec_text(readiness="no"), 1)):
-                path.write_text(text)
-                with (patch.object(handoff, "GitHub", side_effect=AssertionError),
-                      contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
-                    self.assertEqual(handoff.main(["check", "--repository", REPO, str(path)]), code)
 
     def test_client_writes_only_handoff_records_in_its_repository(self):
         api = handoff.GitHub(REPO)

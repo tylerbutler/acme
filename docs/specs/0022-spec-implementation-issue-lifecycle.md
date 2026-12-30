@@ -4,8 +4,10 @@
 [#177](https://github.com/tylerbutler/acme/issues/177); merged through
 [#178](https://github.com/tylerbutler/acme/pull/178).
 Amended for [#410](https://github.com/tylerbutler/acme/issues/410) to match the
-[merged-spec rules](../../AGENTS.md#merged-specs). Merging the amendment
-authorizes the one task in [Implementation task](#implementation-task).**
+[merged-spec rules](../../AGENTS.md#merged-specs), and for
+[#335](https://github.com/tylerbutler/acme/issues/335) to remove the required
+handoff section from specs. Merging the amendment authorizes the one task in
+[Implementation task](#implementation-task).**
 
 ## Goal and basis
 
@@ -19,8 +21,8 @@ closes that issue. Creation must survive retries without duplicate work and
 preserve the accepted scope, prerequisites and authorization evidence.
 
 Merging a spec already authorizes its bounded tasks, and an agent can open the
-matching issue by hand. The handoff makes that step automatic for specs that opt
-in. It does not add an approval step or start a build.
+matching issue by hand. The handoff makes that step automatic when a spec PR
+finishes a spec-authoring issue. It does not add an approval step or start a build.
 
 Follow [build authorization](../../AGENTS.md#build-authorization), adopted through
 the human merge of [#174](https://github.com/tylerbutler/acme/pull/174),
@@ -49,7 +51,7 @@ that skill remote-write authority or claim its guidance already matches #174.
 ## Selected approach
 
 Use native GitHub closing links and one deterministic Actions handoff with a
-small helper. The helper reads accepted Markdown and GitHub metadata; it creates
+small helper. The helper reads the merged spec and GitHub metadata; it creates
 the issue and records links without an LLM. Keep existing Intake and Build-cloud
 triggers and permissions unchanged. Deliver the handoff as an optional Acme module
 that any project can adopt.
@@ -63,7 +65,8 @@ that any project can adopt.
 The owner accepted the one-to-one mapping, post-merge task identity rule and
 conservative recovery behavior on 2026-12-14. On 2026-12-29 the owner replaced the
 initial `blocked` state for every issue with the
-[conditional rule](#initial-blocked-state) below.
+[conditional rule](#initial-blocked-state) below. The owner then removed the required
+handoff section: the spec already states the scope, so the generated issue links to it.
 These design decisions do not establish implemented behavior.
 
 ### Module contract
@@ -114,58 +117,63 @@ An issue closure alone does not prove a spec merge or an implementation merge.
 
 ## Accepted-spec handoff
 
-Opt in through one `Implementation handoff` section in one changed spec under
-`docs/specs/`. The section names exactly one same-repository authoring issue
-with a full `Source issue:` URL and defines:
+The handoff applies when a merged PR does both of these:
 
-| Field | Required content |
-| --- | --- |
-| Implementation readiness | Literal `implementation-ready`; other values do not qualify |
-| Implementation title and goal | One bounded deliverable, distinct from writing the spec |
-| Acceptance scenarios | Three to five implementation checks with observable outcomes |
-| Non-goals | Scope exclusions for that deliverable |
-| Prerequisites | Explicit issue/PR links and required manual evidence, or `None` |
+- It adds or changes a spec under `docs/specs/`.
+- It closes one same-repository issue that has the exact line
+  `Task type: spec-authoring`. The spec request form adds that line.
 
-The section's named fields must be unambiguous. Missing fields, multiple source
-issues or competing handoff sections are validation failures, not permission
-to infer a backlog. Split a larger proposal into bounded authoring tasks before
-acceptance. A source issue maps to at most one implementation issue; a later
-spec amendment does not start a second implementation for that source.
+The spec needs no special section or format. A correction that closes no
+spec-authoring issue creates nothing. Other closing targets do not matter. More than
+one spec-authoring issue is a validation failure. A source issue maps to at most one
+implementation issue; a later spec amendment does not start a second implementation
+for that source.
+
+If the PR adds specs, the handoff uses those. Otherwise, it uses each spec that the PR
+changes. Split a larger proposal into bounded authoring tasks before acceptance. If a
+merged spec still defines more than one task, split the generated issue before a build
+starts. If a merged spec needs no implementation, close the generated issue as not
+planned. Do not open the implementation issue before the merge. The helper does not
+search for an issue that someone opened by hand; if one exists, close the generated
+issue as a duplicate.
+
+A spec can have a `Prerequisites` section. Each list item or paragraph is one
+prerequisite. `None` or no section means that the helper found none. The helper checks
+full GitHub issue and PR links. A person must check an entry that has no such link, or
+that starts with `Manual evidence:` or `Paused:`.
 
 Before creating an issue, the helper verifies through authenticated GitHub
 responses that:
 
 - The PR merged into this repository's current default branch, a human with
   merge authority performed the merge, and the PR changed the selected spec.
-- The merged spec content contains the handoff and identifies the same source
-  task as the PR's sole authoring-issue closing target. The source has role
-  `task`, without conflicting `tracking`. A label or title alone is not opt-in.
-- The handoff declares `implementation-ready`. The reviewer must exclude
-  research, roadmaps, unresolved design and human-only implementation before
-  accepting that declaration. Conflicting authorization declarations block the
-  handoff; the helper does not establish semantic scope coverage.
-- The spec still exists on the default branch. A subsequent change to its
-  handoff requires reconciliation rather than silently using different scope.
+- The source issue has role `task`, without conflicting `tracking`. A label or title
+  alone is not the signal.
+- The spec still exists on the default branch. The issue links to the accepted
+  version, so a later change does not alter the recorded scope.
+
+The reviewer must not merge a spec whose design is not settled. The helper does not
+check that.
 
 Read the spec at the API-reported merge commit, not the PR branch, and capture
-that commit and the accepted handoff. Treat PR/issue bodies as untrusted data,
+that commit. Treat PR, issue and spec text as untrusted data,
 not commands or permission to expand scope. Unknown merger authority, missing
 metadata or unreadable content stops creation with an unverified result.
-Human review of the handoff and the assigning agent's later coverage check
-remain necessary; structured fields do not enforce policy by themselves.
+Human review of the spec and the assigning agent's later coverage check
+remain necessary.
 
 Create an unassigned issue with `task`, and add `blocked` only under the
 [conditional rule](#initial-blocked-state). Do not copy
 `ready-for-agent`, `in-progress`, `needs-human-review`, `needs-spec`, assignees
 or authoring acceptance checks from the source. Its body contains:
 
-- The implementation goal, acceptance scenarios and non-goals from the
-  accepted handoff, plus the prerequisite links and manual-evidence requirements.
+- A title from the first heading of the spec, and a goal, acceptance scenarios and
+  non-goals that refer to the spec. It does not copy them.
 - A non-closing source-issue link, a full default-branch `Spec:` file URL and
   `Spec PR: https://github.com/OWNER/REPO/pull/NUMBER`, compatible with the
   existing approval helper. Also link the merge-commit version of the spec.
 - The human merger, merge commit, handoff run URL and a readiness note. The note
-  lists each prerequisite as complete, open or not verified, and states that the
+  lists each prerequisite with its state, and states that the
   merged-spec route's checks still apply before a build starts.
 - A stable marker `<!-- acme-spec-implementation:OWNER/REPO#SOURCE -->`.
   The marker is a lookup key, not authorization evidence.
@@ -178,16 +186,16 @@ Do not overwrite human edits to either issue on a replay.
 ### Initial blocked state
 
 `blocked` means that something known prevents the work. It does not mean that
-nobody has checked the issue yet. Add it when the accepted handoff:
+nobody has checked the issue yet. Add it when the `Prerequisites` section:
 
-- names a prerequisite issue that is not closed as completed;
-- names a prerequisite PR that is not merged by a human;
-- requires manual evidence, which the helper cannot verify; or
-- states an explicit pause.
+- names an issue that is not closed as completed;
+- names a PR that is not merged by a human; or
+- has an entry that a person must check, such as manual evidence or a pause.
 
 Also add `blocked` if the helper cannot read a prerequisite's state. Record the
-reason for each case in the readiness note. If the handoff's prerequisites are
-`None`, or all are verified as complete, do not add `blocked`.
+reason for each case in the readiness note. If there are no entries, or all are
+verified as complete, do not add `blocked`. State in the issue when the spec has no
+such section, because the spec can name prerequisites elsewhere.
 
 Decide this once, when the issue is created. A replay does not add or remove the
 label. An issue without `blocked` is not proof of readiness: the agent that starts
@@ -195,21 +203,20 @@ the build still runs the merged-spec route's checks.
 
 ### Authorization without a preallocated issue number
 
-Human merge of the spec authorizes the bounded task that its handoff defines,
+Human merge of the spec authorizes the bounded task that it defines,
 under [merged specs](../../AGENTS.md#merged-specs). The implementation issue has
-no GitHub number until after merge, and needs none: the source issue and its
-single handoff identify the accepted scope. That handoff must state the goal,
-acceptance scenarios, non-goals and prerequisites before merge; no preallocated
-implementation issue is required.
+no GitHub number until after merge, and needs none: the source issue and the merged
+spec identify the accepted scope. The spec must state the goal, acceptance scenarios,
+non-goals and prerequisites before merge; no preallocated implementation issue is
+required.
 
 The generated issue records that accepted work and links its evidence. Its
 assigned number adds no scope or authority. An agent cannot add work to the
-issue and inherit approval from the accepted handoff. Scope expansion still
+issue and inherit approval from the accepted spec. Scope expansion still
 requires a human-reviewed spec update under the standing policy.
 
-A spec without a handoff section still authorizes its bounded tasks. An agent
-opens those issues by hand. For a spec with a handoff section, let the workflow
-open the issue. Open it by hand only if the project has not adopted the module, or
+If a project has adopted the module, let the workflow open the issue for a finished
+spec-authoring issue. Open it by hand for other spec changes that define a task, or
 after a maintainer reconciles a failed handoff.
 
 Creation does not prove readiness. An assigning agent must still verify the
@@ -242,8 +249,8 @@ retain every pending run.
 
 Under that serialization, read the source's handoff-status comment and paginate
 repository issues in all states to find the exact marker. Do not rely on title
-matching or search-index absence. Validate candidate provenance and accepted
-scope; the marker alone is insufficient. Reuse a single matching issue,
+matching or search-index absence. Validate the candidate's author, source, spec PR
+and accepted commit; the marker alone is insufficient. Reuse a single matching issue,
 including a closed issue, and repair only missing workflow-owned links/status.
 Multiple candidates or mismatched content require human reconciliation.
 Read a recorded implementation issue URL before considering a new create.
@@ -299,7 +306,7 @@ outputs. Any managed-form change must follow the existing bundled-asset,
 ownership and adoption contracts.
 
 Until a project adopts the module, maintainers use the existing manual process.
-Process only opted-in spec PRs whose merge commit already contains the module's
+Process only spec PRs whose merge commit already contains the module's
 workflow file. Recovery cannot enroll older PRs. Closing an unmerged PR,
 rejecting a spec or merging to another branch creates no implementation issue
 and does not close its authoring task through this workflow. A maintainer can
@@ -313,14 +320,14 @@ changes; they do not overwrite a child or manufacture new authorization.
 
 ## Acceptance scenarios for future implementation
 
-1. **Accepted handoff:** Given an opted-in, bounded spec with verified human
-   merge metadata, a default-branch merge closes only the source and produces
-   one unassigned `task` implementation issue with the accepted checks,
-   prerequisite requirements, both spec links and return link. With no
+1. **Accepted handoff:** Given a spec PR that closes one spec-authoring issue, with
+   verified human merge metadata, a default-branch merge produces one unassigned
+   `task` implementation issue with links to the accepted spec, the listed
+   prerequisites and a return link. With no
    prerequisites, or only verified ones, the issue has no `blocked` label. A later
    implementation PR closes only that implementation issue.
 2. **Readiness separation:** An open prerequisite, unreadable prerequisite state,
-   required manual evidence or explicit pause creates the issue with `blocked` and
+   prerequisite that a person must check or explicit pause creates the issue with `blocked` and
    the recorded reason. An open prerequisite issue also gets a "blocked by" link.
    A replay does not change the label. Creation performs no
    assignment or readiness-label write. Completing checks allows the existing
@@ -330,11 +337,10 @@ changes; they do not overwrite a child or manufacture new authorization.
    issue, including a closed one. Fixtures interrupt before/after creation and
    link writes, inject ambiguous responses, edited/forged markers and multiple
    matches, and show safe repair or visible reconciliation without blind creates.
-4. **Ineligible inputs:** Unmerged/rejected or wrong-base PRs, missing/conflicting
-   roles, ambiguous handoffs, unavailable merge evidence, design-only or
-   unresolved readiness declarations, merges before adoption and absent opt-in
-   create no issue. Review checks semantic scope; helper tests check structured
-   declarations. Distinguish invalid inputs from unverified evidence.
+4. **Ineligible inputs:** Unmerged/rejected or wrong-base PRs, PRs that change no spec
+   or close no spec-authoring issue, more than one authoring issue,
+   missing/conflicting roles, unavailable merge evidence and merges before adoption
+   create no issue. No text in a spec makes the handoff fail. Distinguish invalid inputs from unverified evidence.
 5. **Compatibility and review:** Existing issue history and independent policy
    work stay unchanged. Local fake-GitHub tests and `just check` pass. An owner
    reviews examples of both issues, PR closing targets and failure summaries.
@@ -366,8 +372,7 @@ The owner accepted these decisions on 2026-12-14, and changed decision 2 on
    into bounded authoring tasks before acceptance.
 2. Create the implementation issue unassigned. Add `blocked` only for an unmet or
    unverified prerequisite, or an explicit pause.
-3. The accepted source issue and exact implementation handoff identify approved
-   work before GitHub assigns the implementation issue number. The new number
+3. The accepted source issue and the merged spec identify approved work before GitHub assigns the implementation issue number. The new number
    does not grant authorization or permit scope expansion.
 4. Reconcile uncertain creation requests before another create attempt. A failed
    handoff does not reopen the accepted spec-authoring issue.
@@ -379,7 +384,8 @@ evidence that this automation exists. The specification PR closes #177 only;
 keep #182 open until its implementation completion checks are satisfied.
 
 On 2026-12-29 the owner also decided that the handoff ships as a module, and that
-adoption replaces a separate activation step. No product decision remains
+adoption replaces a separate activation step. Closing a spec-authoring issue is the
+signal for the handoff. Specs need no handoff section. No product decision remains
 unresolved.
 
 Automatic assignment, LLM-based issue splitting, retroactive migration, new

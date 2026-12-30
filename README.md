@@ -193,53 +193,38 @@ before use. The Rust CLI never runs Copilot.
 
 ### Spec handoff
 
-This optional module opens one implementation issue when a person merges a spec that
-asks for it. It uses no model and no stored secret.
+This optional module opens one implementation issue when a person merges a PR that
+finishes a spec-authoring issue. It uses no model and no stored secret.
 
 ```toml
 [acme.modules.spec_handoff]
 enabled = true
 ```
 
-The workflow starts to work after you merge the synced files. A spec opts in with this
-section:
+The workflow starts to work after you merge the synced files. It opens an issue when
+the merged PR does both of these:
+
+- It adds or changes a spec under `docs/specs/`.
+- It closes one issue that has the `task` label and the exact line
+  `Task type: spec-authoring`. The spec request form adds both.
+
+Other spec changes, such as corrections, create nothing. Specs need no special format. The
+new issue links to the merged spec for its scope.
+
+To have the workflow check prerequisites, add this optional section to the spec:
 
 ```markdown
-## Implementation handoff
-
-- Source issue: https://github.com/OWNER/REPO/issues/7
-- Implementation readiness: implementation-ready
-- Implementation title: Add the export command
-
-### Goal
-
-Let users export their data as JSON.
-
-### Acceptance scenarios
-
-1. The command writes valid JSON.
-2. An empty project gives an empty list.
-3. A failed write returns an error.
-
-### Non-goals
-
-Other formats.
-
-### Prerequisites
+## Prerequisites
 
 - https://github.com/OWNER/REPO/issues/5
 - Manual evidence: The owner approves the sample output.
 ```
 
-- Use exactly these fields and headings, and three to five scenarios.
-- Prerequisites are `None`, or a list. Each entry has one full issue or PR link, or starts
-  with `Manual evidence:` or `Paused:`.
-- The spec PR must close only the source issue, which needs the `task` label.
-- After adoption, run `python3 .github/acme/spec-handoff.py check --repository OWNER/REPO
-  docs/specs/NAME.md` to check the format before the merge.
-
 The new issue has no assignee. It gets `blocked` if a prerequisite is open, cannot be
-checked or needs a person. A comment on the source issue records the result.
+checked or needs a person. Without that section, the issue asks the builder to check the
+spec. A comment on the source issue records the result. If a spec needs no implementation,
+close the new issue as not planned. If you already opened an implementation issue by hand,
+close the new one as a duplicate.
 
 If a run fails, its summary gives the reason and the recovery step. To repeat a handoff, a
 maintainer runs the workflow by hand with the spec PR number. The workflow does not repeat

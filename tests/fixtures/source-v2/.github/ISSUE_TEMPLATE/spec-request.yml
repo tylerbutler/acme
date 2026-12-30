@@ -7,7 +7,7 @@ body:
     id: task-type
     attributes:
       label: Task type
-      description: Keep this exact standalone line for documentation-only spec authoring. It does not approve implementation.
+      description: Keep this exact standalone line for documentation-only spec authoring. It does not approve implementation. If the project uses the spec handoff module, merging the spec PR that closes this issue opens the implementation issue.
       value: "Task type: spec-authoring"
     validations:
       required: true

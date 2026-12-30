@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create and link one implementation issue for a merged, opted-in spec."""
+"""Create and link one implementation issue when a PR finishes a spec-authoring issue."""
 
 import argparse
 import base64
@@ -15,9 +15,6 @@ from pathlib import Path
 from urllib.parse import quote
 
 WORKFLOW = ".github/workflows/acme-spec-handoff.yml"
-SECTIONS = {"goal": "Goal", "acceptance scenarios": "Acceptance scenarios",
-            "non-goals": "Non-goals", "prerequisites": "Prerequisites"}
-FIELDS = ("Source issue", "Implementation readiness", "Implementation title")
 # GitHub creates nothing when it returns one of these responses.
 REJECTED = {400, 401, 403, 404, 405, 410, 413, 415, 422, 429}
 RESPONSE_BYTES = 16 * 1024 * 1024
@@ -25,7 +22,7 @@ CLOSING_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      closingIssuesReferences(first: 2) {
+      closingIssuesReferences(first: 50) {
         totalCount
         nodes { number repository { nameWithOwner } }
       }
@@ -43,9 +40,7 @@ class HandoffError(Exception):
 
 class Invalid(HandoffError):
     kind = "Invalid input"
-    recovery = ("Correct the input, then run this workflow manually for the same PR. If the merged "
-                "handoff text is wrong, merge a corrected spec through a new PR that closes the "
-                "source issue.")
+    recovery = "Correct the input, then run this workflow manually for the same PR."
 
 
 class Unverified(HandoffError):
@@ -101,106 +96,41 @@ def heading(line):
     return (len(match[1]), match[2]) if match else None
 
 
-def list_items(text):
-    items = []
-    for line in text.splitlines():
-        if match := re.match(r"(?:[-*]|\d+[.)])\s+(.*)", line):
+def spec_title(text):
+    for line, visible in outline(text):
+        if visible and (found := heading(line)) and found[0] == 1 and found[1]:
+            return found[1]
+    return None
+
+
+def is_spec_authoring(body):
+    return any(visible and line == "Task type: spec-authoring" for line, visible in outline(body or ""))
+
+
+def prerequisites(text):
+    """Return each entry in the Prerequisites sections. Accept lists and prose."""
+    items, level, extend = [], None, False
+    for line, visible in outline(text):
+        found = heading(line) if visible else None
+        if found:
+            if found[1].casefold() == "prerequisites":
+                level = found[0]
+            elif level and found[0] <= level:
+                level = None
+            extend = False
+        elif not level or not visible or not line.strip():
+            extend = extend and bool(line.strip())
+        elif match := re.match(r"\s*(?:[-*]|\d+[.)])\s+(.*)", line):
             items.append(match[1].strip())
-        elif line.strip() and line[0].isspace() and items:
+            extend = True
+        elif extend or items and line[0].isspace():
             items[-1] += " " + line.strip()
-        elif line.strip():
-            return None
-    return items
-
-
-def parse_prerequisites(text):
-    if re.fullmatch(r"none\.?", text, re.IGNORECASE):
-        return []
-    items = list_items(text)
-    require(items, "Prerequisites must be None or a list")
-    result = []
-    for item in items:
-        links = re.findall(r"https://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/([1-9]\d*)(?![\w/])", item)
-        if match := re.match(r"(Manual evidence|Paused):\s*\S", item):
-            result.append({"kind": "manual" if match[1] == "Manual evidence" else "pause", "text": item})
         else:
-            require(len(links) == 1 and len(re.findall(r"https?://", item)) == 1,
-                    "Each prerequisite needs one full issue or PR link, 'Manual evidence:' or 'Paused:'")
-            repository, kind, number = links[0]
-            result.append({"kind": kind, "text": item, "repository": repository, "number": int(number),
-                           "url": f"https://github.com/{repository}/{kind}/{number}"})
-    return result
-
-
-def handoff_sections(lines):
-    """Return each Implementation handoff section as its heading and content lines."""
-    result, level = [], None
-    for line, visible in lines:
-        found = heading(line) if visible else None
-        if found and found[1].casefold() == "implementation handoff":
-            level = found[0]
-            result.append([])
-        elif found and level and found[0] <= level:
-            level = None
-        if level:
-            result[-1].append((line, visible))
-    return result
-
-
-def parse_handoff(text, repository):
-    """Return the handoff in a spec, or None if the spec does not opt in."""
-    lines = list(outline(text))
-    found_sections = handoff_sections(lines)
-    if not found_sections:
-        return None
-    require(len(found_sections) == 1, "The spec has competing Implementation handoff sections")
-    readiness = [line for line, visible in lines
-                 if visible and re.match(r"\s*(?:[-*]\s+)?implementation readiness\s*:", line, re.IGNORECASE)]
-    require(len(readiness) == 1, "The spec must declare Implementation readiness one time")
-
-    title, *section = found_sections[0]
-    level = heading(title[0])[0]
-    fields, sections, current = {}, {}, None
-    for line, visible in section:
-        found = heading(line) if visible else None
-        if found and found[0] == level + 1:
-            current = found[1].casefold()
-            require(current in SECTIONS, f"Unknown handoff section: {found[1]}")
-            require(current not in sections, f"Repeated handoff section: {found[1]}")
-            sections[current] = []
-        elif current:
-            sections[current].append(line)
-        elif line.strip():
-            match = re.fullmatch(r"(?:[-*]\s+)?([^:]+?)\s*:\s*(.*?)\s*", line)
-            require(visible and match and match[1] in FIELDS,
-                    "Put only the source issue, readiness and title before the first handoff section")
-            require(match[1] not in fields, f"Repeated handoff field: {match[1]}")
-            fields[match[1]] = match[2]
-    sections = {name: "\n".join(value).strip() for name, value in sections.items()}
-    for name in FIELDS:
-        require(fields.get(name), f"Missing handoff field: {name}")
-    for name, title in SECTIONS.items():
-        require(sections.get(name), f"Missing handoff section: {title}")
-    require(fields["Implementation readiness"] == "implementation-ready",
-            "Implementation readiness is not implementation-ready")
-    source = re.fullmatch(re.escape(f"https://github.com/{repository}/issues/") + r"([1-9]\d*)",
-                          fields["Source issue"])
-    require(source, "Source issue must be one full issue URL in this repository")
-    require(len(fields["Implementation title"]) <= 256, "The implementation title is too long")
-    scenarios = list_items(sections["acceptance scenarios"])
-    require(scenarios and 3 <= len(scenarios) <= 5, "List three to five acceptance scenarios")
-    copied = "\n".join(sections.values())
-    require(len(copied) <= 50_000, "The handoff is too long for an issue")
-    # These lines change how the build approval check reads the generated issue.
-    require("<!-- acme-spec-" not in copied and not re.search(
-        r"(?im)^\W*(?:task\s+type|(?:(?:merged|approved|proposed)\s+)?spec\s+pr)\s*:", copied),
-        "The handoff has a line that is reserved for the generated issue")
-    return {
-        "source": int(source[1]), "title": fields["Implementation title"], "goal": sections["goal"],
-        "scenarios": sections["acceptance scenarios"], "non_goals": sections["non-goals"],
-        "prerequisites_text": sections["prerequisites"],
-        "prerequisites": parse_prerequisites(sections["prerequisites"]),
-    }
+            items.append(line.strip())
+            extend = True
+    # A line that only introduces a list is not a prerequisite.
+    return [item for item in items if not re.fullmatch(r"none\.?", item, re.IGNORECASE)
+            and (not item.endswith(":") or "https://" in item)]
 
 
 # GitHub access.
@@ -298,26 +228,26 @@ def tracked(progress):
 
 # Accepted spec.
 
-def new_handoffs(api, pull, root):
-    """Find handoffs that this PR adds or changes."""
+def changed_specs(api, pull, root):
+    """Return the specs that this PR adds, or else the specs that it changes."""
     files = pages(api, f"{root}/pulls/{pull['number']}/files")
     require(len(files) >= pull["changed_files"], "GitHub did not list every changed file", Unverified)
-    found = []
-    for item in files:
-        path = item["filename"]
-        if (not re.fullmatch(r"docs/specs/[A-Za-z0-9_./-]+\.md", path)
-                or item["status"] not in ("added", "modified", "renamed", "changed")):
-            continue
-        text = content(api, path, pull["merge_commit_sha"])
-        require(text is not None, f"The merge commit does not contain {path}", Unverified)
-        sections = handoff_sections(outline(text))
-        if not sections:
-            continue
-        before = content(api, item.get("previous_filename", path), pull["base"]["sha"])
-        # An older spec can use the same heading for something else.
-        if before is None or handoff_sections(outline(before)) != sections:
-            found.append((path, parse_handoff(text, api.repository)))
-    return found
+    specs = {status: sorted(item["filename"] for item in files if item["status"] in names
+                            and re.fullmatch(r"docs/specs/[A-Za-z0-9_./-]+\.md", item["filename"]))
+             for status, names in (("new", ["added"]), ("changed", ["modified", "renamed", "changed"]))}
+    return specs["new"] or specs["changed"]
+
+
+def authoring_issues(api, number, root):
+    """Return the spec-authoring issues that this PR closes in this repository."""
+    owner, name = api.repository.split("/")
+    closing = api.request("POST", "graphql", {
+        "query": CLOSING_QUERY, "variables": {"owner": owner, "name": name, "number": number},
+    })["data"]["repository"]["pullRequest"]["closingIssuesReferences"]
+    require(closing["totalCount"] == len(closing["nodes"]), "GitHub did not list every closing target", Unverified)
+    issues = [api.request("GET", f"{root}/issues/{item['number']}") for item in closing["nodes"]
+              if item["repository"]["nameWithOwner"] == api.repository]
+    return [item for item in issues if "pull_request" not in item and is_spec_authoring(item["body"])]
 
 
 def resolve(api, number):
@@ -336,12 +266,16 @@ def resolve(api, number):
         commit = pull["merge_commit_sha"]
         require(re.fullmatch(r"[0-9a-f]{40}", commit), "The merge commit is unknown", Unverified)
         progress["commit"] = commit
-        found = new_handoffs(api, pull, root)
-        if not found or content(api, WORKFLOW, commit) is None:
+        paths = changed_specs(api, pull, root)
+        sources = authoring_issues(api, number, root) if paths else []
+        if not sources or content(api, WORKFLOW, commit) is None:
             return None
-        require(len(found) == 1, "Only one changed spec can have an implementation handoff")
-        path, accepted = found[0]
-        progress["source_url"] = f"https://github.com/{repository}/issues/{accepted['source']}"
+        require(len(sources) == 1, "The PR must close only one spec-authoring issue")
+        source = sources[0]["number"]
+        progress["source_url"] = f"https://github.com/{repository}/issues/{source}"
+        labels = {label["name"] for label in sources[0]["labels"]}
+        require("task" in labels and "tracking" not in labels,
+                "The source issue needs the task role without tracking")
 
         merger = pull["merged_by"]
         require(merger, "GitHub does not name the person who merged the PR", Unverified)
@@ -353,72 +287,51 @@ def resolve(api, number):
                 and compare["merge_base_commit"]["sha"] == commit,
                 "The merge commit is not on the default branch", Unverified)
 
-        owner, name = repository.split("/")
-        closing = api.request("POST", "graphql", {
-            "query": CLOSING_QUERY, "variables": {"owner": owner, "name": name, "number": number},
-        })["data"]["repository"]["pullRequest"]["closingIssuesReferences"]
-        targets = [(item["repository"]["nameWithOwner"], item["number"]) for item in closing["nodes"]]
-        require(closing["totalCount"] == 1 and targets == [(repository, accepted["source"])],
-                "The spec PR must close only the source issue in its handoff")
-        source = api.request("GET", f"{root}/issues/{accepted['source']}")
-        labels = {label["name"] for label in source["labels"]}
-        require("pull_request" not in source and source["number"] == accepted["source"],
-                "The source must be an issue")
-        require("task" in labels and "tracking" not in labels,
-                "The source issue needs the task role without tracking")
-
+        texts = [content(api, path, commit) for path in paths]
+        require(None not in texts, "The merge commit does not contain a changed spec", Unverified)
         tip = api.request("GET", f"{root}/commits/{quote(branch, safe='')}")["sha"]
-        current = content(api, path, tip)
-        try:
-            same = current is not None and parse_handoff(current, repository) == accepted
-        except Invalid:
-            same = False
-        require(same, "The handoff changed or is missing on the default branch", Reconcile)
-    return {**accepted, **progress, "pull": number, "spec": path, "branch": branch,
-            "merger": merger["login"], "key": f"{repository}#{accepted['source']}",
-            "scope": digest(json.dumps(accepted, sort_keys=True))}
+        require(all(content(api, path, tip) is not None for path in paths),
+                "A spec is missing on the default branch", Reconcile)
+    title = "Implement: " + (spec_title(texts[0]) or Path(paths[0]).stem)
+    return {**progress, "source": source, "pull": number, "specs": paths, "branch": branch,
+            "merger": merger["login"], "key": f"{repository}#{source}", "title": title[:256],
+            "prerequisites": [item for text in texts for item in prerequisites(text)]}
 
 
 # Issue and status content.
+
+def check_link(api, repository, kind, number):
+    try:
+        found = api.request("GET", f"repos/{repository}/{'issues' if kind == 'issues' else 'pulls'}/{number}")
+        if found["html_url"].casefold() != f"https://github.com/{repository}/{kind}/{number}".casefold():
+            return "not verified"
+        if kind == "issues":
+            if found["state"] == "open":
+                return "open"
+            return "complete" if found["state_reason"] == "completed" else "closed, but not completed"
+        if found["merged"] is not True:
+            return "not merged"
+        return "complete" if (found["merged_by"] or {}).get("type") == "User" else "not merged by a human"
+    except (APIError, AttributeError, KeyError, TypeError):
+        return "not verified"
+
 
 def check_prerequisites(api, accepted):
     """Return the readiness notes, the open issues, and whether something blocks the work."""
     notes, open_issues, blocked = [], [], False
     for item in accepted["prerequisites"]:
-        state = "not verified"
-        if item["kind"] == "manual":
-            state = "not verified; a person must record this evidence"
-        elif item["kind"] == "pause":
-            state = "paused; a person must end this pause"
+        links = re.findall(r"https://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/([1-9]\d*)(?![\w/])", item)
+        if not links or re.match(r"(?:manual evidence|paused)\s*:", item, re.IGNORECASE):
+            states = ["a person must check this"]
         else:
-            endpoint = "issues" if item["kind"] == "issues" else "pulls"
-            try:
-                found = api.request("GET", f"repos/{item['repository']}/{endpoint}/{item['number']}")
-                if found["html_url"].casefold() != item["url"].casefold():
-                    pass
-                elif item["kind"] == "issues":
-                    if found["state"] == "open":
-                        state = "open"
-                        open_issues.append(item["url"])
-                    else:
-                        state = ("complete" if found["state_reason"] == "completed"
-                                 else "closed, but not completed")
-                elif found["merged"] is not True:
-                    state = "not merged"
-                else:
-                    state = ("complete" if (found["merged_by"] or {}).get("type") == "User"
-                             else "not merged by a human")
-            except (APIError, AttributeError, KeyError, TypeError):
-                state = "not verified"
-        blocked = blocked or state != "complete"
-        notes.append(f"- {item.get('url') or item['text']} ({state})")
-    return notes, open_issues, blocked
-
-
-def scope_text(accepted):
-    return (f"## Goal\n\n{accepted['goal']}\n\n## Acceptance scenarios\n\n{accepted['scenarios']}\n\n"
-            f"## Non-goals\n\n{accepted['non_goals']}\n\n## Prerequisites\n\n"
-            f"{accepted['prerequisites_text']}\n")
+            states = [check_link(api, *link) for link in links]
+            open_issues += [f"https://github.com/{repository}/issues/{number}"
+                            for (repository, _, number), state in zip(links, states) if state == "open"]
+        blocked = blocked or set(states) != {"complete"}
+        # Put the state first. Then the text cannot start a line that other tools read as a field.
+        text = item[:1000].replace("<!--", "&lt;!--")
+        notes.append(f"- [{', '.join(dict.fromkeys(states))}] {text}")
+    return notes, list(dict.fromkeys(open_issues)), blocked
 
 
 def marker(accepted):
@@ -427,23 +340,26 @@ def marker(accepted):
 
 def provenance(accepted):
     root = accepted["pull_url"].rsplit("/pull/", 1)[0]
-    return [f"Source issue: {accepted['source_url']}",
-            f"Spec: {root}/blob/{quote(accepted['branch'])}/{accepted['spec']}",
-            f"Spec PR: {accepted['pull_url']}",
-            f"Accepted version: {root}/blob/{accepted['commit']}/{accepted['spec']}",
+    return [f"Source issue: {accepted['source_url']}", f"Spec PR: {accepted['pull_url']}",
+            *(f"Spec: {root}/blob/{quote(accepted['branch'])}/{path}" for path in accepted["specs"]),
+            *(f"Accepted version: {root}/blob/{accepted['commit']}/{path}" for path in accepted["specs"]),
             marker(accepted)]
 
 
 def issue_body(accepted, notes, run_url):
     *links, mark = provenance(accepted)
     return "\n".join([
-        scope_text(accepted), "## Accepted spec", "", *(f"{line}\n" for line in links),
+        "## Goal", "", f"Implement the work that {accepted['pull_url']} accepted in the spec.", "",
+        "## Acceptance scenarios", "", "Meet the acceptance scenarios in the accepted spec.", "",
+        "## Non-goals", "", "The non-goals in the spec apply. Do not add scope. If the spec defines more "
+        "than one task, split this issue before a build starts.", "",
+        "## Accepted spec", "", *(f"{line}\n" for line in links),
         f"Merged by: [{accepted['merger']}](https://github.com/{accepted['merger']}), "
         f"commit {accepted['commit']}\n", f"Handoff run: {run_url}\n",
-        "## Readiness when this issue was created", "",
-        *(notes or ["Prerequisites: none."]), "",
-        "Check the merged spec, the scope, the current prerequisites and duplicate work before a build "
-        "starts. This issue adds no scope or approval.", "", mark, ""])
+        "## Prerequisites when this issue was created", "",
+        *(notes or ["The spec lists no prerequisites in a Prerequisites section."]), "",
+        "Before a build starts, check the merged spec, the scope, the current prerequisites and duplicate "
+        "work. This issue adds no scope or approval.", "", mark, ""])
 
 
 def plain(text):
@@ -505,7 +421,7 @@ class Handoff:
         self.comment = self.receipt = None
 
     def new_receipt(self):
-        names = ("key", "pull_url", "commit", "scope")
+        names = ("key", "pull_url", "commit")
         return {**{name: self.accepted[name] for name in names}, "state": "creation pending",
                 "attempted": False, "issue": None, "issue_url": None, "blocked_by": [],
                 "reason": None, "reconciled": None, "chosen": False}
@@ -555,7 +471,7 @@ class Handoff:
         require(self.receipt["key"] == self.accepted["key"], "The status comment has another source", Reconcile)
         if self.receipt["issue"]:
             self.progress.update(issue=self.receipt["issue"], issue_url=self.receipt["issue_url"])
-        if any(self.receipt[name] != self.accepted[name] for name in ("pull_url", "commit", "scope")):
+        if any(self.receipt[name] != self.accepted[name] for name in ("pull_url", "commit")):
             require(not self.receipt["attempted"],
                     f"The source issue already has a handoff from {self.receipt['pull_url']}", Reconcile)
             self.receipt = self.new_receipt()
@@ -638,8 +554,7 @@ class Handoff:
                 return self.progress
         elif candidates:
             item = candidates[0]
-            if not (is_bot(item["user"]) and has_provenance(item, self.accepted)
-                    and plain(item["body"]).startswith(scope_text(self.accepted))):
+            if not (is_bot(item["user"]) and has_provenance(item, self.accepted)):
                 self.stop("blocked", f"Issue #{item['number']} has the handoff marker, but it does not match "
                           "the accepted handoff")
             if self.receipt is None:
@@ -709,8 +624,8 @@ def workflow(stage):
             options = recovery_options(api, env)
         accepted = resolve(api, number)
         if accepted is None:
-            summarize("nothing to do", progress, "This PR has no new implementation handoff that this "
-                      "workflow can process. No issue was created.")
+            summarize("nothing to do", progress, "This PR does not finish a spec-authoring issue "
+                      "that this workflow can process. No issue was created.")
             return 0
         if stage == "resolve":
             with Path(env["GITHUB_OUTPUT"]).open("a") as output:
@@ -734,20 +649,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("resolve", help="Verify the merged spec without writes")
     commands.add_parser("handoff", help="Create or repair the implementation issue")
-    check = commands.add_parser("check", help="Check the handoff format in a local spec")
-    check.add_argument("--repository", required=True, help="OWNER/REPO")
-    check.add_argument("spec", type=Path)
-    args = parser.parse_args(argv)
-    if args.command != "check":
-        return workflow(args.command)
-    try:
-        accepted = parse_handoff(args.spec.read_text(), args.repository)
-        require(accepted, "The spec has no Implementation handoff section")
-    except HandoffError as error:
-        print(f"{args.spec}: {error}", file=sys.stderr)
-        return 1
-    print(f"{args.spec}: the handoff format is valid for source issue #{accepted['source']}")
-    return 0
+    return workflow(parser.parse_args(argv).command)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ gate = "enabled-spec-handoff"
 [map]
 input = "Merged spec PR"
 output = "Implementation issue"
-trigger = "Human merges a spec PR that has an implementation handoff"
+trigger = "Human merges a PR that finishes a spec-authoring issue"
 
 [[labels]]
 name = "task"
