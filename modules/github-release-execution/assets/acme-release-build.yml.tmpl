@@ -132,6 +132,8 @@ jobs:
       contents: read
     env:
       TARGET: ${{ matrix.target }}
+      # Zig has a newer default. Keep these values the same as MACOS_MINIMUM in release.py.
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.target == 'x86_64-apple-darwin' && '10.12' || matrix.target == 'aarch64-apple-darwin' && '11.0' }}
     steps:
       - uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
         with:
