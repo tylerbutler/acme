@@ -125,6 +125,34 @@ Keep issues short: a brief goal, three to five acceptance scenarios and
 issue-specific non-goals. Do not repeat the standing rules in `AGENTS.md`.
 See [Writing issues](AGENTS.md#writing-issues).
 
+## Trial unreleased changes
+
+The owner can test merged but unreleased Acme changes in this repository:
+
+```sh
+just trial
+```
+
+The command needs Linux x86_64, Rust with `cargo`, `gh`, `mise`, gh-aw v1.4.8
+and actionlint. It builds `origin/main` in a temporary worktree as a version
+such as `0.18.0-dev.g328f669`. It publishes that build as a GitHub prerelease
+and opens a draft PR that upgrades the factory to it. Nothing is published if
+the build, compile, sync or release preparation check fails.
+
+To try a new module, check out the PR branch, enable the module in
+`factory/factory.toml`, then compile and sync with the dev build:
+
+```sh
+mise install
+review=$(mktemp -d)
+mise exec -- acme compile --output "$review"
+mise exec -- acme sync --compiled-inputs "$review"
+```
+
+To end a trial, revert its PR or adopt the next release. Each trial deletes
+older dev prereleases and unused dev tags, except the one that `main` pins.
+After that, CI fails on old commits and on open PRs that pin a deleted build.
+
 ## Changelog fragments
 
 For a user-facing change, use [mise](https://mise.jdx.dev/) to run the
