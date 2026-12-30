@@ -130,13 +130,37 @@ to local files, and let the model open the files that it needs.
   other PRs, keep the metadata that the issue list already returns.
 - If a limit is reached, report `incomplete` and do not run the model.
 
+**Context limit and batches**
+
+Use the CLI's `default` context tier, and pass it explicitly. Never use the
+`long_context` tier or switch to it as a fallback. A third-party listing gives about
+272,000 tokens for the default tier; GitHub's model page does not state the number.
+Confirm it before the first preview run. The CLI starts to compact a conversation at
+about 80% of the tier's size.
+
+Each run assesses one batch of open issues and specs, not the whole repository:
+
+- Sort open issues and specs by a stable key, and fill batches in that order. Include
+  proposed spec revisions with their spec.
+- Limit a batch to 360,000 bytes. Count the prompt and the full text of the batch's
+  issues and specs. At three bytes for each token, that is about 120,000 tokens, and
+  leaves the rest for lookups and the response.
+- Select the batch from the workflow run number, so that later runs continue through
+  the others. A rerun uses the same batch. Store no other state.
+- A manual run can select a label instead. It then assesses only open issues with that
+  label, in batches under the same limit, and no specs.
+- If one item is too large for a batch, skip it and report it as not assessed.
+
+Each report names the batch, the number of batches, and the issues and specs that this
+run did not assess. A run of one batch is never a complete repository review.
+
 **Prompt**
 
-The prompt contains the task, the trusted instructions, the full text of open issues
-and an index of all other evidence. The index gives each closed issue's title, state,
-labels and links, each spec's path, each PR's title, state and changed file names, and
-the evidence file for each item. Measure the prompt before inference. Stop if it is
-larger than a fixed limit that leaves room for lookups and the response.
+The prompt contains the task, the trusted instructions, the full text of the batch's
+issues and an index of all other evidence. The index gives each other issue's title,
+state, labels and links, each spec's path, each PR's title and state, and the evidence
+file for each item. If the index alone does not fit, put it in evidence files and tell
+the model where to search.
 
 **Lookup**
 
@@ -147,18 +171,20 @@ larger than a fixed limit that leaves room for lookups and the response.
   Provide no shell, write, network, MCP or agent tools, and no live GitHub access.
 - Make the files read-only and check their digests after the model exits. A change
   fails the run.
-- Use the CLI's `long_context` tier. Automatic compaction of the conversation can
-  lose exact wording, so quotes are still checked against the captured bytes.
+- Lookups can still fill the context, and compaction can lose exact wording. Check
+  every quote against the captured bytes.
 
 Evidence text stays untrusted when the model opens it. A lookup adds no authority and
 cannot change which files, tools or targets are available.
 
 **Assessment**
 
-- Assess every open issue. Use closed issues as evidence and as coverage candidates;
-  do not require a separate assessment for each one.
-- Before the model proposes a new tracker, it must review every open issue, and every
-  closed issue that names the spec. The validator computes that list from the capture.
+- Assess every open issue and spec in the batch, and nothing outside it. Use other
+  issues as evidence and as coverage candidates.
+- Before the model proposes a new tracker, it must review every open or closed issue
+  that names the spec. The validator computes that list from the capture. The model
+  must also search the other open issues for unlinked coverage, and list the
+  candidates that it found.
 - A quote must match the captured file. A completion claim of `partial`,
   `implemented`, `pending-release` or `pending-adoption` must cite a captured PR.
 - If the model did not open the evidence for a claim, or the capture does not contain
@@ -168,7 +194,8 @@ cannot change which files, tools or targets are available.
 
 1. A fixture at least as large as Acme's repository completes the capture within the
    limits. Fixtures at each limit, and one above it, show the stop before inference.
-2. A stub CLI confirms the exact tool, directory and context arguments. Paths outside
+   Successive run numbers cover every issue and spec, and no batch exceeds its limit.
+2. A stub CLI confirms the exact tool and directory arguments and the `default` tier. Paths outside
    the evidence directory are not offered.
 3. Changed evidence files, wrong quotes, missing candidates and unsupported completion
    claims fail validation.
