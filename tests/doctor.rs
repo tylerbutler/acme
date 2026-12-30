@@ -54,7 +54,7 @@ fn doctor_fix_rejects_existing_cli_before_github_reads() {
 
     config.modules.intake.disable();
     config.modules.build_cloud.disable();
-    let report = run_doctor_fix(&config, Path::new(ROOT), &NoGitHub, None);
+    let report = run_doctor_fix(&config, &AgentFixture::new(&config).root, &NoGitHub, None);
     assert!(!report.is_success());
     assert!(!check(&report, "repair.plan").passed);
 }
@@ -477,8 +477,10 @@ fn independent_modules_reject_missing_files_and_remote_label_drift() {
 }
 
 fn ruleset_with_checks(contexts: &[&str]) -> Value {
-    let mut ruleset: Value =
-        serde_json::from_str(include_str!("../.github/rulesets/main.json")).unwrap();
+    let mut ruleset: Value = serde_json::from_str(include_str!(
+        "fixtures/source-v2/.github/rulesets/main.json"
+    ))
+    .unwrap();
     for rule in ruleset["rules"].as_array_mut().unwrap() {
         if rule["type"] == "required_status_checks" {
             rule["parameters"]["required_status_checks"] = Value::Array(
@@ -1685,8 +1687,10 @@ impl FakeGitHub {
             .as_array_mut()
             .expect("label list")
             .push(json!({"name": "unmanaged", "color": "ffffff", "description": "ignored"}));
-        let ruleset: Value = serde_json::from_str(include_str!("../.github/rulesets/main.json"))
-            .expect("ruleset fixture");
+        let ruleset: Value = serde_json::from_str(include_str!(
+            "fixtures/source-v2/.github/rulesets/main.json"
+        ))
+        .expect("ruleset fixture");
         Self {
             responses: HashMap::from([
                 (INTAKE_STATE.to_owned(), vec![json!({"state": "active"})]),
@@ -2306,7 +2310,7 @@ bypass_actors = []"#,
 
     for input in [&empty, &equivalent_defaults] {
         let config = FactoryConfig::from_toml(input).unwrap();
-        let report = run_doctor_fix(&config, Path::new(ROOT), &NoGitHub, None);
+        let report = run_doctor_fix(&config, &AgentFixture::new(&config).root, &NoGitHub, None);
         assert!(!report.is_success());
         assert!(!check(&report, "repair.plan").passed);
     }
@@ -2906,7 +2910,7 @@ fn tracking_form_requires_goal_completion_and_non_goals_without_rewrites() {
     let root = temporary_root();
     copy_assets(&root);
     let path = root.join(".github/ISSUE_TEMPLATE/tracking.yml");
-    let reviewed = include_str!("../.github/ISSUE_TEMPLATE/tracking.yml");
+    let reviewed = include_str!("fixtures/source-v2/.github/ISSUE_TEMPLATE/tracking.yml");
     for field in [None, Some("goal"), Some("completion"), Some("non-goals")] {
         let contents = field.map_or_else(
             || reviewed.to_owned(),
@@ -3408,7 +3412,12 @@ fn old_fix_wrapper_keeps_the_no_input_failure_after_bounded_repairs() {
     let config = agent_config();
     let github = RepairGitHub::matching();
     Mutation::Label("color", json!("000000")).apply(&mut github.state.borrow_mut());
-    let report = run_doctor_fix(&config, Path::new(ROOT), &github, Some("tylerbutler/acme"));
+    let report = run_doctor_fix(
+        &config,
+        &AgentFixture::new(&config).root,
+        &github,
+        Some("tylerbutler/acme"),
+    );
     assert!(!check(&report, "local.agent.compiled-inputs").passed);
     assert!(check(&report, "github.label.needs_spec").passed);
     assert_eq!(github.writes.borrow().len(), 1);
@@ -3556,7 +3565,12 @@ fn fix_validates_the_whole_plan_before_any_write() {
 fn fix_blocks_conflicting_checkout_identity_without_contacting_github() {
     let github = RepairGitHub::matching();
     let config = agent_config();
-    let report = run_doctor_fix(&config, Path::new(ROOT), &github, Some("other/repo"));
+    let report = run_doctor_fix(
+        &config,
+        &AgentFixture::new(&config).root,
+        &github,
+        Some("other/repo"),
+    );
     assert!(!report.is_success());
     assert!(report.to_string().contains("repair.plan"));
     assert!(github.writes.borrow().is_empty());
