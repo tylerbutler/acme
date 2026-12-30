@@ -5,8 +5,7 @@
 [#178](https://github.com/tylerbutler/acme/pull/178).
 Amended for [#410](https://github.com/tylerbutler/acme/issues/410) to match the
 [merged-spec rules](../../AGENTS.md#merged-specs). Merging the amendment
-authorizes the one task in [Implementation task](#implementation-task).
-Activation needs separate owner approval.**
+authorizes the one task in [Implementation task](#implementation-task).**
 
 ## Goal and basis
 
@@ -52,9 +51,8 @@ that skill remote-write authority or claim its guidance already matches #174.
 Use native GitHub closing links and one deterministic Actions handoff with a
 small helper. The helper reads accepted Markdown and GitHub metadata; it creates
 the issue and records links without an LLM. Keep existing Intake and Build-cloud
-triggers and permissions unchanged. Scope the first handoff to
-`tylerbutler/acme`; reusable module, schema and renderer support need separate
-scope.
+triggers and permissions unchanged. Deliver the handoff as an optional Acme module
+that any project can adopt.
 
 | Alternative | Decision and tradeoff |
 | --- | --- |
@@ -67,6 +65,29 @@ conservative recovery behavior on 2026-12-14. On 2026-12-29 the owner replaced t
 initial `blocked` state for every issue with the
 [conditional rule](#initial-blocked-state) below.
 These design decisions do not establish implemented behavior.
+
+### Module contract
+
+```toml
+[acme.modules.spec_handoff]
+enabled = true
+```
+
+- The module is optional and has no other settings. If it is omitted or disabled,
+  existing configs and rendered output do not change.
+- It owns `.github/workflows/acme-spec-handoff.yml` and
+  `.github/acme/spec-handoff.py`. Render, sync, removal and read-only doctor follow
+  the existing module rules in [spec 0027](0027-module-scoped-composition.md).
+- Render the repository from `acme.repository`. The module declares the `task` and
+  `blocked` labels. It does not need Intake, Build-cloud or issue management.
+- It uses no model, stored secret or compiled agent input.
+- The project's own instructions decide what a merged spec authorizes. The module
+  opens and links the issue; it does not set that policy. References to `AGENTS.md`
+  in this spec describe Acme's own policy.
+
+**Adoption turns it on.** There is no separate activation switch. The workflow runs
+after a project enables the module and merges the synced files. A release of Acme
+does not enable it anywhere, including in Acme's own repository.
 
 ## Issue identity and completion
 
@@ -188,8 +209,8 @@ requires a human-reviewed spec update under the standing policy.
 
 A spec without a handoff section still authorizes its bounded tasks. An agent
 opens those issues by hand. For a spec with a handoff section, let the workflow
-open the issue. Open it by hand only while the handoff is not active, or after a
-maintainer reconciles a failed handoff.
+open the issue. Open it by hand only if the project has not adopted the module, or
+after a maintainer reconciles a failed handoff.
 
 Creation does not prove readiness. An assigning agent must still verify the
 human merge, exact task coverage, current prerequisites and duplicate-work
@@ -265,21 +286,21 @@ default-branch workflow/helper code, minimal issue-write and PR/content-read
 permissions, and SHA-pinned Actions. Do not execute PR-head code or content.
 Use the repository `GITHUB_TOKEN`, not the inference/assignment `GH_PAT`.
 No new service, claim store or dispatch module is required.
-Qualify that token's ability to create issues and links before
-activation; missing capability blocks rollout rather than weakening checks.
+A token that cannot create issues or links fails the run. Do not weaken checks or
+use another token.
 
-Update acme's authoring form/guidance to distinguish authoring checks from
-implementation checks. Align the handoff, issue-body conventions and the
-merged-spec guidance in `AGENTS.md` in the same bounded implementation. Preserve
+Update the authoring form in the `issue_forms` module to distinguish authoring checks
+from implementation checks. Align the handoff, issue-body conventions and the
+merged-spec guidance in Acme's `AGENTS.md` in the same bounded implementation. Preserve
 the template spec-writer's local proposal-only boundary; changes in
 `acme-template` need a separate task and PR.
 Do not silently retrofit Intake, Build-cloud, their bundled assets or compiler
 outputs. Any managed-form change must follow the existing bundled-asset,
 ownership and adoption contracts.
 
-Until separately approved activation, maintainers use the existing manual
-process. Record the activation boundary and process only opted-in spec PRs
-merged after it; recovery cannot enroll older PRs. Closing an unmerged PR,
+Until a project adopts the module, maintainers use the existing manual process.
+Process only opted-in spec PRs whose merge commit already contains the module's
+workflow file. Recovery cannot enroll older PRs. Closing an unmerged PR,
 rejecting a spec or merging to another branch creates no implementation issue
 and does not close its authoring task through this workflow. A maintainer can
 close a rejected task as not planned without implying accepted scope.
@@ -311,13 +332,16 @@ changes; they do not overwrite a child or manufacture new authorization.
    matches, and show safe repair or visible reconciliation without blind creates.
 4. **Ineligible inputs:** Unmerged/rejected or wrong-base PRs, missing/conflicting
    roles, ambiguous handoffs, unavailable merge evidence, design-only or
-   unresolved readiness declarations, pre-activation merges and absent opt-in
+   unresolved readiness declarations, merges before adoption and absent opt-in
    create no issue. Review checks semantic scope; helper tests check structured
    declarations. Distinguish invalid inputs from unverified evidence.
 5. **Compatibility and review:** Existing issue history and independent policy
    work stay unchanged. Local fake-GitHub tests and `just check` pass. An owner
-   reviews examples of both issues, PR closing targets and failure summaries;
-   record any separately approved live check and its limits.
+   reviews examples of both issues, PR closing targets and failure summaries.
+6. **Module behavior:** Fixtures for two repositories render only the module's files
+   with the correct repository. Omitted and disabled configs keep existing bytes.
+   Repeat sync is clean, edited files block sync, disabling the module removes only
+   unchanged owned files, and doctor reports drift without writes.
 
 These are requirements for a later implementation, not evidence that the
 automation exists. Use focused helper tests with fake API state, including
@@ -328,10 +352,10 @@ Offline evidence does not establish real event delivery or token capabilities.
 ## Implementation task
 
 One task implements this spec: [#335](https://github.com/tylerbutler/acme/issues/335).
-It delivers the workflow, helper, offline tests, authoring form and guidance for
-`tylerbutler/acme` in one PR, and meets the
-[acceptance scenarios](#acceptance-scenarios-for-future-implementation). It leaves
-the workflow inactive.
+It delivers the module, schema, workflow, helper, offline tests, authoring form and
+guidance in one PR, and meets the
+[acceptance scenarios](#acceptance-scenarios-for-future-implementation). Acme's own
+adoption is a later config change, after a release contains the module.
 
 ## Owner decisions and implementation tracking
 
@@ -354,8 +378,9 @@ coverage tracker by hand; it is separate from authoring task #177 and is not
 evidence that this automation exists. The specification PR closes #177 only;
 keep #182 open until its implementation completion checks are satisfied.
 
-No product decision remains unresolved. Activation and any live acceptance remain
-separate owner decisions.
+On 2026-12-29 the owner also decided that the handoff ships as a module, and that
+adoption replaces a separate activation step. No product decision remains
+unresolved.
 
 Automatic assignment, LLM-based issue splitting, retroactive migration, new
 approver policy, dispatch and enforcement-gap repair are out of scope.
