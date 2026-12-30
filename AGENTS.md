@@ -119,6 +119,27 @@ Use GitHub's draft status, not a `[WIP]` title prefix, to mark unfinished work.
 L3 is the only enabled autonomy level: a human reviews and merges.
 Do not approve, merge or enable auto-merge.
 
+### Conflicts with `main`
+
+Merged behavior on `main` is a settled owner decision. A PR description, branch
+or tracker that predates it does not reopen that decision.
+
+When a PR conflicts with `main`:
+
+1. Merge `main` into the PR branch. Keep the behavior, specs and version pins
+   from `main`, then reapply the PR's remaining purpose on top.
+2. Do not hand-merge files listed in `factory/managed-files.json`. Resolve
+   `factory/factory.toml` first, then regenerate them with the pinned released
+   version. See [Upgrading Acme's factory](docs/bootstrap.md#upgrading-acmes-factory).
+3. If `main` changed something that the PR description states, follow `main`.
+   Correct the description, or report the correction if you cannot edit it.
+4. Run the required checks, push, and report what you dropped or changed.
+
+Ask the owner only if the PR's purpose itself contradicts `main`, or if merged
+sources on `main` contradict each other. An outdated description is not an open
+owner decision. These rules do not authorize a merge, a new activation or a
+change to other guardrails.
+
 ### Manual PR review pilot
 
 For pilot issues only, follow [spec 0017](docs/specs/0017-pr-review-handoff.md).
