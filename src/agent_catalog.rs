@@ -9,6 +9,7 @@ use std::path::Path;
 
 mod build_cloud;
 mod intake;
+mod review;
 pub(crate) mod workflow;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,6 +20,8 @@ impl AgentModule {
     pub const Intake: Self = Self("intake");
     #[allow(non_upper_case_globals)]
     pub const BuildCloud: Self = Self("build_cloud");
+    #[allow(non_upper_case_globals)]
+    pub const Review: Self = Self("review");
 
     #[must_use]
     pub const fn new(name: &'static str) -> Self {
@@ -94,7 +97,7 @@ impl AgentModuleDefinition {
     }
 }
 
-const MODULES: [AgentModuleDefinition; 2] = [
+const MODULES: [AgentModuleDefinition; 3] = [
     AgentModuleDefinition {
         module: AgentModule::Intake,
         retired_paths: &[],
@@ -169,6 +172,38 @@ const MODULES: [AgentModuleDefinition; 2] = [
         },
         settings: build_cloud::settings,
         render_workflow: build_cloud::render,
+    },
+    AgentModuleDefinition {
+        module: AgentModule::Review,
+        retired_paths: &[],
+        manifest_toml: include_str!("../modules/review/module.toml"),
+        assets: &[ModuleAsset {
+            output_path: ".github/workflows/acme-review.md",
+            contents: include_bytes!("../modules/review/assets/review.md"),
+        }],
+        ownership: &[
+            AgentOwnedPath {
+                module: AgentModule::Review,
+                path: ".github/workflows/acme-review.md",
+                kind: AgentPathKind::WorkflowSource,
+            },
+            AgentOwnedPath {
+                module: AgentModule::Review,
+                path: ".github/workflows/acme-review.lock.yml",
+                kind: AgentPathKind::CompilerOutput,
+            },
+        ],
+        authored_prerequisites: &["AGENTS.md"],
+        runtime_tools: &[],
+        workflow_name: "acme-review",
+        map: AgentMap {
+            group: "Pull requests",
+            label: "Review",
+            order: 10,
+            configure: review::configure_map,
+        },
+        settings: review::settings,
+        render_workflow: review::render,
     },
 ];
 

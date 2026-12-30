@@ -148,6 +148,7 @@ independent, and Merge consumes CI's declared checks.
 | Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`; optional module-local chooser policy. Declares its static labels. |
 | Issue management | Optional `issue_management` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
+| Pull request review | Optional `review`: bounded, comment-only Copilot review | `.github/workflows/acme-review.{md,lock.yml}`; disabled by default. |
 | Review and merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
 | Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). Trellis generates its own workflows; Acme owns none ([spec 0032](docs/specs/0032-trellis-release-execution.md)). |
 | Release execution | Optional `release`: `"cargo_dist"`, `"rust_coordinated"` or `"trellis"` | Acme handoff/check/status workflows and `.github/acme/release.py`. Native publishers own their outputs. Cargo-dist uses the fixed `release` label and validated human-merged handoff; other variants retain their options and qualification boundaries. |
@@ -304,7 +305,7 @@ Recorded text files require LF line endings so their hashes agree with Git's com
 
 ### Agent workflow compilation
 
-Enabling `intake` or `build_cloud` requires authored `AGENTS.md` (plus `commit-types.json` for `build_cloud`) and compiled inputs from `acme compile --output DIR` ([spec 0006](docs/specs/0006-m5-agent-modules-contract.md)).
+Enabling `intake`, `build_cloud` or `review` requires authored `AGENTS.md` (plus `commit-types.json` for `build_cloud`) and compiled inputs from `acme compile --output DIR` ([spec 0006](docs/specs/0006-m5-agent-modules-contract.md)).
 
 ```sh
 acme compile --output /tmp/acme-agent-review

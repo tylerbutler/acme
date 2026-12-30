@@ -17,6 +17,7 @@ const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const INTAKE: &str = ".github/workflows/intake.md";
 const BUILD: &str = ".github/workflows/build-cloud.md";
 const HELPER: &str = "scripts/check-build-approval.py";
+const REVIEW: &str = ".github/workflows/acme-review.md";
 
 fn config() -> FactoryConfig {
     let mut config = FactoryConfig::from_toml(FACTORY).unwrap();
@@ -148,7 +149,60 @@ fn omitted_models_produce_deterministic_sources_and_only_declare_compiler_owners
     assert_eq!(plan.runtime_tools, ["gh", "python3"]);
     assert_eq!(acme::builtin_modules().len(), 7);
     assert_eq!(build_render_plan(&config).unwrap().outputs.len(), 9);
-    assert_eq!(agent_modules().len(), 2);
+    assert_eq!(agent_modules().len(), 3);
+}
+
+#[test]
+fn enabled_review_owns_only_its_rendered_source_and_compiler_lock() {
+    let workspace = Workspace::new();
+    let baseline = workspace.plan(&config()).unwrap();
+    let input = shared_config::with_settings(
+        FACTORY,
+        r#"[acme.modules.review]
+enabled = true
+triggers = ["on_demand"]
+max_findings = 3
+timeout_minutes = 7
+
+[acme.modules.review.engine]
+provider = "copilot"
+inference_token_secret = "REVIEW_TOKEN"
+max_ai_credits_per_run = 2000
+"#,
+    );
+    let mut config = FactoryConfig::from_toml(&input).unwrap();
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.version);
+    let plan = workspace.plan(&config).unwrap();
+
+    let review_outputs: Vec<_> = plan
+        .outputs
+        .iter()
+        .filter(|output| output.module == AgentModule::Review)
+        .collect();
+    assert_eq!(review_outputs.len(), 1);
+    assert_eq!(review_outputs[0].path, REVIEW);
+    assert!(text(&plan, REVIEW).contains("  issue_comment:\n    types: [created]\n"));
+    assert!(!text(&plan, REVIEW).contains("pull_request_target:"));
+    assert!(text(&plan, REVIEW).contains("timeout-minutes: 7"));
+    assert!(text(&plan, REVIEW).contains("MAX_FINDINGS: \"3\""));
+    assert!(text(&plan, REVIEW).contains("secrets.REVIEW_TOKEN"));
+    assert!(!text(&plan, REVIEW).contains("@@ACME_"));
+    let review_ownership: Vec<_> = plan
+        .ownership
+        .iter()
+        .filter(|entry| entry.module == AgentModule::Review)
+        .collect();
+    assert_eq!(review_ownership.len(), 2);
+    assert!(
+        review_ownership
+            .iter()
+            .any(|entry| { entry.path == REVIEW && entry.kind == AgentPathKind::WorkflowSource })
+    );
+    assert!(review_ownership.iter().any(|entry| {
+        entry.path == ".github/workflows/acme-review.lock.yml"
+            && entry.kind == AgentPathKind::CompilerOutput
+    }));
+    assert_eq!(plan.runtime_tools, baseline.runtime_tools);
 }
 
 #[test]

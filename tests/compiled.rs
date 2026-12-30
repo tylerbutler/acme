@@ -24,6 +24,61 @@ pub mod shared_config;
 const RECORD: &str = "compiled-workflows.json";
 const OWNERSHIP: &str = "factory/managed-files.json";
 
+#[cfg(unix)]
+#[test]
+fn review_compilation_is_bound_to_enabled_config_and_fails_stale_inputs_before_render() {
+    let workspace = Workspace::new();
+    let mut config = workspace.config();
+    config.modules.review = config_types::Module::from(config_types::ReviewModuleConfig {
+        enabled: true,
+        triggers: vec![config_types::ReviewTrigger::PrOpened],
+        max_findings: 4,
+        timeout_minutes: 8,
+        engine: config_types::EngineConfig {
+            provider: config_types::EngineProvider::Copilot,
+            max_ai_credits_per_run: 2000,
+            inference_token_secret: "REVIEW_TOKEN".to_owned(),
+            controller_model: None,
+            detection_model: None,
+        },
+    });
+    workspace.write_config(&config);
+
+    let compiled = workspace.0.join("reviewed");
+    let result = compiled_fixture::compile_fixture(
+        &workspace.0,
+        Path::new("factory.toml"),
+        &compiled,
+        &workspace.0.join("bin"),
+        "",
+    );
+    succeeds(&result);
+    let validated = validate_compiled_inputs(&config, &workspace.0, &compiled).unwrap();
+    assert!(
+        validated
+            .outputs
+            .iter()
+            .any(|output| { output.ownership.path == ".github/workflows/acme-review.lock.yml" })
+    );
+
+    config.modules.review.as_mut().unwrap().max_findings = 5;
+    let before = snapshot(&workspace.0);
+    let destination = workspace.0.join("stale-render");
+    let error = acme::render::render_to_directory_with_compiled_inputs(
+        &config,
+        &workspace.0,
+        &destination,
+        Some(&compiled),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("mutated expected agent source"),
+        "{error}"
+    );
+    assert!(!destination.exists());
+    assert_eq!(snapshot(&workspace.0), before);
+}
+
 #[test]
 fn full_public_apis_require_compiled_inputs_for_enabled_agents() {
     let workspace = Workspace::new();

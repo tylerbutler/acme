@@ -1,0 +1,12 @@
+name = "review"
+needs = []
+provides = ["comment-only-review"]
+gate = "human-merge"
+
+[map]
+input = "Pull request changes"
+output = "Bounded review comments"
+trigger = "Authorized pull request opened or on-demand command"
+
+[dependencies]
+gh-aw = "=1.4.8"

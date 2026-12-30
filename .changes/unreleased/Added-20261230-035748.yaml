@@ -1,0 +1,3 @@
+kind: Added
+body: Add an optional, bounded PR review module that publishes comment-only findings and summaries.
+time: 2026-12-30T03:57:48Z

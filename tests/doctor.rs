@@ -957,6 +957,57 @@ fn agent_asset_id(path: &str) -> String {
 }
 
 #[test]
+fn enabled_review_doctor_checks_assets_without_writes() {
+    let input = shared_config::with_settings(
+        FACTORY,
+        r#"[acme.modules.review]
+enabled = true
+triggers = ["on_demand"]
+max_findings = 3
+timeout_minutes = 7
+
+[acme.modules.review.engine]
+provider = "copilot"
+inference_token_secret = "REVIEW_TOKEN"
+max_ai_credits_per_run = 2000
+"#,
+    );
+    let mut config = FactoryConfig::from_toml(&input).unwrap();
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.version);
+    let fixture = AgentFixture::new(&config);
+    let compiled = fixture.compiled();
+    fixture.adopt(&config, &compiled);
+    let source = fixture.root.join(".github/workflows/acme-review.md");
+    let lock = fixture.root.join(".github/workflows/acme-review.lock.yml");
+    let source_before = fs::read(&source).unwrap();
+    let lock_before = fs::read(&lock).unwrap();
+    let github = FakeGitHub::matching();
+
+    let report = run_doctor_with_compiled_inputs(&config, &fixture.root, &github, Some(&compiled));
+
+    assert!(check(&report, "local.agent.source-plan").passed, "{report}");
+    assert!(
+        check(&report, "local.agent.compiled-inputs").passed,
+        "{report}"
+    );
+    assert!(
+        check(&report, &agent_asset_id(".github/workflows/acme-review.md")).passed,
+        "{report}"
+    );
+    assert!(
+        check(
+            &report,
+            &agent_asset_id(".github/workflows/acme-review.lock.yml")
+        )
+        .passed,
+        "{report}"
+    );
+    assert!(github.writes.borrow().is_empty(), "doctor is read-only");
+    assert_eq!(fs::read(source).unwrap(), source_before);
+    assert_eq!(fs::read(lock).unwrap(), lock_before);
+}
+
+#[test]
 fn exact_source_helper_and_lock_drift_fails_without_rewrites() {
     let config = agent_config();
     let fixture = AgentFixture::new(&config);

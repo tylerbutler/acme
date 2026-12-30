@@ -24,7 +24,10 @@ impl ReviewFixture {
     #[must_use]
     pub fn refresh(&self, repository: &Path, config_path: &Path) -> Option<PathBuf> {
         let config = FactoryConfig::load(repository.join(config_path)).ok()?;
-        if !config.modules.intake.enabled() && !config.modules.build_cloud.enabled() {
+        if !config.modules.intake.enabled()
+            && !config.modules.build_cloud.enabled()
+            && !config.modules.review.enabled()
+        {
             return None;
         }
         let destination = self.0.join("review");
@@ -89,6 +92,9 @@ pub fn compile_fixture(
     let config = FactoryConfig::load(repository.join(config_path)).unwrap();
     let mut arguments =
         "compile --no-check-update --strict --action-mode action --action-tag v1.4.8".to_owned();
+    if config.modules.review.enabled() {
+        arguments.push_str(" .github/workflows/acme-review.md");
+    }
     if config.modules.build_cloud.enabled() {
         arguments.push_str(" .github/workflows/build-cloud.md");
     }
@@ -113,7 +119,11 @@ pub fn compile_fixture(
              {behavior}\n\
              for source in .github/workflows/*.md; do\n\
                lock=\"${{source%.md}}.lock.yml\"\n\
-               /bin/cat '{fixtures}'/\"$lock\" > \"$lock\" || exit 86\n\
+               if test -f '{fixtures}'/\"$lock\"; then\n\
+                 /bin/cat '{fixtures}'/\"$lock\" > \"$lock\" || exit 86\n\
+               elif test \"$lock\" = '.github/workflows/acme-review.lock.yml'; then\n\
+                 /bin/cat '{fixtures}'/.github/workflows/intake.lock.yml > \"$lock\" || exit 86\n\
+               else exit 86; fi\n\
              done\n\
              exit 0;;\n\
              esac\n\
