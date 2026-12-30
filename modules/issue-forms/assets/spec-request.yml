@@ -7,7 +7,7 @@ body:
     id: task-type
     attributes:
       label: Task type
-      description: Keep this exact standalone line for documentation-only spec authoring. It does not approve implementation. If the project uses the spec handoff module, merging the spec PR that closes this issue opens the implementation issue.
+      description: Keep this exact standalone line for documentation-only spec authoring. It does not approve implementation.
       value: "Task type: spec-authoring"
     validations:
       required: true
@@ -29,7 +29,7 @@ body:
     id: spec
     attributes:
       label: Spec and prerequisites
-      description: Link context and prerequisites. A prospective spec need not exist for spec authoring. Do not include an explicit Spec PR. The spec PR closes this issue; a separate issue tracks the implementation.
+      description: Link context and prerequisites. A prospective spec need not exist for spec authoring. Do not include an explicit Spec PR. The spec PR closes this issue; a separate issue tracks the implementation, and the spec names it.
       placeholder: |
         Spec: https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md
         Prerequisites:

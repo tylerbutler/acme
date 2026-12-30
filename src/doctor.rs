@@ -704,7 +704,7 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         // The release doctor checks typed templates only when the release module is selected.
         if matches!(
             name,
-            "github-release-execution" | "issue-management" | "spec-handoff"
+            "github-release-execution" | "issue-management" | "spec-issues"
         ) {
             continue;
         }
@@ -924,8 +924,8 @@ fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: 
         ConfigBinding::ModuleSection("modules.issue_management") => {
             name == "issue-management" && config.modules.issue_management_enabled()
         }
-        ConfigBinding::ModuleSection("modules.spec_handoff") => {
-            name == "spec-handoff" && config.modules.spec_handoff.enabled()
+        ConfigBinding::ModuleSection("modules.spec_issues") => {
+            name == "spec-issues" && config.modules.spec_issues.enabled()
         }
         ConfigBinding::ModuleSection("modules.issue_forms") => {
             name == "issue-forms" && config.modules.issue_forms_enabled()

@@ -85,19 +85,19 @@ fn overview_groups_selected_inputs_and_outputs_without_internal_providers() {
 }
 
 #[test]
-fn spec_handoff_links_a_merged_spec_to_an_issue() {
-    let config = format!("{EXISTING}\n[acme.modules.spec_handoff]\nenabled = true\n");
+fn spec_issues_links_a_spec_to_an_issue() {
+    let config = format!("{EXISTING}\n[acme.modules.spec_issues]\nenabled = true\n");
     let text = map(&config, &[]);
     let row = text
         .lines()
-        .find(|line| line.contains("Spec handoff"))
+        .find(|line| line.contains("Spec issues"))
         .unwrap();
-    for part in ["Merged spec PR", "[auto]", "Implementation issue"] {
+    for part in ["Spec PR", "[auto]", "Implementation issue links"] {
         assert!(row.contains(part), "{row}");
     }
     let graph = map(&config, &["--format", "mermaid"]);
-    assert!(graph.contains("--> spec_handoff"), "{graph}");
-    assert!(graph.contains("spec_handoff --> issue"), "{graph}");
+    assert!(graph.contains("--> spec_issues"), "{graph}");
+    assert!(graph.contains("spec_issues --> issue"), "{graph}");
 }
 
 #[test]

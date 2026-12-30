@@ -878,7 +878,7 @@ pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub issue_management: Module<IssueManagementConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
-    pub spec_handoff: Module<SpecHandoffModuleConfig>,
+    pub spec_issues: Module<SpecIssuesModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub intake: Module<IntakeModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
@@ -901,7 +901,7 @@ impl ModulesConfig {
 
     /// Return whether a module installs a workflow that writes to issues without a compiler.
     pub(crate) fn issue_automation_enabled(&self) -> bool {
-        self.issue_management.enabled() || self.spec_handoff.enabled()
+        self.issue_management.enabled() || self.spec_issues.enabled()
     }
 
     #[must_use]
@@ -921,7 +921,7 @@ pub struct IssueFormsModuleConfig {
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct SpecHandoffModuleConfig {
+pub struct SpecIssuesModuleConfig {
     pub enabled: bool,
 }
 
@@ -1815,7 +1815,7 @@ impl ModuleSettings for IssueFormsModuleConfig {
     }
 }
 
-impl ModuleSettings for SpecHandoffModuleConfig {
+impl ModuleSettings for SpecIssuesModuleConfig {
     fn enabled(&self) -> bool {
         self.enabled
     }

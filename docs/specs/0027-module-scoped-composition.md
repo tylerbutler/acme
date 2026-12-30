@@ -88,7 +88,6 @@ requirements:
 | Build-cloud | `ready-for-agent`, `needs-spec`, `task`, `tracking`, `in-progress` |
 | Human merge | `needs-human-review` |
 | Issue management | `tracking`, `task`, `needs-spec`, `bug`, `idea`, `blocked` |
-| Spec handoff | `task`, `blocked` |
 | Cargo-dist release integration | Configured `release_label`, with the module's release-label metadata |
 
 Human-stage declarations express existing lifecycle requirements. They do not

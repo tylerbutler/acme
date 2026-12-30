@@ -167,7 +167,7 @@ fn retired_release_label_override_is_rejected() {
 }
 
 #[test]
-fn spec_handoff_is_opt_in_and_owns_only_its_files() {
+fn spec_issues_is_opt_in_and_owns_only_its_files() {
     use acme::render::sync_repository;
 
     let mut doc = base_document();
@@ -178,7 +178,7 @@ fn spec_handoff_is_opt_in_and_owns_only_its_files() {
     let set = |doc: &mut toml::Value, enabled: bool| {
         insert_key(
             &mut doc["acme"]["modules"],
-            "spec_handoff",
+            "spec_issues",
             toml::Value::Table(std::iter::once(("enabled".to_owned(), enabled.into())).collect()),
         );
     };
@@ -202,30 +202,21 @@ fn spec_handoff_is_opt_in_and_owns_only_its_files() {
         assert_eq!(
             paths,
             [
-                ".github/acme/spec-handoff.py",
-                ".github/labels.yml",
-                ".github/workflows/acme-spec-handoff.yml",
+                ".github/acme/spec-issues.py",
+                ".github/workflows/acme-spec-issues.yml",
             ]
         );
 
-        let root = TempDir::new("spec-handoff");
+        let root = TempDir::new("spec-issues");
         sync_repository(&config, &root.0, false).unwrap();
         assert!(sync_repository(&config, &root.0, true).unwrap().is_clean());
-        let workflow = root.0.join(".github/workflows/acme-spec-handoff.yml");
-        let helper = root.0.join(".github/acme/spec-handoff.py");
+        let workflow = root.0.join(".github/workflows/acme-spec-issues.yml");
+        let helper = root.0.join(".github/acme/spec-issues.py");
         let yaml = fs::read_to_string(&workflow).unwrap();
         assert!(yaml.contains(&format!("ACME_REPOSITORY: '{repository}'")));
         assert!(yaml.contains(&format!("github.repository == '{repository}'")));
         assert!(!yaml.contains("@@") && !yaml.contains("tylerbutler"));
-        let labels: serde_json::Value =
-            serde_json::from_slice(&fs::read(root.0.join(".github/labels.yml")).unwrap()).unwrap();
-        let names = labels
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|label| label["name"].as_str().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(names, ["blocked", "task"]);
+        assert!(!root.0.join(".github/labels.yml").exists());
 
         let approved = fs::read(&helper).unwrap();
         fs::write(&helper, "edited").unwrap();

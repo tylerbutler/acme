@@ -132,7 +132,7 @@ fn release_intent_uses_module_pins_and_rejects_retired_settings() {
 }
 
 #[test]
-fn spec_handoff_has_only_an_enabled_setting() {
+fn spec_issues_has_only_an_enabled_setting() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     for (fields, valid) in [
         ("enabled = true", true),
@@ -142,7 +142,7 @@ fn spec_handoff_has_only_an_enabled_setting() {
         ("enabled = true\nlabels = []", false),
         ("enabled = false\nlabels = []", false),
     ] {
-        let input = format!("{FACTORY}\n[acme.modules.spec_handoff]\n{fields}");
+        let input = format!("{FACTORY}\n[acme.modules.spec_issues]\n{fields}");
         assert_schema_and_rust_agree(&schema, &input);
         assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid, "{fields}");
     }

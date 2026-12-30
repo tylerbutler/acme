@@ -282,7 +282,7 @@ fn make_record(
         if manifest.name == "issue-management" && !config.modules.issue_management_enabled() {
             continue;
         }
-        if manifest.name == "spec-handoff" && !config.modules.spec_handoff.enabled() {
+        if manifest.name == "spec-issues" && !config.modules.spec_issues.enabled() {
             continue;
         }
         if manifest.name == "release_intent"

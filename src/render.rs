@@ -263,7 +263,7 @@ pub enum TemplateInputs {
     IssueFormPolicy {
         blank_issues_enabled: bool,
     },
-    SpecHandoff {
+    SpecIssues {
         repository: String,
     },
     IssueManagement {
@@ -811,10 +811,10 @@ fn module_enabled(
             "enabled-issue-management",
             config.modules.issue_management_enabled(),
         ),
-        "spec-handoff" => (
-            ConfigBinding::ModuleSection("modules.spec_handoff"),
-            "enabled-spec-handoff",
-            config.modules.spec_handoff.enabled(),
+        "spec-issues" => (
+            ConfigBinding::ModuleSection("modules.spec_issues"),
+            "enabled-spec-issues",
+            config.modules.spec_issues.enabled(),
         ),
         "ruleset" => (
             ConfigBinding::HumanMerge,
@@ -983,7 +983,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         .then(|| modules.release.release_label())
         .flatten();
     match path {
-        ".github/workflows/acme-spec-handoff.yml" => TemplateInputs::SpecHandoff {
+        ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
         },
         ".github/workflows/issue-management.yml"

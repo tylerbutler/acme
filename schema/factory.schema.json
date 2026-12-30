@@ -804,7 +804,7 @@
         }
       ]
     },
-    "Module_SpecHandoffModuleConfig": {
+    "Module_SpecIssuesModuleConfig": {
       "anyOf": [
         {
           "type": "object",
@@ -819,7 +819,7 @@
           ]
         },
         {
-          "$ref": "#/definitions/SpecHandoffModuleConfig"
+          "$ref": "#/definitions/SpecIssuesModuleConfig"
         }
       ]
     },
@@ -869,8 +869,8 @@
         "release_intent": {
           "$ref": "#/definitions/Module_ReleaseIntentModuleConfig"
         },
-        "spec_handoff": {
-          "$ref": "#/definitions/Module_SpecHandoffModuleConfig"
+        "spec_issues": {
+          "$ref": "#/definitions/Module_SpecIssuesModuleConfig"
         },
         "toolchain": {
           "$ref": "#/definitions/Module_ToolchainModuleConfig"
@@ -1312,7 +1312,7 @@
         "verify"
       ]
     },
-    "SpecHandoffModuleConfig": {
+    "SpecIssuesModuleConfig": {
       "type": "object",
       "properties": {
         "enabled": {

@@ -185,9 +185,8 @@ Human merge of a spec authorizes implementation of the bounded tasks that the
 spec defines. A `task` issue that links the merged spec and stays inside that
 scope needs no further owner approval. Issues track that work. Any agent may
 open those issues and start them through the merged-spec route under
-"Build routes". If the project has adopted the `spec_handoff` module and the spec PR
-closes a `Task type: spec-authoring` issue, let the workflow open the implementation
-issue. Then open it by hand only after a maintainer reconciles a failed handoff. Before opening an issue, check that no open issue already
+"Build routes". Each new spec names its implementation issue before it merges;
+see "Issue content". Before opening an issue, check that no open issue already
 covers that task. Each issue names the spec section or phase that it
 implements. A spec that does not define bounded tasks authorizes none;
 report it instead. Superseded or historical sections authorize nothing.
@@ -346,6 +345,7 @@ issue.
    - "Merged specs" covers the spec or the amendment that defines the task;
    - the spec or amendment is on the default branch;
    - the issue is inside the spec's bounded tasks;
+   - the issue has no open "blocked by" link;
    - prerequisites are met, and each earlier phase's implementation PR is
      human-merged when the spec orders its phases;
    - no pause, `blocked`, `needs-spec`, unresolved design decision or
@@ -428,14 +428,20 @@ Keep issues short. Standing rules in this file always apply; do not repeat them.
 - Link prerequisite issues, and link a governing spec when one applies. Do not
   copy spec text into the issue.
 
-Keep spec authoring and implementation in separate `task` issues. The spec PR closes
-only the authoring issue. The implementation PR closes only the implementation issue,
-and links the authoring issue and spec PR without closing keywords. If a spec has
-prerequisites, list them with full links in a `Prerequisites` section so that the
-[spec handoff](README.md#spec-handoff) can check them. The source issue and the merged
-spec identify the approved work before the implementation issue has a number. The
-generated issue, its number and its marker add no scope or approval. An assigning
-agent still does the dispatch-time checks.
+Keep spec authoring and implementation in separate `task` issues. Before you open a spec
+PR, open the implementation issue and name it in the spec with the line
+`Implementation issue: FULL_ISSUE_URL`. If the spec needs no implementation, write
+`Implementation issue: none, REASON`. When a PR edits an older spec without that line, add
+it. If an amendment adds work, name an open issue for that work. That issue adds no scope
+or approval before the spec merges, and needs no `blocked` label for that reason. When the
+spec PR exists, add its `Spec:` and `Spec PR:` links to the issue.
+
+List prerequisite issues with full links in the spec's `Prerequisites` section, and add
+them to the implementation issue as "blocked by" links. The optional
+[spec issues](README.md#spec-issues) module checks the line and adds the links after the
+merge. The spec PR closes only the authoring issue. The implementation PR closes only the
+implementation issue. If the owner rejects the spec, close its implementation issue as not
+planned.
 
 When linking a spec, use a full GitHub file URL:
 `https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md`.

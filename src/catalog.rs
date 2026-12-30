@@ -199,17 +199,17 @@ const MODULES: [BuiltinModule; 8] = [
         ],
     },
     BuiltinModule {
-        manifest_toml: include_str!("../modules/spec-handoff/module.toml"),
-        binding: ConfigBinding::ModuleSection("modules.spec_handoff"),
+        manifest_toml: include_str!("../modules/spec-issues/module.toml"),
+        binding: ConfigBinding::ModuleSection("modules.spec_issues"),
         retired_paths: &[],
         assets: &[
             ModuleAsset {
-                output_path: ".github/workflows/acme-spec-handoff.yml",
-                contents: include_bytes!("../modules/spec-handoff/assets/workflow.yml.tmpl"),
+                output_path: ".github/workflows/acme-spec-issues.yml",
+                contents: include_bytes!("../modules/spec-issues/assets/workflow.yml.tmpl"),
             },
             ModuleAsset {
-                output_path: ".github/acme/spec-handoff.py",
-                contents: include_bytes!("../modules/spec-handoff/assets/spec-handoff.py"),
+                output_path: ".github/acme/spec-issues.py",
+                contents: include_bytes!("../modules/spec-issues/assets/spec-issues.py"),
             },
         ],
     },
