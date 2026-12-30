@@ -17,7 +17,8 @@ pub use ci::{
 };
 use constraints::{
     agent_secret_schema, changie_title_schema, close_flattened_variants,
-    coordinated_release_schema, release_secret_schema, versions_schema,
+    coordinated_release_schema, issue_inference_secret_schema, release_secret_schema,
+    versions_schema,
 };
 pub use selection::{Module, ModuleSettings};
 
@@ -932,6 +933,9 @@ pub struct IssueManagementConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "WeeklySchedule")]
     pub schedule: Option<WeeklySchedule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "issue_inference_secret_schema")]
+    pub inference_token_secret: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -946,7 +950,24 @@ pub struct WeeklySchedule {
 }
 
 impl IssueManagementConfig {
+    /// Return the name of the repository secret that the assessment step uses.
+    #[must_use]
+    pub fn inference_token_secret(&self) -> &str {
+        self.inference_token_secret
+            .as_deref()
+            .unwrap_or("ACME_ISSUE_COPILOT_TOKEN")
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
+        const SECRET_FIELD: &str = "acme.modules.issue_management.inference_token_secret";
+        let secret = self.inference_token_secret();
+        validate_agent_secret(SECRET_FIELD, secret)?;
+        // GitHub ignores case in secret names.
+        if secret.eq_ignore_ascii_case("ACME_ISSUE_JOURNAL_KEY") {
+            return Err(format!(
+                "{SECRET_FIELD} must not name ACME_ISSUE_JOURNAL_KEY; the signing key must never reach the model step"
+            ));
+        }
         if self
             .schedule
             .as_ref()

@@ -585,6 +585,15 @@
         "enabled": {
           "type": "boolean"
         },
+        "inference_token_secret": {
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1,
+          "not": {
+            "pattern": "^([Gg][Ii][Tt][Hh][Uu][Bb]_|[Aa][Cc][Mm][Ee]_[Ii][Ss][Ss][Uu][Ee]_[Jj][Oo][Uu][Rr][Nn][Aa][Ll]_[Kk][Ee][Yy]$)"
+          },
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
         "report_issue": {
           "type": "integer",
           "format": "uint32",

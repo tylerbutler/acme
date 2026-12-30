@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(crate) mod agents;
+mod issue_management;
 mod release;
 mod release_intent;
 mod repair;
@@ -279,6 +280,7 @@ fn check_generated_remote(
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
     release_intent::check_remote(config, github, &prefix, report);
+    issue_management::check_remote(config, github, &prefix, report);
 }
 
 fn run_existing_cli_doctor(
@@ -356,6 +358,7 @@ fn run_existing_cli_doctor(
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
     release_intent::check_remote(config, github, &prefix, report);
+    issue_management::check_remote(config, github, &prefix, report);
 }
 
 fn check_existing_cli_local(
@@ -492,6 +495,7 @@ fn run_planned_doctor(
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
     release_intent::check_remote(config, github, &prefix, report);
+    issue_management::check_remote(config, github, &prefix, report);
 }
 
 fn check_library_prerequisites(

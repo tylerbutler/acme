@@ -163,6 +163,27 @@ fn issue_management_settings_match_the_schema() {
             &format!("{FACTORY}\n[acme.modules.issue_management]\n{fields}"),
         );
     }
+    let too_long = "A".repeat(256);
+    for (secret, valid) in [
+        ("GH_PAT", true),
+        ("_team_token", true),
+        ("ACME_ISSUE_JOURNAL_KEY_2", true),
+        ("", false),
+        ("1TOKEN", false),
+        ("GH-PAT", false),
+        ("TOKEN }}", false),
+        ("GITHUB_TOKEN", false),
+        ("github_token", false),
+        ("ACME_ISSUE_JOURNAL_KEY", false),
+        ("Acme_Issue_Journal_Key", false),
+        (too_long.as_str(), false),
+    ] {
+        let input = format!(
+            "{FACTORY}\n[acme.modules.issue_management]\nenabled = true\nreport_issue = 2\ninference_token_secret = \"{secret}\""
+        );
+        assert_schema_and_rust_agree(&schema, &input);
+        assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid, "{secret}");
+    }
 }
 
 #[test]

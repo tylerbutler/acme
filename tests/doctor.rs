@@ -377,6 +377,58 @@ fn issue_management_doctor_compares_rendered_repository_settings() {
 }
 
 #[test]
+fn issue_management_doctor_checks_the_selected_secret_name() {
+    const ID: &str = "github.issue-management.secret.inference";
+    let mut config = independent_config(true, false);
+    let root = temporary_root();
+    fs::create_dir(&root).unwrap();
+    for (secret, name) in [
+        (None, "ACME_ISSUE_COPILOT_TOKEN"),
+        (Some("team_token"), "team_token"),
+    ] {
+        config
+            .modules
+            .issue_management
+            .as_mut()
+            .unwrap()
+            .inference_token_secret = secret.map(str::to_owned);
+        let mut github = FakeGitHub::matching();
+        for (listed, passed) in [(name.to_ascii_uppercase(), true), ("OTHER".into(), false)] {
+            github.responses.insert(
+                SECRETS.to_owned(),
+                vec![json!({"total_count": 1, "secrets": [
+                    {"name": listed, "value": "unknown-secret-value"}
+                ]})],
+            );
+            let report = run_doctor(&config, &root, &github);
+            let result = check(&report, ID);
+            assert_eq!(result.passed, passed, "{report}");
+            assert!(result.expected.contains(name), "{report}");
+            assert!(!report.to_string().contains("unknown-secret-value"));
+        }
+
+        github.responses.remove(SECRETS);
+        let report = run_doctor(&config, &root, &github);
+        assert!(!report.checks.iter().any(|item| item.id == ID), "{report}");
+        assert!(
+            report
+                .unverified
+                .iter()
+                .any(|item| item.id == "github.issue-management.secret-names"),
+            "{report}"
+        );
+        assert!(github.writes.borrow().is_empty());
+    }
+
+    config.modules.issue_management.disable();
+    let github = FakeGitHub::matching();
+    let report = run_doctor(&config, &root, &github);
+    assert!(!report.to_string().contains("github.issue-management."));
+    assert!(!github.calls.borrow().iter().any(|call| call == SECRETS));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn independent_modules_check_only_selected_assets_and_global_settings() {
     use acme::config::{CiImplementation, CiManagement};
     use acme::render::{init_repository, sync_repository};
@@ -421,6 +473,9 @@ fn independent_modules_check_only_selected_assets_and_global_settings() {
                 let mut expected = vec![REPOSITORY, ACTIONS];
                 if labels || forms {
                     expected.push(LABELS);
+                }
+                if labels {
+                    expected.push(SECRETS);
                 }
                 expected.sort_unstable();
                 github.calls.borrow_mut().sort_unstable();
@@ -1673,7 +1728,10 @@ impl FakeGitHub {
                 ),
                 (
                     SECRETS.to_owned(),
-                    vec![json!({"total_count": 1, "secrets": [{"name": "GH_PAT"}]})],
+                    vec![json!({"total_count": 2, "secrets": [
+                        {"name": "GH_PAT"},
+                        {"name": "ACME_ISSUE_COPILOT_TOKEN"}
+                    ]})],
                 ),
                 (LABELS.to_owned(), vec![labels]),
                 (

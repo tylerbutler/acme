@@ -11,6 +11,22 @@ pub(super) fn agent_secret_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+pub(super) fn issue_inference_secret_schema(generator: &mut SchemaGenerator) -> Schema {
+    let mut schema = agent_secret_schema(generator);
+    let signing_key: String = "ACME_ISSUE_JOURNAL_KEY"
+        .chars()
+        .map(|character| match character {
+            '_' => "_".to_owned(),
+            letter => format!("[{letter}{}]", letter.to_ascii_lowercase()),
+        })
+        .collect();
+    schema.insert(
+        "not".into(),
+        json!({"pattern": format!("^([Gg][Ii][Tt][Hh][Uu][Bb]_|{signing_key}$)")}),
+    );
+    schema
+}
+
 pub(super) fn release_secret_schema(_: &mut SchemaGenerator) -> Schema {
     schemars::json_schema!({
         "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$",

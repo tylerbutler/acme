@@ -344,6 +344,71 @@ fn issue_management_coverage_table_must_be_deleted() {
 }
 
 #[test]
+fn issue_management_gives_the_selected_secret_only_to_the_assessment_step() {
+    let mut doc = base_document();
+    doc["acme"]["modules"]["ci"]["enabled"] = false.into();
+    doc["acme"]["modules"]["merge"]["enabled"] = false.into();
+    let mut workflow = |secret: &str| {
+        insert_key(
+            &mut doc["acme"]["modules"],
+            "issue_management",
+            toml::from_str::<toml::Value>(&format!("enabled = true\nreport_issue = 42\n{secret}"))
+                .unwrap(),
+        );
+        let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+        let root = TempDir::new("issue-management-secret");
+        let dest = TempDir::new("issue-management-secret-output");
+        render_to_directory_with_compiled_inputs(&config, &root.0, &dest.0, None).unwrap();
+        fs::read_to_string(dest.0.join(".github/workflows/issue-management.yml")).unwrap()
+    };
+    let default = workflow("");
+    let shared = workflow("inference_token_secret = \"GH_PAT\"");
+
+    for (yaml, secret) in [(&default, "ACME_ISSUE_COPILOT_TOKEN"), (&shared, "GH_PAT")] {
+        let steps = yaml
+            .split("\n      - ")
+            .filter(|step| step.contains("secrets."))
+            .collect::<Vec<_>>();
+        assert_eq!(steps.len(), 2, "{yaml}");
+        assert!(steps[0].contains("issue-management.py assess"));
+        assert!(steps[0].contains(&format!(
+            "COPILOT_GITHUB_TOKEN: ${{{{ secrets.{secret} }}}}"
+        )));
+        assert_eq!(steps[0].matches("secrets.").count(), 1);
+        assert!(steps[1].contains("issue-management.py apply"));
+        assert_eq!(steps[1].matches("secrets.").count(), 1);
+        assert!(steps[1].contains("secrets.ACME_ISSUE_JOURNAL_KEY"));
+    }
+    assert_eq!(
+        shared,
+        default.replace("secrets.ACME_ISSUE_COPILOT_TOKEN", "secrets.GH_PAT")
+    );
+}
+
+#[test]
+fn issue_management_rejects_the_signing_key_as_the_inference_secret() {
+    let mut doc = base_document();
+    for secret in ["ACME_ISSUE_JOURNAL_KEY", "acme_issue_journal_key"] {
+        insert_key(
+            &mut doc["acme"]["modules"],
+            "issue_management",
+            toml::from_str::<toml::Value>(&format!(
+                "enabled = true\nreport_issue = 42\ninference_token_secret = \"{secret}\""
+            ))
+            .unwrap(),
+        );
+        let error = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("acme.modules.issue_management.inference_token_secret")
+                && error.contains("signing key"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn issue_management_rejects_unsafe_bindings_and_missing_providers() {
     let mut doc = base_document();
     let parse = |doc: &toml::Value| FactoryConfig::from_toml(&toml::to_string(doc).unwrap());

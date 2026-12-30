@@ -57,7 +57,7 @@ jobs:
       - name: Assess with local lookup tools
         run: python3 -B .github/acme/issue-management.py assess
         env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.ACME_ISSUE_COPILOT_TOKEN }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.@@ACME_ISSUE_INFERENCE_SECRET@@ }}
       - name: Preview
         if: env.APPLY != 'true'
         run: python3 -B .github/acme/issue-management.py preview
