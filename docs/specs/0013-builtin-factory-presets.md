@@ -6,7 +6,7 @@ bounded scope, prerequisites and recorded approvals. This roadmap does not
 authorize implementation or reopen pending work.
 [Proposed ADR 0002](../adr/0002-modular-factory-composition.md) describes built-in
 composition and presets as defaults, not a new schema or broader build approval.
-Automatic dispatch stays paused. The [PR review pilot](0017-pr-review-handoff.md)
+Automatic dispatch under specs 0010/0011 is retired. The [PR review pilot](0017-pr-review-handoff.md)
 continues alongside the [project-readiness sequence](0001-bootstrap.md#project-readiness-sequence).
 
 ## Goal
@@ -84,8 +84,7 @@ language/framework work remain deferred. Their designs supply no build approval.
 
 Preset fixtures and second-project runs test portability; they do not replace
 self-use evidence or prove reduced development effort. This changes the
-roadmap, not current workflow enablement or approvals. Automatic dispatch
-remains paused.
+roadmap, not current workflow enablement or approvals.
 
 | Slice | Target | What it proves |
 | --- | --- | --- |

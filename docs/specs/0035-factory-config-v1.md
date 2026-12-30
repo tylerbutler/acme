@@ -30,7 +30,8 @@ Remove `spec`, `review`, `holdout`, `build_local` and `ops` from the public
 module model and schema. Preserve omission/minimal-disabled selection and
 local validation of complete retained configurations. Disabled modules have
 no active providers, external prerequisites or new outputs.
-The optional coordinator configuration and paused dispatch code are unchanged.
+The optional coordinator configuration is unchanged. Dispatch under specs
+0010/0011 is retired.
 
 ### Native prerequisites and tool management
 
@@ -273,7 +274,7 @@ table. Require `provider = "copilot"` and `inference_token_secret` for
 each configured engine. Only Build-cloud has an assigned builder; it also
 requires `engine.builder_model` and the module's `assignment_token_secret`.
 The two secret names can be equal or different. Do not infer either one
-from the other. Preserve any stricter checks in paused dispatch code.
+from the other.
 
 `controller_model` and `detection_model` are independent optional engine
 fields. Omission leaves the corresponding compiler default untouched.

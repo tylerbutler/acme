@@ -38,8 +38,8 @@ Lifecycle 0022 defines a deterministic, opt-in authoring-to-implementation
 handoff. Its runtime has separate coverage in
 [#182](https://github.com/tylerbutler/acme/issues/182); a merged contract does not
 prove runtime availability. The scheduled agent must not become another
-implementation-handoff writer. Automatic dispatch under specs 0010/0011 stays
-paused.
+implementation-handoff writer. Automatic dispatch under specs 0010/0011 is
+retired.
 
 ## Selected approach and unresolved settings
 
@@ -47,7 +47,7 @@ paused.
 | --- | --- |
 | Scheduled reasoning agent with bounded write tools | Owner-selected: assesses meaning and remaining scope while deterministic tools limit mutations |
 | Deterministic-only link/label reconciler | Superseded: explicit references cannot establish semantic coverage or completion |
-| Extend Intake or a general ops/dispatch agent | Out of scope: would change independent workflow authority or resume paused work |
+| Extend Intake or a general ops/dispatch agent | Out of scope: would change independent workflow authority or restore retired work |
 
 Use **GPT-6 Luna** for the future reasoning task. Record the supported engine
 and model identifier before qualification. Verify access for the workflow

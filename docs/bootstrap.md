@@ -246,7 +246,7 @@ tasks still require their own dispatch-time verification and authorization.
 
 Keep human code merge and separate owner consent for release publication,
 credential provisioning, live target operations and automation activation.
-Automatic dispatch remains paused. [Spec 0031](specs/0031-intake-validated-bug-assignment.md)
+Automatic dispatch under specs 0010/0011 is retired. [Spec 0031](specs/0031-intake-validated-bug-assignment.md)
 proposes a separate opt-in job for new bugs from verified repository admins.
 Projects would enable that job with a separate switch.
 
@@ -381,10 +381,8 @@ The dispatch/builder split and exceptions above do not expand installed enforcem
 | `src/render/agent_sources.rs` | Agent-source validation requires the `owner-ready-for-agent` spec gate. The renderer has no switch for automatic bug assignment. |
 | `.github/workflows/intake.md` and `modules/intake/assets/intake.md` | The prompt still describes owner-only build approval. Intake remains triage-only; aligning authored and rendered prompts requires a separate workflow change and recompilation, not new assignment authority for Intake. |
 
-The declaration/receipt machinery in paused specs 0010/0011 is not a
+The retired declaration/receipt machinery in specs 0010/0011 is not a
 prerequisite for assignment at the owner's explicit direction.
-It remains an unactivated automatic-dispatch design; do not enroll tasks or
-resume its implementation as a side effect of this policy.
 
 [Proposed spec 0022](specs/0022-spec-implementation-issue-lifecycle.md) separates
 spec-authoring issues from implementation issues and defines a duplicate-safe

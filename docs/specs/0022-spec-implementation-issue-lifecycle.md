@@ -52,7 +52,7 @@ scope.
 | --- | --- |
 | Native closing links plus a bounded handoff | Selected: reuses issues, comments and Actions; requires explicit recovery for uncertain API writes |
 | Keep one issue open through implementation | Rejected: does not represent completion of the authoring task |
-| Extend Intake or resume the dispatch coordinator | Rejected: adds inference or execution authority to a tracking operation; paused specs 0010/0011 are unnecessary |
+| Extend Intake or restore the dispatch coordinator | Rejected: adds inference or execution authority to a tracking operation; specs 0010/0011 are retired |
 
 The owner accepted the one-to-one mapping, initial `blocked` state, post-merge
 task identity rule and conservative recovery behavior on 2026-12-14.

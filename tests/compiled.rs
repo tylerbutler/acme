@@ -1051,7 +1051,7 @@ fn validator_rejects_all_stale_edited_and_extra_inputs() {
 
 #[cfg(unix)]
 #[test]
-fn paused_coordinator_metadata_requires_new_review_but_has_no_managed_drift() {
+fn coordinator_metadata_requires_new_review_but_has_no_managed_drift() {
     let workspace = Workspace::new();
     let review = reviewed_inputs(&workspace);
     let mut config = workspace.config();
