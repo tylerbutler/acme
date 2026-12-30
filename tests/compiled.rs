@@ -54,11 +54,16 @@ fn review_compilation_is_bound_to_enabled_config_and_fails_stale_inputs_before_r
     );
     succeeds(&result);
     let validated = validate_compiled_inputs(&config, &workspace.0, &compiled).unwrap();
+    let review_lock = validated
+        .outputs
+        .iter()
+        .find(|output| output.ownership.path == ".github/workflows/acme-review.lock.yml")
+        .unwrap();
     assert!(
-        validated
-            .outputs
-            .iter()
-            .any(|output| { output.ownership.path == ".github/workflows/acme-review.lock.yml" })
+        review_lock
+            .contents
+            .windows(25)
+            .any(|window| { window == b"Synthetic review compiler" })
     );
 
     config.modules.review.as_mut().unwrap().max_findings = 5;

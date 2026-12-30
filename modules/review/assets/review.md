@@ -83,7 +83,7 @@ jobs:
           script: |
             const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
               ...context.repo,
-              workflow_id: "acme-review.yml",
+              workflow_id: "acme-review.lock.yml",
               event: "pull_request_target",
               per_page: 100
             });
@@ -407,6 +407,8 @@ jobs:
             if (pull.state !== "open" || pull.draft ||
                 pull.base.sha !== process.env.BASE_SHA ||
                 pull.head.sha !== process.env.HEAD_SHA ||
+                pull.base.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}` ||
+                pull.head.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}` ||
                 !["admin", "maintain", "write"].includes(permission.data.permission)) {
               core.setFailed("Review authorization or the captured pull request head changed.");
             }
@@ -563,11 +565,19 @@ safe-outputs:
                 try { return decodeURIComponent(value); }
                 catch { return "unknown path"; }
               };
-              const previous = [...new Set(prior.flatMap(comment =>
-                [...comment.body.matchAll(/<!-- acme-review:v1 finding head=([0-9a-f]{40}) path=([^ ]+) key=[0-9a-f]{64} -->/g)]
+              const priorFindings = prior.flatMap(comment =>
+                [...comment.body.matchAll(/<!-- acme-review:v1 finding head=([0-9a-f]{40}) path=([^ ]+) key=([0-9a-f]{64}) -->/g)]
                   .filter(match => match[1] !== expectedHead)
-                  .map(match => `${priorPath(match[2])} at ${match[1]}`)
-              ))];
+                  .map(match => ({
+                    path: priorPath(match[2]),
+                    head: match[1],
+                    key: match[3]
+                  }))
+              );
+              const previous = [...new Map(priorFindings.map(finding => [
+                `${finding.head}\n${finding.path}\n${finding.key}`,
+                finding
+              ])).values()];
               const unique = [];
               const identities = new Set();
               for (const finding of findings) {
@@ -594,16 +604,19 @@ safe-outputs:
                   `Evidence:\n${quoted(finding.evidence)}\n\n` +
                   `Details:\n${quoted(finding.details)}\n\n` +
                   `This finding is stale whenever the current pull request head differs from \`${expectedHead}\`.`;
-                unique.push(body);
+                unique.push({ body, key });
               }
               const selected = unique.slice(0, limit);
-              for (const body of selected) await createOnce(body);
+              for (const entry of selected) await createOnce(entry.body);
               await checkedPull();
               const summaryKey = crypto.createHash("sha256").update("summary").digest("hex");
               const summaryMarker = `<!-- acme-review:v1 summary head=${expectedHead} key=${summaryKey} -->`;
               const capped = unique.length > limit;
+              const currentKeys = new Set(unique.map(entry => entry.key));
               const old = previous.length
-                ? `\n\nEarlier findings remain **unverified**: ${previous.map(escape).join(", ")}.`
+                ? `\n\nEarlier findings: ${previous.map(finding =>
+                  `${escape(finding.path)} at ${finding.head}: **${currentKeys.has(finding.key) ? "still observed" : "unverified"}**`
+                ).join("; ")}.`
                 : "";
               const capturedGaps = coverageGaps.length
                 ? coverageGaps.map(escape).join("; ")

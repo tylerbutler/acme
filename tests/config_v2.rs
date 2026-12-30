@@ -70,7 +70,7 @@ fn v2_checks_version_before_owned_fields() {
 }
 
 #[test]
-fn v2_rejects_retired_fields_and_modules() {
+fn v2_rejects_retired_fields_and_unknown_modules() {
     for field in [
         "profile = \"cli\"",
         "languages = [\"rust\"]",
@@ -86,12 +86,16 @@ fn v2_rejects_retired_fields_and_modules() {
             false,
         );
     }
-    for module in ["spec", "review", "holdout", "build_local", "ops"] {
+    for module in ["spec", "holdout", "build_local", "ops"] {
         assert_contract(
             &format!("{}\n[acme.modules.{module}]\nenabled = false\n", root()),
             false,
         );
     }
+    assert_contract(
+        &format!("{}\n[acme.modules.review]\nenabled = false\n", root()),
+        true,
+    );
     assert_contract(
         &format!(
             "{}\n[acme.github.issue_forms]\nblank_issues_enabled = false\n",

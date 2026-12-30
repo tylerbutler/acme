@@ -119,11 +119,7 @@ pub fn compile_fixture(
              {behavior}\n\
              for source in .github/workflows/*.md; do\n\
                lock=\"${{source%.md}}.lock.yml\"\n\
-               if test -f '{fixtures}'/\"$lock\"; then\n\
-                 /bin/cat '{fixtures}'/\"$lock\" > \"$lock\" || exit 86\n\
-               elif test \"$lock\" = '.github/workflows/acme-review.lock.yml'; then\n\
-                 /bin/cat '{fixtures}'/.github/workflows/intake.lock.yml > \"$lock\" || exit 86\n\
-               else exit 86; fi\n\
+               /bin/cat '{fixtures}'/\"$lock\" > \"$lock\" || exit 86\n\
              done\n\
              exit 0;;\n\
              esac\n\

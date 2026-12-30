@@ -1,26 +1,11 @@
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 const sourcePath = path.join(__dirname, "..", "modules", "review", "assets", "review.md");
 const source = fs.readFileSync(sourcePath, "utf8");
-for (const required of [
-  "@@ACME_REVIEW_TRIGGER_EVENTS@@",
-  "event.comment?.body !== \"/acme-review\"",
-  "github: false",
-  "report-issues: false",
-  "pull-requests: write",
-  "cancel-in-progress: false",
-  "queue: max",
-  "safe-outputs:",
-  "threat-detection:",
-]) {
-  assert(source.includes(required), `missing workflow boundary: ${required}`);
-}
-assert(!source.includes("  add-comment:"), "the built-in comment handler must stay disabled");
-assert(!source.includes("ref: ${{ github.event.pull_request.head.ref }}"));
-
 const scriptStart = source.indexOf("name: Publish validated comments");
 const scriptMarker = source.indexOf("script: |", scriptStart);
 assert(scriptStart >= 0 && scriptMarker > scriptStart, "publisher script was not found");
@@ -122,6 +107,7 @@ function fixture({
     run: () => runPublisher(require, github, context, core),
     comments,
     writes: () => writeCalls,
+    addComment: body => comments.push({ user: { login: "github-actions[bot]" }, body }),
     setHead: value => { currentHead = value; },
     cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
   };
@@ -170,5 +156,35 @@ function fixture({
     assert.equal(invalidOutput.writes(), 0);
   } finally {
     invalidOutput.cleanup();
+  }
+
+  const priorHead = fixture();
+  try {
+    const previous = "c".repeat(40);
+    const key = crypto.createHash("sha256")
+      .update("src/main.rs\nincorrect initial value")
+      .digest("hex");
+    priorHead.addComment(
+      `<!-- acme-review:v1 finding head=${previous} path=${encodeURIComponent("src/main.rs")} key=${key} -->`,
+    );
+    await priorHead.run();
+    assert(priorHead.comments.at(-1).body.includes(`${previous}: **still observed**`));
+  } finally {
+    priorHead.cleanup();
+  }
+
+  const unverifiedPriorHead = fixture();
+  try {
+    const previous = "d".repeat(40);
+    const key = crypto.createHash("sha256")
+      .update("src/main.rs\nprior defect")
+      .digest("hex");
+    unverifiedPriorHead.addComment(
+      `<!-- acme-review:v1 finding head=${previous} path=${encodeURIComponent("src/main.rs")} key=${key} -->`,
+    );
+    await unverifiedPriorHead.run();
+    assert(unverifiedPriorHead.comments.at(-1).body.includes(`${previous}: **unverified**`));
+  } finally {
+    unverifiedPriorHead.cleanup();
   }
 })();

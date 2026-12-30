@@ -1,0 +1,5 @@
+name: Synthetic review compiler fixture
+jobs:
+  agent:
+    env:
+      COPILOT_MODEL: auto

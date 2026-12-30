@@ -186,6 +186,7 @@ max_ai_credits_per_run = 2000
     assert!(text(&plan, REVIEW).contains("timeout-minutes: 7"));
     assert!(text(&plan, REVIEW).contains("MAX_FINDINGS: \"3\""));
     assert!(text(&plan, REVIEW).contains("secrets.REVIEW_TOKEN"));
+    assert!(text(&plan, REVIEW).contains("workflow_id: \"acme-review.lock.yml\""));
     assert!(!text(&plan, REVIEW).contains("@@ACME_"));
     let review_ownership: Vec<_> = plan
         .ownership
