@@ -224,10 +224,10 @@ local checks and a source tag do not prove GitHub artifact publication.
 Follow [AGENTS.md](../AGENTS.md#build-authorization). Verify task coverage,
 resolve design decisions and confirm prerequisite implementation merges and
 required manual acceptance before dispatch. Do not start historical pending
-work or infer authorization from a roadmap or research/design-only document.
-Those documents must state that they do not authorize implementation.
-Human merge of spec 0033 or a later spec authorizes the bounded tasks that the
-spec defines. Any agent may then start a covered `task` issue through the
+work or infer authorization from a roadmap or research document.
+Human merge of a spec or spec amendment authorizes the bounded tasks that it
+defines, within the coverage in [merged specs](../AGENTS.md#merged-specs).
+Specs must not disclaim that authorization. Any agent may then start a covered `task` issue through the
 [merged-spec route](../AGENTS.md#build-routes).
 The owner may also explicitly approve a concrete existing-spec amendment and
 its bounded implementation through the direct route described below. That
