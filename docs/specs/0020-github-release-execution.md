@@ -92,8 +92,10 @@ app_private_key_secret = "RELEASE_APP_PRIVATE_KEY"
 
 - `homebrew_publisher` accepts `"cargo-dist"` (the default) or `"github-app"`.
   With the default, render, sync and doctor do not change.
-- The two secret settings are optional. Their defaults and name rules match
-  `release_intent`. Reject them without `homebrew_publisher = "github-app"`.
+- `homebrew_publisher = "github-app"` requires both `app_id_secret` and
+  `app_private_key_secret`. They have no defaults: reject the config if either
+  is missing. Their name rules match `release_intent`. Reject them without
+  `homebrew_publisher = "github-app"`.
 - `macos_builder` becomes optional when `homebrew_publisher` is present. The two
   settings are independent. An empty `cargo_dist` table is still rejected.
 - The tap stays in `dist-workspace.toml`. Acme adds no tap setting.
