@@ -43,12 +43,12 @@ The owner selected the first approach on 2026-12-30.
 ```toml
 [acme.modules.next_build]
 enabled = true
-max_active_builds = 1
+max_active_builds = 3
 ```
 
 - The module is optional. If it is omitted or disabled, existing configs and rendered
   output do not change.
-- `max_active_builds` is a positive integer. The default is 1.
+- `max_active_builds` is a positive integer. The default is 3.
 - It requires `spec_issues` and `build_cloud`. It uses the approval checker, the
   `builder_model` and the `assignment_token_secret` from `build_cloud`. Config
   validation rejects the module without them.
