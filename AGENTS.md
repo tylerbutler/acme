@@ -402,12 +402,14 @@ or assignment as a side effect. API, `gh` and blank-editor authors must select
 the role explicitly.
 
 The opt-in issue-management module under [spec 0023](docs/specs/0023-scheduled-issue-management.md)
-has a separate, bounded correction contract. Once separately qualified and
-activated, it may infer clear roles/categories, remove stale `needs-spec` and
-add reference comments on open issues. It does not create issues. It must preserve current explicit human choices and report ambiguity.
-Rendering installs a manual workflow and an optional schedule. Keep inference,
-scheduling and writes off without separate owner approval. This exception does not expand Intake,
-Build-cloud, dispatch or ordinary agents' issue-editing authority.
+has a separate, bounded correction contract. In a project that adopts it, it may
+infer clear roles/categories, remove stale `needs-spec` and add reference
+comments on open issues. It does not create issues. It must preserve current
+explicit human choices and report ambiguity. Adoption activates the manual
+workflow and, if the config has `schedule`, weekly runs that write repairs. No
+repository variable controls it. Adoption in this repository needs owner
+approval of the config, as for every module. This exception does not expand
+Intake, Build-cloud, dispatch or ordinary agents' issue-editing authority.
 
 For ordinary tasks, this is an authoring convention, not a machine-enforced
 assignment gate. Build-cloud and direct owner assignment remain unchanged. The `tracking`

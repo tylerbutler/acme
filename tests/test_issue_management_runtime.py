@@ -76,8 +76,8 @@ class WorkflowTests(unittest.TestCase):
             "GITHUB_REF": "refs/heads/main", "GITHUB_WORKFLOW_REF": f"{repo}/{WORKFLOW}@refs/heads/main",
             "GITHUB_RUN_ID": "57", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_EVENT_NAME": "workflow_dispatch",
             "GITHUB_ACTOR": "owner", "GITHUB_TRIGGERING_ACTOR": "owner", "RUNNER_TEMP": str(root),
-            "GITHUB_STEP_SUMMARY": str(root / "summary"), "INFERENCE_ENABLED": "true",
-            "WRITES_ENABLED": "true", "ACME_ISSUE_JOURNAL_KEY": "fake" * 10,
+            "GITHUB_STEP_SUMMARY": str(root / "summary"),
+            "ACME_ISSUE_JOURNAL_KEY": "fake" * 10,
             "GH_TOKEN": "fake-read-or-write", "COPILOT_GITHUB_TOKEN": "fake-inference",
         }
         self.issues = {
@@ -237,8 +237,7 @@ class WorkflowTests(unittest.TestCase):
     def test_fail_closed_before_writes(self):
         self.setup_repo()
         for name, value in [("GITHUB_REPOSITORY", "wrong/repo"), ("GITHUB_REF", "refs/heads/pr"),
-                            ("GITHUB_EVENT_NAME", "schedule"), ("INFERENCE_ENABLED", "false"),
-                            ("WRITES_ENABLED", "false"), ("ACME_ISSUE_JOURNAL_KEY", "")]:
+                            ("GITHUB_EVENT_NAME", "push"), ("ACME_ISSUE_JOURNAL_KEY", "")]:
             with self.subTest(name=name), patch.dict(self.env, {name: value}):
                 self.assertFalse(self.stages()["status"].startswith("complete/"))
         self.permission = "read"
@@ -297,12 +296,21 @@ class WorkflowTests(unittest.TestCase):
 
     def test_scheduled_run_and_journal_tampering(self):
         self.setup_repo()
-        self.env.update(GITHUB_EVENT_NAME="schedule", SCHEDULE_ENABLED="true")
+        self.env.update(GITHUB_EVENT_NAME="schedule")
         result = self.stages()
         self.assertEqual(result["status"], "complete/changes", result)
         self.writes.clear()
         self.comments[self.report][0]["body"] += "edited"
         self.assertEqual(self.stages()["status"], "incomplete")
+        self.assertEqual(self.writes, [])
+
+    def test_scheduled_run_needs_a_configured_schedule(self):
+        self.setup_repo()
+        self.env.update(GITHUB_EVENT_NAME="schedule")
+        with patch.dict(self.runtime.SETTINGS, schedule=None):
+            result = self.stages()
+        self.assertEqual(result["status"], "failed", result)
+        self.assertIsNone(self.command)
         self.assertEqual(self.writes, [])
 
     def record_creation(self, state):
