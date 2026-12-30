@@ -6,10 +6,12 @@
 Amended for [#410](https://github.com/tylerbutler/acme/issues/410) to match the
 [merged-spec rules](../../AGENTS.md#merged-specs), and for
 [#335](https://github.com/tylerbutler/acme/issues/335) to replace the post-merge
-handoff with a PR check. Merging the amendment authorizes the one task in
-[Implementation task](#implementation-task).**
+handoff with a PR check. Amended for
+[#442](https://github.com/tylerbutler/acme/issues/442) to remove a stale `needs-spec`
+label. Merging that amendment authorizes #442, as
+[Implementation tasks](#implementation-tasks) defines it.**
 
-Implementation issue: https://github.com/tylerbutler/acme/issues/335
+Implementation issues: https://github.com/tylerbutler/acme/issues/335, https://github.com/tylerbutler/acme/issues/442
 
 ## Goal and basis
 
@@ -31,8 +33,8 @@ the human code-merge boundary and separate operational approvals.
 
 A required line in each spec names its implementation issue. A deterministic check
 reads that line on each PR. After a spec change merges, a second job adds GitHub's
-"blocked by" links for the prerequisites. Neither job uses a model. Deliver both as
-one optional Acme module that any project can adopt.
+"blocked by" links for the prerequisites and removes a stale `needs-spec` label. Neither
+job uses a model. Deliver both as one optional Acme module that any project can adopt.
 
 | Alternative | Decision and tradeoff |
 | --- | --- |
@@ -60,6 +62,9 @@ enabled = true
   rules in [spec 0027](0027-module-scoped-composition.md).
 - Render the repository from `acme.repository`. The module declares no labels and
   needs no other module.
+- The module works with every other module disabled. Its files do not name another module.
+  A module that builds on it declares `needs = ["spec-issues"]`; this module does not
+  change for it.
 - It uses no model, stored secret or compiled agent input.
 - The project's own instructions decide what a merged spec authorizes. References to
   `AGENTS.md` in this spec describe Acme's own policy.
@@ -133,13 +138,35 @@ blockers without an issue. No link is authorization evidence, and no missing lin
 proves readiness. The assigning agent still does the checks in `AGENTS.md`, including
 open "blocked by" links.
 
+## The `needs-spec` label
+
+A project can label an issue `needs-spec` while its design is open. A merged spec that names
+the issue settles that, so the second job removes the label.
+
+- Remove it only from an open issue that a changed spec names now, and that no spec named at
+  the commit before the push. A later correction to the spec then does not undo a label that
+  a person added again. If an amendment settles such a label, remove it by hand.
+- Add the "blocked by" links first. If a link for the issue fails, leave the label. The issue
+  then does not look ready before its blockers are visible.
+- If the issue does not have the label, do nothing. This covers a project that does not use
+  the label, and a rerun. If GitHub loses a response, read the labels again before reporting
+  a failure.
+- The PR check shows the labels that the merge will remove.
+
+Who added the label does not matter. The module does not declare it, because it never adds
+it. Another tool that also removes the label causes no error. To hold an issue after its
+spec merges, use `blocked`.
+
+Removal says that a merged spec names the issue. It is not approval or proof of readiness.
+
 ## Trigger and permissions
 
 - The check uses the `pull_request` event with read-only permissions, so it also works
   for PRs from forks. It has no path filter, because a required check that does not run
   blocks the PR.
 - The link job uses the `push` event on the default branch, with `issues: write`. The
-  script can write only "blocked by" links. It never creates, edits or closes an issue.
+  script can write only "blocked by" links and the removal of `needs-spec`. It never adds a
+  label, or creates, edits or closes an issue.
 - Both use the repository `GITHUB_TOKEN` and SHA-pinned Actions. Treat spec text as
   untrusted data, and do not print it, because Actions reads commands from logs.
 
@@ -163,20 +190,27 @@ retrospective migration follows from this spec.
    issue. A rerun, an existing link and a lost response make no duplicate. A failed write
    is visible, and a rerun repairs it.
 4. **Authority:** The PR check has no write permission. The link job can write only
-   "blocked by" links.
+   "blocked by" links and the removal of `needs-spec`.
 5. **Module behavior:** Fixtures for two repositories render only the module's files
    with the correct repository. Omitted and disabled configs keep existing bytes. Repeat
    sync is clean, edited files block sync, disabling the module removes only unchanged
    owned files, and doctor reports drift without writes.
 6. **Compatibility:** Local fake-GitHub tests and `just check` pass.
+7. **Label:** The merge that first names an issue adds its links, then removes `needs-spec`.
+   A failed link leaves the label. A later edit, a missing label and a rerun write nothing.
+8. **Composition:** A config with only this module renders and works. Enabling or disabling
+   another module does not change this module's files.
 
 Offline evidence does not establish real event delivery or token capabilities.
 
-## Implementation task
+## Implementation tasks
 
-One task implements this spec: [#335](https://github.com/tylerbutler/acme/issues/335).
-It delivers the module, schema, workflow, script, offline tests, authoring form and
-guidance in one PR. Acme's own adoption is a later config change, after a release
+[#442](https://github.com/tylerbutler/acme/issues/442) adds the `needs-spec` removal, its
+offline tests and the matching `AGENTS.md` text in one PR. It changes no config.
+
+[#335](https://github.com/tylerbutler/acme/issues/335) is complete. It delivers the module,
+schema, workflow, script, offline tests, authoring form and guidance in one PR.
+Acme's own adoption is a later config change, after a release
 contains the module. Track completion of the capability in
 [#182](https://github.com/tylerbutler/acme/issues/182).
 

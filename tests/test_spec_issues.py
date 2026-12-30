@@ -1,6 +1,7 @@
 """Test the spec issue check and the "blocked by" links."""
 
 import contextlib
+import copy
 import importlib.util
 import io
 import os
@@ -37,6 +38,7 @@ class FakeGitHub:
     def issue(self, number, state="open", repository=REPO, **fields):
         self.issues[(repository, number)] = {
             "id": 1000 + number, "number": number, "state": state,
+            "labels": [],
             "html_url": f"https://github.com/{repository}/issues/{number}", **fields}
 
     def fail(self, method, pattern, status, after=False):
@@ -56,18 +58,26 @@ class FakeGitHub:
         return result
 
     def answer(self, method, endpoint, data):
-        match = re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)(/dependencies/blocked_by)?(\?.*)?", endpoint)
+        match = re.fullmatch(
+            r"repos/([^/]+/[^/]+)/issues/(\d+)(/dependencies/blocked_by|/labels/needs-spec)?(\?.*)?",
+            endpoint)
         key = (match[1], int(match[2]))
         if key not in self.issues:
             raise tool.APIError("missing", 404)
         linked = self.links.setdefault(key, [])
+        if method == "DELETE":
+            labels = self.issues[key]["labels"]
+            if not any(label["name"] == "needs-spec" for label in labels):
+                raise tool.APIError("missing label", 404)
+            self.issues[key]["labels"] = [label for label in labels if label["name"] != "needs-spec"]
+            return self.issues[key]["labels"]
         if method == "POST":
             if data["issue_id"] in linked:
                 raise tool.APIError("already linked", 422)
             linked.append(data["issue_id"])
             return {}
         if not match[3]:
-            return self.issues[key]
+            return copy.deepcopy(self.issues[key])
         page = int(re.search(r"[?&]page=(\d+)", match[4])[1])
         return [{"id": item} for item in linked][(page - 1) * 100:page * 100]
 
@@ -348,7 +358,7 @@ class SpecIssuesTest(unittest.TestCase):
                 self.assertEqual(github.writes, [])
                 self.assertEqual(code, 0 if issue else 1, output)
 
-    def test_client_writes_only_blocked_by_links(self):
+    def test_client_rejects_unrelated_writes(self):
         api = tool.GitHub(REPO)
         with patch.object(tool, "send") as send:
             for method, endpoint in (("POST", f"repos/{REPO}/issues"), ("PATCH", f"repos/{REPO}/issues/5"),
@@ -358,6 +368,220 @@ class SpecIssuesTest(unittest.TestCase):
                 with self.subTest(method=method, endpoint=endpoint), self.assertRaises(tool.SpecError):
                     api.request(method, endpoint, {})
             send.assert_not_called()
+
+    # Labels after the merge.
+
+    def labeled_github(self):
+        github = FakeGitHub()
+        github.issue(5, labels=[{"name": "needs-spec"}, {"name": "blocked"}])
+        return github
+
+    def assert_label(self, github, number=5, present=True):
+        self.assertEqual(
+            any(label["name"] == "needs-spec" for label in github.issues[(REPO, number)]["labels"]),
+            present)
+
+    def test_first_spec_links_before_removing_only_needs_spec_and_reruns_cleanly(self):
+        github = self.labeled_github()
+        github.issue(7)
+        code, output = self.link(github, f"- {URL}/issues/7")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(github.writes, [
+            ("POST", f"repos/{REPO}/issues/5/dependencies/blocked_by", {"issue_id": 1007}),
+            ("DELETE", f"repos/{REPO}/issues/5/labels/needs-spec", None),
+        ])
+        self.assertEqual(github.issues[(REPO, 5)]["labels"], [{"name": "blocked"}])
+        github.requests.clear()
+        code, output = self.command("link", github)
+        self.assertEqual((code, github.writes), (0, []), output)
+
+    def test_check_plans_removal_without_writes(self):
+        github = self.labeled_github()
+        code, output = self.add(spec_text(), github)
+        self.assertEqual((code, github.writes), (0, []), output)
+        self.assertIn(f"{URL}/issues/5 will lose needs-spec", output)
+        self.assert_label(github)
+
+    def test_later_edit_or_rename_preserves_a_readded_label(self):
+        github = self.labeled_github()
+        self.commit({SPEC: spec_text()})
+        self.commit({SPEC: spec_text() + "Correction.\n"})
+        for command in ("check", "link"):
+            code, output = self.command(command, github)
+            self.assertEqual((code, github.writes), (0, []), output)
+            self.assertNotIn("will lose needs-spec", output)
+            self.assert_label(github)
+        self.commit({SPEC: None, "docs/specs/renamed.md": spec_text() + "Correction.\n"})
+        self.assertEqual(self.command("link", github)[0], 0)
+        self.assertEqual(github.writes, [])
+        self.assert_label(github)
+
+    def test_issue_named_by_any_previous_spec_is_not_new(self):
+        github = self.labeled_github()
+        self.commit({"docs/specs/old.md": spec_text()})
+        self.commit({"docs/specs/old.md": None, SPEC: spec_text() + "Different.\n"})
+        code, output = self.command("link", github)
+        self.assertEqual((code, github.writes), (0, []), output)
+        self.assert_label(github)
+
+    def test_amendment_removes_only_the_newly_named_issue_label(self):
+        github = self.labeled_github()
+        github.issue(6, labels=[{"name": "needs-spec"}])
+        self.commit({SPEC: spec_text()})
+        self.commit({SPEC: spec_text(f"{URL}/issues/5, {URL}/issues/6")})
+        code, output = self.command("link", github)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(github.writes, [("DELETE", f"repos/{REPO}/issues/6/labels/needs-spec", None)])
+        self.assert_label(github)
+        self.assert_label(github, 6, False)
+
+    def test_missing_label_needs_no_write_or_repository_label_lookup(self):
+        github = FakeGitHub()
+        code, output = self.link(github, "")
+        self.assertEqual((code, github.writes), (0, []), output)
+        self.assertTrue(all("/issues/" in endpoint for _, endpoint, _ in github.requests))
+
+    def test_closed_and_unnamed_issues_keep_the_label(self):
+        github = self.labeled_github()
+        github.issue(6, "closed", labels=[{"name": "needs-spec"}])
+        code, output = self.link(github, f"- {URL}/issues/5", f"{URL}/issues/6")
+        self.assertEqual((code, github.writes), (0, []), output)
+        self.assert_label(github)
+        self.assert_label(github, 6)
+
+    def test_failed_link_preserves_label_until_rerun(self):
+        github = self.labeled_github()
+        github.issue(7)
+        github.fail("POST", "blocked_by", 403)
+        code, output = self.link(github, f"- {URL}/issues/7")
+        self.assertEqual(code, 1, output)
+        self.assert_label(github)
+        self.assertFalse(any(method == "DELETE" for method, _, _ in github.writes))
+        code, output = self.command("link", github)
+        self.assertEqual(code, 0, output)
+        self.assert_label(github, present=False)
+
+    def test_every_changed_spec_links_before_any_label_removal(self):
+        github = self.labeled_github()
+        github.issue(7)
+        github.fail("POST", "blocked_by", 403)
+        self.commit({SPEC: spec_text(), "docs/specs/second.md": spec_text(prerequisites=f"- {URL}/issues/7")})
+        code, output = self.command("link", github)
+        self.assertEqual(code, 1, output)
+        self.assert_label(github)
+        self.assertFalse(any(method == "DELETE" for method, _, _ in github.writes))
+
+    def test_successful_issue_can_clear_its_label_when_another_link_fails(self):
+        github = self.labeled_github()
+        github.issue(6, labels=[{"name": "needs-spec"}])
+        github.issue(7)
+        github.fail("POST", "/issues/5/dependencies", 403)
+        code, output = self.link(github, f"- {URL}/issues/7", f"{URL}/issues/5, {URL}/issues/6")
+        self.assertEqual(code, 1, output)
+        self.assert_label(github)
+        self.assert_label(github, 6, False)
+
+    def test_duplicate_targets_remove_the_label_once(self):
+        github = self.labeled_github()
+        github.issue(7)
+        self.commit({SPEC: spec_text(), "docs/specs/second.md": spec_text(prerequisites=f"- {URL}/issues/7")})
+        code, output = self.command("link", github)
+        self.assertEqual(code, 0, output)
+        self.assertEqual([method for method, _, _ in github.writes], ["POST", "DELETE"])
+
+    def test_unreadable_prerequisite_preserves_label(self):
+        github = self.labeled_github()
+        code, output = self.link(github, f"- {URL}/issues/404")
+        self.assertEqual((code, github.writes), (1, []), output)
+        self.assert_label(github)
+
+    def test_lost_label_response_and_concurrent_removal_are_successful(self):
+        for status, after in ((None, True), (404, True)):
+            with self.subTest(status=status):
+                github = self.labeled_github()
+                github.fail("DELETE", "/labels/needs-spec$", status, after=after)
+                code, output = self.link(github, "")
+                self.assertEqual(code, 0, output)
+                self.assert_label(github, present=False)
+                self.assertEqual(len(github.writes), 1)
+
+    def test_failed_label_removal_is_visible_and_retryable(self):
+        github = self.labeled_github()
+        github.fail("DELETE", "/labels/needs-spec$", 403)
+        code, output = self.link(github, "")
+        self.assertEqual(code, 1, output)
+        self.assertIn("run this job again", output)
+        self.assert_label(github)
+        self.assertEqual(self.command("link", github)[0], 0)
+        self.assert_label(github, present=False)
+
+    def test_fresh_label_read_failure_or_incomplete_data_fails_without_writes(self):
+        for failure in ("unreadable", "incomplete"):
+            with self.subTest(failure=failure):
+                github = self.labeled_github()
+                if failure == "incomplete":
+                    del github.issues[(REPO, 5)]["labels"]
+                else:
+                    original = github.send
+
+                    def send(method, endpoint, data):
+                        if method == "GET" and endpoint.endswith("/issues/5") and github.requests:
+                            raise tool.APIError("injected label read failure", 403)
+                        return original(method, endpoint, data)
+
+                    github.send = send
+                code, output = self.link(github, "")
+                self.assertEqual((code, github.writes), (1, []), output)
+                self.assertIn("::error::", output)
+
+    def test_unreadable_previous_spec_fails_before_writes(self):
+        github = self.labeled_github()
+        self.commit({"docs/specs/old.md": spec_text()})
+        self.commit({SPEC: spec_text(prerequisites=f"- {URL}/issues/7")})
+        original = tool.git
+
+        def git(*args):
+            if args == ("show", "HEAD^1:docs/specs/old.md"):
+                raise tool.SpecError("Cannot read previous spec")
+            return original(*args)
+
+        with patch.object(tool, "git", git):
+            code, output = self.command("link", github)
+        self.assertEqual((code, github.requests), (1, []), output)
+        self.assert_label(github)
+
+    def test_previous_scan_uses_only_visible_local_declarations(self):
+        github = self.labeled_github()
+        self.commit({
+            "docs/specs/README.md": spec_text(),
+            "docs/specs/old.md": (
+                "No declaration.\n\n```\n" + spec_text() + "```\n\n<!--\n" + spec_text() + "-->\n"
+                + spec_text("https://github.com/other/project/issues/5")
+                + spec_text(f"none, this was delivered by {URL}/issues/5")
+                + f"\nMention {URL}/issues/5.\n"),
+        })
+        self.commit({SPEC: spec_text()})
+        code, output = self.command("link", github)
+        self.assertEqual(code, 0, output)
+        self.assert_label(github, present=False)
+
+    def test_client_can_delete_only_needs_spec_from_eligible_issues(self):
+        api = tool.GitHub(REPO)
+        api.label_targets = {5}
+        with patch.object(tool, "send") as send:
+            for method, endpoint in (
+                ("DELETE", f"repos/{REPO}/issues/5/labels/blocked"),
+                ("DELETE", f"repos/{REPO}/issues/6/labels/needs-spec"),
+                ("DELETE", "repos/other/project/issues/5/labels/needs-spec"),
+                ("DELETE", f"repos/{REPO}/issues/5/labels"),
+                ("POST", f"repos/{REPO}/issues/5/labels"),
+                ("PUT", f"repos/{REPO}/issues/5/labels"),
+            ):
+                with self.subTest(endpoint=endpoint), self.assertRaises(tool.SpecError):
+                    api.request(method, endpoint)
+            send.assert_not_called()
+            api.request("DELETE", f"repos/{REPO}/issues/5/labels/needs-spec")
+            send.assert_called_once()
 
     # Workflow and documentation.
 

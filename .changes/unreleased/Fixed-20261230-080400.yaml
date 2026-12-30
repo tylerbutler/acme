@@ -1,3 +1,0 @@
-kind: Fixed
-body: Block Build-cloud assignment when the issue is blocked, assigned, has an open closing pull request, or is blocked by an open issue.
-time: 2026-12-30T08:04:00.000000000Z

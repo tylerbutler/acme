@@ -170,9 +170,13 @@ fn retired_release_label_override_is_rejected() {
 fn spec_issues_is_opt_in_and_owns_only_its_files() {
     use acme::render::sync_repository;
 
-    let mut doc = base_document();
-    doc["acme"]["modules"]["ci"]["enabled"] = false.into();
-    doc["acme"]["modules"]["merge"]["enabled"] = false.into();
+    let mut doc: toml::Value =
+        toml::from_str(include_str!("fixtures/factory-spec-issues-only.toml")).unwrap();
+    doc["acme"]["version"] = env!("CARGO_PKG_VERSION").into();
+    doc["acme"]["modules"]
+        .as_table_mut()
+        .unwrap()
+        .remove("spec_issues");
     let parse =
         |doc: &toml::Value| FactoryConfig::from_toml(&toml::to_string(doc).unwrap()).unwrap();
     let set = |doc: &mut toml::Value, enabled: bool| {
@@ -193,8 +197,8 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         doc["acme"]["repository"] = repository.into();
         set(&mut doc, true);
         let config = parse(&doc);
-        let paths = build_render_plan(&config)
-            .unwrap()
+        let plan = build_render_plan(&config).unwrap();
+        let paths = plan
             .outputs
             .iter()
             .map(|output| output.path)
@@ -206,6 +210,19 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
                 ".github/workflows/acme-spec-issues.yml",
             ]
         );
+        insert_key(
+            &mut doc["acme"]["modules"],
+            "issue_forms",
+            toml::from_str::<toml::Value>("enabled = true").unwrap(),
+        );
+        let combined = build_render_plan(&parse(&doc)).unwrap();
+        for output in &plan.outputs {
+            assert!(combined.outputs.contains(output));
+        }
+        doc["acme"]["modules"]
+            .as_table_mut()
+            .unwrap()
+            .remove("issue_forms");
 
         let root = TempDir::new("spec-issues");
         sync_repository(&config, &root.0, false).unwrap();
@@ -213,6 +230,10 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         let workflow = root.0.join(".github/workflows/acme-spec-issues.yml");
         let helper = root.0.join(".github/acme/spec-issues.py");
         let yaml = fs::read_to_string(&workflow).unwrap();
+        insta::assert_snapshot!(
+            format!("spec_issues_{}", repository.replace('/', "_")),
+            yaml
+        );
         assert!(yaml.contains(&format!("ACME_REPOSITORY: '{repository}'")));
         assert!(yaml.contains(&format!("github.repository == '{repository}'")));
         assert!(!yaml.contains("@@") && !yaml.contains("tylerbutler"));
@@ -304,6 +325,42 @@ fn issue_management_is_opt_in_and_scoped_to_each_repository() {
         assert!(!workflow.exists() && !tools.join("issue_management/executor.py").exists());
         assert!(tools.join("unrelated").exists());
         assert!(!root.0.join(".github/labels.yml").exists());
+    }
+}
+
+#[test]
+fn issue_management_needs_no_repository_variables() {
+    for (schedule, has_cron) in [
+        ("", false),
+        ("schedule = { day = 2, hour = 6, minute = 15 }\n", true),
+    ] {
+        let mut doc = base_document();
+        doc["acme"]["modules"]["ci"]["enabled"] = false.into();
+        doc["acme"]["modules"]["merge"]["enabled"] = false.into();
+        insert_key(
+            &mut doc["acme"]["modules"],
+            "issue_management",
+            toml::from_str::<toml::Value>(&format!(
+                "enabled = true\nreport_issue = 42\n{schedule}"
+            ))
+            .unwrap(),
+        );
+        let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+        let root = TempDir::new("issue-management-activation");
+        let dest = TempDir::new("issue-management-activation-output");
+        render_to_directory_with_compiled_inputs(&config, &root.0, &dest.0, None).unwrap();
+        let workflow =
+            fs::read_to_string(dest.0.join(".github/workflows/issue-management.yml")).unwrap();
+
+        assert!(!workflow.contains("vars."), "{workflow}");
+        assert_eq!(workflow.contains("cron:"), has_cron, "{workflow}");
+        // A manual run writes only if the caller selects apply. A scheduled run writes.
+        assert!(
+            workflow.contains("  APPLY: ${{ inputs.apply || github.event_name == 'schedule' }}\n")
+        );
+        assert!(workflow.contains(
+            "    needs: assess\n    if: inputs.apply || github.event_name == 'schedule'\n"
+        ));
     }
 }
 
