@@ -28,6 +28,51 @@
       "sha256": "7a813c03383f578bd8cf212d497de7bf24236657a55a732043101a1f7c30ab2a"
     },
     {
+      "module": "issue-management",
+      "path": ".github/acme/issue-management.py",
+      "sha256": "574a20fa24e559f21cc4fdf2fe290897c4bda34a72bd3c8638546f583f9f825e"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/executor.py",
+      "sha256": "ce9d1102f272fca29b5de5a4e3fd5f853e1739bb5d227657772862e1e7636585"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/github.py",
+      "sha256": "e633a3b4c56a33d065cb4d263ae9c3b3deb002ac0cf4e2073c57547176a1e2a4"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/inventory.py",
+      "sha256": "c025b4a6ee125f3bbcced7b761025414a5608c90df37509a04942dbbbaa71ec4"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/reasoning.py",
+      "sha256": "8d85494b5954308559739498410e1d650092bc44ce0be89bd91dedfb4688eebc"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/reconcile.py",
+      "sha256": "18ba81a3937076d25f17c24040c1442824020ee0e938184d03f6f5c03d3b87d5"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/runtime.py",
+      "sha256": "54a69577747377c539de7cbe68b5456a095bc3ee96bdfccba2f3f2e0f7cb5e8b"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/settings.json",
+      "sha256": "40f9330e07d260238b667715866d763a340715bc42929cb2d25c01d3985c4955"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/acme/issue_management/task.txt",
+      "sha256": "ab22399c816db164a0e2190d8b8e73211619ebd27d721a849385a30c3758f4c9"
+    },
+    {
       "module": "release_intent",
       "path": ".github/acme/prepare-release.py",
       "sha256": "3c3d8b24c2d8d8dea6e2ebd9c5e3c8c2ac3518a978c83ba0a009ad194f0bd3cd"
@@ -96,6 +141,11 @@
       "module": "intake",
       "path": ".github/workflows/intake.md",
       "sha256": "da5796fc670a6b310ccf5ca60edf9c2c1983dbf29017441a6332761c97152dc7"
+    },
+    {
+      "module": "issue-management",
+      "path": ".github/workflows/issue-management.yml",
+      "sha256": "60ea36f9c4a0925ad07b0987226e8f631fee4cb57a92f1f5ddc6bbf324a81543"
     },
     {
       "module": "release_intent",
