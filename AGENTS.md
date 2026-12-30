@@ -402,8 +402,7 @@ the role explicitly.
 The opt-in issue-management module under [spec 0023](docs/specs/0023-scheduled-issue-management.md)
 has a separate, bounded correction contract. Once separately qualified and
 activated, it may infer clear roles/categories, remove stale `needs-spec` and
-create blocked, unassigned coverage trackers without per-gap confirmation.
-It must preserve current explicit human choices and report ambiguity.
+add reference comments on open issues. It does not create issues. It must preserve current explicit human choices and report ambiguity.
 Rendering installs a manual workflow and an optional schedule. Keep inference,
 scheduling and writes off without separate owner approval. This exception does not expand Intake,
 Build-cloud, dispatch or ordinary agents' issue-editing authority.

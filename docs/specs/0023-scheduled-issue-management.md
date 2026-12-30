@@ -164,7 +164,9 @@ Limit the prompt to 360,000 bytes. At three bytes for each token, that is about
 The prompt contains the task, the trusted instructions, the full text and comments of
 the open issues, and an index of all other evidence. The index gives each closed
 issue's title, state and labels, each spec's path and title, each PR's title and
-state, and the evidence file for each item. It contains no spec text.
+state, and the evidence file for each item. It contains no spec text. Leave the
+executor's signed journal records in the report issue out of the prompt. They are
+executor data, not discussion, and they grow with each run.
 
 If the prompt is too large, first move the index to evidence files and tell the model
 where to search. If it is still too large, include the most recently updated issues
@@ -211,8 +213,13 @@ cannot change which files, tools or targets are available.
 5. A proposal to create an issue fails validation. The other write rules, freshness
    checks and journal behavior do not change.
 
-Offline checks do not prove that the CLI enforces its tool and path limits. Confirm
-that in the first reviewed preview run, before writes are turned on.
+The offline checks use a stub CLI, so they do not prove that the CLI enforces its tool
+and path limits. The real v1.0.115 binary was also run once with the workflow's exact
+command, a local fake model server and a fake token. It offered the model only `view`,
+`rg` (its name for `grep`) and `glob`, read the evidence files, and refused the usage
+file, its home directory, `/etc/passwd` and a shell call. That run did not use GitHub
+authentication or GPT-6 Luna. Confirm the limits again in the first reviewed preview
+run, before writes are turned on.
 
 ### Decision evidence
 
@@ -458,7 +465,12 @@ The workflow selects `gpt-6-luna` explicitly and rejects missing or mixed
 model usage and missing credit totals. CLI usage metadata does not attest
 to the serving model. The offline model command cannot start inference.
 
-The following evidence predates the issues-only amendment. The #413 task updates it.
+A read-only capture of Acme on 2026-12-29 completed in 125 requests, 49 seconds and
+3.1 MB of stored evidence. It had 30 open and 152 closed issues, 245 PRs, 33 specs and
+the files of 25 referenced PRs. The prompt was 277,754 bytes and included every open
+issue. The capture used an owner's `gh` login on a local computer, not the workflow
+token, and no model read it.
+
 To reproduce the offline run, use
 `python3 -m unittest discover -s tests -p test_issue_management_reconcile.py -v`.
 The fixture supplies a canned assessment and one fake GitHub state for both
@@ -471,11 +483,11 @@ zero writes. No live model, token, issue-write or scheduling check ran.
 
 | Acceptance scenario | Check and scope | Remaining gap |
 | --- | --- | --- |
-| 1: reasoning/authority | `python3 -m unittest discover -s tests -p test_issue_management_reasoning.py -v` checks captured evidence bindings, proposal/assessment consistency, hostile operation rejection and the model gate. Executor tests independently check the write allowlist. | Workflow access and serving-model examples still require separate qualification. |
-| 2: issues only | Not delivered. The existing examples for clear/ambiguous roles and stale `needs-spec` still apply; the spec coverage examples do not. | These are contract examples, not evidence that a live model will assess scope correctly. |
+| 1: reasoning/authority | `python3 -m unittest discover -s tests -p test_issue_management_reasoning.py -v` checks captured evidence bindings, the spec quote for `needs-spec` removal, proposal/assessment consistency, hostile operation rejection and the model gate. Executor tests independently check the write allowlist. | Workflow access and serving-model examples still require separate qualification. |
+| 2: issues only | The reasoning and executor tests accept an uncited spec without a finding, and reject spec findings and issue creation. `cargo test --test module_portability` checks the instruction to delete the `coverage` table. `python3 -m unittest discover -s tests -p test_issue_management_evidence.py -v` checks the prompt limit, assessed scope, index and evidence files with a repository larger than Acme. | These are contract examples, not evidence that a live model will assess scope or open the correct files. |
 | 3: identity/recovery | `python3 -m unittest discover -s tests -p test_issue_management_executor.py -v` exercises fake-GitHub identity, receipts, serialization and interrupted-write outcomes. | Real retained provenance, token capabilities and Actions serialization are unqualified. Lifecycle #182 has no shared runtime helper here; affected mapping writes must stop. |
-| 4: freshness/bounds | Executor cases cover human reversals after confirmed repairs and insufficient capacity for a full role change. `python3 -m unittest discover -s tests -p test_issue_management_inventory.py -v` covers denied/truncated inventories and head or base changes during PR file pagination. | GitHub does not provide an atomic snapshot. Qualify rate limits and workload size before use. |
-| 5: reporting/installation | `python3 -m unittest discover -s tests -p test_issue_management_runtime.py -v` runs rendered stages with fake GitHub and Copilot transports in two repositories. It covers manual preview, apply, replay and lost responses. | The owner has not qualified live events, artifact delivery, inference, credentials or issue writes. |
+| 4: freshness/bounds | Executor cases cover human reversals after confirmed repairs and insufficient capacity for a full role change. `python3 -m unittest discover -s tests -p test_issue_management_inventory.py -v` covers denied/truncated inventories, each limit and one above it, unknown references, and head or base changes during PR file pagination. | GitHub does not provide an atomic snapshot. Qualify rate limits and workload size before use. |
+| 5: reporting/installation | `python3 -m unittest discover -s tests -p test_issue_management_runtime.py -v` runs rendered stages with fake GitHub and Copilot transports in two repositories. It covers manual preview, apply, replay, label selection, the exact CLI arguments, changed evidence files, wrong quotes, unassessed issues and earlier creation records. | The owner has not qualified live events, artifact delivery, inference, credentials or issue writes. |
 
 Use `python3 scripts/issue-management.py task` to inspect the reasoning task.
 `python3 scripts/issue-management.py model --engine copilot --model gpt-6-luna`

@@ -139,7 +139,6 @@ fn issue_management_settings_match_the_schema() {
         "enabled = true",
         "enabled = true\nreport_issue = 0",
         "enabled = true\nreport_issue = 2\nschedule = {day=4,hour=24,minute=30}",
-        "enabled = true\nreport_issue = 2\n[acme.modules.issue_management.coverage]\n\"../foreign.md\" = 5",
         "enabled = true\nreport_issue = 2\n[acme.modules.issue_management.coverage]\n\"docs/specs/a.md\" = 5",
     ] {
         assert_schema_and_rust_agree(

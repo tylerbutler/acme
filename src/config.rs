@@ -17,7 +17,7 @@ pub use ci::{
 };
 use constraints::{
     agent_secret_schema, changie_title_schema, close_flattened_variants,
-    coordinated_release_schema, coverage_schema, release_secret_schema, versions_schema,
+    coordinated_release_schema, release_secret_schema, versions_schema,
 };
 pub use selection::{Module, ModuleSettings};
 
@@ -237,6 +237,7 @@ impl FactoryConfig {
         reject_retired_release_settings(document.get_ref())?;
         validate_declared_variants(document.get_ref())?;
         reject_retired_label_module(document.get_ref())?;
+        reject_retired_issue_coverage(document.get_ref())?;
         let parsed = FactoryDocument::deserialize(toml::de::Deserializer::from(document))
             .map_err(ConfigError::Parse)?;
         let parsed = parsed.acme;
@@ -350,6 +351,22 @@ fn reject_retired_label_module(document: &toml::de::DeTable<'_>) -> Result<(), C
     }) {
         return Err(ConfigError::Parse(serde::de::Error::custom(
             "acme.modules.labels is retired; remove the table; enabled modules declare their own labels; select acme.modules.issue_forms explicitly to keep forms",
+        )));
+    }
+    Ok(())
+}
+
+fn reject_retired_issue_coverage(document: &toml::de::DeTable<'_>) -> Result<(), ConfigError> {
+    let module = document
+        .get("acme")
+        .and_then(|value| value.get_ref().as_table())
+        .and_then(|table| table.get("modules"))
+        .and_then(|value| value.get_ref().as_table())
+        .and_then(|table| table.get("issue_management"))
+        .and_then(|value| value.get_ref().as_table());
+    if module.is_some_and(|table| table.contains_key("coverage")) {
+        return Err(ConfigError::Parse(serde::de::Error::custom(
+            "[acme.modules.issue_management.coverage] is retired; delete that table; issue management assesses open issues only and does not create issues for specs",
         )));
     }
     Ok(())
@@ -899,9 +916,6 @@ pub struct IssueFormsModuleConfig {
 pub struct IssueManagementConfig {
     pub enabled: bool,
     pub report_issue: std::num::NonZeroU32,
-    #[serde(default)]
-    #[schemars(schema_with = "coverage_schema")]
-    pub coverage: std::collections::BTreeMap<String, std::num::NonZeroU32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "WeeklySchedule")]
     pub schedule: Option<WeeklySchedule>,
@@ -926,23 +940,6 @@ impl IssueManagementConfig {
             .is_some_and(|s| s.day > 6 || s.hour > 23 || s.minute > 59)
         {
             return Err("issue_management.schedule requires a UTC weekday (0-6), hour (0-23) and minute (0-59)".into());
-        }
-        for path in self.coverage.keys() {
-            let name = path
-                .strip_prefix("docs/specs/")
-                .and_then(|p| p.strip_suffix(".md"));
-            if path.len() > 300
-                || !name.is_some_and(|name| {
-                    name.starts_with(|c: char| c.is_ascii_alphanumeric())
-                        && name
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-                })
-            {
-                return Err(format!(
-                    "invalid issue_management.coverage spec path: {path}"
-                ));
-            }
         }
         Ok(())
     }

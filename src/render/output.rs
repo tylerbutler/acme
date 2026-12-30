@@ -646,7 +646,6 @@ fn output_substitutions(
             let settings = serde_json::json!({
                 "repository": repository,
                 "report_issue": config.report_issue,
-                "coverage": config.coverage,
                 "schedule": config.schedule,
                 "instructions": ["AGENTS.md"],
             });

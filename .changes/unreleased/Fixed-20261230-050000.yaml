@@ -1,0 +1,3 @@
+kind: Fixed
+body: Let issue management assess a large repository. A run captures evidence with fewer requests, gives the model the open issues in a bounded prompt, and lets it open the other issues, specs and PRs as local read-only files. The assessment step now uses arguments that the pinned Copilot CLI accepts.
+time: 2026-12-30T05:00:00.000000000Z
