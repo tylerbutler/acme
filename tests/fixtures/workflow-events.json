@@ -47,14 +47,15 @@
       "title": "Offline build",
       "body": "## Goal\nProve the event gates.\n## Acceptance scenarios\nTests pass.\n## Non-goals\nNo live writes.\nSpec: https://github.com/owner/acme/blob/main/docs/specs/0006-m5.md\nSpec PR: https://github.com/owner/acme/pull/44\n",
       "labels": [{"name": "ready-for-agent"}],
-      "assignees": []
+      "assignees": [],
+      "issue_dependencies_summary": {"total_blocked_by": 0}
     },
     "repos/owner/acme/issues/42/dependencies/blocked_by?per_page=100&page=1": [],
     "graphql:closing-pull-requests": {
       "data": {
         "repository": {
           "issue": {
-            "timelineItems": {
+            "closedByPullRequestsReferences": {
               "nodes": [],
               "pageInfo": {"hasNextPage": false, "endCursor": null}
             }

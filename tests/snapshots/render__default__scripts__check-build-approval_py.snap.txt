@@ -88,7 +88,15 @@ def issue_assignees(issue):
     return [assignee["login"] for assignee in assignees]
 
 
-def blocked_by_issues(repository, issue_number, api):
+def blocked_by_total(issue):
+    summary = issue.get("issue_dependencies_summary")
+    total = summary.get("total_blocked_by") if isinstance(summary, dict) else None
+    if type(total) is not int or total < 0:
+        raise ValueError("Cannot verify the blocked-by issue count")
+    return total
+
+
+def blocked_by_issues(repository, issue_number, total, api):
     blockers = []
     seen = set()
     for page in range(1, 31):
@@ -118,6 +126,12 @@ def blocked_by_issues(repository, issue_number, api):
             if state == "open":
                 blockers.append((full_name, number))
         if len(issues) < 100:
+            # GitHub omits blockers that the token cannot read and reports no error.
+            if not blockers and len(seen) != total:
+                raise ValueError(
+                    f"Cannot verify all blocked-by issues: GitHub reports {total} "
+                    f"but lists {len(seen)}. The token may not have access to a blocker."
+                )
             return blockers
     raise ValueError("Cannot verify all blocked-by issue dependencies")
 
@@ -132,10 +146,9 @@ def open_closing_pull_requests(repository, issue_number, api):
         query = (
             "query { repository(owner: "
             f"{json.dumps(owner)}, name: {json.dumps(name)}) {{ "
-            f"issue(number: {issue_number}) {{ timelineItems(first: 100, after: {after}, "
-            "itemTypes: [CROSS_REFERENCED_EVENT]) { "
-            "nodes { ... on CrossReferencedEvent { willCloseTarget source { __typename "
-            "... on PullRequest { number state repository { nameWithOwner } } } } } "
+            f"issue(number: {issue_number}) {{ "
+            f"closedByPullRequestsReferences(first: 100, after: {after}) {{ "
+            "nodes { number state repository { nameWithOwner } } "
             "pageInfo { hasNextPage endCursor } } } } }"
         )
         response = api(f"graphql:{query}")
@@ -144,9 +157,13 @@ def open_closing_pull_requests(repository, issue_number, api):
         data = response.get("data")
         repo_data = data.get("repository") if isinstance(data, dict) else None
         issue = repo_data.get("issue") if isinstance(repo_data, dict) else None
-        timeline = issue.get("timelineItems") if isinstance(issue, dict) else None
-        nodes = timeline.get("nodes") if isinstance(timeline, dict) else None
-        page_info = timeline.get("pageInfo") if isinstance(timeline, dict) else None
+        links = (
+            issue.get("closedByPullRequestsReferences")
+            if isinstance(issue, dict)
+            else None
+        )
+        nodes = links.get("nodes") if isinstance(links, dict) else None
+        page_info = links.get("pageInfo") if isinstance(links, dict) else None
         if (
             not isinstance(nodes, list)
             or not isinstance(page_info, dict)
@@ -154,35 +171,19 @@ def open_closing_pull_requests(repository, issue_number, api):
             or "endCursor" not in page_info
         ):
             raise ValueError("Cannot verify linked pull request closing references")
-        for event in nodes:
-            if not isinstance(event, dict) or not isinstance(
-                event.get("willCloseTarget"), bool
-            ):
-                raise ValueError("Cannot verify linked pull request metadata")
-            source = event.get("source")
-            if not isinstance(source, dict) or source.get("__typename") not in (
-                "Issue",
-                "PullRequest",
-                "Commit",
-            ):
-                raise ValueError("Cannot verify linked pull request metadata")
-            if source.get("__typename") != "PullRequest":
-                if event["willCloseTarget"]:
-                    raise ValueError("Cannot verify linked pull request metadata")
-                continue
+        for pull in nodes:
+            repo = pull.get("repository") if isinstance(pull, dict) else None
+            full_name = repo.get("nameWithOwner") if isinstance(repo, dict) else None
             if (
-                type(source.get("number")) is not int
-                or source["number"] <= 0
-                or source.get("state") not in ("OPEN", "CLOSED", "MERGED")
-                or not isinstance(source.get("repository"), dict)
-                or not isinstance(source["repository"].get("nameWithOwner"), str)
-                or not source["repository"]["nameWithOwner"].strip()
+                not isinstance(full_name, str)
+                or not full_name.strip()
+                or type(pull.get("number")) is not int
+                or pull["number"] <= 0
+                or pull.get("state") not in ("OPEN", "CLOSED", "MERGED")
             ):
                 raise ValueError("Cannot verify linked pull request metadata")
-            if event["willCloseTarget"] and source["state"] == "OPEN":
-                open_pulls.append(
-                    (source["repository"]["nameWithOwner"], source["number"])
-                )
+            if pull["state"] == "OPEN":
+                open_pulls.append((full_name, pull["number"]))
         if not page_info["hasNextPage"]:
             return open_pulls
         next_cursor = page_info.get("endCursor")
@@ -204,7 +205,9 @@ def check_existing_work(repository, issue_number, labels, issue, api):
     if assignees:
         names = ", ".join(f"@{login}" for login in assignees)
         raise ValueError(f"Issue is already assigned to {names}")
-    blockers = blocked_by_issues(repository, issue_number, api)
+    blockers = blocked_by_issues(
+        repository, issue_number, blocked_by_total(issue), api
+    )
     if blockers:
         repo, number = blockers[0]
         raise ValueError(f"Issue is blocked by open issue {repo}#{number}")

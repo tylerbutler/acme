@@ -475,10 +475,15 @@ any failure and repair the issue labels or references before proceeding. A pass
 confirms that `needs-spec` is absent and checks any linked spec file and
 optional spec-PR evidence, or verifies explicit documentation-only authoring
 eligibility. Authoring evidence does not claim a spec merge.
-It does not verify human authorization,
-implementation readiness, task coverage or prerequisites, and does not dispatch
-a builder. Verify those conditions under "Build authorization" even when no
-spec or `Spec PR` line is linked. For an approved amendment, separately
+The bundled helper also fails for a `blocked` label, an assignee, an open
+"blocked by" issue, or an open linked pull request that closes the issue. It
+fails when GitHub reports blockers that it does not list. The installed copy
+gains these checks only through a later released-version upgrade; until then,
+check them manually.
+It does not verify human authorization, implementation readiness, task
+coverage, manual evidence, unlinked pull requests or prerequisites named only
+in text, and does not dispatch a builder. Verify those conditions under
+"Build authorization" even when no spec or `Spec PR` line is linked. For an approved amendment, separately
 verify the owner's approval and compare the work with the accepted delta;
 preflight success alone does not authorize it.
 
