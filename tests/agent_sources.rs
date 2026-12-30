@@ -104,7 +104,7 @@ fn omitted_models_produce_deterministic_sources_and_only_declare_compiler_owners
         (BUILD, None, AgentModule::BuildCloud),
         (
             HELPER,
-            Some(include_bytes!("../scripts/check-build-approval.py").as_slice()),
+            Some(include_bytes!("fixtures/source-v2/scripts/check-build-approval.py").as_slice()),
             AgentModule::BuildCloud,
         ),
     ] {
