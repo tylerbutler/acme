@@ -22,6 +22,8 @@ The module adds an actor to the existing
 - https://github.com/tylerbutler/acme/issues/411 adds the checks for blockers and
   existing work.
 - https://github.com/tylerbutler/acme/issues/416 removes the earlier dispatch design.
+- https://github.com/tylerbutler/acme/issues/442 removes a stale `needs-spec` label
+  after a spec merges.
 
 ## Selected approach
 
@@ -49,13 +51,18 @@ max_active_builds = 3
 - The module is optional. If it is omitted or disabled, existing configs and rendered
   output do not change.
 - `max_active_builds` is a positive integer. The default is 3.
-- It requires `spec_issues` and `build_cloud`. It uses the approval checker, the
-  `builder_model` and the `assignment_token_secret` from `build_cloud`. Config
-  validation rejects the module without them.
+- It declares `needs = ["draft-pr", "spec-issues"]`, which `build_cloud` and `spec_issues`
+  provide. The existing capability check rejects a config without them. It uses the approval
+  checker, the `builder_model` and the `assignment_token_secret` from `build_cloud`.
 - It owns `.github/workflows/acme-next-build.yml` and `.github/acme/next-build.py`. The
   script holds all the logic. Render, sync, removal and read-only doctor follow
   [spec 0027](0027-module-scoped-composition.md).
 - It declares the `task`, `tracking`, `needs-spec` and `blocked` labels.
+
+**Dependencies point one way.** This module knows about the two modules that it needs. They
+do not know about it, and their files do not change when it is enabled or disabled. It works
+without Intake, issue management and every other module. It reads only issue data on GitHub, so
+it does not matter which tool or person added a label or a link.
 
 **Adoption turns it on.** There is no other activation switch, and it does not read the
 Build-cloud activation variables. To pause all builds, disable the workflow in GitHub.
@@ -121,11 +128,18 @@ spending control in the module, and the README must say so.
 ## Trigger
 
 - Run on `push` to the default branch, on `issues: closed`, on `issues: unlabeled` when the
-  removed label is `blocked`, and on `workflow_dispatch` for a manual run.
+  removed label is `blocked` or `needs-spec`, and on `workflow_dispatch` for a manual run.
+- Also run on `workflow_run: completed` for the `spec_issues` workflow, when a push to the
+  default branch in this repository started it. That workflow removes `needs-spec` with the
+  repository token, and GitHub starts no `unlabeled` run for such a change. Run after a failure
+  too, because the checks decide what qualifies. Take the workflow name from the `spec_issues`
+  source or test that the two match, because a wrong name fails silently.
 - Every trigger does the same work with the same checks. The issue in an event gets no
   priority and no approval. Other changes, such as a removed assignee, wait for the next run.
-- Use one concurrency group with `cancel-in-progress: false`. GitHub can drop a waiting
-  run when a newer one arrives. That is safe, because each run considers all issues.
+- Use one concurrency group with `cancel-in-progress: false`, on the job and not on the
+  workflow. GitHub can drop a waiting job when a newer one arrives. That is safe, because each
+  job considers all issues. A group on the workflow is not safe: an event that the job's
+  condition skips, such as another label, could drop a waiting run and then do nothing.
 - GitHub can close an issue a short time after its PR merges. On `push`, before the script
   counts builds, it finds the PRs that the pushed commits merged and the issues that they close.
   It waits up to two minutes for those issues to close. If one stays open, continue and
@@ -179,8 +193,9 @@ Tell Copilot to:
 ## Reporting
 
 The run summary lists the issues it started, the active builds and the limit, the active
-issues that have no open PR, and each skipped issue with its reason. If the script cannot read required data, it starts nothing
-more and fails. It never reports missing data as "nothing to do".
+issues that have no open PR, and each skipped issue with its reason. If the script cannot
+read required data, it starts nothing more and fails. It never reports missing data as
+"nothing to do".
 
 `next-build.py preview` prints the same report from a local checkout and writes nothing.
 Use it before adoption to see which issues would start.
@@ -205,7 +220,8 @@ route and paused automatic dispatch. Acme's own adoption is a later config chang
    not exist yet, and a manual prerequisite.
 3. **Timing:** An issue that closes shortly after the merge frees its slot in the same run.
    One that stays open is reported and counts as active. Closing an issue by hand or
-   removing `blocked` starts a run. Removing another label does not.
+   removing `blocked` or `needs-spec` starts a run. Removing another label does not, and does
+   not drop a waiting run. A new spec's issue can start after `spec_issues` removes its label.
 4. **Stalled build:** An active issue with no open PR is flagged and keeps its slot. The
    script does not change it.
 5. **Failure:** Tests cover a rejected request, a timeout with and without an assignment, a
@@ -216,6 +232,8 @@ route and paused automatic dispatch. Acme's own adoption is a later config chang
 7. **Module behavior:** Fixtures for two repositories render only the module's files.
    Omitted and disabled configs keep existing bytes. Validation rejects a missing required
    module and a limit below 1. Sync, removal and doctor follow spec 0027.
+8. **Composition:** A config with only this module and its required modules renders and works.
+   Enabling or disabling this module changes no other module's own files.
 
 Use offline tests with a fake GitHub, and run `just check`. Offline tests do not prove real
 event delivery, token access or that Copilot accepts the assignment. The first adopting
