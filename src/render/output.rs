@@ -216,6 +216,7 @@ fn render_specialized_output(
                 workflows,
                 preset,
                 library_inputs,
+                preparation_config_path.is_some(),
             )?))
         }
         _ => Ok(None),
@@ -619,6 +620,33 @@ fn render_release_dist(
     Ok(rendered.into_bytes())
 }
 
+fn issue_management_substitutions(
+    repository: &str,
+    config: &crate::config::IssueManagementConfig,
+) -> Vec<(&'static str, String)> {
+    let schedule = config.schedule.as_ref().map_or_else(String::new, |s| {
+        format!(
+            "  schedule:\n    - cron: '{} {} * * {}'",
+            s.minute, s.hour, s.day
+        )
+    });
+    let settings = serde_json::json!({
+        "repository": repository,
+        "report_issue": config.report_issue,
+        "schedule": config.schedule,
+        "instructions": ["AGENTS.md"],
+    });
+    vec![
+        ("ISSUE_SETTINGS", settings.to_string()),
+        ("ISSUE_REPOSITORY", repository.to_owned()),
+        ("ISSUE_SCHEDULE", schedule),
+        (
+            "ISSUE_INFERENCE_SECRET",
+            config.inference_token_secret().to_owned(),
+        ),
+    ]
+}
+
 fn output_substitutions(
     output: &PlannedOutput,
     preset: Preset,
@@ -635,25 +663,11 @@ fn output_substitutions(
             Ok(vec![("DIST_VERSION", tool_version(output, "cargo-dist")?)])
         }
         TemplateInputs::ReleaseBuild => release_build_substitutions(output),
+        TemplateInputs::SpecIssues { repository } => {
+            Ok(vec![("SPEC_REPOSITORY", repository.clone())])
+        }
         TemplateInputs::IssueManagement { repository, config } => {
-            let schedule = config.schedule.as_ref().map_or_else(String::new, |s| {
-                format!(
-                    "  schedule:\n    - cron: '{} {} * * {}'",
-                    s.minute, s.hour, s.day
-                )
-            });
-            let settings = serde_json::json!({
-                "repository": repository,
-                "report_issue": config.report_issue,
-                "coverage": config.coverage,
-                "schedule": config.schedule,
-                "instructions": ["AGENTS.md"],
-            });
-            Ok(vec![
-                ("ISSUE_SETTINGS", settings.to_string()),
-                ("ISSUE_REPOSITORY", repository.clone()),
-                ("ISSUE_SCHEDULE", schedule),
-            ])
+            Ok(issue_management_substitutions(repository, config))
         }
         TemplateInputs::Ci {
             required_check,
@@ -662,7 +676,13 @@ fn output_substitutions(
             ..
         } => {
             let steps = preparation_steps(steps, preparation_config_path.as_deref());
-            ci_substitutions(required_check, &steps, preset, library_inputs)
+            ci_substitutions(
+                required_check,
+                &steps,
+                preset,
+                library_inputs,
+                preparation_config_path.is_some(),
+            )
         }
         TemplateInputs::Ruleset {
             name,
@@ -702,11 +722,8 @@ fn output_substitutions(
                 &config_argument,
             )?;
             values.push(("TOOL_VERSION", tool_version(output, "changie")?));
-            let snapshot_setup = preparation_setup(
-                output,
-                preparation_acme_version.as_deref(),
-                &config_argument,
-            )?;
+            let snapshot_setup =
+                preparation_setup(preparation_acme_version.is_some(), &config_argument)?;
             values.push(("SNAPSHOT_SETUP", snapshot_setup));
             values.push((
                 "RELEASE_LABEL",
@@ -756,26 +773,23 @@ fn tool_version(output: &PlannedOutput, tool: &str) -> Result<String, RenderErro
         .map(ToString::to_string)
 }
 
-fn preparation_setup(
-    output: &PlannedOutput,
-    acme_version: Option<&str>,
-    config_argument: &str,
-) -> Result<String, RenderError> {
-    let Some(_) = acme_version else {
+fn mise_setup() -> Result<String, RenderError> {
+    let pins = crate::action_pins::substitutions().map_err(RenderError)?;
+    let mise = action_pin(pins, "PIN_JDX_MISE_ACTION")?;
+    Ok(format!(
+        "      - name: Set up project tools\n        uses: {mise}\n"
+    ))
+}
+
+fn preparation_setup(enabled: bool, config_argument: &str) -> Result<String, RenderError> {
+    if !enabled {
         return Ok(String::new());
-    };
-    let dist_version = output
-        .tool_versions
-        .get("cargo-dist")
-        .ok_or_else(|| RenderError("missing resolved cargo-dist dependency".into()))?;
-    Ok(
-        include_str!("../../modules/release-intent/assets/prepare-release-tools.yml.tmpl")
-            .replace(
-                "@@ACME_PREPARATION_DIST_VERSION@@",
-                &yaml_scalar(&dist_version.to_string()),
-            )
-            .replace("@@ACME_PREPARATION_CONFIG_ARGUMENT@@", config_argument),
-    )
+    }
+    Ok(format!(
+        "{}      - name: Validate release preparation baseline\n        run: {}\n",
+        mise_setup()?,
+        yaml_scalar(&format!("acme prepare-release --check{config_argument}"))
+    ))
 }
 
 fn preparation_steps(steps: &[CiStep], config_path: Option<&str>) -> Vec<CiStep> {
@@ -784,7 +798,7 @@ fn preparation_steps(steps: &[CiStep], config_path: Option<&str>) -> Vec<CiStep>
         result.push(CiStep {
             name: "Installed release compatibility".to_owned(),
             command: format!(
-                "python3 .github/acme/prepare-release.py --config {}",
+                "acme prepare-release --check --config {}",
                 shell_argument(path)
             ),
         });
@@ -798,6 +812,7 @@ fn ci_substitutions(
     steps: &[CiStep],
     preset: Preset,
     library_inputs: Option<&LibraryInputs>,
+    preparation: bool,
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
     let (toolchain, components) = match preset {
         Preset::RustCli | Preset::RustLibrary => {
@@ -813,17 +828,24 @@ fn ci_substitutions(
             return Err(RenderError("Gleam generated CI is unsupported".to_owned()));
         }
     };
-    let rendered_steps = steps
-        .iter()
-        .map(|step| {
-            format!(
-                "      - name: {}\n        run: {}",
-                yaml_scalar(&step.name),
-                yaml_scalar(&step.command)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut rendered_steps = if preparation {
+        mise_setup()?
+    } else {
+        String::new()
+    };
+    rendered_steps.push_str(
+        &steps
+            .iter()
+            .map(|step| {
+                format!(
+                    "      - name: {}\n        run: {}",
+                    yaml_scalar(&step.name),
+                    yaml_scalar(&step.command)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
     Ok(vec![
         ("CI_CHECK", yaml_scalar(required_check)),
         ("RUST_TOOLCHAIN", yaml_scalar(&toolchain)),
@@ -869,6 +891,7 @@ fn render_ci_workflow(
     workflows: &[CiReusableWorkflowCall],
     preset: Preset,
     library_inputs: Option<&LibraryInputs>,
+    preparation: bool,
 ) -> Result<Vec<u8>, RenderError> {
     let pins = crate::action_pins::substitutions().map_err(RenderError)?;
     let checkout = action_pin(pins, "PIN_ACTIONS_CHECKOUT")?;
@@ -895,6 +918,7 @@ fn render_ci_workflow(
             checkout,
             rust_toolchain,
             rust_cache,
+            preparation,
         )?,
         CiImplementation::Gleam => append_gleam_ci_jobs(
             &mut yaml,
@@ -977,6 +1001,7 @@ fn append_rust_ci_jobs(
     checkout: &str,
     rust_toolchain: &str,
     rust_cache: &str,
+    preparation: bool,
 ) -> Result<(), RenderError> {
     let (toolchain, components) = match preset {
         Preset::RustCli | Preset::RustLibrary => {
@@ -1004,6 +1029,9 @@ fn append_rust_ci_jobs(
     let _ = writeln!(yaml, "        with:");
     let _ = writeln!(yaml, "          toolchain: {}", yaml_scalar(&toolchain));
     let _ = writeln!(yaml, "          components: {}", yaml_scalar(&components));
+    if preparation {
+        yaml.push_str(&mise_setup()?);
+    }
     append_ci_command_steps(yaml, steps, project_checks);
     if multi_job {
         gate_needs.push(primary_id.to_owned());
@@ -1273,7 +1301,6 @@ fn release_intent_substitutions(
     let runs_on = match runs_on {
         crate::config::ReleaseRunner::Ubuntu2604 => "ubuntu-26.04",
         crate::config::ReleaseRunner::Ubuntu2404 => "ubuntu-24.04",
-        crate::config::ReleaseRunner::Ubuntu2204 => "ubuntu-22.04",
     };
     Ok(vec![
         ("RUNS_ON", yaml_scalar(runs_on)),
@@ -1293,7 +1320,7 @@ fn changie_post_batch_command(prepare_external: bool, preparation_config_argumen
     if prepare_external {
         write!(
             command,
-            " && \"$ACME_PREPARATION_BIN\" prepare-release{preparation_config_argument}"
+            " && acme prepare-release{preparation_config_argument}"
         )
         .expect("write to string");
     }

@@ -678,7 +678,7 @@ fn library_generated_render_uses_authored_toolchain_and_preserves_component_orde
     );
     assert_eq!(
         actual[".github/actions/setup-rust/action.yml"],
-        include_bytes!("../.github/actions/setup-rust/action.yml")
+        include_bytes!("fixtures/source-v2/.github/actions/setup-rust/action.yml")
     );
     assert_eq!(actual[RULESET], golden_tree()[RULESET]);
     snapshot_file("generated_library", CI, &actual[CI]);

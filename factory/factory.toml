@@ -1,7 +1,7 @@
 # Approved acme settings in the shared factory document.
 [acme]
 schema_version = 2
-version = "0.14.0"
+version = "0.16.0"
 repository = "tylerbutler/acme"
 
 [acme.modules.toolchain]
@@ -11,6 +11,9 @@ implementation = "mise"
 [acme.modules.issue_forms]
 enabled = true
 blank_issues_enabled = false
+
+[acme.modules.spec_issues]
+enabled = true
 
 [acme.modules.intake]
 enabled = true
@@ -38,15 +41,8 @@ max_ai_credits_per_run = 5000
 enabled = true
 # Manual runs only. Add a schedule after the first reviewed runs.
 report_issue = 412
-
-[acme.modules.issue_management.coverage]
-"docs/specs/0006-m5-agent-modules-contract.md" = 385
-"docs/specs/0010-spec-dispatch-coordinator.md" = 41
-"docs/specs/0011-github-claim-store.md" = 41
-"docs/specs/0015-typescript-library-preset.md" = 114
-"docs/specs/0021-build-approvers.md" = 175
-"docs/specs/0022-spec-implementation-issue-lifecycle.md" = 182
-"docs/specs/0023-scheduled-issue-management.md" = 186
+# The owner chose the token that the other inference workflows use.
+inference_token_secret = "GH_PAT"
 
 [acme.modules.ci]
 enabled = true

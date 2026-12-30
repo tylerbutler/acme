@@ -17,6 +17,7 @@ const LAYOUT: &[(usize, &str, &str, &str)] = &[
     (0, "Tools", "toolchain", "Toolchain"),
     (10, "Issues", "issue-forms", "Issue forms"),
     (30, "Issues", "issue-management", "Issue management"),
+    (35, "Issues", "spec-issues", "Spec issues"),
     (50, "Development", "ci", "CI"),
     (60, "Development", "merge", "Merge"),
     (70, "Release", "release_intent", "Release intent"),

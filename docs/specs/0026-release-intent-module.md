@@ -21,8 +21,9 @@ Optional toolchain management owns native tool pins; requirements and trusted-ba
 checks still apply without it. Other Trellis options, external snapshots,
 App credentials and native publisher boundaries remain unchanged.
 
-**Status: proposed for human review. Specification only; no implementation,
-workflow activation, target adoption or publication approval.**
+**Status: implemented in [#209](https://github.com/tylerbutler/acme/pull/209), then changed by the specs
+named above. Workflow activation, target adoption and publication need separate
+approval.**
 
 The separately approved Changie/cargo-dist amendment below covers the bounded
 implementation in [#296](https://github.com/tylerbutler/acme/issues/296).
@@ -97,8 +98,8 @@ nonempty single-line project-owned command (for example `just record-size` for
 release metrics) without control characters or `${{`. Optional
 `missing_entry_hint` is plain comment text used in the sticky missing-entry
 comment, not executable input. Optional `runs_on` defaults to
-`ubuntu-24.04` and may select only `ubuntu-26.04`, `ubuntu-24.04` or
-`ubuntu-22.04`. This setting applies to the changelog workflow for both
+`ubuntu-24.04` and may select only `ubuntu-26.04` or `ubuntu-24.04`.
+This setting applies to the changelog workflow for both
 implementations and to the Changie release workflow; it does not change the
 runner owned by the Trellis reusable workflow.
 Optional Changie `version_source` defaults to `mise` and accepts no other
@@ -109,7 +110,7 @@ Reject unknown definitions, unknown fields, missing or mismatched definition
 tables, wrong types, invalid enum values, unsafe paths and every control
 character/newline. When disabled, still reject malformed input. No arbitrary
 commands, templates, URLs or action references are configurable. `runs_on` is
-the only runner setting and accepts only its three listed values. Changie and
+the only runner setting and accepts only its two listed values. Changie and
 Trellis versions may be plain strings or tables with a literal string `version`
 field. The root must contain exactly one regular `mise.toml` or `.mise.toml`;
 reject missing, ambiguous, symlink, non-regular, invalid UTF-8/TOML or moving

@@ -7,6 +7,10 @@ on:
         description: Apply bounded repairs instead of previewing
         type: boolean
         default: false
+      label:
+        description: Assess only open issues with this label
+        type: string
+        default: ''
 
 
 permissions: {}
@@ -18,6 +22,7 @@ env:
   INFERENCE_ENABLED: ${{ vars.ACME_ISSUE_INFERENCE }}
   SCHEDULE_ENABLED: ${{ vars.ACME_ISSUE_SCHEDULE }}
   WRITES_ENABLED: ${{ vars.ACME_ISSUE_WRITES }}
+  ISSUE_LABEL: ${{ inputs.label }}
   APPLY: ${{ inputs.apply || (github.event_name == 'schedule' && vars.ACME_ISSUE_WRITES == 'true') }}
 
 jobs:
@@ -28,7 +33,7 @@ jobs:
       vars.ACME_ISSUE_INFERENCE == 'true' &&
       (github.event_name == 'workflow_dispatch' || vars.ACME_ISSUE_SCHEDULE == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 35
     permissions:
       actions: read
       contents: read
@@ -49,10 +54,10 @@ jobs:
           curl -fsSL --max-time 45 https://github.com/github/copilot-cli/releases/download/v1.0.115/copilot-linux-x64.tar.gz -o cli.tgz
           echo 'e01975bf3a73791b0c0adfdf0d7093b8616186db61b78b33604b124806808816  cli.tgz' | sha256sum -c -
           tar xzf cli.tgz copilot
-      - name: Assess without repository tools
+      - name: Assess with local lookup tools
         run: python3 -B .github/acme/issue-management.py assess
         env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.ACME_ISSUE_COPILOT_TOKEN }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.GH_PAT }}
       - name: Preview
         if: env.APPLY != 'true'
         run: python3 -B .github/acme/issue-management.py preview
@@ -71,7 +76,7 @@ jobs:
       vars.ACME_ISSUE_WRITES == 'true' &&
       (inputs.apply || github.event_name == 'schedule')
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 35
     permissions:
       actions: read
       contents: read

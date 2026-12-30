@@ -39,7 +39,7 @@ access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-The factory pins Acme v0.14.0 and delegates
+The factory pins Acme v0.16.0 and delegates
 packaging and publication to project-owned `dist-workspace.toml` and
 cargo-dist-generated `.github/workflows/release.yml`. The approved ownership
 handoff removes only `dist-workspace.toml` from Acme's managed inventory;
@@ -435,23 +435,12 @@ state afterward.
 no YAML dependency. Use explicit doctor repairs for supported setting drift.
 Do not run the bootstrap tool as a repair: it disables live workflows and gates.
 
-## Owner-only M2 acceptance
+## Doctor repairs
 
-The M2 live exit check is not yet recorded. Implementation tests use fake remote
-state only. They do not authorize a live check, deliberate drift or a repair.
-After merge, the owner must approve each live step separately:
-
-1. Approve a read-only `cargo run -- doctor` on `tylerbutler/acme`.
-2. Record the command, revision, configured repository, exit status and report.
-   Resolve local drift through reviewed edits, not through remote repairs.
-3. Approve one controlled change to a managed label. Save its original fields,
-   change only that label, and run read-only doctor to record the named failure.
-4. Review all reported drift and approve `cargo run -- doctor --fix` explicitly.
-   The command repairs all supported drift, not only the test label. It requires
-   an authenticated repository administrator and matching repository identity.
-5. Record the repair report and final read-only report. Verify that unrelated
-   resources remain intact. Record a second fix with no writes if approved.
-6. Link the evidence before claiming that the M2 live exit check passed.
+On 2026-12-29 the owner dropped the live M2 exit check. No live `doctor --fix` repair
+was recorded for this repository, and `--fix` does not support its release modules.
+Tests cover repairs with fake remote state only. A live repair in any repository needs
+the owner's explicit approval.
 
 Doctor validates a complete plan before any writes. It blocks conflicting
 checkout identity, missing admin access, unreadable state and duplicate managed
@@ -466,8 +455,8 @@ fresh report before approving a retry; remaining drift or unreadable state
 still exits unsuccessfully.
 
 Do not change secrets, workflow enablement, variable gates, staging, budgets,
-assignments or issue state for this test. Never invoke `just bootstrap-github`
-from doctor or as an acceptance repair.
+assignments or issue state as part of a repair. Never invoke
+`just bootstrap-github` from doctor or as a repair.
 
 ## Credentials and explicit owner actions
 
@@ -632,8 +621,8 @@ Limits of this evidence:
   `AGENTS.md` conflict (#150, fixed in #151). This is factory friction, not
   review time.
 
-Next: record owner minutes for the next comparable direct-assignment PR without
-the handoff, to give a baseline. The CLI stays unchanged.
+On 2026-12-29 the owner dropped the planned baseline measurement. Savings stay
+unproven, and the decision to keep the practice stands. The CLI stays unchanged.
 
 ### Verified M0 loop
 

@@ -34,8 +34,8 @@ and Acme tag. Tools are cached outside the checkout under
 `$XDG_CACHE_HOME/acme/release-preparation/` (or `~/.cache/acme/release-preparation/`).
 A failed installation or incompatible config fails the check; there is no
 source-build fallback. This checker accepts installed schema-0, schema-1
-and schema-2 pins. The generated CI and release-intent integration use a
-separate schema-2 helper for supported cargo-dist/Changie configurations.
+and schema-2 pins. Generated CI and Changie release-intent workflows instead
+use a pinned mise setup and run the approved prebuilt Acme binary.
 Installed workflows gain changes only through a later released-version factory
 upgrade; never migrate installed config or ownership hashes in a source fix.
 

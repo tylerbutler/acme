@@ -255,7 +255,11 @@ fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
         }
         assert_eq!(
             outputs["scripts/check-build-approval.py"],
-            include_bytes!("../scripts/check-build-approval.py")
+            fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/source-v2/scripts/check-build-approval.py")
+            )
+            .unwrap()
         );
         assert_compiled_models(
             &outputs,

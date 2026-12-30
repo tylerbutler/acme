@@ -60,7 +60,7 @@ macro_rules! issue_tool {
     };
 }
 
-const MODULES: [BuiltinModule; 7] = [
+const MODULES: [BuiltinModule; 8] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/toolchain/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.toolchain"),
@@ -158,7 +158,7 @@ const MODULES: [BuiltinModule; 7] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/release-intent/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.release_intent"),
-        retired_paths: &[],
+        retired_paths: &[".github/acme/prepare-release.py"],
         assets: &[
             ModuleAsset {
                 output_path: ".github/workflows/changelog-check.yml",
@@ -171,10 +171,6 @@ const MODULES: [BuiltinModule; 7] = [
                 contents: include_bytes!(
                     "../modules/release-intent/assets/release-intent-changie.yml.tmpl"
                 ),
-            },
-            ModuleAsset {
-                output_path: ".github/acme/prepare-release.py",
-                contents: include_bytes!("../modules/release-intent/assets/prepare-release.py"),
             },
         ],
     },
@@ -193,12 +189,28 @@ const MODULES: [BuiltinModule; 7] = [
             },
             issue_tool!("issue-management.py"),
             issue_tool!("issue_management/inventory.py"),
+            issue_tool!("issue_management/evidence.py"),
             issue_tool!("issue_management/reasoning.py"),
             issue_tool!("issue_management/executor.py"),
             issue_tool!("issue_management/reconcile.py"),
             issue_tool!("issue_management/runtime.py"),
             issue_tool!("issue_management/github.py"),
             issue_tool!("issue_management/task.txt"),
+        ],
+    },
+    BuiltinModule {
+        manifest_toml: include_str!("../modules/spec-issues/module.toml"),
+        binding: ConfigBinding::ModuleSection("modules.spec_issues"),
+        retired_paths: &[],
+        assets: &[
+            ModuleAsset {
+                output_path: ".github/workflows/acme-spec-issues.yml",
+                contents: include_bytes!("../modules/spec-issues/assets/workflow.yml.tmpl"),
+            },
+            ModuleAsset {
+                output_path: ".github/acme/spec-issues.py",
+                contents: include_bytes!("../modules/spec-issues/assets/spec-issues.py"),
+            },
         ],
     },
 ];

@@ -1,8 +1,9 @@
 # Gleam library preset with existing CI
 
-**Status: proposed implementation-ready contract for
-[#200](https://github.com/tylerbutler/acme/issues/200); pending human review
-and merge. This document does not implement or activate the preset.**
+**Status: implemented in [#213](https://github.com/tylerbutler/acme/pull/213).
+[Schema 2](0035-factory-config-v1.md#schema-2-amendment) removed the `profile` and
+`languages` fields and the empty CI lists shown below. The rules for existing CI and
+authored Gleam files still apply.**
 
 ## Goal and scope
 

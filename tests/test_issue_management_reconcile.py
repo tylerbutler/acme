@@ -4,7 +4,7 @@ import unittest
 from scripts.issue_management.executor import ExecutorConfig, digest
 from scripts.issue_management.inventory import INSTRUCTIONS, Limits, REPOSITORY
 from test_issue_management_executor import FakeGitHub
-from test_issue_management_inventory import REVISION, ROOT, file, page
+from test_issue_management_inventory import COMMENTS, REVISION, ROOT, file, page
 
 
 class ReconciliationTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class ReconciliationTests(unittest.TestCase):
             self.github.assess(op)
         self.limits = Limits(100, 100, 20, 10, 5, 100000, 30)
         self.config = ExecutorConfig(
-            REPOSITORY, 99, "12", self.github.run.workflow_path, 500, 20, 3, 600,
+            REPOSITORY, 99, "12", self.github.run.workflow_path, 500, 20, 600,
             20, 100, 5000, 2000, 5000, 200, 500, 200000,
         )
 
@@ -38,8 +38,6 @@ class ReconciliationTests(unittest.TestCase):
                 return file(path, "Repository policy")
         if endpoint == f"{ROOT}/contents/docs/specs?ref={REVISION}":
             return []
-        if endpoint == f"{ROOT}/pulls?state=open&per_page=100&page=1":
-            return page([])
         if endpoint == f"{ROOT}/issues?state=all&per_page=100&page=1":
             return page([
                 {"number": item.number, "title": item.title, "body": item.body, "state": item.state,
@@ -47,9 +45,13 @@ class ReconciliationTests(unittest.TestCase):
                  "assignees": []}
                 for item in self.github.issues.values()
             ])
-        for number, comments in self.github.comments.items():
-            if endpoint == f"{ROOT}/issues/{number}/comments?per_page=100&page=1":
-                return page([{"id": comment.id, "body": comment.body} for comment in comments])
+        if endpoint == COMMENTS:
+            return page([
+                {"id": comment.id, "body": comment.body, "updated_at": "c",
+                 "html_url": f"https://github.com/{REPOSITORY}/issues/{number}#issuecomment-{comment.id}",
+                 "issue_url": f"https://api.github.com/{ROOT}/issues/{number}"}
+                for number, comments in self.github.comments.items() for comment in comments
+            ])
         raise AssertionError(endpoint)
 
     def assess(self, inventory):
@@ -69,7 +71,7 @@ class ReconciliationTests(unittest.TestCase):
             })
         return {
             "repository": REPOSITORY, "policy_revision": REVISION, "inventory_digest": inventory["digest"],
-            "issues": rows, "coverage": [],
+            "issues": rows,
             "proposal": {
                 "repository": REPOSITORY, "policy_revision": REVISION, "operations": self.operations,
                 "findings": [{"key": "issue:99", "content": "Confirm report category.", "resolved": False}],
@@ -132,51 +134,28 @@ class ReconciliationTests(unittest.TestCase):
                 self.assertIn("task", self.github.issues[1].labels)
                 self.assertNotIn("add_labels", self.github.mutations)
 
-    def test_amended_spec_finding_binds_both_revisions_without_blocking_repairs(self):
-        path, spec = next(iter(self.github.specs.items()))
-        self.github.specs[path] = replace(spec, revision=REVISION)
-        head = "b" * 40
-        pull = {
-            "number": 42, "changed_files": 1, "head": {"sha": head},
-            "base": {"repo": {"full_name": REPOSITORY}, "ref": "main", "sha": REVISION},
-        }
-        texts = {REVISION: spec.body, head: "Proposed amendment"}
-        responses = {
-            f"{ROOT}/contents/docs/specs?ref={REVISION}": [{"type": "file", "path": path}],
-            f"{ROOT}/pulls?state=open&per_page=100&page=1": page([pull]),
-            f"{ROOT}/pulls/42": pull,
-            f"{ROOT}/pulls/42/files?per_page=100&page=1": page([{"filename": path}]),
-        }
-        urls = {}
-        for revision, text in texts.items():
-            responses[f"{ROOT}/contents/{path}?ref={revision}"] = file(path, text)
-            urls[f"https://github.com/{REPOSITORY}/blob/{revision}/{path}"] = (revision, digest(text))
-        read, assess, source = self.read, self.assess, self.github.read_source
-        self.read = lambda endpoint: responses[endpoint] if endpoint in responses else read(endpoint)
-        self.github.read_source = lambda url: urls[url] if url in urls else source(url)
+    def test_unassessed_issue_makes_the_run_incomplete_without_blocking_repairs(self):
+        self.operations = self.operations[1:]
+        self.github.issues[2] = replace(self.github.issues[2], labels=self.github.issues[2].labels | {"pick"})
+        from scripts.issue_management.evidence import Scope
+        from scripts.issue_management.inventory import Inventory
+        from scripts.issue_management.reconcile import reconcile_inventory
+        inventory = Inventory(self.read, self.limits).capture(self.github.context.observed_at)
 
-        def with_amendment(inventory):
-            result = assess(inventory)
-            for item in inventory["specs"] + inventory["proposals"][0]["specs"]:
-                result["coverage"].append({
-                    "path": path, "revision": item["revision"], "coverage": "unverified",
-                    "acceptance": "accepted" if item["revision"] == REVISION else "proposed",
-                    "completion": "unknown", "candidates": [], "remaining": ["Settle scope"],
-                    "rationale": "Amendment changes scope", "counterevidence": [], "next_action": "report",
-                    "evidence": [{"url": item["url"], "revision": item["revision"], "quote": item["text"],
-                                  "kind": "fact", "explanation": "Captured scope"}],
-                })
-            result["proposal"]["findings"].append({
-                "key": f"spec:{path}", "content": "Settle amendment scope", "resolved": False,
-            })
+        def assess(captured):
+            result = self.assess(captured)
+            result["issues"] = [row for row in result["issues"] if row["number"] == 2]
+            result["proposal"]["findings"] = []
             return result
 
-        self.assess = with_amendment
-        result = self.reconcile()
-        self.assertEqual(result["status"], "complete/changes", result)
+        result = reconcile_inventory(
+            inventory, assess, self.github, self.config, no_write=False, scope=Scope(None, (2,), (1, 99)),
+        )
+        self.assertEqual(result["status"], "incomplete", result)
         self.assertIn("bug", self.github.issues[2].labels)
-        self.assertIn("Settle amendment scope", self.github.comments[99][-1].body)
-        urls[f"https://github.com/{REPOSITORY}/blob/{head}/{path}"] = ("new", digest("Changed"))
-        replay = self.reconcile()
-        self.assertEqual(replay["status"], "incomplete", replay)
-        self.assertEqual(replay["writes"], 0)
+        self.assertEqual(result["scope"]["unassessed"], (1, 99))
+        self.assertIn("#1, #99", " ".join(result["recovery"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

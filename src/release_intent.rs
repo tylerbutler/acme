@@ -7,6 +7,19 @@ use std::path::Path;
 const CHANGIE_CONFIG: &str = ".changie.yaml";
 pub const MISE_CONFIGS: [&str; 2] = [".mise.toml", "mise.toml"];
 
+pub fn preparation_enabled(config: &FactoryConfig) -> bool {
+    config.modules.release.enabled()
+        && config.modules.release.implementation()
+            == Some(crate::config::ReleaseImplementation::CargoDist)
+        && config
+            .modules
+            .release_intent
+            .as_ref()
+            .is_some_and(|intent| {
+                intent.enabled && intent.implementation() == ReleaseIntentImplementation::Changie
+            })
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub struct NativeChangieConfig {
     #[serde(default)]

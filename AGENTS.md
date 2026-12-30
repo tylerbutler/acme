@@ -185,7 +185,8 @@ Human merge of a spec authorizes implementation of the bounded tasks that the
 spec defines. A `task` issue that links the merged spec and stays inside that
 scope needs no further owner approval. Issues track that work. Any agent may
 open those issues and start them through the merged-spec route under
-"Build routes". Before opening an issue, check that no open issue already
+"Build routes". Each new spec names its implementation issue before it merges;
+see "Issue content". Before opening an issue, check that no open issue already
 covers that task. Each issue names the spec section or phase that it
 implements. A spec that does not define bounded tasks authorizes none;
 report it instead. Superseded or historical sections authorize nothing.
@@ -344,6 +345,7 @@ issue.
    - "Merged specs" covers the spec or the amendment that defines the task;
    - the spec or amendment is on the default branch;
    - the issue is inside the spec's bounded tasks;
+   - the issue has no open "blocked by" link;
    - prerequisites are met, and each earlier phase's implementation PR is
      human-merged when the spec orders its phases;
    - no pause, `blocked`, `needs-spec`, unresolved design decision or
@@ -402,8 +404,7 @@ the role explicitly.
 The opt-in issue-management module under [spec 0023](docs/specs/0023-scheduled-issue-management.md)
 has a separate, bounded correction contract. Once separately qualified and
 activated, it may infer clear roles/categories, remove stale `needs-spec` and
-create blocked, unassigned coverage trackers without per-gap confirmation.
-It must preserve current explicit human choices and report ambiguity.
+add reference comments on open issues. It does not create issues. It must preserve current explicit human choices and report ambiguity.
 Rendering installs a manual workflow and an optional schedule. Keep inference,
 scheduling and writes off without separate owner approval. This exception does not expand Intake,
 Build-cloud, dispatch or ordinary agents' issue-editing authority.
@@ -424,8 +425,28 @@ Keep issues short. Standing rules in this file always apply; do not repeat them.
 - Acceptance scenarios: three to five concrete checks. Split the issue if it
   needs more.
 - Non-goals: only the exclusions specific to this issue.
-- Link prerequisite issues, and link a governing spec when one applies. Do not
-  copy spec text into the issue.
+- For managed files listed in `factory/managed-files.json`, name the bundled
+  source under `modules/`, not the installed copy. Do not require the two to
+  match: installed copies change only in a later released-version upgrade.
+- Set a GitHub "blocked by" link for each prerequisite issue. Use issue text
+  only for prerequisites that are not issues; the approval check does not parse
+  prerequisite prose. Link a governing spec when one applies. Do not copy spec
+  text into the issue.
+
+Keep spec authoring and implementation in separate `task` issues. Before you open a spec
+PR, open the implementation issue and name it in the spec with the line
+`Implementation issue: FULL_ISSUE_URL`. If the spec needs no implementation, write
+`Implementation issue: none, REASON`. When a PR edits an older spec without that line, add
+it. If an amendment adds work, name an open issue for that work. That issue adds no scope
+or approval before the spec merges, and needs no `blocked` label for that reason. When the
+spec PR exists, add its `Spec:` and `Spec PR:` links to the issue.
+
+List prerequisite issues with full links in the spec's `Prerequisites` section, and add
+them to the implementation issue as "blocked by" links. The optional
+[spec issues](README.md#spec-issues) module checks the line and adds the links after the
+merge. The spec PR closes only the authoring issue. The implementation PR closes only the
+implementation issue. If the owner rejects the spec, close its implementation issue as not
+planned.
 
 When linking a spec, use a full GitHub file URL:
 `https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md`.
@@ -508,6 +529,8 @@ then apply the fix here through a separate upgrade to a released Acme version.
 Do not hotfix installed managed assets or edit ownership hashes to match
 unreleased changes. Keep installed assets on the approved version until that
 upgrade. `just check` verifies their recorded ownership through the Rust tests.
+Tests must compare against `modules/*/assets/` or `tests/fixtures/`, never this
+repository's installed managed files. The ownership check is the only exception.
 Removing a module must remove only files owned by that module.
 Use SHA-pinned Actions with ratchet comments in authored workflows.
 Recompile gh-aw sources with the pinned compiler.
