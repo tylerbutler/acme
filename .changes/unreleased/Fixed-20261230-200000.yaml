@@ -1,3 +1,0 @@
-kind: Fixed
-body: Build macOS archives with `macos_builder = "zigbuild"` that support macOS 11.0 (Apple silicon) and 10.12 (Intel), the same as native cargo-dist builds. They needed macOS 15.0. Packaging now fails if a binary needs a newer version.
-time: 2026-12-30T20:00:00.000000000Z
