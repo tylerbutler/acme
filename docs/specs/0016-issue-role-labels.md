@@ -1,6 +1,7 @@
 # Issue roles: tracking and task
 
-**Status: proposed contract for #122, not implementation approval.**
+**Status: implemented for [#122](https://github.com/tylerbutler/acme/issues/122) in
+[#155](https://github.com/tylerbutler/acme/pull/155).**
 
 ## Goal and basis
 

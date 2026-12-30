@@ -120,9 +120,10 @@ required protection still fails; authored CI evidence remains unverified.
 5. `just check` and required CI pass on pinned Rust 1.85. Document implemented
    commands accurately; `init`, `render` and `sync` still fail explicitly.
 
-**Owner-only exit check:** run read-only doctor on `tylerbutler/acme`. With
-separate approval, alter one managed label in a controlled test, observe the
-failure, repair it with `--fix`, and record the final clean result. Do not
+**Live exit check, dropped:** the original contract required a deliberate label change
+and a live `doctor --fix` repair on `tylerbutler/acme`. The owner dropped it on
+2026-12-29. No live repair was recorded, and `--fix` does not support the release
+modules that Acme now uses. Tests cover repairs with fake remote state only. Do not
 perform live drift or repair tests in an implementation agent run or CI.
 
 ## Implementation slices

@@ -1,7 +1,8 @@
 # Trellis releases
 
-Status: approved design for
-[#375](https://github.com/tylerbutler/acme/issues/375). It replaces the earlier
+Status: implemented for
+[#375](https://github.com/tylerbutler/acme/issues/375) in
+[#396](https://github.com/tylerbutler/acme/pull/396). It replaces the earlier
 version of this spec and the Trellis requirements in
 [spec 0026](0026-release-intent-module.md) and
 [spec 0029](0029-multi-target-release-execution.md).

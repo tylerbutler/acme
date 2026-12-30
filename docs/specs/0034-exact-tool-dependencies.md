@@ -16,8 +16,9 @@ and safe ownership transitions. Rust uses its native toolchain pin; gh-aw
 still requires separate qualified extension/compiler verification.
 No package.json backend or generic tool installation is added.
 
-**Status: proposed ([#304](https://github.com/tylerbutler/acme/issues/304)).
-Implementation: [#303](https://github.com/tylerbutler/acme/issues/303).**
+**Status: implemented for [#303](https://github.com/tylerbutler/acme/issues/303) in
+[#308](https://github.com/tylerbutler/acme/pull/308).** Version numbers in the examples
+are historical. The module manifests hold the current pins.
 
 ## Goal
 
