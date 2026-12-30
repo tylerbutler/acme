@@ -1078,8 +1078,14 @@ fn homebrew_app_preflight_rejects_invalid_project_settings_before_writes() {
         "installers = [\"homebrew\"]\ntap = \"../tap\"\npublish-jobs = [\"./acme-publish-homebrew\"]",
     ] {
         let project = Project::new();
-        project.write("dist-workspace.toml", &STARTER.replace("installers = []", settings));
-        assert!(sync_repository(&config, &project.0, false).is_err(), "{settings}");
+        project.write(
+            "dist-workspace.toml",
+            &STARTER.replace("installers = []", settings),
+        );
+        assert!(
+            sync_repository(&config, &project.0, false).is_err(),
+            "{settings}"
+        );
         assert!(!project.0.join("factory").exists());
         assert!(!project.0.join(".github/acme").exists());
         assert_eq!(
@@ -1087,6 +1093,63 @@ fn homebrew_app_preflight_rejects_invalid_project_settings_before_writes() {
             STARTER.replace("installers = []", settings)
         );
     }
+}
+
+#[test]
+fn homebrew_app_workflow_is_rendered_and_owned() {
+    let project = Project::new();
+    let mut config = config();
+    let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
+        &mut config.modules.release.as_mut().unwrap().settings
+    else {
+        unreachable!()
+    };
+    *cargo_dist = Some(acme::config::CargoDistReleaseConfig {
+        macos_builder: None,
+        homebrew_publisher: Some(acme::config::HomebrewPublisher::GithubApp),
+        app_id_secret: Some("TAP_APP_ID".into()),
+        app_private_key_secret: Some("TAP_APP_KEY".into()),
+    });
+    project.write(
+        "dist-workspace.toml",
+        &STARTER.replace("installers = []", "installers = [\"homebrew\"]\ntap = \"owner/homebrew-test\"\npublish-jobs = [\"./acme-publish-homebrew\", \"./project-publisher\"]"),
+    );
+    sync_repository(&config, &project.0, false).unwrap();
+    let path = ".github/workflows/acme-publish-homebrew.yml";
+    let workflow = fs::read_to_string(project.0.join(path)).unwrap();
+    for expected in [
+        "tap-repo: owner/homebrew-test",
+        "secrets.TAP_APP_ID",
+        "secrets.TAP_APP_KEY",
+        "permissions: {}",
+        "0a6a3f62c3e5e85178bc431933464a1421e00b82",
+        "publish_prereleases",
+    ] {
+        assert!(workflow.contains(expected), "{workflow}");
+    }
+    assert!(
+        project.record()["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == path)
+    );
+    assert!(
+        sync_repository(&config, &project.0, true)
+            .unwrap()
+            .is_clean()
+    );
+    let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
+        &mut config.modules.release.as_mut().unwrap().settings
+    else {
+        unreachable!()
+    };
+    *cargo_dist = None;
+    assert!(sync_repository(&config, &project.0, false).is_err());
+    assert!(project.0.join(path).exists());
+    project.write("dist-workspace.toml", &marked_dist(STARTER));
+    sync_repository(&config, &project.0, false).unwrap();
+    assert!(!project.0.join(path).exists());
 }
 
 #[test]

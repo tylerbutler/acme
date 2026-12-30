@@ -310,10 +310,15 @@ pub struct DistIntegration {
 }
 
 pub fn effective_dist(config: &FactoryConfig, root: &Path) -> Result<DistIntegration, SyncError> {
-    let inputs = Inputs {
-        root,
-        settings: &BTreeMap::new(),
-    };
+    effective_dist_with_settings(config, root, &BTreeMap::new())
+}
+
+pub(crate) fn effective_dist_with_settings(
+    config: &FactoryConfig,
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<DistIntegration, SyncError> {
+    let inputs = Inputs { root, settings };
     let cargo = inputs.document("Cargo.toml")?;
     let metadata = cargo
         .get("package")
@@ -627,11 +632,15 @@ fn validate_homebrew_publisher(
     let count = jobs.iter().filter(|job| **job == HOMEBREW_JOB).count();
     if homebrew_app {
         if library || count != 1 || jobs.contains(&"homebrew") {
-            return Err(error("github-app Homebrew publication requires a binary release, exactly one ./acme-publish-homebrew job and no built-in homebrew job"));
+            return Err(error(
+                "github-app Homebrew publication requires a binary release, exactly one ./acme-publish-homebrew job and no built-in homebrew job",
+            ));
         }
         selected_tap(dist)?;
     } else if count != 0 {
-        return Err(error("./acme-publish-homebrew requires homebrew_publisher = \"github-app\""));
+        return Err(error(
+            "./acme-publish-homebrew requires homebrew_publisher = \"github-app\"",
+        ));
     }
     Ok(())
 }
@@ -880,11 +889,6 @@ pub fn ownership_handoff(
     {
         removed_references.push("acme-release-build");
     }
-    if config.modules.release.homebrew_app().is_none()
-        && owned_integration.contains(HOMEBREW_WORKFLOW)
-    {
-        removed_references.push("acme-publish-homebrew");
-    }
     // The cargo-dist workflows identify a provider change. The new helper has a different command interface.
     if (!owns_assets || !removed_references.is_empty())
         && owned_integration.contains(".github/acme/release.py")
@@ -893,6 +897,11 @@ pub fn ownership_handoff(
     }
     if !owns_assets && owned_integration.contains(".github/workflows/acme-release.yml") {
         removed_references.push("acme-release");
+    }
+    if config.modules.release.homebrew_app().is_none()
+        && owned_integration.contains(HOMEBREW_WORKFLOW)
+    {
+        removed_references.push("acme-publish-homebrew");
     }
     check_removed_release_references(root, &owned_integration, managed_ci, &removed_references)?;
     Ok(removed_references)

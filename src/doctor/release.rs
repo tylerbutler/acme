@@ -27,7 +27,7 @@ pub(super) fn check(
         ),
         "Review project-owned inputs and publisher handoff; doctor never repairs release inputs.",
     );
-    let plan = render::build_render_plan(config);
+    let plan = render::build_render_plan_for_root(config, root);
     match &plan {
         Ok(plan) => {
             for output in plan

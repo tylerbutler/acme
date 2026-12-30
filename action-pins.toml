@@ -50,3 +50,8 @@ ref = "main"
 action = "tylerbutler/actions/changie-release"
 sha = "b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112"
 ref = "main"
+
+[pins.tylerbutler_actions_publish_homebrew_formula]
+action = "tylerbutler/actions/publish-homebrew-formula"
+sha = "0a6a3f62c3e5e85178bc431933464a1421e00b82"
+ref = "main"

@@ -636,6 +636,22 @@ fn output_substitutions(
             Ok(vec![("DIST_VERSION", tool_version(output, "cargo-dist")?)])
         }
         TemplateInputs::ReleaseBuild => release_build_substitutions(output),
+        TemplateInputs::HomebrewPublisher {
+            tap,
+            app_id_secret,
+            app_private_key_secret,
+        } => Ok(vec![
+            (
+                "HOMEBREW_TAP",
+                tap.clone()
+                    .ok_or_else(|| RenderError("missing validated Homebrew tap".into()))?,
+            ),
+            ("HOMEBREW_APP_ID_SECRET", app_id_secret.clone()),
+            (
+                "HOMEBREW_APP_PRIVATE_KEY_SECRET",
+                app_private_key_secret.clone(),
+            ),
+        ]),
         TemplateInputs::IssueManagement { repository, config } => {
             let schedule = config.schedule.as_ref().map_or_else(String::new, |s| {
                 format!(

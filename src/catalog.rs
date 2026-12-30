@@ -142,6 +142,12 @@ const MODULES: [BuiltinModule; 7] = [
                 ),
             },
             ModuleAsset {
+                output_path: ".github/workflows/acme-publish-homebrew.yml",
+                contents: include_bytes!(
+                    "../modules/github-release-execution/assets/acme-publish-homebrew.yml.tmpl"
+                ),
+            },
+            ModuleAsset {
                 output_path: ".github/workflows/acme-release-status.yml",
                 contents: include_bytes!(
                     "../modules/github-release-execution/assets/acme-release-status.yml"

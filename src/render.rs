@@ -162,13 +162,14 @@ fn m2_byte_plan_with_agents(
     agents: &[AgentModuleDefinition],
 ) -> Result<BytePlan, RenderPlanError> {
     validate_config(config)?;
-    let plan = build_render_plan_for_root_with_agents(config, root, agents)?;
+    let mut plan = build_render_plan_for_root_with_agents(config, root, agents)?;
     let removed_references = crate::release::ownership_handoff(config, root)
         .map_err(|error| RenderPlanError(error.to_string()))?;
     if config.modules.release.enabled() {
         crate::release::preflight_with_settings(config, root, settings)
             .map_err(|error| RenderPlanError(error.to_string()))?;
     }
+    populate_homebrew_tap(config, root, settings, &mut plan)?;
     crate::release_intent::preflight_with_settings(config, root, settings)
         .map_err(RenderPlanError)?;
     let (preset, library_inputs) =
@@ -273,6 +274,11 @@ pub enum TemplateInputs {
     },
     ReleaseCheck,
     ReleaseBuild,
+    HomebrewPublisher {
+        tap: Option<String>,
+        app_id_secret: String,
+        app_private_key_secret: String,
+    },
     ReleaseCoordinated {
         repository: String,
         config: RustCoordinatedReleaseConfig,
@@ -315,7 +321,29 @@ pub(crate) fn build_render_plan_for_root(
     config: &FactoryConfig,
     root: &Path,
 ) -> Result<RenderPlan, RenderPlanError> {
-    build_render_plan_for_root_with_agents(config, root, agent_modules())
+    let mut plan = build_render_plan_for_root_with_agents(config, root, agent_modules())?;
+    populate_homebrew_tap(config, root, &BTreeMap::new(), &mut plan)?;
+    Ok(plan)
+}
+
+pub(crate) fn populate_homebrew_tap(
+    config: &FactoryConfig,
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+    plan: &mut RenderPlan,
+) -> Result<(), RenderPlanError> {
+    if config.modules.release.homebrew_app().is_some() {
+        let tap = crate::release::effective_dist_with_settings(config, root, settings)
+            .map_err(|error| RenderPlanError(error.to_string()))?
+            .tap
+            .ok_or_else(|| RenderPlanError("missing Homebrew tap".into()))?;
+        for output in &mut plan.outputs {
+            if let TemplateInputs::HomebrewPublisher { tap: value, .. } = &mut output.inputs {
+                *value = Some(tap.clone());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn build_render_plan_for_root_with_agents(
@@ -774,6 +802,9 @@ fn release_asset_selected(config: &FactoryConfig, path: &str) -> bool {
                 == Some(crate::config::ReleaseDistConfig::Generated)
         }
         ".github/workflows/acme-release-build.yml" => config.modules.release.zigbuild_selected(),
+        ".github/workflows/acme-publish-homebrew.yml" => {
+            config.modules.release.homebrew_app().is_some()
+        }
         ".github/workflows/acme-release-check.yml"
         | ".github/workflows/acme-release-status.yml" => {
             config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
@@ -989,6 +1020,23 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         | ".github/acme/release.py" => release_template_inputs(config, path),
         ".github/workflows/acme-release-check.yml" => TemplateInputs::ReleaseCheck,
         ".github/workflows/acme-release-build.yml" => TemplateInputs::ReleaseBuild,
+        ".github/workflows/acme-publish-homebrew.yml" => {
+            let options = modules
+                .release
+                .homebrew_app()
+                .expect("selected Homebrew publisher");
+            TemplateInputs::HomebrewPublisher {
+                tap: None,
+                app_id_secret: options
+                    .app_id_secret
+                    .clone()
+                    .expect("validated App ID secret"),
+                app_private_key_secret: options
+                    .app_private_key_secret
+                    .clone()
+                    .expect("validated App private key secret"),
+            }
+        }
         "dist-workspace.toml" => {
             let coordinated = modules
                 .release
@@ -1209,6 +1257,12 @@ fn validate_paths(
                     "the cargo-dist macOS builder must not emit {path}"
                 )));
             }
+            continue;
+        }
+        if owner == "github-release-execution"
+            && path == ".github/workflows/acme-publish-homebrew.yml"
+            && config.modules.release.homebrew_app().is_none()
+        {
             continue;
         }
         if owner == "github-release-execution"
