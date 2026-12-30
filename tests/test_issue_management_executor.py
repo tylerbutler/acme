@@ -5,7 +5,6 @@ import unittest
 from scripts.issue_management.executor import (
     Comment,
     ConfirmedNoMutation,
-    ConfirmedNonCreation,
     Context,
     Decision,
     Executor,
@@ -33,11 +32,9 @@ class FakeGitHub:
         }
         self.specs = {"docs/specs/0099-example.md": Spec(
             "docs/specs/0099-example.md", "spec-1", "Accepted or proposed existing scope",
-            status="accepted",
         )}
         self.comments = {1: [], 99: []}
         self.decisions = {}
-        self.operations = {}
         self.mutation_records = {}
         self.lifecycle = {}
         self.hooks = {}
@@ -50,7 +47,6 @@ class FakeGitHub:
         self.sources_locked = set()
         self.page_size = 100
         self.next_comment = 1000
-        self.next_issue = 200
         self.untrusted_runs = set()
 
     def set_deadline(self, deadline):
@@ -140,10 +136,6 @@ class FakeGitHub:
         self.call("read_lifecycle")
         return self.lifecycle.get(source)
 
-    def read_operation(self, key):
-        self.call("read_operation")
-        return self.operations.get(key)
-
     def read_mutation(self, key):
         self.call("read_mutation")
         return self.mutation_records.get(key)
@@ -151,10 +143,6 @@ class FakeGitHub:
     def retain_mutation(self, record):
         self.mutate("retain_mutation")
         self.mutation_records[record.key] = record
-
-    def retain_operation(self, record):
-        self.mutate("retain_operation")
-        self.operations[record.key] = record
 
     def add_labels(self, issue, labels):
         self.mutate("add_labels")
@@ -173,18 +161,10 @@ class FakeGitHub:
         self.comments.setdefault(issue, []).append(comment)
         return comment
 
-    def create_tracker(self, title, body):
-        self.mutate("create_tracker")
-        issue = Issue(self.next_issue, "created-1", title, body, frozenset({"tracking", "blocked"}))
-        self.next_issue += 1
-        self.issues[issue.number] = issue
-        self.comments[issue.number] = []
-        return issue
-
     def assess(self, operation, **changes):
         decision = Review(
             operation["decision_id"], "decision-1", digest(operation),
-            True, True, False, (), ("Captured goal, checks, human discussion, spec, and candidate evidence",),
+            True, True, False, ("Captured goal, checks, human discussion, spec, and candidate evidence",),
         )
         self.decisions[decision.id] = replace(decision, **changes)
 
@@ -194,7 +174,7 @@ class ExecutorTests(unittest.TestCase):
         self.github = FakeGitHub()
         self.config = ExecutorConfig(
             "tylerbutler/acme", 99, "12", ".github/workflows/management.yml",
-            max_reads=500, max_writes=20, max_creates=3, max_seconds=600,
+            max_reads=500, max_writes=20, max_seconds=600,
             max_operations=20, max_findings=100, max_issue_records=5000,
             max_open_issues=2000, max_comments=5000, max_specs=200,
             max_pages=500, max_proposal_bytes=200_000,
@@ -211,17 +191,6 @@ class ExecutorTests(unittest.TestCase):
             "kind": "reference", "decision_id": "reference", "issue": 1,
             "spec_path": "docs/specs/0099-example.md", "incorrect_reference": "old-spec.md",
             **changes,
-        }
-
-    def coverage(self, **changes):
-        return {
-            "kind": "coverage", "decision_id": "coverage",
-            "spec_path": "docs/specs/0099-example.md",
-            "title": "Track existing missing coverage",
-            "goal": "Coordinate the remaining accepted scope.",
-            "checks": ["Identify remaining scenarios", "Link existing work", "Record manual evidence gaps"],
-            "non_goals": ["Do not execute or assign work"],
-            "prerequisites": [], **changes,
         }
 
     def proposal(self, *operations, findings=None):
@@ -241,12 +210,8 @@ class ExecutorTests(unittest.TestCase):
             key = finding["key"]
             if key == "issue:1":
                 self.finding_evidence[key] = FindingEvidence(
-                    digest(finding), (self.github.issues[1].revision,),
+                    digest(finding), self.github.issues[1].revision,
                     digest([asdict(item) for item in self.github.comments[1]]),
-                )
-            elif key.startswith("spec:") and key[5:] in self.github.specs:
-                self.finding_evidence[key] = FindingEvidence(
-                    digest(finding), (self.github.specs[key[5:]].revision,), None,
                 )
         return {
             "repository": "tylerbutler/acme", "policy_revision": "policy-1",
@@ -285,11 +250,10 @@ class ExecutorTests(unittest.TestCase):
     def test_verified_repairs_do_not_invalidate_independent_decisions(self):
         self.github.issues[2] = replace(self.github.issues[1], number=2, revision="second")
         result = self.execute(self.proposal(
-            self.coverage(), self.labels(),
+            self.labels(),
             self.labels(issue=2, decision_id="second", add=["idea"], remove=[]),
         ))
         self.assertEqual(result.status, "complete/changes", result.recovery)
-        self.assertEqual(result.creates, 1)
         self.assertIn("tracking", self.github.issues[1].labels)
         self.assertIn("idea", self.github.issues[2].labels)
 
@@ -333,7 +297,7 @@ class ExecutorTests(unittest.TestCase):
 
     def test_short_role_budget_preserves_space_for_independent_report(self):
         self.config = replace(self.config, max_writes=8)
-        finding = {"key": "spec:docs/specs/0099-example.md", "content": "Check evidence", "resolved": False}
+        finding = {"key": "issue:1", "content": "Check evidence", "resolved": False}
         before = self.github.issues[1]
         result = self.execute(self.proposal(self.labels(), findings=[finding]))
         self.assertEqual(result.status, "incomplete")
@@ -366,6 +330,37 @@ class ExecutorTests(unittest.TestCase):
                 result = self.execute(self.proposal(operation))
                 self.assert_no_writes(result, "failed")
                 self.assertEqual(result.reads, 0)
+
+    def test_issue_creation_is_not_an_operation(self):
+        for operation in (
+            {"kind": "coverage", "decision_id": "coverage", "spec_path": "docs/specs/0099-example.md",
+             "title": "Track scope", "goal": "Coordinate", "checks": ["a", "b", "c"],
+             "non_goals": ["None"], "prerequisites": []},
+            {"kind": "create", "decision_id": "create", "title": "Track scope", "body": "Coordinate"},
+        ):
+            with self.subTest(kind=operation["kind"]):
+                proposal = self.proposal()
+                proposal["operations"] = [operation]
+                result = self.execute(proposal)
+                self.assert_no_writes(result, "failed")
+                self.assertIn("Disallowed operation", result.recovery[0])
+
+    def test_inconsistent_mutation_provenance_blocks_replay(self):
+        operation = self.reference()
+        self.assertEqual(self.execute(self.proposal(operation)).status, "complete/changes")
+        key, original = next(iter(self.github.mutation_records.items()))
+        self.github.comments[1] = []
+        writes = len(self.github.mutations)
+        for record in (
+            replace(original, payload_digest="f" * 64, state="rejected"),
+            replace(original, run=replace(original.run, workflow_id="forged"), state="rejected"),
+        ):
+            with self.subTest(record=record):
+                self.github.mutation_records[key] = record
+                result = self.execute(self.proposal(operation))
+                self.assertEqual(result.status, "incomplete", result.recovery)
+                self.assertIn("provenance", " ".join(result.recovery))
+                self.assertEqual(len(self.github.mutations), writes)
 
     def test_strict_envelope_and_finite_types(self):
         for change in (
@@ -506,182 +501,8 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(result.status, "complete/no changes", result.recovery)
         self.assertEqual(len(self.github.comments[1]), 1)
 
-    def test_create_confirms_pending_and_retained_binding_before_creation(self):
-        result = self.execute(self.proposal(self.coverage()))
-        self.assertEqual(result.status, "complete/changes", result.recovery)
-        self.assertEqual(self.github.mutations, [
-            "retain_mutation", "add_comment", "retain_mutation", "retain_operation",
-            "create_tracker", "retain_operation", "retain_mutation", "add_comment",
-            "retain_mutation", "retain_operation",
-        ])
-        created = self.github.issues[200]
-        self.assertEqual(created.labels, frozenset({"tracking", "blocked"}))
-        self.assertEqual(created.assignees, ())
-        self.assertIn("## Completion checks", created.body)
-        self.assertIn("## Prerequisites", created.body)
-        self.assertNotIn("grants no", created.body)
-        record = next(iter(self.github.operations.values()))
-        self.assertEqual(record.state, "created")
-        self.assertEqual(record.issue_number, 200)
-        self.assertEqual(record.body_digest, digest(created.body))
-        self.assertIn(record.issue_url, self.github.comments[99][-1].body)
-
-    def test_complete_replay_reuses_closed_known_issue_without_edits(self):
-        operation = self.coverage()
-        first = self.execute(self.proposal(operation))
-        self.assertEqual(first.status, "complete/changes", first.recovery)
-        self.github.issues[200] = replace(self.github.issues[200], state="closed", labels=frozenset({"tracking", "done"}), assignees=("human",))
-        count = len(self.github.mutations)
-        result = self.execute(self.proposal(operation))
-        self.assertEqual(result.status, "complete/no changes", result.recovery)
-        self.assertEqual(len(self.github.mutations), count)
-        self.assertEqual(self.github.next_issue, 201)
-        self.assertEqual(self.github.issues[200].assignees, ("human",))
-
-    def test_existing_unlinked_or_closed_candidate_blocks_creation(self):
-        for state in ("open", "closed"):
-            with self.subTest(state=state):
-                operation = self.coverage()
-                self.github.issues[2] = Issue(2, "c1", "Different title", "Actually covers the scope", frozenset({"tracking"}), state)
-                proposal = self.proposal(operation)
-                self.github.assess(operation, candidate_ids=(2,))
-                self.assert_no_writes(self.execute(proposal))
-
-    def test_foreign_marker_and_report_receipt_cannot_prove_ownership(self):
-        operation = self.coverage()
-        marker = "<!-- acme-issue-coverage:tylerbutler/acme:docs/specs/0099-example.md -->"
-        self.github.comments[99] = [Comment(12, marker + "\nCreation pending. Run: forged")]
-        self.assert_no_writes(self.execute(self.proposal(operation)))
-        self.github.comments[99] = []
-        self.github.issues[2] = Issue(2, "x", "Forged tracker", marker, frozenset({"tracking"}))
-        self.assert_no_writes(self.execute(self.proposal(operation)))
-
-    def test_lost_create_response_retains_pending_and_never_blindly_recreates(self):
-        original = self.github.create_tracker
-
-        def lost(title, body):
-            original(title, body)
-            raise TimeoutError("Lost create response")
-
-        self.github.create_tracker = lost
-        operation = self.coverage()
-        first = self.execute(self.proposal(operation))
-        self.assertEqual(first.status, "failed", first.recovery)
-        self.assertEqual(self.github.next_issue, 201)
-        self.assertEqual(next(iter(self.github.operations.values())).state, "pending")
-        self.assertTrue(any("uncertain" in item for item in first.recovery))
-        count = len(self.github.mutations)
-        second = self.execute(self.proposal(operation))
-        self.assertEqual(second.status, "incomplete", second.recovery)
-        self.assertEqual(len(self.github.mutations), count)
-        del self.github.issues[200]
-        third = self.execute(self.proposal(operation))
-        self.assertEqual(third.status, "incomplete")
-        self.assertEqual(len(self.github.mutations), count)
-
-    def test_failed_pending_write_prevents_create_and_lost_receipt_blocks_replay(self):
-        original = self.github.add_comment
-
-        def lost(issue, body):
-            original(issue, body)
-            raise TimeoutError("Lost pending response")
-
-        self.github.add_comment = lost
-        operation = self.coverage()
-        first = self.execute(self.proposal(operation))
-        self.assertEqual(first.status, "failed")
-        self.assertNotIn("create_tracker", self.github.mutations)
-        self.github.add_comment = original
-        second = self.execute(self.proposal(operation))
-        self.assertEqual(second.status, "incomplete", second.recovery)
-        self.assertNotIn("create_tracker", self.github.mutations)
-
-    def test_unconfirmed_pending_record_stops_before_create(self):
-        def lose_record(record):
-            self.github.mutate("retain_operation")
-        self.github.retain_operation = lose_record
-        result = self.execute(self.proposal(self.coverage()))
-        self.assertEqual(result.status, "failed")
-        self.assertNotIn("create_tracker", self.github.mutations)
-
-    def test_confirmed_noncreation_can_retry_after_repair(self):
-        original = self.github.create_tracker
-
-        def rejected(title, body):
-            self.github.mutate("create_tracker")
-            raise ConfirmedNonCreation("Validation rejected request without creating")
-
-        self.github.create_tracker = rejected
-        operation = self.coverage()
-        first = self.execute(self.proposal(operation))
-        self.assertEqual(first.status, "failed", first.recovery)
-        self.assertEqual(next(iter(self.github.operations.values())).state, "rejected")
-        self.github.create_tracker = original
-        self.github.run = replace(self.github.run, run_id="101")
-        self.github.context = replace(self.github.context, run=self.github.run)
-        second = self.execute(self.proposal(operation))
-        self.assertEqual(second.status, "complete/changes", second.recovery)
-        self.assertEqual(self.github.next_issue, 201)
-
-    def test_return_link_failure_preserves_known_issue_and_replay_repairs_only_link(self):
-        def failure():
-            raise ConfirmedNoMutation("GitHub rejected the terminal comment without writing")
-        self.github.hooks["add_comment", 2] = failure
-        operation = self.coverage()
-        first = self.execute(self.proposal(operation))
-        self.assertEqual(first.status, "failed", first.recovery)
-        record = next(iter(self.github.operations.values()))
-        self.assertEqual((record.state, record.issue_number), ("links pending", 200))
-        second = self.execute(self.proposal(operation))
-        self.assertEqual(second.status, "complete/changes", second.recovery)
-        self.assertEqual(self.github.calls["create_tracker"], 1)
-        self.assertEqual(next(iter(self.github.operations.values())).state, "created")
-
-    def test_forged_expired_or_inconsistent_provenance_blocks_replay(self):
-        operation = self.coverage()
-        self.execute(self.proposal(operation))
-        original = next(iter(self.github.operations.values()))
-        count = len(self.github.mutations)
-        for record in (
-            replace(original, body_digest="f" * 64),
-            replace(original, receipt_digest="f" * 64),
-            replace(original, evidence_digest="f" * 64),
-            replace(original, run=replace(original.run, workflow_id="forged")),
-        ):
-            with self.subTest(record=record):
-                self.github.operations[original.key] = record
-                result = self.execute(self.proposal(operation))
-                self.assertEqual(result.status, "incomplete", result.recovery)
-                self.assertEqual(len(self.github.mutations), count)
-        self.github.operations[original.key] = original
-        self.github.untrusted_runs.add(original.run.run_id)
-        result = self.execute(self.proposal(operation))
-        self.assertEqual(result.status, "incomplete")
-        self.assertEqual(len(self.github.mutations), count)
-
-    def test_deleted_known_issue_does_not_create_replacement(self):
-        operation = self.coverage()
-        self.execute(self.proposal(operation))
-        del self.github.issues[200]
-        count = len(self.github.mutations)
-        result = self.execute(self.proposal(operation))
-        self.assertEqual(result.status, "incomplete", result.recovery)
-        self.assertEqual(len(self.github.mutations), count)
-
-    def test_new_candidate_after_pending_receipt_stops_creation(self):
-        operation = self.coverage()
-
-        def concurrent_tracker():
-            self.github.issues[7] = Issue(7, "manual", "Manual tracker", "Covers this scope", frozenset({"tracking"}))
-
-        self.github.hooks["retain_operation", 1] = concurrent_tracker
-        result = self.execute(self.proposal(operation))
-        self.assertEqual(result.status, "incomplete", result.recovery)
-        self.assertNotIn("create_tracker", self.github.mutations)
-        self.assertEqual(next(iter(self.github.operations.values())).state, "pending")
-
     def test_lifecycle_pending_or_missing_runtime_never_gets_fallback(self):
-        operation = self.coverage()
+        operation = self.reference()
         path = operation["spec_path"]
         self.github.specs[path] = replace(self.github.specs[path], lifecycle_source=5)
         for state in (
@@ -713,18 +534,13 @@ class ExecutorTests(unittest.TestCase):
         self.github.lifecycle[5] = Lifecycle(5, 1, False, "accepted-pr", "created 1", "created")
         self.assert_no_writes(self.execute(self.proposal(self.labels(add=["bug"], remove=[]))))
 
-    def test_rename_requires_verified_identity_mapping(self):
-        operation = self.coverage()
-        self.github.specs[operation["spec_path"]] = replace(self.github.specs[operation["spec_path"]], renamed_from="docs/specs/old.md")
-        self.assert_no_writes(self.execute(self.proposal(operation)))
-
     def test_no_write_mode_has_zero_mutations_including_receipts_and_reports(self):
         finding = {"key": "issue:1", "content": "A decision is needed", "resolved": False}
-        result = self.execute(self.proposal(self.labels(), self.reference(), self.coverage(), findings=[finding]), no_write=True)
+        result = self.execute(self.proposal(self.labels(), self.reference(), findings=[finding]), no_write=True)
         self.assert_no_writes(result, "complete/no changes")
         self.assertTrue(result.no_write)
         self.assertEqual(len(result.findings), 1)
-        self.assertTrue(any("would_create" in item for item in result.observations))
+        self.assertTrue(any("would_label" in item for item in result.observations))
 
     def test_findings_changed_resolved_and_returned_content_publish_once(self):
         a = {"key": "issue:1", "content": "Needs review", "resolved": False}
@@ -737,20 +553,15 @@ class ExecutorTests(unittest.TestCase):
         self.assertIn("Resolved:", self.github.comments[99][2].body)
 
     def test_stale_resolution_is_not_published_or_previewed(self):
-        for key in ("issue:1", "spec:docs/specs/0099-example.md"):
-            for preview in (False, True):
-                with self.subTest(key=key, preview=preview):
-                    self.setUp()
-                    proposal = self.proposal(findings=[{"key": key, "content": "Gap closed", "resolved": True}])
-                    if key.startswith("issue:"):
-                        self.github.issues[1] = replace(self.github.issues[1], body="Gap reopened", revision="new")
-                    else:
-                        path = key.split(":", 1)[1]
-                        self.github.specs[path] = replace(self.github.specs[path], revision="new")
-                    result = self.execute(proposal, no_write=preview)
-                    self.assert_no_writes(result)
-                    self.assertEqual(result.findings, [])
-                    self.assertIn("stale", result.recovery[0])
+        for preview in (False, True):
+            with self.subTest(preview=preview):
+                self.setUp()
+                proposal = self.proposal(findings=[{"key": "issue:1", "content": "Gap closed", "resolved": True}])
+                self.github.issues[1] = replace(self.github.issues[1], body="Gap reopened", revision="new")
+                result = self.execute(proposal, no_write=preview)
+                self.assert_no_writes(result)
+                self.assertEqual(result.findings, [])
+                self.assertIn("stale", result.recovery[0])
 
     def test_changed_discussion_after_finding_intent_blocks_publication(self):
         self.github.comments[1].append(Comment(7, "Gap closed"))
@@ -779,7 +590,7 @@ class ExecutorTests(unittest.TestCase):
         def denied():
             raise PermissionError("Evidence denied")
         self.github.hooks["list_issues", 1] = denied
-        result = self.execute(self.proposal(self.coverage()))
+        result = self.execute(self.proposal(self.labels()))
         self.assert_no_writes(result)
         self.assertIn("PermissionError", result.recovery[0])
         self.assertEqual(self.github.calls["list_issues"], 1)
@@ -792,9 +603,9 @@ class ExecutorTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.setUp()
                 self.github.page_size = 1
-                self.github.comments[99] = [Comment(7, "one"), Comment(8, "two")]
+                self.github.comments[1] = [Comment(7, "one"), Comment(8, "two")]
                 self.config = replace(self.config, **changes)
-                result = self.execute(self.proposal(self.coverage()))
+                result = self.execute(self.proposal(self.labels()))
                 self.assert_no_writes(result)
                 self.assertLessEqual(result.reads, self.config.max_reads)
 
@@ -803,10 +614,10 @@ class ExecutorTests(unittest.TestCase):
             self.github.call("list_issues")
             return Page((), "same")
         self.github.list_issues = truncated
-        self.assert_no_writes(self.execute(self.proposal(self.coverage())))
+        self.assert_no_writes(self.execute(self.proposal(self.labels())))
 
     def test_deadline_reserves_terminal_time(self):
-        proposal = self.proposal(self.coverage())
+        proposal = self.proposal(self.labels())
         ticks = iter([0, 591, 591, 591, 591])
         executor = Executor(self.github, self.config, clock=lambda: next(ticks, 591))
         self.assert_no_writes(executor.execute(proposal, decisions=self.decisions))
@@ -877,19 +688,22 @@ class ExecutorTests(unittest.TestCase):
         self.assertNotIn("task", self.github.issues[1].labels)
         self.assertIn("tracking", self.github.issues[1].labels)
 
+    def test_confirmed_rejection_can_retry_in_a_later_run(self):
+        def rejected():
+            raise ConfirmedNoMutation("GitHub rejected the comment without writing")
+        self.github.hooks["add_comment", 1] = rejected
+        first = self.execute(self.proposal(self.reference()))
+        self.assertEqual(first.status, "failed", first.recovery)
+        self.assertEqual(next(iter(self.github.mutation_records.values())).state, "rejected")
+        self.assertEqual(self.github.comments[1], [])
+        second = self.execute(self.proposal(self.reference()))
+        self.assertEqual(second.status, "complete/changes", second.recovery)
+        self.assertEqual(len(self.github.comments[1]), 1)
+
     def test_human_comment_deletion_is_reported_not_recreated(self):
         operation = self.reference()
         self.assertEqual(self.execute(self.proposal(operation)).status, "complete/changes")
         self.github.comments[1] = []
-        writes = len(self.github.mutations)
-        result = self.execute(self.proposal(operation))
-        self.assertEqual(result.status, "incomplete", result.recovery)
-        self.assertEqual(len(self.github.mutations), writes)
-
-    def test_missing_known_return_receipt_is_not_silently_complete(self):
-        operation = self.coverage()
-        self.assertEqual(self.execute(self.proposal(operation)).status, "complete/changes")
-        self.github.comments[99].pop()
         writes = len(self.github.mutations)
         result = self.execute(self.proposal(operation))
         self.assertEqual(result.status, "incomplete", result.recovery)
@@ -912,74 +726,18 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(second.status, "incomplete", second.recovery)
         self.assertEqual(len(self.github.mutations), writes)
 
-    def test_coverage_for_spec_0023_reuses_186_even_if_model_claims_a_gap(self):
-        path = "docs/specs/0023-scheduled-issue-management.md"
-        self.github.specs[path] = Spec(path, "spec-0023", "Existing coverage is #186", status="proposed")
-        self.github.issues[186] = Issue(186, "existing", "Implementation tracker", "Coordinates this spec", frozenset({"tracking"}))
-        result = self.execute(self.proposal(self.coverage(spec_path=path)))
-        self.assert_no_writes(result)
-        self.assertTrue(any("#186" in item for item in result.recovery))
-
-    def test_proposed_paused_and_superseded_scopes_remain_visible_without_authorization(self):
-        for status in ("proposed", "paused", "deferred", "superseded"):
-            with self.subTest(status=status):
-                self.setUp()
-                operation = self.coverage()
-                path = operation["spec_path"]
-                revision = "a" * 40
-                self.github.specs[path] = replace(
-                    self.github.specs[path], status=status,
-                    proposed_url=f"https://github.com/tylerbutler/acme/blob/{revision}/{path}",
-                    proposed_revision=revision,
-                )
-                result = self.execute(self.proposal(operation))
-                self.assertEqual(result.status, "complete/changes", result.recovery)
-                body = self.github.issues[200].body
-                self.assertIn(f"Observed scope status: {status}", body)
-                self.assertIn("Proposed spec URL:", body)
-                self.assertIn(f"Captured PR revision: {revision}", body)
-                self.assertEqual(self.github.issues[200].labels, frozenset({"tracking", "blocked"}))
-
-    def test_unverified_scope_or_unbound_proposed_revision_prevents_create(self):
-        for change in (
-            {"status": "unverified"},
-            {"proposed_url": "https://github.com/other/repo/blob/head/docs/specs/a.md"},
-            {"proposed_revision": "a" * 40},
-        ):
-            with self.subTest(change=change):
-                self.setUp()
-                path = self.coverage()["spec_path"]
-                self.github.specs[path] = replace(self.github.specs[path], **change)
-                self.assert_no_writes(self.execute(self.proposal(self.coverage())))
-
     def test_stable_finding_keys_cannot_be_run_ids_or_arbitrary_reminder_ids(self):
-        for key in ("run:100", "reminder:2026-12-18", "issue:1:100", "spec:../../outside"):
+        for key in ("run:100", "reminder:2026-12-18", "issue:1:100", "spec:docs/specs/0099-example.md"):
             with self.subTest(key=key):
                 result = self.execute(self.proposal(findings=[{"key": key, "content": "Unchanged", "resolved": False}]))
                 self.assert_no_writes(result, "failed")
         result = self.execute(self.proposal(findings=[{"key": "issue:500", "content": "Unknown scope", "resolved": False}]))
         self.assert_no_writes(result)
 
-    def test_terminal_receipts_finish_inside_reserved_time_without_new_repairs(self):
-        current = [0]
-        original = self.github.create_tracker
-
-        def near_deadline(title, body):
-            created = original(title, body)
-            current[0] = 595
-            return created
-
-        self.github.create_tracker = near_deadline
-        proposal = self.proposal(self.coverage())
-        result = Executor(self.github, self.config, clock=lambda: current[0]).execute(proposal, decisions=self.decisions)
-        self.assertEqual(result.status, "complete/changes", result.recovery)
-        self.assertEqual(next(iter(self.github.operations.values())).state, "created")
-        self.assertEqual(self.github.deadline, 600)
-
     def test_late_backend_read_is_incomplete_before_any_write(self):
         current = [0]
         self.github.hooks["read_context", 1] = lambda: current.__setitem__(0, 601)
-        proposal = self.proposal(self.coverage())
+        proposal = self.proposal(self.labels())
         result = Executor(self.github, self.config, clock=lambda: current[0]).execute(proposal, decisions=self.decisions)
         self.assert_no_writes(result)
         self.assertEqual(result.reads, 1)

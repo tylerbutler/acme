@@ -147,6 +147,7 @@ independent, and Merge consumes CI's declared checks.
 | Issue intake | `intake`: bundled Copilot `gh-aw` workflow | `.github/workflows/intake.{md,lock.yml}`. Declares its labels; does not require forms. |
 | Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`; optional module-local chooser policy. Declares its static labels. |
 | Issue management | Optional `issue_management` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
+| Spec issues | Optional `spec_issues` | `.github/workflows/acme-spec-issues.yml` and `.github/acme/spec-issues.py`. See [setup](#spec-issues). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Review and merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
 | Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). Trellis generates its own workflows; Acme owns none ([spec 0032](docs/specs/0032-trellis-release-execution.md)). |
@@ -173,21 +174,79 @@ For example, in the approved factory config:
 enabled = true
 report_issue = 42
 schedule = { day = 2, hour = 6, minute = 15 }
-
-[acme.modules.issue_management.coverage]
-"docs/specs/demo.md" = 43
 ```
 
-Use your own issue numbers. Omit `coverage` if you have no known mappings.
+Use your own issue number. If your config has an
+`[acme.modules.issue_management.coverage]` table, delete it. The module assesses open
+issues only and does not create issues for specs.
 The example schedules Tuesday at 06:15 UTC (Sunday is 0). Omit `schedule`
 for manual runs only. Review the `acme render` output before adoption.
 `acme sync --check` and read-only `acme doctor` detect local drift. Disabling
 the module removes its unchanged managed files on the next sync.
 
+The assessment step reads its Copilot token from the `ACME_ISSUE_COPILOT_TOKEN`
+repository secret. To use another secret, name it (never its value):
+
+```toml
+inference_token_secret = "GH_PAT"
+```
+
+Use a dedicated token that has only Copilot access if you can. It limits the damage if
+the pinned CLI or its tool limits fail while it reads untrusted issue text. A shared
+token can have wider access, such as permission to assign builders. The setting cannot
+name `ACME_ISSUE_JOURNAL_KEY`. Read-only `acme doctor` checks that the selected
+repository secret exists, but not what the token can do. It reports `UNVERIFIED` if it
+cannot read the secret names.
+
 The installed workflow reads `AGENTS.md` and `docs/specs/` from the default
-branch. Manual runs default to preview. Preview makes no issue writes but
+branch. Manual runs default to preview, and can select a label to assess only the open
+issues that have it. If the open issues do not fit in one prompt, the report lists the
+issues that the run did not assess and the run is `incomplete`. Preview makes no issue writes but
 uses paid inference. The owner must approve each [operational gate](docs/specs/0023-scheduled-issue-management.md#workflow-installation-and-qualification-193)
 before use. The Rust CLI never runs Copilot.
+
+### Spec issues
+
+This optional module makes sure that no spec merges without an issue that tracks its
+work. It uses no model and no stored secret.
+
+```toml
+[acme.modules.spec_issues]
+enabled = true
+```
+
+Open the implementation issue when you write the spec. Then name it in the spec:
+
+```markdown
+Implementation issue: https://github.com/OWNER/REPO/issues/5
+
+## Prerequisites
+
+- https://github.com/OWNER/REPO/issues/12
+- The owner approves the sample output.
+```
+
+The `Spec issues` check runs on each PR. For each spec under `docs/specs/` that the PR adds
+or edits, it fails if the line is missing or the link is not an issue in the repository. A new
+spec needs an open issue. If an edited spec names only closed issues, the check gives a
+warning. For a spec that needs no implementation, write `Implementation issue: none, REASON`.
+A spec can name more than one issue. To stop a merge, make `Spec issues` a required check in
+your ruleset; Acme does not do that.
+
+The `Prerequisites` section is optional. After the spec change merges, the workflow adds a
+"blocked by" link from the implementation issue to each open issue that the section links.
+The check shows those links before the merge. The workflow never removes a link, and never
+creates, edits or closes an issue. It does not link PRs, issues in other repositories or
+entries without a link. If the workflow fails, correct the cause and run the job again.
+
+To run the check on your committed changes before you open the PR:
+
+```sh
+GH_TOKEN="$(gh auth token)" python3 .github/acme/spec-issues.py check \
+  --repository OWNER/REPO --base origin/main
+```
+
+See [spec 0022](docs/specs/0022-spec-implementation-issue-lifecycle.md).
 
 ## Shared factory configuration
 

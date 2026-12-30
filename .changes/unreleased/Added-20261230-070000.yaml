@@ -1,0 +1,3 @@
+kind: Added
+body: Enable `[acme.modules.spec_issues]` to check that each new or edited spec names its implementation issue, and to add "blocked by" links for the spec's prerequisites after the merge. The module uses no model or stored secret.
+time: 2026-12-30T07:00:00.000000000Z

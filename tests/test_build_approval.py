@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts/check-build-approval.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "modules/build-cloud/assets/check-build-approval.py"
 SPEC = importlib.util.spec_from_file_location("build_approval", SCRIPT)
 approval = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(approval)

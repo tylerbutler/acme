@@ -2,9 +2,11 @@
 """Inspect offline evidence or run one gated Actions stage."""
 
 import argparse
+from dataclasses import asdict
 import json
 import sys
 
+from issue_management.evidence import build_prompt
 from issue_management.reasoning import (
     AssessmentError,
     REQUESTED_MODEL,
@@ -28,6 +30,7 @@ def main(argv=None):
     validate = commands.add_parser("validate", help="Validate captured offline evidence")
     validate.add_argument("--inventory", required=True)
     validate.add_argument("--assessment", required=True)
+    validate.add_argument("--label", help="Match the label of a manual run")
     args = parser.parse_args(argv)
     if args.command in stages:
         from issue_management.runtime import run
@@ -40,7 +43,8 @@ def main(argv=None):
         else:
             inventory = load_json(args.inventory)
             assessment = load_json(args.assessment)
-            proposal = validate_assessment(inventory, assessment)
+            scope = build_prompt(inventory, args.label).scope
+            proposal = validate_assessment(inventory, assessment, scope.assessed)
             print(json.dumps({
                 "mode": "offline-validation",
                 "mutations": 0,
@@ -54,9 +58,10 @@ def main(argv=None):
                     for key in (
                         "repository", "repository_id", "revision", "observed_at",
                         "complete", "counts", "pages", "exclusions", "gaps", "digest",
+                        "unknown_references",
                     )
                 },
-                "coverage": assessment["coverage"],
+                "scope": asdict(scope),
                 "issue_assessments": assessment["issues"],
                 "proposal": proposal,
                 "gaps": [
