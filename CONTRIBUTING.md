@@ -137,7 +137,7 @@ mise exec -- changie new
 
 Describe the change from the user's perspective and commit the new YAML file
 in `.changes/unreleased/`. Skip fragments for documentation-only changes,
-tests and internal tooling. Do not edit `CHANGELOG.md` by hand.
+tests, refactors and internal tooling. Do not edit `CHANGELOG.md` by hand.
 
 Use `Fixed` or `Security` for a patch release, `Added`, `Changed` or
 `Deprecated` for a minor release. Before 1.0, `Breaking` and `Removed` also
@@ -148,8 +148,9 @@ after that change. Preview the next release with
 
 The `Changelog` check previews new fragments on PRs to `main`. The pinned
 action looks at commit subjects, not just the PR title. It expects a fragment
-for `feat`, `fix`, `refactor`, `security` and breaking changes. Use `chore`
-for internal maintenance. The required ruleset check remains `CI`.
+for `feat`, `fix`, `security` and breaking changes, including `refactor!`. The
+installed check also expects one for `refactor` until this repository adopts an
+Acme release that contains the change. The required ruleset check remains `CI`.
 
 Leave batching to `Release intent`. On `main`, it runs `changie batch auto`
 and `changie merge` for pending changes and updates the `release/next` PR.

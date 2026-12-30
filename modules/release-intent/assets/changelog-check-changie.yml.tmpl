@@ -25,6 +25,7 @@ jobs:
           base-sha: ${{ github.event.pull_request.base.sha }}
           head-sha: ${{ github.event.pull_request.head.sha }}
           working-directory: .
+          require-for-types: feat,fix,security
       - name: Post or update changelog comment
         if: always() && github.event.pull_request.head.repo.full_name == github.repository
         uses: @@ACME_PIN_MAROCCHINO_STICKY_PULL_REQUEST_COMMENT@@
