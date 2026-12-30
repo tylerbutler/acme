@@ -174,9 +174,15 @@ class WorkflowEventFixture:
             env[key] = expressions[expression]
 
         def fake_gh(args, **kwargs):
-            self.assertEqual(args[:4], ["gh", "api", "--method", "GET"])
-            self.assertEqual(len(args), 5)
-            endpoint = args[4]
+            if args[:3] == ["gh", "api", "graphql"]:
+                self.assertEqual(args[:4], ["gh", "api", "graphql", "-f"])
+                self.assertEqual(len(args), 5)
+                self.assertTrue(args[4].startswith("query=query "))
+                endpoint = "graphql:closing-pull-requests"
+            else:
+                self.assertEqual(args[:4], ["gh", "api", "--method", "GET"])
+                self.assertEqual(len(args), 5)
+                endpoint = args[4]
             self.assertIn(endpoint, self.fixture["remote"], "Unsupported approval API")
             value = self.fixture["remote"][endpoint]
             if isinstance(value, Exception):

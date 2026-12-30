@@ -11,10 +11,22 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 
+CHECK_LIMITATIONS = (
+    "Not checked: spec coverage, manual evidence, unlinked pull requests, or "
+    "blockers named only in text."
+)
+
+
 def github_api(endpoint):
+    if endpoint.startswith("graphql:"):
+        command = ["gh", "api", "graphql", "-f", f"query={endpoint[8:]}"]
+        context = "GraphQL approval evidence"
+    else:
+        command = ["gh", "api", "--method", "GET", endpoint]
+        context = endpoint
     try:
         result = subprocess.run(
-            ["gh", "api", "--method", "GET", endpoint],
+            command,
             capture_output=True,
             text=True,
             check=True,
@@ -22,7 +34,7 @@ def github_api(endpoint):
         )
         return json.loads(result.stdout)
     except (subprocess.SubprocessError, OSError, json.JSONDecodeError) as error:
-        raise ValueError(f"Cannot read GitHub approval evidence: {endpoint}") from error
+        raise ValueError(f"Cannot read GitHub approval evidence: {context}") from error
 
 
 def is_spec_authoring(body):
@@ -62,6 +74,144 @@ def issue_labels(issue, context):
     ):
         raise ValueError(f"{context} requires valid issue labels metadata")
     return {label["name"] for label in labels}
+
+
+def issue_assignees(issue):
+    assignees = issue.get("assignees")
+    if not isinstance(assignees, list) or any(
+        not isinstance(assignee, dict)
+        or not isinstance(assignee.get("login"), str)
+        or not assignee["login"].strip()
+        for assignee in assignees
+    ):
+        raise ValueError("Build approval requires valid issue assignee metadata")
+    return [assignee["login"] for assignee in assignees]
+
+
+def blocked_by_issues(repository, issue_number, api):
+    blockers = []
+    seen = set()
+    for page in range(1, 31):
+        issues = api(
+            f"repos/{repository}/issues/{issue_number}/dependencies/blocked_by"
+            f"?per_page=100&page={page}"
+        )
+        if not isinstance(issues, list) or any(not isinstance(item, dict) for item in issues):
+            raise ValueError("Cannot verify blocked-by issue dependencies")
+        for item in issues:
+            number = item.get("number")
+            state = item.get("state")
+            repo = item.get("repository")
+            full_name = repo.get("full_name") if isinstance(repo, dict) else None
+            if (
+                type(number) is not int
+                or number <= 0
+                or state not in ("open", "closed")
+                or not isinstance(full_name, str)
+                or not full_name.strip()
+            ):
+                raise ValueError("Cannot verify blocked-by issue metadata")
+            identity = (full_name, number)
+            if identity in seen:
+                raise ValueError("Blocked-by issue data contains duplicate entries")
+            seen.add(identity)
+            if state == "open":
+                blockers.append((full_name, number))
+        if len(issues) < 100:
+            return blockers
+    raise ValueError("Cannot verify all blocked-by issue dependencies")
+
+
+def open_closing_pull_requests(repository, issue_number, api):
+    owner, name = repository.split("/", 1)
+    cursor = None
+    seen_cursors = set()
+    open_pulls = []
+    for _ in range(30):
+        after = "null" if cursor is None else json.dumps(cursor)
+        query = (
+            "query { repository(owner: "
+            f"{json.dumps(owner)}, name: {json.dumps(name)}) {{ "
+            f"issue(number: {issue_number}) {{ timelineItems(first: 100, after: {after}, "
+            "itemTypes: [CROSS_REFERENCED_EVENT]) { "
+            "nodes { ... on CrossReferencedEvent { willCloseTarget source { __typename "
+            "... on PullRequest { number state repository { nameWithOwner } } } } } "
+            "pageInfo { hasNextPage endCursor } } } } }"
+        )
+        response = api(f"graphql:{query}")
+        if not isinstance(response, dict) or response.get("errors"):
+            raise ValueError("Cannot verify linked pull request closing references")
+        data = response.get("data")
+        repo_data = data.get("repository") if isinstance(data, dict) else None
+        issue = repo_data.get("issue") if isinstance(repo_data, dict) else None
+        timeline = issue.get("timelineItems") if isinstance(issue, dict) else None
+        nodes = timeline.get("nodes") if isinstance(timeline, dict) else None
+        page_info = timeline.get("pageInfo") if isinstance(timeline, dict) else None
+        if (
+            not isinstance(nodes, list)
+            or not isinstance(page_info, dict)
+            or not isinstance(page_info.get("hasNextPage"), bool)
+            or "endCursor" not in page_info
+        ):
+            raise ValueError("Cannot verify linked pull request closing references")
+        for event in nodes:
+            if not isinstance(event, dict) or not isinstance(
+                event.get("willCloseTarget"), bool
+            ):
+                raise ValueError("Cannot verify linked pull request metadata")
+            source = event.get("source")
+            if not isinstance(source, dict) or source.get("__typename") not in (
+                "Issue",
+                "PullRequest",
+                "Commit",
+            ):
+                raise ValueError("Cannot verify linked pull request metadata")
+            if source.get("__typename") != "PullRequest":
+                if event["willCloseTarget"]:
+                    raise ValueError("Cannot verify linked pull request metadata")
+                continue
+            if (
+                type(source.get("number")) is not int
+                or source["number"] <= 0
+                or source.get("state") not in ("OPEN", "CLOSED", "MERGED")
+                or not isinstance(source.get("repository"), dict)
+                or not isinstance(source["repository"].get("nameWithOwner"), str)
+                or not source["repository"]["nameWithOwner"].strip()
+            ):
+                raise ValueError("Cannot verify linked pull request metadata")
+            if event["willCloseTarget"] and source["state"] == "OPEN":
+                open_pulls.append(
+                    (source["repository"]["nameWithOwner"], source["number"])
+                )
+        if not page_info["hasNextPage"]:
+            return open_pulls
+        next_cursor = page_info.get("endCursor")
+        if (
+            not isinstance(next_cursor, str)
+            or not next_cursor
+            or next_cursor in seen_cursors
+        ):
+            raise ValueError("Cannot verify all linked pull request references")
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+    raise ValueError("Cannot verify all linked pull request references")
+
+
+def check_existing_work(repository, issue_number, labels, issue, api):
+    if any(name.casefold() == "blocked" for name in labels):
+        raise ValueError("Issue has label blocked")
+    assignees = issue_assignees(issue)
+    if assignees:
+        names = ", ".join(f"@{login}" for login in assignees)
+        raise ValueError(f"Issue is already assigned to {names}")
+    blockers = blocked_by_issues(repository, issue_number, api)
+    if blockers:
+        repo, number = blockers[0]
+        raise ValueError(f"Issue is blocked by open issue {repo}#{number}")
+    open_pulls = open_closing_pull_requests(repository, issue_number, api)
+    if open_pulls:
+        repo, number = open_pulls[0]
+        raise ValueError(f"Open pull request {repo}#{number} closes this issue")
 
 
 def spec_links(body, repository, *, required=True):
@@ -118,8 +268,9 @@ def check_approval(repository, issue_number, default_branch, api):
     issue = api(f"repos/{repository}/issues/{issue_number}")
     if not isinstance(issue, dict) or not isinstance(issue.get("body"), str):
         raise ValueError("Missing issue body")
+    label_names = issue_labels(issue, "Build approval")
+    check_existing_work(repository, issue_number, label_names, issue, api)
     if is_spec_authoring(issue["body"]):
-        label_names = issue_labels(issue, "Spec-authoring")
         roles = label_names & {"task", "tracking"}
         if roles != {"task"}:
             raise ValueError("Spec-authoring requires the task role without tracking")
@@ -133,7 +284,6 @@ def check_approval(repository, issue_number, default_branch, api):
             "task_type": "spec-authoring",
             "scope": "documentation-only",
         }
-    label_names = issue_labels(issue, "Build approval")
     if any(name.casefold() == "needs-spec" for name in label_names):
         raise ValueError(
             "Issue has label needs-spec. Write and merge a spec and remove "
@@ -222,7 +372,7 @@ def main(argv=()):
             github_api,
         )
     except (KeyError, ValueError) as error:
-        summary = f"## Build approval blocked\n\n{error}\n"
+        summary = f"## Build approval blocked\n\n{error}\n\n{CHECK_LIMITATIONS}\n"
         result = 1
     else:
         if not preflight:
@@ -233,7 +383,8 @@ def main(argv=()):
                 "## Spec-authoring eligibility checked\n\n"
                 "Task type: spec-authoring; scope: documentation-only.\n\n"
                 "No existing or merged spec is required for this authoring task. "
-                "This check does not authorize implementation or replace owner approval.\n"
+                "This check does not authorize implementation or replace owner approval.\n\n"
+                f"{CHECK_LIMITATIONS}\n"
             )
         else:
             specs = ", ".join(evidence["specs"])
@@ -251,7 +402,12 @@ def main(argv=()):
             else:
                 spec_line = "Specs: none linked (no `needs-spec` label)"
                 pull_line = "Verified merged spec PRs: none linked"
-            summary = f"## {heading}\n\n{spec_line}\n\n{pull_line}\n"
+            summary = (
+                f"## {heading}\n\n{spec_line}\n\n{pull_line}\n\n"
+                "Work check passed: no blocked label, assignee, open blocked-by "
+                "issue, or open linked pull request that closes this issue.\n\n"
+                f"{CHECK_LIMITATIONS}\n"
+            )
         result = 0
     if not preflight:
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as output:
