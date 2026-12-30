@@ -25,9 +25,9 @@ The module adds an actor to the existing
 
 ## Selected approach
 
-A script runs after each merge to the default branch. It looks at every issue that a
-spec on that branch names, and assigns hosted Copilot until the limit is reached. It
-uses no model.
+A script runs after each merge to the default branch, and when an issue closes or loses
+`blocked`. It looks at every issue that a spec on that branch names, and assigns hosted
+Copilot until the limit is reached. It uses no model.
 
 | Alternative | Decision and tradeoff |
 | --- | --- |
@@ -95,6 +95,8 @@ Leave every other issue alone. Report the first rule that each named open issue 
   tasks are not authorized. Add `blocked` to an issue that must wait.
 - When a spec orders its phases, add a "blocked by" link from each later phase's issue to
   the earlier one. `spec_issues` does not link a spec's own issues to each other.
+- Builds can run at the same time and change the same files. The script does not detect
+  this. If you expect a conflict, add a "blocked by" link between the issues.
 
 ## Limit on active builds
 
@@ -102,6 +104,13 @@ An active build is an open issue that is assigned to Copilot, whoever assigned i
 issue whose start comment says `starting` or `uncertain` also counts, because a build can
 be running. A build stays active until its issue closes, which includes the time that its
 PR waits for review.
+
+A build can also stop without a result. Its issue then keeps its slot. The run summary
+flags each active issue that has no open PR that closes it, and shows when the issue was
+assigned. A new build also has no PR at first, so the flag is a prompt to look, not a
+failure. The script never frees the slot. To recover, a person checks that no build is
+running, removes the Copilot assignment, deletes any start comment and runs the workflow
+manually.
 
 Start qualifying issues in ascending issue number until the limit is reached. If the
 limit is already reached, start nothing and report the active issues.
@@ -111,12 +120,14 @@ spending control in the module, and the README must say so.
 
 ## Trigger
 
-- Run on `push` to the default branch, and on `workflow_dispatch` for a manual run. Both
-  do the same work.
+- Run on `push` to the default branch, on `issues: closed`, on `issues: unlabeled` when the
+  removed label is `blocked`, and on `workflow_dispatch` for a manual run.
+- Every trigger does the same work with the same checks. The issue in an event gets no
+  priority and no approval. Other changes, such as a removed assignee, wait for the next run.
 - Use one concurrency group with `cancel-in-progress: false`. GitHub can drop a waiting
   run when a newer one arrives. That is safe, because each run considers all issues.
-- GitHub can close an issue a short time after its PR merges. Before the script counts
-  builds, it finds the PRs that the pushed commits merged and the issues that they close.
+- GitHub can close an issue a short time after its PR merges. On `push`, before the script
+  counts builds, it finds the PRs that the pushed commits merged and the issues that they close.
   It waits up to two minutes for those issues to close. If one stays open, continue and
   report it. It then counts as active.
 
@@ -167,8 +178,8 @@ Tell Copilot to:
 
 ## Reporting
 
-The run summary lists the issues it started, the active builds and the limit, and each
-skipped issue with its reason. If the script cannot read required data, it starts nothing
+The run summary lists the issues it started, the active builds and the limit, the active
+issues that have no open PR, and each skipped issue with its reason. If the script cannot read required data, it starts nothing
 more and fails. It never reports missing data as "nothing to do".
 
 `next-build.py preview` prints the same report from a local checkout and writes nothing.
@@ -193,13 +204,16 @@ route and paused automatic dispatch. Acme's own adoption is a later config chang
    the summary gives the reason. This includes a prerequisite whose "blocked by" link does
    not exist yet, and a manual prerequisite.
 3. **Timing:** An issue that closes shortly after the merge frees its slot in the same run.
-   One that stays open is reported and counts as active.
-4. **Failure:** Tests cover a rejected request, a timeout with and without an assignment, a
+   One that stays open is reported and counts as active. Closing an issue by hand or
+   removing `blocked` starts a run. Removing another label does not.
+4. **Stalled build:** An active issue with no open PR is flagged and keeps its slot. The
+   script does not change it.
+5. **Failure:** Tests cover a rejected request, a timeout with and without an assignment, a
    failed comment and an interrupted run. None causes a second assignment of an uncertain
    issue. A forged start comment has no effect.
-5. **Authority:** The assignment secret reaches only the script's step. The script refuses
+6. **Authority:** The assignment secret reaches only the script's step. The script refuses
    every other kind of write, and `preview` writes nothing.
-6. **Module behavior:** Fixtures for two repositories render only the module's files.
+7. **Module behavior:** Fixtures for two repositories render only the module's files.
    Omitted and disabled configs keep existing bytes. Validation rejects a missing required
    module and a limit below 1. Sync, removal and doctor follow spec 0027.
 
