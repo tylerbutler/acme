@@ -864,6 +864,8 @@ pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub build_cloud: Module<BuildCloudModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
+    pub review: Module<ReviewModuleConfig>,
+    #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub ci: Module<CiModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub merge: Module<MergeModuleConfig>,
@@ -1105,6 +1107,38 @@ pub struct BuildCloudModuleConfig {
     #[schemars(schema_with = "agent_secret_schema")]
     pub assignment_token_secret: String,
     pub engine: EngineConfig,
+}
+
+#[derive(Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewModuleConfig {
+    pub enabled: bool,
+    #[schemars(schema_with = "review_triggers_schema")]
+    pub triggers: Vec<ReviewTrigger>,
+    #[schemars(range(min = 1, max = 20))]
+    pub max_findings: u8,
+    #[schemars(range(min = 1, max = 4_294_967_295_u32))]
+    pub timeout_minutes: u32,
+    pub engine: EngineConfig,
+}
+
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, JsonSchema, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewTrigger {
+    PrOpened,
+    OnDemand,
+}
+
+fn review_triggers_schema(generator: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "array",
+        "items": generator.subschema_for::<ReviewTrigger>(),
+        "minItems": 1,
+        "maxItems": 2,
+        "uniqueItems": true
+    })
 }
 
 impl CiModuleConfig {
@@ -1758,6 +1792,7 @@ module_settings!(
     IssueManagementConfig,
     IntakeModuleConfig,
     BuildCloudModuleConfig,
+    ReviewModuleConfig,
     MergeModuleConfig,
     ReleaseModuleConfig,
     ReleaseIntentModuleConfig,
@@ -1887,6 +1922,28 @@ impl FactoryConfig {
                 "acme.modules.build_cloud.assignment_token_secret",
                 &build.assignment_token_secret,
             )?;
+        }
+        if let Some(review) = self.modules.review.as_ref() {
+            review.engine.validate("acme.modules.review.engine")?;
+            if review.triggers.is_empty() || review.triggers.len() > 2 {
+                return Err(
+                    "acme.modules.review.triggers requires one or two supported triggers".into(),
+                );
+            }
+            if !(1..=20).contains(&review.max_findings) {
+                return Err("acme.modules.review.max_findings must be in 1..=20".into());
+            }
+            if review.timeout_minutes == 0 {
+                return Err("acme.modules.review.timeout_minutes must be positive".into());
+            }
+            let mut triggers = std::collections::BTreeSet::new();
+            if review
+                .triggers
+                .iter()
+                .any(|trigger| !triggers.insert(*trigger))
+            {
+                return Err("acme.modules.review.triggers must not contain duplicates".into());
+            }
         }
         Ok(())
     }

@@ -51,6 +51,76 @@ fn loads_factory_fixture_and_selected_modules() {
 }
 
 #[test]
+fn review_config_is_optional_and_validates_trigger_and_limit_settings() {
+    let schema = acme::config::factory_schema().to_value();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let schema_accepts = |input: &str| {
+        let value: toml::Value = toml::from_str(input).unwrap();
+        validator.is_valid(&serde_json::to_value(value).unwrap())
+    };
+    let base = shared_config::with_settings(
+        EXISTING,
+        r#"[acme.modules.review]
+enabled = true
+triggers = ["pr_opened", "on_demand"]
+max_findings = 10
+timeout_minutes = 10
+
+[acme.modules.review.engine]
+provider = "copilot"
+inference_token_secret = "REVIEW_ENGINE_TOKEN"
+max_ai_credits_per_run = 5000
+"#,
+    );
+    let config = FactoryConfig::from_toml(&base).unwrap();
+    assert!(config.modules.review.enabled());
+    assert!(schema_accepts(&base));
+
+    let disabled =
+        shared_config::with_settings(EXISTING, "[acme.modules.review]\nenabled = false\n");
+    assert!(
+        !FactoryConfig::from_toml(&disabled)
+            .unwrap()
+            .modules
+            .review
+            .enabled()
+    );
+    assert!(schema_accepts(&disabled));
+
+    for fields in [
+        "enabled = true\ntriggers = []\nmax_findings = 10\ntimeout_minutes = 10",
+        "enabled = true\ntriggers = [\"pr_opened\", \"pr_opened\"]\nmax_findings = 10\ntimeout_minutes = 10",
+        "enabled = true\ntriggers = [\"unknown\"]\nmax_findings = 10\ntimeout_minutes = 10",
+        "enabled = true\ntriggers = [\"pr_opened\"]\nmax_findings = 0\ntimeout_minutes = 10",
+        "enabled = true\ntriggers = [\"pr_opened\"]\nmax_findings = 21\ntimeout_minutes = 10",
+        "enabled = true\ntriggers = [\"pr_opened\"]\nmax_findings = 10\ntimeout_minutes = 0",
+        "enabled = true\ntriggers = [\"pr_opened\"]\nmax_findings = 10\ntimeout_minutes = 10\nunknown = true",
+    ] {
+        let input = shared_config::with_settings(
+            EXISTING,
+            &format!(
+                "[acme.modules.review]\n{fields}\n\n[acme.modules.review.engine]\nprovider = \"copilot\"\ninference_token_secret = \"REVIEW_ENGINE_TOKEN\"\nmax_ai_credits_per_run = 5000\n"
+            ),
+        );
+        assert_eq!(
+            FactoryConfig::from_toml(&input).is_ok(),
+            schema_accepts(&input),
+            "Rust and schema validation should agree for {fields}"
+        );
+        assert!(
+            FactoryConfig::from_toml(&input).is_err(),
+            "invalid review config was accepted: {fields}"
+        );
+    }
+
+    let missing_engine = shared_config::with_settings(
+        EXISTING,
+        "[acme.modules.review]\nenabled = true\ntriggers = [\"pr_opened\"]\nmax_findings = 10\ntimeout_minutes = 10\n",
+    );
+    assert!(FactoryConfig::from_toml(&missing_engine).is_err());
+}
+
+#[test]
 fn loads_explicit_coordinator_limits_without_changing_the_fixture_default() {
     let configured = format!(
         "{FACTORY}\n[acme.coordinator]\nautomatic_dispatch = true\nmax_active_tasks = 2\nmax_assignments_per_reconciliation = 1\nmax_attempts = 3\n"

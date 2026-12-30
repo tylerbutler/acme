@@ -1,6 +1,6 @@
 use acme::config::{
     CiModuleConfig, IntakeModuleConfig, IssueManagementConfig, ReleaseIntentModuleConfig,
-    ReleaseModuleConfig,
+    ReleaseModuleConfig, ReviewModuleConfig,
 };
 use schemars::{JsonSchema, generate::SchemaSettings};
 use serde_json::{Value, json};
@@ -68,6 +68,26 @@ fn module_types_define_field_constraints() {
     assert!(accepts::<IssueManagementConfig>(
         &json!({"enabled": true, "report_issue": 1})
     ));
+
+    let review = json!({
+        "enabled": true,
+        "triggers": ["pr_opened", "on_demand"],
+        "max_findings": 10,
+        "timeout_minutes": 10,
+        "engine": {"provider": "copilot", "inference_token_secret": "REVIEW_TOKEN", "max_ai_credits_per_run": 5000}
+    });
+    assert!(accepts::<ReviewModuleConfig>(&review));
+    for (field, value) in [
+        ("triggers", json!([])),
+        ("triggers", json!(["pr_opened", "pr_opened"])),
+        ("triggers", json!(["other"])),
+        ("max_findings", json!(21)),
+        ("timeout_minutes", json!(0)),
+    ] {
+        let mut invalid = review.clone();
+        invalid[field] = value;
+        assert!(!accepts::<ReviewModuleConfig>(&invalid));
+    }
 }
 
 #[test]

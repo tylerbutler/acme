@@ -808,6 +808,25 @@
         }
       ]
     },
+    "Module_ReviewModuleConfig": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "const": false
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ]
+        },
+        {
+          "$ref": "#/definitions/ReviewModuleConfig"
+        }
+      ]
+    },
     "Module_ToolchainModuleConfig": {
       "anyOf": [
         {
@@ -853,6 +872,9 @@
         },
         "release_intent": {
           "$ref": "#/definitions/Module_ReleaseIntentModuleConfig"
+        },
+        "review": {
+          "$ref": "#/definitions/Module_ReviewModuleConfig"
         },
         "toolchain": {
           "$ref": "#/definitions/Module_ToolchainModuleConfig"
@@ -1124,6 +1146,53 @@
       "additionalProperties": false,
       "required": [
         "context"
+      ]
+    },
+    "ReviewModuleConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "engine": {
+          "$ref": "#/definitions/EngineConfig"
+        },
+        "max_findings": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 20,
+          "minimum": 1
+        },
+        "timeout_minutes": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 1
+        },
+        "triggers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReviewTrigger"
+          },
+          "maxItems": 2,
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "triggers",
+        "max_findings",
+        "timeout_minutes",
+        "engine"
+      ]
+    },
+    "ReviewTrigger": {
+      "type": "string",
+      "enum": [
+        "pr_opened",
+        "on_demand"
       ]
     },
     "RulesetTargetRef": {
