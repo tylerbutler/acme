@@ -1,0 +1,3 @@
+kind: Breaking
+body: Adopting issue management now activates it. The `ACME_ISSUE_INFERENCE`, `ACME_ISSUE_SCHEDULE` and `ACME_ISSUE_WRITES` variables have no effect. If your config has `schedule`, each scheduled run now writes repairs; omit `schedule` to keep manual runs only.
+time: 2026-12-30T20:00:00.000000000Z

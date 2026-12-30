@@ -19,19 +19,14 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  INFERENCE_ENABLED: ${{ vars.ACME_ISSUE_INFERENCE }}
-  SCHEDULE_ENABLED: ${{ vars.ACME_ISSUE_SCHEDULE }}
-  WRITES_ENABLED: ${{ vars.ACME_ISSUE_WRITES }}
   ISSUE_LABEL: ${{ inputs.label }}
-  APPLY: ${{ inputs.apply || (github.event_name == 'schedule' && vars.ACME_ISSUE_WRITES == 'true') }}
+  APPLY: ${{ inputs.apply || github.event_name == 'schedule' }}
 
 jobs:
   assess:
     if: >-
       github.repository == '@@ACME_ISSUE_REPOSITORY@@' &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      vars.ACME_ISSUE_INFERENCE == 'true' &&
-      (github.event_name == 'workflow_dispatch' || vars.ACME_ISSUE_SCHEDULE == 'true')
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -72,9 +67,7 @@ jobs:
           retention-days: 14
   apply:
     needs: assess
-    if: >-
-      vars.ACME_ISSUE_WRITES == 'true' &&
-      (inputs.apply || github.event_name == 'schedule')
+    if: inputs.apply || github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:

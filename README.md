@@ -202,8 +202,14 @@ The installed workflow reads `AGENTS.md` and `docs/specs/` from the default
 branch. Manual runs default to preview, and can select a label to assess only the open
 issues that have it. If the open issues do not fit in one prompt, the report lists the
 issues that the run did not assess and the run is `incomplete`. Preview makes no issue writes but
-uses paid inference. The owner must approve each [operational gate](docs/specs/0023-scheduled-issue-management.md#workflow-installation-and-qualification-193)
-before use. The Rust CLI never runs Copilot.
+uses paid inference.
+
+Adoption activates the module; no repository variables are required. Manual runs write
+repairs only if you select `apply`. **If you set `schedule`, each scheduled run writes
+repairs.** To review results first, omit `schedule` and start manual previews. Runs that
+write need an `ACME_ISSUE_JOURNAL_KEY` secret: a unique random value of at least 32 bytes.
+To stop the module, disable its workflow in GitHub, or set `enabled = false` and sync.
+The Rust CLI never runs Copilot.
 
 ### Spec issues
 
