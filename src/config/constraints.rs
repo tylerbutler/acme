@@ -92,3 +92,18 @@ pub(super) fn coordinated_release_schema(schema: &mut Schema) {
         "else": {"not": {"anyOf": [{"required": ["binary"]}, {"required": ["include"]}]}}
     }]));
 }
+
+pub(super) fn cargo_dist_release_schema(schema: &mut Schema) {
+    schema.insert(
+        "anyOf".into(),
+        json!([
+            {"required": ["macos_builder"]},
+            {"required": ["homebrew_publisher"]}
+        ]),
+    );
+    schema.insert("allOf".into(), json!([{
+        "if": {"required": ["homebrew_publisher"], "properties": {"homebrew_publisher": {"const": "github-app"}}},
+        "then": {"required": ["app_id_secret", "app_private_key_secret"]},
+        "else": {"not": {"anyOf": [{"required": ["app_id_secret"]}, {"required": ["app_private_key_secret"]}]}}
+    }]));
+}

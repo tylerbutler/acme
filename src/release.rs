@@ -8,6 +8,8 @@ use std::path::{Component, Path};
 use toml::Value;
 
 const BUILD_WORKFLOW: &str = ".github/workflows/acme-release-build.yml";
+const HOMEBREW_WORKFLOW: &str = ".github/workflows/acme-publish-homebrew.yml";
+const HOMEBREW_JOB: &str = "./acme-publish-homebrew";
 /// The cargo-dist settings that select project-owned custom jobs.
 const CUSTOM_JOB_SETTINGS: [&str; 5] = [
     "plan-jobs",
@@ -181,12 +183,16 @@ pub fn package_tag(package: &toml::Table, library: bool) -> Result<String, SyncE
 }
 
 /// Return the workflow path for each custom job in a binary release.
-fn custom_job_paths(dist: &toml::Table) -> Result<Vec<String>, SyncError> {
+fn custom_job_paths(dist: &toml::Table, homebrew_app: bool) -> Result<Vec<String>, SyncError> {
     let mut paths = Vec::new();
     for key in CUSTOM_JOB_SETTINGS {
         for job in strings(dist, key)? {
             if job.starts_with("./") {
-                paths.push(library_publisher_path(job)?);
+                if job == HOMEBREW_JOB && key == "publish-jobs" && homebrew_app {
+                    paths.push(HOMEBREW_WORKFLOW.to_owned());
+                } else {
+                    paths.push(library_publisher_path(job)?);
+                }
             }
         }
     }
@@ -213,6 +219,7 @@ pub fn library_publisher_path(job: &str) -> Result<String, SyncError> {
             | "acme-release-check"
             | "acme-release-build"
             | "acme-release-status"
+            | "acme-publish-homebrew"
     ) {
         return Err(error("custom job conflicts with an integration workflow"));
     }
@@ -317,13 +324,15 @@ pub fn effective_dist(config: &FactoryConfig, root: &Path) -> Result<DistIntegra
         uses_library_publisher(&cargo, &table, &inferred_binary_sources(root)?, |path| {
             read_regular(&root.join(path))
         })?;
+    let homebrew_app = config.modules.release.homebrew_app().is_some();
+    validate_homebrew_publisher(&table, library, homebrew_app)?;
     validate_dist(&table, library, config.modules.release.zigbuild_selected()).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
     let mut called_workflows = if library {
         vec![library_publisher(&table)?]
     } else {
-        custom_job_paths(&table)?
+        custom_job_paths(&table, homebrew_app)?
     };
     if config.modules.release.zigbuild_selected() {
         called_workflows.push(BUILD_WORKFLOW.into());
@@ -403,6 +412,8 @@ pub fn preflight_with_settings(
         &inferred_binary_sources(&root)?,
         |path| read_regular(&root.join(path)),
     )?;
+    let homebrew_app = config.modules.release.homebrew_app().is_some();
+    validate_homebrew_publisher(&effective, library, homebrew_app)?;
     validate_dist(&effective, library, config.modules.release.zigbuild_selected()).map_err(|failure| error(&format!(
         "{source}: {failure}; change this project-owned configuration, then run `{}` and review generated files", generate()
     )))?;
@@ -445,7 +456,7 @@ pub fn preflight_with_settings(
     let custom_jobs = if library {
         Vec::new()
     } else {
-        custom_job_paths(&effective)?
+        custom_job_paths(&effective, homebrew_app)?
     };
     overlapping_publishers(&root, &custom_jobs)?;
     Ok(())
@@ -607,10 +618,28 @@ fn validate_lock_and_toolchain(
     Ok(())
 }
 
+fn validate_homebrew_publisher(
+    dist: &toml::Table,
+    library: bool,
+    homebrew_app: bool,
+) -> Result<(), SyncError> {
+    let jobs = strings(dist, "publish-jobs")?;
+    let count = jobs.iter().filter(|job| **job == HOMEBREW_JOB).count();
+    if homebrew_app {
+        if library || count != 1 || jobs.contains(&"homebrew") {
+            return Err(error("github-app Homebrew publication requires a binary release, exactly one ./acme-publish-homebrew job and no built-in homebrew job"));
+        }
+        selected_tap(dist)?;
+    } else if count != 0 {
+        return Err(error("./acme-publish-homebrew requires homebrew_publisher = \"github-app\""));
+    }
+    Ok(())
+}
+
 fn selected_tap(dist: &toml::Table) -> Result<Option<String>, SyncError> {
     let installers = strings(dist, "installers")?;
     let jobs = strings(dist, "publish-jobs")?;
-    if !jobs.contains(&"homebrew") {
+    if !jobs.contains(&"homebrew") && !jobs.contains(&HOMEBREW_JOB) {
         return Ok(None);
     }
     let tap = dist
@@ -850,6 +879,11 @@ pub fn ownership_handoff(
         && owned_integration.contains(".github/workflows/acme-release-build.yml")
     {
         removed_references.push("acme-release-build");
+    }
+    if config.modules.release.homebrew_app().is_none()
+        && owned_integration.contains(HOMEBREW_WORKFLOW)
+    {
+        removed_references.push("acme-publish-homebrew");
     }
     // The cargo-dist workflows identify a provider change. The new helper has a different command interface.
     if (!owns_assets || !removed_references.is_empty())

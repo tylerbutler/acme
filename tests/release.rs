@@ -1056,6 +1056,40 @@ fn homebrew_uses_standard_settings_and_requires_a_compatible_host_phase() {
 }
 
 #[test]
+fn homebrew_app_preflight_rejects_invalid_project_settings_before_writes() {
+    let mut config = config();
+    let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
+        &mut config.modules.release.as_mut().unwrap().settings
+    else {
+        unreachable!()
+    };
+    *cargo_dist = Some(acme::config::CargoDistReleaseConfig {
+        macos_builder: None,
+        homebrew_publisher: Some(acme::config::HomebrewPublisher::GithubApp),
+        app_id_secret: Some("APP_ID".into()),
+        app_private_key_secret: Some("APP_KEY".into()),
+    });
+    for settings in [
+        "installers = [\"homebrew\"]\ntap = \"owner/tap\"",
+        "installers = [\"homebrew\"]\ntap = \"owner/tap\"\npublish-jobs = [\"./acme-publish-homebrew\", \"./acme-publish-homebrew\"]",
+        "installers = [\"homebrew\"]\ntap = \"owner/tap\"\npublish-jobs = [\"homebrew\", \"./acme-publish-homebrew\"]",
+        "installers = []\ntap = \"owner/tap\"\npublish-jobs = [\"./acme-publish-homebrew\"]",
+        "installers = [\"homebrew\"]\npublish-jobs = [\"./acme-publish-homebrew\"]",
+        "installers = [\"homebrew\"]\ntap = \"../tap\"\npublish-jobs = [\"./acme-publish-homebrew\"]",
+    ] {
+        let project = Project::new();
+        project.write("dist-workspace.toml", &STARTER.replace("installers = []", settings));
+        assert!(sync_repository(&config, &project.0, false).is_err(), "{settings}");
+        assert!(!project.0.join("factory").exists());
+        assert!(!project.0.join(".github/acme").exists());
+        assert_eq!(
+            fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap(),
+            STARTER.replace("installers = []", settings)
+        );
+    }
+}
+
+#[test]
 fn cargo_package_overrides_apply_without_overriding_workspace_integration_policy() {
     let project = Project::new();
     project.write(
