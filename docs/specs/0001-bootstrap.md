@@ -62,7 +62,7 @@ Current delivery follows the project-readiness sequence below. The
 work; it is not the sole next job or activation of automated review.
 [Proposed ADR 0002](../adr/0002-modular-factory-composition.md) records modular
 composition direction without implementing a new schema or approving builds.
-Automatic dispatch stays paused.
+Automatic dispatch under specs 0010/0011 is retired.
 
 | Milestone | Deliverable | Exit check |
 | --- | --- | --- |
@@ -85,7 +85,7 @@ existing M1–M5 results and exceptions above. For future bounded tasks, follow
 [build authorization](../../AGENTS.md#build-authorization).
 [Spec 0031](0031-intake-validated-bug-assignment.md) proposes a separate
 opt-in route for new bugs. It does not change the M0 acceptance record or
-resume general dispatch.
+restore the retired coordinator.
 The [direct-owner amendment exception](../../AGENTS.md#approved-amendments-to-existing-specs)
 also permits an explicitly accepted amendment to an existing spec and its
 bounded implementation in one PR, without first merging a separate spec PR.
@@ -141,7 +141,7 @@ found useful deliveries and rework, but no comparable owner-time baseline.
 The pilot addresses that gap alongside project-readiness work. Its outcome
 does not grant new implementation approval or reopen completed milestone checks.
 The bounded library work and proposed composition direction do not resume
-other presets, dispatch or deferred automation.
+other presets or deferred automation.
 
 For future implementation issues, name the observed manual step or failure
 the work removes in the goal, then verify that improvement in an acceptance

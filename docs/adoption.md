@@ -365,7 +365,7 @@ Intake supplies `triaged-issue` and declares its required labels; forms are
 optional and independent. Human Spec supplies
 `approved-spec`. Build-cloud needs `approved-spec` and `ci` to hand one issue
 to Copilot for one draft PR. Intake cannot authorize or assign builds.
-Automatic dispatch remains paused.
+Automatic dispatch under specs 0010/0011 is retired.
 
 ### Migrate label and form packaging
 

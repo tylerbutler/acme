@@ -288,8 +288,8 @@ nor unspecified later work.
 
 Installed label checks remain owner-only. Configured approvers, lifecycle
 handoff and recurring issue management do not become available through this
-mapping. Dispatch under specs 0010/0011 stays paused; preserve coordinator,
-claim-store, protected-path and operational boundaries.
+mapping. Dispatch under specs 0010/0011 is retired; preserve protected-path
+and operational boundaries.
 
 The first deployment/experiment/ops provider, native evidence, exact ownership
 and action authority remain open design choices. They block implementation

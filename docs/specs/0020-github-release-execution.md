@@ -1422,7 +1422,7 @@ writer gets its separate required permission. Neither helper uses tap or release
 App credentials implicitly.
 [GitHub permits `GITHUB_TOKEN` to dispatch a workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow);
 ordinary token-created tag pushes do not provide equivalent chaining.
-This does not enable the paused coordinator or task-dispatch modules.
+This does not restore the retired coordinator or task-dispatch modules.
 
 ### Publication boundary and permissions
 

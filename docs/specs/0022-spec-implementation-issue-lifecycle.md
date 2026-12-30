@@ -41,7 +41,7 @@ job uses a model. Deliver both as one optional Acme module that any project can 
 | Name the issue in the spec before the merge | Selected: a small read-only check; the author must open the issue first |
 | Create the issue after the merge | Rejected: needs a signal, duplicate protection, recovery from uncertain writes and issue-creation authority |
 | Keep one issue open through implementation | Rejected: does not represent completion of the authoring task |
-| Extend Intake or resume the dispatch coordinator | Rejected: adds inference or execution authority to a tracking operation |
+| Extend Intake or restore the dispatch coordinator | Rejected: adds inference or execution authority to a tracking operation; specs 0010/0011 are retired |
 
 On 2026-12-29 the owner replaced the post-merge handoff that this spec first
 selected. That design made one issue for each source issue, recorded each step in a

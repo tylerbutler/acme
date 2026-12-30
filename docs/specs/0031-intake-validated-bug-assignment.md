@@ -192,4 +192,4 @@ The 59-minute target is guidance, not an enforced deadline.
 
 No backlog scans, edit triggers, issue reconciliation, automatic retries,
 new approver list or automatic merge. [General dispatch](0010-spec-dispatch-coordinator.md)
-and the [claim store](0011-github-claim-store.md) stay paused.
+and the [claim store](0011-github-claim-store.md) are retired.

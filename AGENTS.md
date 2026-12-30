@@ -43,9 +43,7 @@ alongside the [manual review pilot](docs/specs/0017-pr-review-handoff.md).
 The library contract merged in #161, slice A (#116) merged in #163, and
 [ADR 0002](docs/adr/0002-modular-factory-composition.md) merged in #162. Other
 presets stay paused; target onboarding needs separate scope and approval.
-Automatic dispatch (specs 0010 and
-0011) stays paused; do not extend the coordinator, claims or claim store unless
-the owner reprioritizes dispatch. The `src/` dispatch modules stay unused.
+Automatic dispatch under specs 0010 and 0011 is retired.
 Read `factory/brief.md` and `docs/specs/0001-bootstrap.md` first.
 Read `docs/specs/0002-m1-config-contract.md` before M1 config, schema or manifest
 work. Implement only within the authorization and prerequisites below.
@@ -53,7 +51,7 @@ Architecture decisions are in `docs/adr/`.
 
 ## Repository map
 
-- `src/`: Rust binary; config, module catalog, doctor, coordinator and dispatch.
+- `src/`: Rust binary; config, module catalog, renderer and doctor.
 - `tests/`: CLI checks and bootstrap-tool tests.
 - `factory/factory.toml`: human-approved draft source of truth.
 - `.github/workflows/ci.yml`: required `CI` check.
@@ -359,8 +357,8 @@ and only for the bounded tasks that the spec defines.
 Agents must not apply the owner-only `ready-for-agent` label, impersonate the
 owner or bypass workflow checks to dispatch. Report an unavailable assignment
 route instead.
-Automatic dispatch under specs 0010/0011 remains paused. The merged-spec route
-does not use or activate that machinery. Intake keeps its
+Specs 0010/0011 are retired. The merged-spec route
+does not use that machinery. Intake keeps its
 existing triage-only authority and cannot assign work.
 [Spec 0031](docs/specs/0031-intake-validated-bug-assignment.md) proposes a
 separate job for projects that opt in to assignment of validated bugs. It
