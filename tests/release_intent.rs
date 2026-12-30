@@ -1344,6 +1344,8 @@ fn changelog_comment_uses_action_output_with_failure_fallback_before_failing() {
             .unwrap()
             .ends_with("@a083de136dd121b00464e64e0ae745ed87ae9289")
     );
+    // The action also requires an entry for each breaking change, such as `refactor!`.
+    assert_eq!(steps[1]["with"]["require-for-types"], "feat,fix,security");
     assert_eq!(
         steps[2]["if"],
         "always() && github.event.pull_request.head.repo.full_name == github.repository"

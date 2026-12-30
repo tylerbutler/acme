@@ -21,8 +21,9 @@ Optional toolchain management owns native tool pins; requirements and trusted-ba
 checks still apply without it. Other Trellis options, external snapshots,
 App credentials and native publisher boundaries remain unchanged.
 
-**Status: proposed for human review. Specification only; no implementation,
-workflow activation, target adoption or publication approval.**
+**Status: implemented in [#209](https://github.com/tylerbutler/acme/pull/209), then changed by the specs
+named above. Workflow activation, target adoption and publication need separate
+approval.**
 
 The separately approved Changie/cargo-dist amendment below covers the bounded
 implementation in [#296](https://github.com/tylerbutler/acme/issues/296).

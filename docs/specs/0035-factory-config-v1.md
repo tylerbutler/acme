@@ -1,5 +1,8 @@
 # Factory configuration: module-local settings
 
+**Status: schema 2 is implemented in [#376](https://github.com/tylerbutler/acme/pull/376)
+and replaces schema 1.**
+
 ## Schema 2 amendment
 
 The owner approved this concrete amendment and its bounded implementation for
@@ -30,7 +33,8 @@ Remove `spec`, `review`, `holdout`, `build_local` and `ops` from the public
 module model and schema. Preserve omission/minimal-disabled selection and
 local validation of complete retained configurations. Disabled modules have
 no active providers, external prerequisites or new outputs.
-The optional coordinator configuration and paused dispatch code are unchanged.
+The optional coordinator configuration is unchanged. Dispatch under specs
+0010/0011 is retired.
 
 ### Native prerequisites and tool management
 
@@ -146,10 +150,9 @@ arbitrary hooks/tool installation, dispatch, paid/live tests and target rollout.
 
 ## Historical schema 1 proposal
 
-**Proposed contract for [#257](https://github.com/tylerbutler/acme/issues/257).
-Documentation only. This spec does not authorize implementation.** Use
-separately approved tasks after human review and merge. The installed factory
-and current reader still use schema version 0.
+**Historical contract for [#257](https://github.com/tylerbutler/acme/issues/257),
+implemented in [#354](https://github.com/tylerbutler/acme/pull/354).** Schema 2 replaced it.
+The current reader rejects schema versions 0 and 1.
 
 ## Goal
 
@@ -273,7 +276,7 @@ table. Require `provider = "copilot"` and `inference_token_secret` for
 each configured engine. Only Build-cloud has an assigned builder; it also
 requires `engine.builder_model` and the module's `assignment_token_secret`.
 The two secret names can be equal or different. Do not infer either one
-from the other. Preserve any stricter checks in paused dispatch code.
+from the other.
 
 `controller_model` and `detection_model` are independent optional engine
 fields. Omission leaves the corresponding compiler default untouched.

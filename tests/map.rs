@@ -85,6 +85,22 @@ fn overview_groups_selected_inputs_and_outputs_without_internal_providers() {
 }
 
 #[test]
+fn spec_issues_links_a_spec_to_an_issue() {
+    let config = format!("{EXISTING}\n[acme.modules.spec_issues]\nenabled = true\n");
+    let text = map(&config, &[]);
+    let row = text
+        .lines()
+        .find(|line| line.contains("Spec issues"))
+        .unwrap();
+    for part in ["Spec PR", "[auto]", "Implementation issue links"] {
+        assert!(row.contains(part), "{row}");
+    }
+    let graph = map(&config, &["--format", "mermaid"]);
+    assert!(graph.contains("--> spec_issues"), "{graph}");
+    assert!(graph.contains("spec_issues --> issue"), "{graph}");
+}
+
+#[test]
 fn mermaid_connects_work_products_not_installation_dependencies() {
     let graph = map(FULL, &["--format", "mermaid"]);
     assert_eq!(graph, map(FULL, &["--format", "mermaid"]));

@@ -2,6 +2,58 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.17.0] - 2026-12-30
+
+### Breaking
+
+- Adopting issue management now activates it. The `ACME_ISSUE_INFERENCE`, `ACME_ISSUE_SCHEDULE` and `ACME_ISSUE_WRITES` variables have no effect. If your config has `schedule`, each scheduled run now writes repairs; omit `schedule` to keep manual runs only.
+
+### Fixed
+
+- Block Build-cloud assignment when the issue is blocked, assigned, has an open closing pull request, or is blocked by an open issue.
+- Block Build-cloud assignment when an open pull request is linked to the issue manually, or when GitHub reports blockers that it does not list.
+- Remove stale needs-spec labels after merged specs first name implementation issues, only after their prerequisite links succeed.
+- Build macOS archives with `macos_builder = "zigbuild"` that support macOS 11.0 (Apple silicon) and 10.12 (Intel), the same as native cargo-dist builds. They needed macOS 15.0. Packaging now fails if a binary needs a newer version.
+- When cargo-dist's generated workflow is stale, `acme sync` now names the `dist-workspace.toml` settings to add before you regenerate it.
+
+## [0.16.0] - 2026-12-30
+
+### Added
+
+- Select a label in a manual issue-management run to assess only the open issues that have it.
+- Set `inference_token_secret` in `[acme.modules.issue_management]` to select the repository secret for the assessment step. The default is still `ACME_ISSUE_COPILOT_TOKEN`. Read-only `acme doctor` now checks that the selected secret exists.
+- Enable `[acme.modules.spec_issues]` to check that each new or edited spec names its implementation issue, and to add "blocked by" links for the spec's prerequisites after the merge. The module uses no model or stored secret.
+
+### Changed
+
+- The spec request form now asks for checks of the spec, and leaves implementation checks to the spec itself.
+
+### Removed
+
+- Remove tracker creation for specs from issue management, which now assesses open issues only. Delete the `[acme.modules.issue_management.coverage]` table from your config; a config that keeps it fails validation.
+
+### Fixed
+
+- Let issue management assess a large repository. A run captures evidence with fewer requests, gives the model the open issues in a bounded prompt, and lets it open the other issues, specs and PRs as local read-only files. The assessment step now uses arguments that the pinned Copilot CLI accepts.
+
+## [0.15.0] - 2026-12-30
+
+### Added
+
+- Use your own cargo-dist custom jobs in a binary release, such as a Homebrew publisher that authenticates with a GitHub App. Acme accepts each workflow that a cargo-dist job setting names, and release status reports custom publish jobs.
+
+### Changed
+
+- Simplify generated Changie workflows and manage the release-preparation Acme mise pin.
+
+### Removed
+
+- Remove `ubuntu-22.04` from the release-intent `runs_on` values. The Changie actions need Python 3.11 or later. Use `ubuntu-24.04` or `ubuntu-26.04` instead.
+
+### Fixed
+
+- Stop `acme doctor` from rejecting the generated release workflow when `macos_builder = "zigbuild"` is selected.
+
 ## [0.14.0] - 2026-12-29
 
 ### Breaking

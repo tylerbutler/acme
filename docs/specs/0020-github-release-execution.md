@@ -1,5 +1,7 @@
 # GitHub release execution and binary assets
 
+Implementation issue: https://github.com/tylerbutler/acme/issues/445
+
 ## Schema 2 amendment
 
 The owner approved [#374](https://github.com/tylerbutler/acme/issues/374)
@@ -81,6 +83,13 @@ With `macos_builder = "zigbuild"`:
 - On `pull_request`, the build workflow plans with the pinned cargo-dist and
   cross-builds and packages only the macOS targets. It keeps the archives for
   three days and publishes nothing.
+- The macOS binaries support the same macOS versions as native cargo-dist builds:
+  11.0 for `aarch64-apple-darwin` and 10.12 for `x86_64-apple-darwin`. The build job
+  sets `MACOSX_DEPLOYMENT_TARGET`, because Zig has a newer default. `package-zigbuild`
+  rejects a binary that needs a newer version or names no version. There is no setting
+  for these values. The owner approved this rule for [#445](https://github.com/tylerbutler/acme/issues/445) on 2026-12-30.
+- When a project turns on zigbuild, `sync` stops until `release.yml` is regenerated, and
+  writes no files. Its error names the settings that the generator needs first.
 - No Developer ID signing or notarization is added. Zig applies an ad-hoc
   signature to `aarch64-apple-darwin`; `x86_64-apple-darwin` stays unsigned,
   as before.
@@ -1413,7 +1422,7 @@ writer gets its separate required permission. Neither helper uses tap or release
 App credentials implicitly.
 [GitHub permits `GITHUB_TOKEN` to dispatch a workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow);
 ordinary token-created tag pushes do not provide equivalent chaining.
-This does not enable the paused coordinator or task-dispatch modules.
+This does not restore the retired coordinator or task-dispatch modules.
 
 ### Publication boundary and permissions
 

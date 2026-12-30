@@ -75,10 +75,6 @@ workflows:
     GH_AW_TRUST_LOCAL_SCANNERS=true gh aw compile --no-check-update --strict --action-mode action --action-tag v1.4.8 --actionlint
     cp .github/workflows/*.lock.yml "$root/.github/workflows/"
 
-# Requires local pinned compiler and runtime paths; does not run a workflow.
-prove-assignment:
-    ACME_ASSIGNMENT_PROOF=1 python3 -m unittest discover -s tests -p test_assignment_handoff.py -v
-
 # Requires the reviewed pinned action runtime; does not run inference or remote writes.
 prove-event-gates:
     ACME_EVENT_GATE_PROOF=1 python3 -m unittest discover -s tests -p test_workflow_events.py -v

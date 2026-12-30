@@ -64,8 +64,8 @@ whether this saves owner review time without hiding missed criteria.
 Maintain the installed CLI and approved workflows. The
 [library contract](../docs/specs/0014-rust-library-preset.md) merged in #161;
 #116/#117 retain their bounded scope and recorded prerequisites and approvals.
-This policy change starts no pending task. Keep other presets and automatic
-dispatch paused.
+This policy change starts no pending task. Keep other presets paused. Automatic
+dispatch under specs 0010/0011 is retired.
 M6 private holdout stays deferred. The proposed
 [comment-only review modules](../docs/specs/0006-m5-agent-modules-contract.md#proposed-optional-comment-only-review-modules)
 is separate from M6 and is not activated. M7 workers, automated provenance and

@@ -105,7 +105,7 @@ fn omitted_models_produce_deterministic_sources_and_only_declare_compiler_owners
         (BUILD, None, AgentModule::BuildCloud),
         (
             HELPER,
-            Some(include_bytes!("../scripts/check-build-approval.py").as_slice()),
+            Some(include_bytes!("fixtures/source-v2/scripts/check-build-approval.py").as_slice()),
             AgentModule::BuildCloud,
         ),
     ] {
@@ -147,7 +147,7 @@ fn omitted_models_produce_deterministic_sources_and_only_declare_compiler_owners
         assert!(!plan.outputs.iter().any(|output| output.path == path));
     }
     assert_eq!(plan.runtime_tools, ["gh", "python3"]);
-    assert_eq!(acme::builtin_modules().len(), 7);
+    assert_eq!(acme::builtin_modules().len(), 8);
     assert_eq!(build_render_plan(&config).unwrap().outputs.len(), 9);
     assert_eq!(agent_modules().len(), 3);
 }

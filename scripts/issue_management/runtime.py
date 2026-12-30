@@ -12,15 +12,15 @@ import tempfile
 import time
 from urllib.parse import parse_qs, urlsplit
 
+from .evidence import build_prompt, check_evidence, evidence_directory
 from .executor import ExecutorConfig, Incomplete
 from .github import Backend, WORKFLOW
 from .inventory import Inventory, REPOSITORY, RUN_LIMITS as LIMITS, SETTINGS, digest
-from .reasoning import MODEL_ID, REQUESTED_MODEL, load_json, parse_json, task_text, validate_assessment
+from .reasoning import MODEL_ID, REQUESTED_MODEL, load_json, parse_json, validate_assessment
 from .reconcile import reconcile_inventory
 
 
 MAX_WRITES = 20
-MAX_CREATES = 3
 MAX_CREDITS = 5000
 
 
@@ -35,8 +35,8 @@ def request(method, endpoint, payload, timeout):
         response = connection.getresponse()
         if not 200 <= response.status < 300:
             raise OSError(f"GitHub {method} {endpoint}: HTTP {response.status}")
-        raw = response.read(LIMITS.bytes + 1)
-        if len(raw) > LIMITS.bytes:
+        raw = response.read(LIMITS.response_bytes + 1)
+        if len(raw) > LIMITS.response_bytes:
             raise Incomplete("GitHub response exceeded the byte limit")
         return json.loads(raw) if raw else None, response.getheader("Link")
     finally:
@@ -90,44 +90,51 @@ def gate(stage):
     env = os.environ
     ref = env["GITHUB_REF"]
     event = env["GITHUB_EVENT_NAME"]
+    label = env.get("ISSUE_LABEL") or None
+    if label and (len(label) > 50 or not label.isprintable()):
+        raise ValueError("Select one existing label name")
     if (
         env["GITHUB_REPOSITORY"] != REPOSITORY or not SETTINGS["report_issue"]
         or not ref.startswith("refs/heads/")
         or env["GITHUB_WORKFLOW_REF"] != f"{REPOSITORY}/{WORKFLOW}@{ref}"
-        or env.get("INFERENCE_ENABLED") != "true"
         or event not in ("workflow_dispatch", "schedule")
-        or event == "schedule" and (not SETTINGS["schedule"] or env.get("SCHEDULE_ENABLED") != "true")
+        or event == "schedule" and not SETTINGS["schedule"]
         or env["APPLY"] not in ("true", "false")
-        or env["APPLY"] == "true" and env.get("WRITES_ENABLED") != "true"
         or stage in ("apply", "preview") and (stage == "apply") != (env["APPLY"] == "true")
     ):
-        raise ValueError("Workflow repository, event, ref or activation gates do not match")
+        raise ValueError("Workflow repository, event, ref or apply mode do not match")
     return {
         "repository": REPOSITORY, "repository_id": int(env["GITHUB_REPOSITORY_ID"]),
         "run_id": str(int(env["GITHUB_RUN_ID"])), "attempt": int(env["GITHUB_RUN_ATTEMPT"]),
         "revision": env["GITHUB_SHA"], "branch": ref[11:], "event": event,
         "settings": digest(SETTINGS), "apply": env["APPLY"] == "true",
+        "label": label,
     }
 
 
-def assess(root, inventory, remaining):
+def assess(root, inventory, prompt, remaining):
     token = os.environ["COPILOT_GITHUB_TOKEN"]
     if not token or remaining <= 10:
         raise ValueError("No approved inference credential or insufficient time for assessment")
     with tempfile.TemporaryDirectory() as directory:
+        # The CLI can read its working directory. Keep its home and usage file outside.
+        home = Path(directory) / "home"
+        home.mkdir()
         usage_path = Path(directory) / "usage.json"
-        result = subprocess.run([
-            str(root / "copilot"), "--model", MODEL_ID, "--max-ai-credits", str(MAX_CREDITS),
-            "--prompt", "Assess the supplied inventory as specified in the issue-management task. Return JSON only.",
-            "--no-custom-instructions", "--no-ask-user", "--disable-builtin-mcps",
-            "--available-tools", "no_tools", "--deny-tool", "*", "--silent",
-            "--usage-output-file", str(usage_path),
-        ], input=task_text() + "\nCaptured inventory:\n" + json.dumps(inventory),
-            text=True, capture_output=True, cwd=directory, timeout=remaining - 10,
-            env={"HOME": directory, "PATH": os.defpath, "COPILOT_AUTO_UPDATE": "false",
-                 "COPILOT_PLUGIN_DIR_ONLY": "true", "COPILOT_MODEL": MODEL_ID,
-                 "COPILOT_GITHUB_TOKEN": token})
-        if result.returncode or len(result.stdout.encode()) > LIMITS.bytes:
+        with evidence_directory(Path(directory) / "evidence", prompt.files) as evidence:
+            # The CLI ignores standard input if the command has --prompt.
+            result = subprocess.run([
+                str(root / "copilot"), "--model", MODEL_ID, "--context", "default",
+                "--max-ai-credits", str(MAX_CREDITS),
+                "--no-custom-instructions", "--no-ask-user", "--disable-builtin-mcps",
+                "--disallow-temp-dir", "--available-tools=view,grep,glob", "--silent",
+                "--usage-output-file", str(usage_path),
+            ], input=prompt.text, capture_output=True, cwd=evidence, timeout=remaining - 10,
+                env={"HOME": str(home), "PATH": os.defpath, "COPILOT_AUTO_UPDATE": "false",
+                     "COPILOT_PLUGIN_DIR_ONLY": "true", "COPILOT_MODEL": MODEL_ID,
+                     "COPILOT_GITHUB_TOKEN": token})
+            check_evidence(evidence, prompt.files)
+        if result.returncode or len(result.stdout) > LIMITS.response_bytes:
             raise ValueError("Pinned Copilot assessment failed or exceeded the output bound")
         usage = load_json(usage_path, 100_000)
         metrics = usage.get("modelMetrics")
@@ -136,7 +143,7 @@ def assess(root, inventory, remaining):
                 or type(cost) is not int or not 0 <= cost <= MAX_CREDITS * 10**9):
             raise ValueError("Missing or unexpected Copilot model or credit evidence; no fallback")
         assessment = parse_json(result.stdout)
-        validate_assessment(inventory, assessment)
+        validate_assessment(inventory, assessment, prompt.scope.assessed)
         return assessment, cost
 
 
@@ -173,15 +180,21 @@ def run(stage):
             if (not inventory["complete"] or inventory["digest"] != state["inventory"]
                     or digest({k: v for k, v in inventory.items() if k != "digest"}) != state["inventory"]):
                 raise Incomplete("Invalid captured inventory")
+            prompt = build_prompt(inventory, identity["label"])
+            report["scope"] = asdict(prompt.scope)
+            if not prompt.scope.assessed:
+                raise Incomplete("No selected open issue fits the prompt")
             if stage == "assess":
-                assessment, cost = assess(root, inventory, state["started"] + LIMITS.seconds - time.time())
+                assessment, cost = assess(
+                    root, inventory, prompt, state["started"] + LIMITS.seconds - time.time()
+                )
                 assessment_file.write_text(json.dumps(assessment))
                 state.update(assessment=digest(assessment), model=MODEL_ID, nano_aiu=cost)
             else:
                 assessment = load_json(assessment_file)
                 if state["model"] != MODEL_ID or digest(assessment) != state["assessment"]:
                     raise Incomplete("Assessment or model identity changed")
-                validate_assessment(inventory, assessment)
+                validate_assessment(inventory, assessment, prompt.scope.assessed)
                 api = API(state, write=stage == "apply")
                 backend = Backend(api, identity)
                 backend.authorize()
@@ -193,14 +206,15 @@ def run(stage):
                     raise Incomplete("Insufficient shared budget for execution")
                 config = ExecutorConfig(
                     REPOSITORY, SETTINGS["report_issue"], backend.run.workflow_id, WORKFLOW,
-                    LIMITS.requests - state["reads"], MAX_WRITES, MAX_CREATES,
+                    LIMITS.requests - state["reads"], MAX_WRITES,
                     api.deadline - time.monotonic(), 20, 100, LIMITS.records - inventory["counts"]["records"],
                     LIMITS.open_issues, 5000, LIMITS.specs, LIMITS.pages - len(inventory["pages"]), 200_000,
                 )
                 report.update(reconcile_inventory(
                     inventory, lambda _: assessment, backend, config, no_write=not api.write,
+                    scope=prompt.scope,
                 ))
-                for pending in backend.pending_coverage():
+                for pending in backend.pending_creations():
                     report["recovery"].append(pending)
                     if report["status"].startswith("complete/"):
                         report["status"] = "incomplete"
@@ -211,7 +225,7 @@ def run(stage):
         report.update(status="incomplete" if isinstance(error, Incomplete) else "failed",
                       recovery=[str(error)])
     report.update(run=state, limits=asdict(LIMITS) | {
-        "writes": MAX_WRITES, "creates": MAX_CREATES, "credits": MAX_CREDITS,
+        "writes": MAX_WRITES, "credits": MAX_CREDITS,
     }, model={"requested": REQUESTED_MODEL, "configured": MODEL_ID,
               "cli_usage_model": state.get("model"), "observed_serving_model": None})
     (folder / "report.json").write_text(json.dumps(report, indent=2))

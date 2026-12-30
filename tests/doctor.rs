@@ -54,7 +54,7 @@ fn doctor_fix_rejects_existing_cli_before_github_reads() {
 
     config.modules.intake.disable();
     config.modules.build_cloud.disable();
-    let report = run_doctor_fix(&config, Path::new(ROOT), &NoGitHub, None);
+    let report = run_doctor_fix(&config, &AgentFixture::new(&config).root, &NoGitHub, None);
     assert!(!report.is_success());
     assert!(!check(&report, "repair.plan").passed);
 }
@@ -321,6 +321,34 @@ fn independent_config(labels: bool, forms: bool) -> FactoryConfig {
 }
 
 #[test]
+fn spec_issues_doctor_reports_drift_without_writes() {
+    let mut config = independent_config(false, false);
+    config.modules.spec_issues = serde_json::from_value(json!({"enabled": true})).unwrap();
+    let root = temporary_root();
+    fs::create_dir(&root).unwrap();
+    acme::render::sync_repository(&config, &root, false).unwrap();
+    let github = FakeGitHub::matching();
+    let clean = run_doctor(&config, &root, &github);
+    assert!(clean.is_success(), "{clean}");
+    assert!(!github.calls.borrow().iter().any(|call| call == SECRETS));
+    for path in [
+        ".github/acme/spec-issues.py",
+        ".github/workflows/acme-spec-issues.yml",
+    ] {
+        let approved = fs::read(root.join(path)).unwrap();
+        fs::write(root.join(path), "edited").unwrap();
+        let drift = run_doctor(&config, &root, &github);
+        assert!(!drift.is_success(), "{path}: {drift}");
+        assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "edited");
+        fs::write(root.join(path), approved).unwrap();
+    }
+    let fix = run_doctor_fix(&config, &root, &github, None);
+    assert!(fix.to_string().contains("spec_issues"), "{fix}");
+    assert!(github.writes.borrow().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn issue_management_doctor_compares_rendered_repository_settings() {
     let config = independent_config(false, false);
     let input = format!(
@@ -345,6 +373,58 @@ fn issue_management_doctor_compares_rendered_repository_settings() {
         "{drift}"
     );
     assert!(github.writes.borrow().is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn issue_management_doctor_checks_the_selected_secret_name() {
+    const ID: &str = "github.issue-management.secret.inference";
+    let mut config = independent_config(true, false);
+    let root = temporary_root();
+    fs::create_dir(&root).unwrap();
+    for (secret, name) in [
+        (None, "ACME_ISSUE_COPILOT_TOKEN"),
+        (Some("team_token"), "team_token"),
+    ] {
+        config
+            .modules
+            .issue_management
+            .as_mut()
+            .unwrap()
+            .inference_token_secret = secret.map(str::to_owned);
+        let mut github = FakeGitHub::matching();
+        for (listed, passed) in [(name.to_ascii_uppercase(), true), ("OTHER".into(), false)] {
+            github.responses.insert(
+                SECRETS.to_owned(),
+                vec![json!({"total_count": 1, "secrets": [
+                    {"name": listed, "value": "unknown-secret-value"}
+                ]})],
+            );
+            let report = run_doctor(&config, &root, &github);
+            let result = check(&report, ID);
+            assert_eq!(result.passed, passed, "{report}");
+            assert!(result.expected.contains(name), "{report}");
+            assert!(!report.to_string().contains("unknown-secret-value"));
+        }
+
+        github.responses.remove(SECRETS);
+        let report = run_doctor(&config, &root, &github);
+        assert!(!report.checks.iter().any(|item| item.id == ID), "{report}");
+        assert!(
+            report
+                .unverified
+                .iter()
+                .any(|item| item.id == "github.issue-management.secret-names"),
+            "{report}"
+        );
+        assert!(github.writes.borrow().is_empty());
+    }
+
+    config.modules.issue_management.disable();
+    let github = FakeGitHub::matching();
+    let report = run_doctor(&config, &root, &github);
+    assert!(!report.to_string().contains("github.issue-management."));
+    assert!(!github.calls.borrow().iter().any(|call| call == SECRETS));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -394,6 +474,9 @@ fn independent_modules_check_only_selected_assets_and_global_settings() {
                 if labels || forms {
                     expected.push(LABELS);
                 }
+                if labels {
+                    expected.push(SECRETS);
+                }
                 expected.sort_unstable();
                 github.calls.borrow_mut().sort_unstable();
                 assert_eq!(*github.calls.borrow(), expected);
@@ -422,8 +505,10 @@ fn independent_modules_reject_missing_files_and_remote_label_drift() {
 }
 
 fn ruleset_with_checks(contexts: &[&str]) -> Value {
-    let mut ruleset: Value =
-        serde_json::from_str(include_str!("../.github/rulesets/main.json")).unwrap();
+    let mut ruleset: Value = serde_json::from_str(include_str!(
+        "fixtures/source-v2/.github/rulesets/main.json"
+    ))
+    .unwrap();
     for rule in ruleset["rules"].as_array_mut().unwrap() {
         if rule["type"] == "required_status_checks" {
             rule["parameters"]["required_status_checks"] = Value::Array(
@@ -1681,8 +1766,10 @@ impl FakeGitHub {
             .as_array_mut()
             .expect("label list")
             .push(json!({"name": "unmanaged", "color": "ffffff", "description": "ignored"}));
-        let ruleset: Value = serde_json::from_str(include_str!("../.github/rulesets/main.json"))
-            .expect("ruleset fixture");
+        let ruleset: Value = serde_json::from_str(include_str!(
+            "fixtures/source-v2/.github/rulesets/main.json"
+        ))
+        .expect("ruleset fixture");
         Self {
             responses: HashMap::from([
                 (INTAKE_STATE.to_owned(), vec![json!({"state": "active"})]),
@@ -1696,7 +1783,10 @@ impl FakeGitHub {
                 ),
                 (
                     SECRETS.to_owned(),
-                    vec![json!({"total_count": 1, "secrets": [{"name": "GH_PAT"}]})],
+                    vec![json!({"total_count": 2, "secrets": [
+                        {"name": "GH_PAT"},
+                        {"name": "ACME_ISSUE_COPILOT_TOKEN"}
+                    ]})],
                 ),
                 (LABELS.to_owned(), vec![labels]),
                 (
@@ -2299,7 +2389,7 @@ bypass_actors = []"#,
 
     for input in [&empty, &equivalent_defaults] {
         let config = FactoryConfig::from_toml(input).unwrap();
-        let report = run_doctor_fix(&config, Path::new(ROOT), &NoGitHub, None);
+        let report = run_doctor_fix(&config, &AgentFixture::new(&config).root, &NoGitHub, None);
         assert!(!report.is_success());
         assert!(!check(&report, "repair.plan").passed);
     }
@@ -2899,7 +2989,7 @@ fn tracking_form_requires_goal_completion_and_non_goals_without_rewrites() {
     let root = temporary_root();
     copy_assets(&root);
     let path = root.join(".github/ISSUE_TEMPLATE/tracking.yml");
-    let reviewed = include_str!("../.github/ISSUE_TEMPLATE/tracking.yml");
+    let reviewed = include_str!("fixtures/source-v2/.github/ISSUE_TEMPLATE/tracking.yml");
     for field in [None, Some("goal"), Some("completion"), Some("non-goals")] {
         let contents = field.map_or_else(
             || reviewed.to_owned(),
@@ -3401,7 +3491,12 @@ fn old_fix_wrapper_keeps_the_no_input_failure_after_bounded_repairs() {
     let config = agent_config();
     let github = RepairGitHub::matching();
     Mutation::Label("color", json!("000000")).apply(&mut github.state.borrow_mut());
-    let report = run_doctor_fix(&config, Path::new(ROOT), &github, Some("tylerbutler/acme"));
+    let report = run_doctor_fix(
+        &config,
+        &AgentFixture::new(&config).root,
+        &github,
+        Some("tylerbutler/acme"),
+    );
     assert!(!check(&report, "local.agent.compiled-inputs").passed);
     assert!(check(&report, "github.label.needs_spec").passed);
     assert_eq!(github.writes.borrow().len(), 1);
@@ -3549,7 +3644,12 @@ fn fix_validates_the_whole_plan_before_any_write() {
 fn fix_blocks_conflicting_checkout_identity_without_contacting_github() {
     let github = RepairGitHub::matching();
     let config = agent_config();
-    let report = run_doctor_fix(&config, Path::new(ROOT), &github, Some("other/repo"));
+    let report = run_doctor_fix(
+        &config,
+        &AgentFixture::new(&config).root,
+        &github,
+        Some("other/repo"),
+    );
     assert!(!report.is_success());
     assert!(report.to_string().contains("repair.plan"));
     assert!(github.writes.borrow().is_empty());

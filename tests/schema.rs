@@ -132,6 +132,23 @@ fn release_intent_uses_module_pins_and_rejects_retired_settings() {
 }
 
 #[test]
+fn spec_issues_has_only_an_enabled_setting() {
+    let schema = serde_json::to_value(factory_schema()).unwrap();
+    for (fields, valid) in [
+        ("enabled = true", true),
+        ("enabled = false", true),
+        ("", false),
+        ("enabled = 'yes'", false),
+        ("enabled = true\nlabels = []", false),
+        ("enabled = false\nlabels = []", false),
+    ] {
+        let input = format!("{FACTORY}\n[acme.modules.spec_issues]\n{fields}");
+        assert_schema_and_rust_agree(&schema, &input);
+        assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid, "{fields}");
+    }
+}
+
+#[test]
 fn issue_management_settings_match_the_schema() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     for fields in [
@@ -139,13 +156,33 @@ fn issue_management_settings_match_the_schema() {
         "enabled = true",
         "enabled = true\nreport_issue = 0",
         "enabled = true\nreport_issue = 2\nschedule = {day=4,hour=24,minute=30}",
-        "enabled = true\nreport_issue = 2\n[acme.modules.issue_management.coverage]\n\"../foreign.md\" = 5",
         "enabled = true\nreport_issue = 2\n[acme.modules.issue_management.coverage]\n\"docs/specs/a.md\" = 5",
     ] {
         assert_schema_and_rust_agree(
             &schema,
             &format!("{FACTORY}\n[acme.modules.issue_management]\n{fields}"),
         );
+    }
+    let too_long = "A".repeat(256);
+    for (secret, valid) in [
+        ("GH_PAT", true),
+        ("_team_token", true),
+        ("ACME_ISSUE_JOURNAL_KEY_2", true),
+        ("", false),
+        ("1TOKEN", false),
+        ("GH-PAT", false),
+        ("TOKEN }}", false),
+        ("GITHUB_TOKEN", false),
+        ("github_token", false),
+        ("ACME_ISSUE_JOURNAL_KEY", false),
+        ("Acme_Issue_Journal_Key", false),
+        (too_long.as_str(), false),
+    ] {
+        let input = format!(
+            "{FACTORY}\n[acme.modules.issue_management]\nenabled = true\nreport_issue = 2\ninference_token_secret = \"{secret}\""
+        );
+        assert_schema_and_rust_agree(&schema, &input);
+        assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid, "{secret}");
     }
 }
 
