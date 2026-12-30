@@ -74,7 +74,7 @@ project config until the owner removes them and regenerates `release.yml`.
 Merging this amendment authorizes the one task under
 [Bounded task and acceptance](#bounded-task-and-acceptance). It does not cover
 activation, credentials or publication.** Its base is `5aa56971764117a7a1fb7b6040eba1d20887bc66`.
-It requires the project-owned custom job support in
+It builds on the project-owned custom job support merged in
 [#400](https://github.com/tylerbutler/acme/pull/400).
 
 Cargo-dist's built-in Homebrew job needs a `HOMEBREW_TAP_TOKEN` secret. This
@@ -143,9 +143,10 @@ host job, so GitHub downloads exist before the tap changes.
 - If the tap already contains the same formula, succeed without a commit. A
   selective rerun of this job must not fail for that reason.
 
-The action currently requests all the App's permissions on the tap, and its
-commit fails when the formula is unchanged. Correct both in
-`tylerbutler/actions` and pin that revision before the implementation merges.
+[tylerbutler/actions#73](https://github.com/tylerbutler/actions/pull/73) limits
+the App token to `contents: write` and lets a rerun succeed when the formula is
+unchanged. Pin the action at `0a6a3f62c3e5e85178bc431933464a1421e00b82` or a later
+reviewed revision.
 
 ### Doctor and status
 
@@ -165,7 +166,7 @@ workflow only after project files stop referencing it.
 
 ### Bounded task and acceptance
 
-Implement this amendment as one task after the prerequisites above are met. No
+Implement this amendment as one task. Its prerequisites are merged, and no
 further owner approval is needed to start it. Tests must show that:
 
 1. Default output is unchanged, and the schema rejects each invalid combination
