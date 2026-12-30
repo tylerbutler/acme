@@ -991,8 +991,6 @@ pub enum ReleaseRunner {
     #[default]
     #[serde(rename = "ubuntu-24.04")]
     Ubuntu2404,
-    #[serde(rename = "ubuntu-22.04")]
-    Ubuntu2204,
 }
 
 fn default_release_app_id_secret() -> String {

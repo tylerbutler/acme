@@ -60,6 +60,12 @@ renders. This replaces the rule in spec 0026 that escapes all Markdown.
 4. Run `changie-release`. Its post-batch command refreshes `Cargo.lock` as it
    does today. With cargo-dist enabled, it then runs `acme prepare-release`.
 
+### Runners
+
+Remove `ubuntu-22.04` from the accepted `runs_on` values. The Changie actions
+need Python 3.11 or later, and that image defaults to Python 3.10. Config
+validation rejects the value. The default stays `ubuntu-24.04`.
+
 ### CI
 
 The `Installed release compatibility` step runs `acme prepare-release --check`
@@ -74,8 +80,8 @@ project adds these steps.
 
 ## Unchanged
 
-The `Changelog` job name, triggers, permissions, App token scope, runner choice,
-PR title template, release label and fork behavior. The checks inside
+The `Changelog` job name, triggers, permissions, App token scope, default
+runner, PR title template, release label and fork behavior. The checks inside
 `acme prepare-release` also stay the same.
 
 ## Approaches considered
@@ -112,6 +118,7 @@ The `comment` output is available in `tylerbutler/actions` at
    Without cargo-dist, no Acme or mise step is rendered.
 6. Sync removes an unedited `prepare-release.py` and stops on an edited one.
 7. Trellis outputs and disabled-module outputs do not change.
+8. Config with `runs_on = "ubuntu-22.04"` fails validation.
 
 ## Non-goals
 

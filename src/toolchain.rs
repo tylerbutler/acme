@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const TRELLIS: &str = "github:tylerbutler/trellis";
+pub const ACME: &str = "github:tylerbutler/acme";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MiseManagement {
@@ -30,9 +31,10 @@ pub fn plan_mise_with_settings(
     requirements: &BTreeMap<String, semver::Version>,
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<MisePlan, SyncError> {
+    let preparation = requirements.contains_key(ACME);
     let requirements: BTreeMap<_, _> = requirements
         .iter()
-        .filter(|(name, _)| matches!(name.as_str(), "changie" | "trellis" | "cargo-dist"))
+        .filter(|(name, _)| matches!(name.as_str(), "changie" | "trellis" | "cargo-dist" | ACME))
         .collect();
     if requirements.is_empty() {
         return Ok(MisePlan::default());
@@ -103,7 +105,7 @@ pub fn plan_mise_with_settings(
             )));
         }
         if mode == MiseManagement::Unmanaged {
-            if value.is_none() && name == "cargo-dist" {
+            if value.is_none() && name == "cargo-dist" && !preparation {
                 continue;
             }
             let version = value

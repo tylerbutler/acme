@@ -32,6 +32,9 @@ impl Claim {
     fn marker(&self) -> String {
         let source = match self.setting.as_deref() {
             None => "the matching [[acme.settings]] entry".to_owned(),
+            Some(crate::toolchain::ACME) => {
+                return "# Managed by Acme. Set acme.version in the factory config.".to_owned();
+            }
             Some(name)
                 if self.owner == "release" || self.owner == "toolchain" && name == "cargo-dist" =>
             {
@@ -68,7 +71,10 @@ impl Claim {
             ("project", None) => !self.key.is_empty() && valid_value(&self.last_value),
             ("release_intent", Some(name @ ("trellis" | "changie")))
             | ("release", Some(name @ "cargo-dist"))
-            | ("toolchain", Some(name @ ("trellis" | "changie" | "cargo-dist"))) => {
+            | (
+                "toolchain",
+                Some(name @ ("trellis" | "changie" | "cargo-dist" | crate::toolchain::ACME)),
+            ) => {
                 MISE_CONFIGS.contains(&path)
                     && (self.key == ["tools", name]
                         || name == "trellis" && self.key == ["tools", TRELLIS])

@@ -43,7 +43,7 @@ ref = "v5"
 
 [pins.tylerbutler_actions_changie_check]
 action = "tylerbutler/actions/changie-check"
-sha = "b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112"
+sha = "a083de136dd121b00464e64e0ae745ed87ae9289"
 ref = "main"
 
 [pins.tylerbutler_actions_changie_release]

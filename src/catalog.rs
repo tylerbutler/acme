@@ -158,7 +158,7 @@ const MODULES: [BuiltinModule; 7] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/release-intent/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.release_intent"),
-        retired_paths: &[],
+        retired_paths: &[".github/acme/prepare-release.py"],
         assets: &[
             ModuleAsset {
                 output_path: ".github/workflows/changelog-check.yml",
@@ -171,10 +171,6 @@ const MODULES: [BuiltinModule; 7] = [
                 contents: include_bytes!(
                     "../modules/release-intent/assets/release-intent-changie.yml.tmpl"
                 ),
-            },
-            ModuleAsset {
-                output_path: ".github/acme/prepare-release.py",
-                contents: include_bytes!("../modules/release-intent/assets/prepare-release.py"),
             },
         ],
     },

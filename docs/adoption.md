@@ -461,10 +461,6 @@ For Changie, add this to the complete baseline config:
 [acme.modules.release_intent]
 enabled = true
 implementation = "changie"
-
-[acme.modules.release_intent.changie]
-version_files = ["Cargo.toml:package.version"]
-update_cargo_lock = true
 ```
 
 Use this for a supported Rust project with a project-owned `.changie.yaml`,
@@ -477,9 +473,9 @@ Changie can overwrite it even without `--force`. Run `changie init` at the
 project root, review the files it creates and retry the Acme command.
 If `.changie.yaml` exists but fails preflight, fix it in place instead.
 
-With `update_cargo_lock = true`, the release workflow runs the fixed
+Use native `.changie.yaml` replacements for version files. When both
+`Cargo.toml` and `Cargo.lock` exist, the release workflow runs the fixed
 `cargo update --workspace` command; review its proposed dependency changes.
-Set it false if lock refresh belongs to another reviewed step.
 
 For a Gleam project that uses Trellis, see [Trellis releases](#trellis-releases).
 
@@ -490,11 +486,11 @@ table. Preview with `acme sync --check`, review native pins and generated
 assets, then sync with the qualified tools. Acme does not rewrite approved
 factory config or install tools.
 
-First land the required pin in the trusted base branch if it differs from
-the module declaration. A missing, malformed or exact-but-different trusted
-pin fails before the intent tool is installed or run. A pin only in the
-PR head cannot satisfy that check. Future tool upgrades require a reviewed
-Acme manifest change, compatibility evidence and a new Acme version.
+Both workflows use the Changie version from the module manifest. The changelog
+check does not load project tools or mise configuration. It posts the action's
+comment output, or a fixed failure message, before failing for a missing entry;
+it does not comment on fork PRs. Future tool upgrades require a reviewed Acme
+manifest change, compatibility evidence and a new Acme version.
 
 The module owns the selected pin, `.github/workflows/changelog-check.yml` and
 `.github/workflows/release-intent.yml`. It leaves other tool settings, fragments,
@@ -618,10 +614,20 @@ release preparation workflow. It runs after the version bump, optional lock
 refresh and project `prepare_command`, but before the release PR is committed
 or updated. Normal generated version/lockfile bumps need no manual sync.
 
-The workflow provisions the exact approved Acme from its canonical version tag
-and cargo-dist `0.34.0` before it obtains the release App token. It does not need
-a crates.io package or GitHub release assets. Acme v0.9.0 predates this
-integration; adopt a supporting release before using the generated workflow.
+With Changie and cargo-dist enabled, sync manages `github:tylerbutler/acme`
+in the root mise config from `[acme].version`, alongside the module-declared
+Changie and cargo-dist pins. If toolchain management is disabled, the project
+must supply the same exact Acme and cargo-dist pins; a missing pin or mismatch
+fails before any write.
+Disabling either module releases ownership of the Acme pin but leaves its value.
+
+The workflow runs one pinned mise setup before it checks release preparation
+and obtains the release App token. Mise installs Acme's prebuilt GitHub Release
+binary, not a source build; preparation fails if no usable binary is available.
+Without cargo-dist, the release-intent workflow needs neither Acme nor mise.
+Adopt a supporting Acme release before using these generated workflows.
+Sync removes the old `.github/acme/prepare-release.py` only if its owned bytes
+are unchanged; a local edit blocks the upgrade.
 
 The fixed `acme prepare-release [--check] [--config PATH]` operation runs from
 the Git checkout root. It requires an existing validated baseline, unchanged
@@ -657,6 +663,9 @@ refreshing hashes. It does not replace the full release integration check.
 Existing-CI projects retain ownership of their workflow; add the snapshot
 command to an appropriate required job if desired. Adopt a released Acme
 version that includes this command before adding it to authored CI.
+With Changie also enabled, generated CI runs `acme prepare-release --check`
+after a SHA-pinned mise setup step. Existing-CI projects must add those steps
+to their authored CI.
 Before switching away from cargo-dist, remove calls to `.github/acme/release.py`
 from authored workflows and configured CI commands. The replacement helper
 uses the same path but does not support `check-snapshot`.

@@ -144,7 +144,7 @@ pub fn resolve_dependencies<'a>(
                 .insert(&manifest.name, version);
         }
     }
-    requests
+    let mut resolved: BTreeMap<String, semver::Version> = requests
         .into_iter()
         .map(|(tool, consumers)| {
             let first = *consumers.values().next().expect("nonempty request group");
@@ -160,7 +160,16 @@ pub fn resolve_dependencies<'a>(
             }
             Ok((tool.to_owned(), first.clone()))
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    if crate::release_intent::preparation_enabled(config) {
+        resolved.insert(
+            crate::toolchain::ACME.into(),
+            semver::Version::parse(&config.version).map_err(|error| {
+                format!("invalid acme.version for release preparation: {error}")
+            })?,
+        );
+    }
+    Ok(resolved)
 }
 
 pub(crate) fn builtin_version(module: &str, tool: &str) -> &'static str {
