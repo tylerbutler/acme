@@ -1,6 +1,6 @@
 {
   "format_version": 2,
-  "acme_version": "0.16.0",
+  "acme_version": "0.17.0",
   "entries": [
     {
       "module": "issue-forms",
@@ -65,7 +65,7 @@
     {
       "module": "issue-management",
       "path": ".github/acme/issue_management/runtime.py",
-      "sha256": "d3971831090447a6738a0a7ccc5f99614054e8c2619a80b91b304330bcd05059"
+      "sha256": "3fbe127758da11da12b9e0084ddfb1a4f24fe773202e50fb5c0faf589626a2a4"
     },
     {
       "module": "issue-management",
@@ -80,12 +80,12 @@
     {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
-      "sha256": "a78b08cb6befe7cec628e05473e50c02b9a7e0b3383a32174d4f273f1bce7767"
+      "sha256": "70639532a3c3a947b682962b385a9eb69cb1ac134e91412f7ce92722d7c024b6"
     },
     {
       "module": "spec-issues",
       "path": ".github/acme/spec-issues.py",
-      "sha256": "7cc6133e9f16d87b4313e9f6baa52fb882db18fc0194d5899bd989ddd29eed26"
+      "sha256": "69b8b9329de0e2f223dc4ea51aa29917535e5cf4761024f69a00b533a8823c41"
     },
     {
       "module": "ci",
@@ -101,6 +101,11 @@
       "module": "ruleset",
       "path": ".github/rulesets/main.json",
       "sha256": "9632ead9609e04753b81ab41063833e9c0b8827f50f1045530436b4935cbacc8"
+    },
+    {
+      "module": "github-release-execution",
+      "path": ".github/workflows/acme-release-build.yml",
+      "sha256": "e9445a6a5b62c1093e927aa4b2a85a4df6e84824edb5aebee90d39ad0f085bc5"
     },
     {
       "module": "github-release-execution",
@@ -120,7 +125,7 @@
     {
       "module": "spec-issues",
       "path": ".github/workflows/acme-spec-issues.yml",
-      "sha256": "4d187a0e34820ccb008df56772d4d097eba30d40a9219d9ed7d635356c328e40"
+      "sha256": "8dc11fb1ed16d637ad59bd7317ea668cc7773351a17e58f7eb368bfbd6f6c7e5"
     },
     {
       "module": "build_cloud",
@@ -155,7 +160,7 @@
     {
       "module": "issue-management",
       "path": ".github/workflows/issue-management.yml",
-      "sha256": "b3ad6ce4da3ee8441b730e3a705c74669e37d83513d98812fc5108053a411458"
+      "sha256": "ce77917dab61b0756c7a45e1b6b0eb2a833dafc3cd5e87b6aa0ec419c2589716"
     },
     {
       "module": "release_intent",
@@ -165,10 +170,20 @@
     {
       "module": "build_cloud",
       "path": "scripts/check-build-approval.py",
-      "sha256": "f64f413339e14481f83d96996195b3604dd4cbd37e479c9d0f28d5b25caf3a50"
+      "sha256": "c54bb283b87452df342871d91bb1db1b6a15c8feeb6b339df1013351f5163f13"
     }
   ],
   "settings": [
+    {
+      "owner": "release",
+      "setting": "build-local-artifacts",
+      "path": "dist-workspace.toml",
+      "key": [
+        "dist",
+        "build-local-artifacts"
+      ],
+      "last_value": false
+    },
     {
       "owner": "release",
       "setting": "cargo-dist-version",
@@ -188,6 +203,18 @@
         "dispatch-releases"
       ],
       "last_value": true
+    },
+    {
+      "owner": "release",
+      "setting": "local-artifacts-jobs",
+      "path": "dist-workspace.toml",
+      "key": [
+        "dist",
+        "local-artifacts-jobs"
+      ],
+      "last_value": [
+        "./acme-release-build"
+      ]
     },
     {
       "owner": "toolchain",
@@ -217,7 +244,7 @@
         "tools",
         "github:tylerbutler/acme"
       ],
-      "last_value": "0.16.0"
+      "last_value": "0.17.0"
     }
   ]
 }

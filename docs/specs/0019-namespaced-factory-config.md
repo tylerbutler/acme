@@ -275,7 +275,7 @@ just accept a wrapper in one command:
 | Render/output/sync, presets, agent-source planning | Consume normalized config without layout-dependent output, new capabilities or foreign inputs |
 | `src/render/compiled.rs` and compiled consumers | Preserve acme-only binding, explicit compilation and captured review bytes |
 | Doctor and repair diagnostics | Use the same parsed settings and correct document paths; preserve generated CLI asset fixtures, library checks, existing-CI `UNVERIFIED` reports and repair restrictions |
-| Catalog bindings and paused `src/github_state.rs` reader | Keep logical bindings to normalized acme config; distinguish internal paths such as `modules.ci` from document paths; no new dispatch behavior |
+| Catalog bindings | Keep logical bindings to normalized acme config; distinguish internal paths such as `modules.ci` from document paths; no new dispatch behavior |
 | Config/schema, command, init, golden, ownership and compilation tests | Exercise namespace requirements, root-input rejection and foreign preservation without duplicating unrelated policy tests |
 | `factory/factory.toml`, README and current config guidance | Use canonical paths in the approved implementation and explain the breaking change; preserve approved values and live state |
 
@@ -335,7 +335,7 @@ This spec defines config layout and compatibility only. It adds no generic
 module I/O API, capability/provider schema, module manifest format, new preset,
 filename change, runtime implementation, rewrite tool or CLI command. Do not
 change workflow enablement, variable gates, budgets, human approval rules,
-deferred M6/M7/M8 proposals or paused dispatch.
+deferred M6/M7/M8 proposals. Specs 0010/0011 are retired.
 
 The owner has waived backward compatibility and confirmed schema version 0,
 foreign root settings, exact foreign-text preservation and acme-only compiled

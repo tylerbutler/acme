@@ -3,8 +3,7 @@
 **Status: reusable module amendment for
 [#193](https://github.com/tylerbutler/acme/issues/193) in
 [#263](https://github.com/tylerbutler/acme/pull/263).
-The specification does not authorize deployment, operational writes or
-activation. Track acme qualification in
+Track acme qualification in
 [#186](https://github.com/tylerbutler/acme/issues/186).
 Amended for [#414](https://github.com/tylerbutler/acme/issues/414): merging the
 [inference secret](#inference-secret) section authorizes the one task that it
@@ -33,6 +32,30 @@ The task for #413 delivers this amendment in one PR:
   for human reconciliation.
 
 This replaces the #413 non-goal about write rules only for tracker creation.
+
+## Amendment: adoption activates the module
+
+*The owner approved this amendment and its implementation on 2026-12-30, for one PR.*
+
+A project activates this module when it adopts the config. No repository variable
+controls it.
+
+| Run | Behavior |
+| --- | --- |
+| Manual, `apply` not selected | Preview. No issue writes. |
+| Manual, `apply` selected | Assess and write bounded repairs. |
+| Scheduled | Assess and write bounded repairs. Runs only if the config has `schedule`. |
+
+- Remove `ACME_ISSUE_INFERENCE`, `ACME_ISSUE_SCHEDULE` and `ACME_ISSUE_WRITES` from the
+  workflow and the runtime. An existing variable has no effect.
+- Keep the signing key requirement for writes, the maintainer check on manual runs, the
+  default-branch restriction and all run limits.
+- There is no scheduled preview. Omit `schedule` and use manual runs to review results
+  first.
+- To stop the module, disable its workflow in GitHub, or set `enabled = false` and sync.
+
+This replaces the separate approvals for inference, schedule and writes in earlier
+versions of this spec.
 
 ## Goal and basis
 
@@ -63,8 +86,8 @@ Lifecycle 0022 defines a deterministic, opt-in authoring-to-implementation
 handoff. Its runtime has separate coverage in
 [#182](https://github.com/tylerbutler/acme/issues/182); a merged contract does not
 prove runtime availability. The scheduled agent must not become another
-implementation-handoff writer. Automatic dispatch under specs 0010/0011 stays
-paused.
+implementation-handoff writer. Automatic dispatch under specs 0010/0011 is
+retired.
 
 ## Selected approach and unresolved settings
 
@@ -72,7 +95,7 @@ paused.
 | --- | --- |
 | Scheduled reasoning agent with bounded write tools | Owner-selected: assesses meaning while deterministic tools limit mutations |
 | Deterministic-only link/label reconciler | Superseded: explicit references cannot establish what an issue means |
-| Extend Intake or a general ops/dispatch agent | Out of scope: would change independent workflow authority or resume paused work |
+| Extend Intake or a general ops/dispatch agent | Out of scope: would change independent workflow authority or restore retired work |
 
 Use **GPT-6 Luna** for the future reasoning task. Record the supported engine
 and model identifier before qualification. Verify access for the workflow
@@ -85,7 +108,7 @@ The following settings are author proposals, not owner decisions:
 | Setting | Proposed first delivery |
 | --- | --- |
 | Placement | One managed workflow per opted-in repository with a read-only reasoning job and a bounded write executor |
-| Cadence | Weekly; owner selects the day/time before activation. Manual checks use the same scope and limits. |
+| Cadence | Weekly; the project selects the day/time in its config. Manual checks use the same scope and limits. |
 | Reporting | Actions summary and retained run artifact, plus changed findings in one owner-designated open `tracking` issue |
 | Bounds | Thirty minutes, 500 read requests, 8 MB of stored evidence, 2,000 open issues, 200 specs, 5,000 all-state issue records and 20 mutation requests per run |
 | Credential separation | Repository `GITHUB_TOKEN` for the write executor; the owner-selected [inference secret](#inference-secret) for the reasoning job, subject to runtime capability checks |
@@ -94,9 +117,8 @@ The standing 5000-AI-credit cap applies to the main agent run. Count failed
 requests, retries and recovery/report writes within the finite bounds. Do not
 use monthly/daily budgets as a substitute for these run limits.
 
-The owner must accept or replace rollout settings, choose the reporting issue
-and approve operational qualification and activation. Existing Intake and
-Build-cloud continuous-operation approval does not cover this future task.
+A project accepts these settings, and selects its reporting issue, when it adopts
+the module.
 No inference credential availability or supported workflow integration is
 assumed. Missing capability blocks rollout rather than weakening the contract.
 
@@ -114,8 +136,8 @@ settings. Use `acme.repository` and the repository's own `report_issue`. Reject
 cross-repository evidence and operations. Do not copy acme-specific policy
 assumptions to another project.
 
-Separate inference, scheduled execution and write activation. Manual preview
-and bounded apply use the same authenticated inventory, GPT-6 Luna assessment,
+Adoption [activates the module](#amendment-adoption-activates-the-module). Manual
+preview, manual apply and scheduled runs use the same authenticated inventory, GPT-6 Luna assessment,
 freshness checks, run limits and reporting. Retain the existing finite write
 set, duplicate-comment prevention, durable receipts and recovery requirements.
 Qualify the integration with fake dependencies in two repositories before
@@ -407,9 +429,7 @@ the proposed workflow placement. A manual invocation must verify maintainer
 authority and use the same trusted revision, model contract, limits and write
 set; it cannot select PR-head code or widen scope.
 
-Provide a no-write qualification mode through the same assessment logic.
-Separately approve its inference use, any finite live write qualification and
-schedule activation. Record sample findings, actual model support, token
+Provide a no-write preview through the same assessment logic. Record sample findings, actual model support, token
 capability and recovery evidence before claiming operation. Code delivery,
 offline checks and existing workflow approval prove none of those live claims.
 
@@ -459,14 +479,9 @@ to `.github/workflows/issue-management.yml` only in selected projects.
 The source fixture in `scripts/issue_management/settings.json` has no live
 report target. Rendered settings use the destination repository. Do not transfer an existing journal to another report issue.
 
-Keep the following repository variables unset until the owner approves each
-operation. Use the literal value `true` to open a gate.
-
-| Variable | Effect |
-| --- | --- |
-| `ACME_ISSUE_INFERENCE` | Allow the read job to use the selected [inference secret](#inference-secret). Manual runs require a maintainer or administrator on the default branch. |
-| `ACME_ISSUE_SCHEDULE` | Allow the configured weekly UTC event. Without a configured schedule, Actions has no cron trigger. |
-| `ACME_ISSUE_WRITES` | Allow the separate issue-write job for explicit manual apply and enabled scheduled runs. Scheduled runs preview when writes are off. |
+Manual runs require a maintainer or administrator on the default branch. Without a
+configured schedule, Actions has no cron trigger. See
+[how adoption activates the module](#amendment-adoption-activates-the-module).
 
 Use a unique random `ACME_ISSUE_JOURNAL_KEY` secret of at least 32 bytes
 for writes. The executor appends authenticated records to the report issue
@@ -485,7 +500,7 @@ executor's token or the signing key. A shared inference secret can itself have
 GitHub write access; see the [tradeoff](#inference-secret). The executor checks the same
 run attempt, validates the proposal and rereads evidence before writing.
 Actions serializes manual and scheduled runs. The proposed bounds above
-are hard ceilings for this implementation, not approved live settings.
+are hard ceilings for this implementation.
 Apply reports unresolved creation records from earlier versions. Preview has no
 signing key and cannot verify the journal.
 Review `report.json` in the run artifacts for the result and recovery steps.
@@ -545,11 +560,8 @@ freshness/provenance checks or model qualification passed.
 The executor's no-write path uses its normal fresh-read validation but sends
 no mutations, including receipts or report comments.
 
-Before any operational qualification, the owner must accept settings, select
-the report issue, and separately approve inference use. Check model access,
-CLI usage evidence, journal retention and workload size in the target project.
+To qualify the module in a project, start with a manual preview. Check model access,
+CLI usage evidence, journal retention and workload size in that project.
 Missing or uncertain lifecycle coordination blocks mapping writes, not unrelated
-findings. Qualification must verify manual caller authority, trusted workflow
-revision/event and token permissions before any finite live write test.
-Activation needs its own approval after this evidence exists. No proposed
-cadence, budgets, credentials or rollout settings became owner decisions here.
+findings. Verify manual caller authority, trusted workflow revision/event and token
+permissions before the first manual apply run or schedule.

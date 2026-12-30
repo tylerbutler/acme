@@ -22,18 +22,30 @@ BODY = (
     "- [Contract](https://github.com/owner/acme/blob/main/"
     "docs/specs/0010-coordinator.md).\n"
 )
-EMPTY_TIMELINE = {
-    "data": {
-        "repository": {
-            "issue": {
-                "timelineItems": {
-                    "nodes": [],
-                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+def closing_pulls(*nodes, next_cursor=None):
+    return {
+        "data": {
+            "repository": {
+                "issue": {
+                    "closedByPullRequestsReferences": {
+                        "nodes": list(nodes),
+                        "pageInfo": {
+                            "hasNextPage": next_cursor is not None,
+                            "endCursor": next_cursor,
+                        },
+                    }
                 }
             }
         }
     }
-}
+
+
+def linked_pull(number, state):
+    return {
+        "number": number,
+        "state": state,
+        "repository": {"nameWithOwner": REPOSITORY},
+    }
 
 
 def blocked_issue(number, state):
@@ -53,6 +65,7 @@ class ApprovalTests(unittest.TestCase):
                 "body": BODY,
                 "labels": [{"name": "task"}],
                 "assignees": [],
+                "issue_dependencies_summary": {"total_blocked_by": 0},
             },
             "repos/owner/acme/contents/docs/specs/0010-coordinator.md?ref=main": {
                 "type": "file",
@@ -69,7 +82,7 @@ class ApprovalTests(unittest.TestCase):
                 {"filename": SPEC_PATH, "status": "added"}
             ],
         }
-        self.graphql_responses = [EMPTY_TIMELINE]
+        self.graphql_responses = [closing_pulls()]
         self.api_calls = []
 
     def api(self, endpoint):
@@ -78,7 +91,7 @@ class ApprovalTests(unittest.TestCase):
             result = (
                 self.graphql_responses.pop(0)
                 if self.graphql_responses
-                else EMPTY_TIMELINE
+                else closing_pulls()
             )
         elif endpoint in self.responses:
             result = self.responses[endpoint]
@@ -89,6 +102,12 @@ class ApprovalTests(unittest.TestCase):
         if isinstance(result, Exception):
             raise result
         return copy.deepcopy(result)
+
+    def set_blockers(self, blockers, total):
+        self.responses["blocked_by"] = blockers
+        self.responses["repos/owner/acme/issues/42"]["issue_dependencies_summary"] = {
+            "total_blocked_by": total
+        }
 
     def check(self):
         return approval.check_approval(REPOSITORY, 42, "main", self.api)
@@ -111,79 +130,68 @@ class ApprovalTests(unittest.TestCase):
             self.check()
 
     def test_rejects_open_blocked_by_issue_and_accepts_closed_blocker(self):
-        self.responses["blocked_by"] = [blocked_issue(17, "open")]
+        self.set_blockers([blocked_issue(17, "open")], 1)
         with self.assertRaisesRegex(ValueError, "blocked by open issue owner/acme#17"):
             self.check()
 
-        self.responses["blocked_by"] = [blocked_issue(17, "closed")]
+        self.set_blockers([blocked_issue(17, "closed")], 1)
         self.assertEqual(self.check()["task_type"], "implementation")
 
-    def test_rejects_open_linked_closing_pull_request_but_accepts_closed_one(self):
-        self.graphql_responses = [
-            {
-                "data": {
-                    "repository": {
-                        "issue": {
-                            "timelineItems": {
-                                "nodes": [
-                                    {
-                                        "willCloseTarget": True,
-                                        "source": {
-                                            "__typename": "PullRequest",
-                                            "number": 48,
-                                            "state": "OPEN",
-                                            "repository": {
-                                                "nameWithOwner": REPOSITORY
-                                            },
-                                        },
-                                    }
-                                ],
-                                "pageInfo": {
-                                    "hasNextPage": False,
-                                    "endCursor": None,
-                                },
-                            }
-                        }
-                    }
-                }
-            }
-        ]
+    def test_rejects_open_linked_pull_request_but_accepts_closed_ones(self):
+        self.graphql_responses = [closing_pulls(linked_pull(48, "OPEN"))]
         with self.assertRaisesRegex(ValueError, "owner/acme#48 closes this issue"):
             self.check()
 
         self.graphql_responses = [
-            {
-                "data": {
-                    "repository": {
-                        "issue": {
-                            "timelineItems": {
-                                "nodes": [
-                                    {
-                                        "willCloseTarget": True,
-                                        "source": {
-                                            "__typename": "PullRequest",
-                                            "number": 48,
-                                            "state": "CLOSED",
-                                            "repository": {
-                                                "nameWithOwner": REPOSITORY
-                                            },
-                                        },
-                                    }
-                                ],
-                                "pageInfo": {
-                                    "hasNextPage": False,
-                                    "endCursor": None,
-                                },
-                            }
-                        }
-                    }
-                }
-            }
+            closing_pulls(linked_pull(48, "CLOSED"), linked_pull(49, "MERGED"))
         ]
         self.assertEqual(self.check()["task_type"], "implementation")
 
+    def test_reads_manual_and_keyword_pull_request_links(self):
+        self.check()
+        query = next(call for call in self.api_calls if call.startswith("graphql:"))
+        self.assertIn("closedByPullRequestsReferences(", query)
+        # These arguments, when true, omit one type of link.
+        self.assertNotIn("userLinkedOnly", query)
+        self.assertNotIn("excludeUserLinked", query)
+
+    def test_rejects_blockers_that_github_does_not_list(self):
+        for listed, total in (
+            ([], 1),
+            ([blocked_issue(17, "closed")], 2),
+            ([blocked_issue(17, "closed")], 0),
+        ):
+            with self.subTest(listed=len(listed), total=total):
+                self.set_blockers(listed, total)
+                with self.assertRaisesRegex(ValueError, "blocked-by"):
+                    self.check()
+
+    def test_names_a_visible_open_blocker_when_another_is_hidden(self):
+        self.set_blockers([blocked_issue(17, "open")], 2)
+        with self.assertRaisesRegex(ValueError, "blocked by open issue owner/acme#17"):
+            self.check()
+
+    def test_rejects_missing_or_malformed_dependency_summary(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        for summary in (
+            None,
+            [],
+            {},
+            {"total_blocked_by": None},
+            {"total_blocked_by": "0"},
+            {"total_blocked_by": False},
+            {"total_blocked_by": -1},
+        ):
+            with self.subTest(summary=summary):
+                issue["issue_dependencies_summary"] = summary
+                with self.assertRaisesRegex(ValueError, "blocked-by"):
+                    self.check()
+        issue.pop("issue_dependencies_summary")
+        with self.assertRaisesRegex(ValueError, "blocked-by"):
+            self.check()
+
     def test_closed_blockers_and_unlinked_pull_requests_do_not_fail(self):
-        self.responses["blocked_by"] = [blocked_issue(17, "closed")]
+        self.set_blockers([blocked_issue(17, "closed")], 1)
         self.assertEqual(self.check()["task_type"], "implementation")
         self.assertIn("unlinked pull requests", approval.CHECK_LIMITATIONS)
 
@@ -214,11 +222,25 @@ class ApprovalTests(unittest.TestCase):
         self.responses["blocked_by"] = []
 
         self.graphql_responses = [
-            {"errors": [{"message": "denied"}], "data": EMPTY_TIMELINE["data"]}
+            {"errors": [{"message": "denied"}], "data": closing_pulls()["data"]}
         ]
         with self.assertRaisesRegex(ValueError, "linked pull request"):
             self.check()
         self.graphql_responses = [{"data": {}}]
+        with self.assertRaisesRegex(ValueError, "linked pull request"):
+            self.check()
+        for node in (
+            None,
+            {},
+            linked_pull(0, "OPEN"),
+            linked_pull(48, "UNKNOWN"),
+            linked_pull(48, "OPEN") | {"repository": None},
+        ):
+            with self.subTest(node=node):
+                self.graphql_responses = [closing_pulls(node)]
+                with self.assertRaisesRegex(ValueError, "linked pull request"):
+                    self.check()
+        self.graphql_responses = [closing_pulls(next_cursor="same")] * 2
         with self.assertRaisesRegex(ValueError, "linked pull request"):
             self.check()
 
@@ -229,21 +251,15 @@ class ApprovalTests(unittest.TestCase):
         self.responses["repos/owner/acme/issues/42/dependencies/blocked_by?per_page=100&page=2"] = [
             blocked_issue(101, "closed")
         ]
-        first_timeline = copy.deepcopy(EMPTY_TIMELINE)
-        first_timeline["data"]["repository"]["issue"]["timelineItems"].update(
-            nodes=[
-                {
-                    "willCloseTarget": False,
-                    "source": {"__typename": "Commit"},
-                }
-            ],
-            pageInfo={"hasNextPage": True, "endCursor": "next-page"},
-        )
+        self.responses["repos/owner/acme/issues/42"]["issue_dependencies_summary"] = {
+            "total_blocked_by": 101
+        }
         self.graphql_responses = [
-            first_timeline,
-            EMPTY_TIMELINE,
+            closing_pulls(linked_pull(48, "CLOSED"), next_cursor="next-page"),
+            closing_pulls(linked_pull(49, "OPEN")),
         ]
-        self.assertEqual(self.check()["task_type"], "implementation")
+        with self.assertRaisesRegex(ValueError, "owner/acme#49 closes this issue"):
+            self.check()
         self.assertIn(
             "repos/owner/acme/issues/42/dependencies/blocked_by?per_page=100&page=2",
             self.api_calls,
@@ -260,6 +276,7 @@ class ApprovalTests(unittest.TestCase):
                 "body": "## Goal\nFix parser crash.\n## Acceptance scenarios\nAdd regression test.\n## Non-goals\nNo schema changes.\n",
                 "labels": [{"name": "bug"}, {"name": "task"}],
                 "assignees": [],
+                "issue_dependencies_summary": {"total_blocked_by": 0},
             }
         }
         result = self.check()
@@ -319,6 +336,7 @@ class ApprovalTests(unittest.TestCase):
                 ),
                 "labels": [{"name": "task"}, {"name": "needs-spec"}],
                 "assignees": [],
+                "issue_dependencies_summary": {"total_blocked_by": 0},
             }
         }
         result = self.check()
@@ -698,6 +716,7 @@ class ApprovalTests(unittest.TestCase):
                 "body": "## Goal\nFix bug.\n",
                 "labels": [{"name": "bug"}, {"name": "task"}],
                 "assignees": [],
+                "issue_dependencies_summary": {"total_blocked_by": 0},
             }
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -776,7 +795,7 @@ class ApprovalTests(unittest.TestCase):
         self.assertIn("bare path", str(error.exception).lower())
 
     @patch.object(subprocess, "run")
-    def test_graphql_api_posts_the_timeline_query(self, run):
+    def test_graphql_api_posts_the_query(self, run):
         run.return_value = subprocess.CompletedProcess(
             args=["gh"], returncode=0, stdout='{"data": {}}', stderr=""
         )

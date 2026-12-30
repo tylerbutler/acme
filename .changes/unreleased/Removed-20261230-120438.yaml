@@ -1,0 +1,3 @@
+kind: Removed
+body: Remove the unused automatic-dispatch code and its Rust library modules (`assignment`, `claims`, `claim_store`, `coordinator`, `coordinator_event`, `dispatch` and `github_state`). The CLI and rendered files do not change.
+time: 2026-12-30T12:04:38.846861632-08:00

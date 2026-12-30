@@ -39,11 +39,13 @@ access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-The factory pins Acme v0.16.0 and delegates
+The factory pins Acme v0.17.0 and delegates
 packaging and publication to project-owned `dist-workspace.toml` and
 cargo-dist-generated `.github/workflows/release.yml`. The approved ownership
 handoff removes only `dist-workspace.toml` from Acme's managed inventory;
 `factory/external-files.json` records cargo-dist inputs and generated output.
+The factory sets `macos_builder = "zigbuild"`, so Linux runners cross-build the macOS
+archives. A PR runs only those builds and publishes nothing.
 Selecting the `cargo_dist` release module enables Acme dispatch. It does not
 control direct manual cargo-dist releases. Publication targets GitHub only:
 `Cargo.toml` retains `publish = false`, and no crates.io or tap publisher is
@@ -246,7 +248,7 @@ tasks still require their own dispatch-time verification and authorization.
 
 Keep human code merge and separate owner consent for release publication,
 credential provisioning, live target operations and automation activation.
-Automatic dispatch remains paused. [Spec 0031](specs/0031-intake-validated-bug-assignment.md)
+Automatic dispatch under specs 0010/0011 is retired. [Spec 0031](specs/0031-intake-validated-bug-assignment.md)
 proposes a separate opt-in job for new bugs from verified repository admins.
 Projects would enable that job with a separate switch.
 
@@ -377,14 +379,12 @@ The dispatch/builder split and exceptions above do not expand installed enforcem
 | Asset | Current limit and follow-up |
 | --- | --- |
 | `.github/workflows/build-cloud.md`, its compiled lock and `modules/build-cloud/assets/build-cloud.md` | Owner actor/rerun checks and a required ready label still gate assignment. Spec-merge dispatch or amendment validation would need a separate scoped workflow change and publication/activation approval; the amendment exception uses the direct route only. Do not remove or bypass the installed checks. |
-| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked documentation-only authoring eligibility. It does not check owner approval, the human merger, implementation readiness, linked task coverage, prerequisites or duplicate work. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
+| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked documentation-only authoring eligibility. The bundled copy also rejects a `blocked` label, an assignee, open "blocked by" issues, blockers that GitHub reports but does not list, and open linked pull requests that close the issue. The installed copy gains these checks only through a later released-version upgrade. Neither copy checks owner approval, the human merger, implementation readiness, linked task coverage, manual evidence, unlinked pull requests or prerequisites named only in text. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
 | `src/render/agent_sources.rs` | Agent-source validation requires the `owner-ready-for-agent` spec gate. The renderer has no switch for automatic bug assignment. |
 | `.github/workflows/intake.md` and `modules/intake/assets/intake.md` | The prompt still describes owner-only build approval. Intake remains triage-only; aligning authored and rendered prompts requires a separate workflow change and recompilation, not new assignment authority for Intake. |
 
-The declaration/receipt machinery in paused specs 0010/0011 is not a
+The retired declaration/receipt machinery in specs 0010/0011 is not a
 prerequisite for assignment at the owner's explicit direction.
-It remains an unactivated automatic-dispatch design; do not enroll tasks or
-resume its implementation as a side effect of this policy.
 
 [Proposed spec 0022](specs/0022-spec-implementation-issue-lifecycle.md) separates
 spec-authoring issues from implementation issues and defines a duplicate-safe

@@ -43,9 +43,7 @@ alongside the [manual review pilot](docs/specs/0017-pr-review-handoff.md).
 The library contract merged in #161, slice A (#116) merged in #163, and
 [ADR 0002](docs/adr/0002-modular-factory-composition.md) merged in #162. Other
 presets stay paused; target onboarding needs separate scope and approval.
-Automatic dispatch (specs 0010 and
-0011) stays paused; do not extend the coordinator, claims or claim store unless
-the owner reprioritizes dispatch. The `src/` dispatch modules stay unused.
+Automatic dispatch under specs 0010 and 0011 is retired.
 Read `factory/brief.md` and `docs/specs/0001-bootstrap.md` first.
 Read `docs/specs/0002-m1-config-contract.md` before M1 config, schema or manifest
 work. Implement only within the authorization and prerequisites below.
@@ -53,7 +51,7 @@ Architecture decisions are in `docs/adr/`.
 
 ## Repository map
 
-- `src/`: Rust binary; config, module catalog, doctor, coordinator and dispatch.
+- `src/`: Rust binary; config, module catalog, renderer and doctor.
 - `tests/`: CLI checks and bootstrap-tool tests.
 - `factory/factory.toml`: human-approved draft source of truth.
 - `.github/workflows/ci.yml`: required `CI` check.
@@ -359,8 +357,8 @@ and only for the bounded tasks that the spec defines.
 Agents must not apply the owner-only `ready-for-agent` label, impersonate the
 owner or bypass workflow checks to dispatch. Report an unavailable assignment
 route instead.
-Automatic dispatch under specs 0010/0011 remains paused. The merged-spec route
-does not use or activate that machinery. Intake keeps its
+Specs 0010/0011 are retired. The merged-spec route
+does not use that machinery. Intake keeps its
 existing triage-only authority and cannot assign work.
 [Spec 0031](docs/specs/0031-intake-validated-bug-assignment.md) proposes a
 separate job for projects that opt in to assignment of validated bugs. It
@@ -402,12 +400,14 @@ or assignment as a side effect. API, `gh` and blank-editor authors must select
 the role explicitly.
 
 The opt-in issue-management module under [spec 0023](docs/specs/0023-scheduled-issue-management.md)
-has a separate, bounded correction contract. Once separately qualified and
-activated, it may infer clear roles/categories, remove stale `needs-spec` and
-add reference comments on open issues. It does not create issues. It must preserve current explicit human choices and report ambiguity.
-Rendering installs a manual workflow and an optional schedule. Keep inference,
-scheduling and writes off without separate owner approval. This exception does not expand Intake,
-Build-cloud, dispatch or ordinary agents' issue-editing authority.
+has a separate, bounded correction contract. In a project that adopts it, it may
+infer clear roles/categories, remove stale `needs-spec` and add reference
+comments on open issues. It does not create issues. It must preserve current
+explicit human choices and report ambiguity. Adoption activates the manual
+workflow and, if the config has `schedule`, weekly runs that write repairs. No
+repository variable controls it. Adoption in this repository needs owner
+approval of the config, as for every module. This exception does not expand
+Intake, Build-cloud, dispatch or ordinary agents' issue-editing authority.
 
 For ordinary tasks, this is an authoring convention, not a machine-enforced
 assignment gate. Build-cloud and direct owner assignment remain unchanged. The `tracking`
@@ -444,7 +444,12 @@ spec PR exists, add its `Spec:` and `Spec PR:` links to the issue.
 List prerequisite issues with full links in the spec's `Prerequisites` section, and add
 them to the implementation issue as "blocked by" links. The optional
 [spec issues](README.md#spec-issues) module checks the line and adds the links after the
-merge. The spec PR closes only the authoring issue. The implementation PR closes only the
+merge. It then removes `needs-spec` from open issues that a changed spec names for
+the first time across all specs. A failed link leaves the label. Later spec edits
+do not remove a label that a person added again; remove it by hand if the amendment
+settles it. Until a project adopts this behavior, remove the label by hand.
+Removal is not approval or proof of readiness. Use `blocked` for explicit pauses.
+The spec PR closes only the authoring issue. The implementation PR closes only the
 implementation issue. If the owner rejects the spec, close its implementation issue as not
 planned.
 
@@ -465,8 +470,8 @@ It rejects duplicate or conflicting `Task type:` fields and noncanonical
 field spelling or spacing. Titles, `needs-spec` and quoted examples never
 opt in. The spec-request form supplies the required marker field.
 After a spec merges, update the issue body to replace draft references and
-stale status text and remove `needs-spec`. Opening or merging a spec PR does
-not update the issue.
+stale status text, and remove `needs-spec` if the module did not remove it.
+Opening or merging a spec PR does not update the issue body.
 
 Before assigning a task or requesting the owner's ready-label route, run
 `just check-build-approval OWNER/REPO ISSUE_NUMBER DEFAULT_BRANCH`.
@@ -475,10 +480,15 @@ any failure and repair the issue labels or references before proceeding. A pass
 confirms that `needs-spec` is absent and checks any linked spec file and
 optional spec-PR evidence, or verifies explicit documentation-only authoring
 eligibility. Authoring evidence does not claim a spec merge.
-It does not verify human authorization,
-implementation readiness, task coverage or prerequisites, and does not dispatch
-a builder. Verify those conditions under "Build authorization" even when no
-spec or `Spec PR` line is linked. For an approved amendment, separately
+The bundled helper also fails for a `blocked` label, an assignee, an open
+"blocked by" issue, or an open linked pull request that closes the issue. It
+fails when GitHub reports blockers that it does not list. The installed copy
+gains these checks only through a later released-version upgrade; until then,
+check them manually.
+It does not verify human authorization, implementation readiness, task
+coverage, manual evidence, unlinked pull requests or prerequisites named only
+in text, and does not dispatch a builder. Verify those conditions under
+"Build authorization" even when no spec or `Spec PR` line is linked. For an approved amendment, separately
 verify the owner's approval and compare the work with the accepted delta;
 preflight success alone does not authorize it.
 

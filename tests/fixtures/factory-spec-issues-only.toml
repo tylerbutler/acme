@@ -1,0 +1,7 @@
+[acme]
+schema_version = 2
+version = "0.14.0"
+repository = "example/spec-only"
+
+[acme.modules.spec_issues]
+enabled = true

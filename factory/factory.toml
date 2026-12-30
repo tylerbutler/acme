@@ -1,7 +1,7 @@
 # Approved acme settings in the shared factory document.
 [acme]
 schema_version = 2
-version = "0.16.0"
+version = "0.17.0"
 repository = "tylerbutler/acme"
 
 [acme.modules.toolchain]
@@ -69,3 +69,7 @@ pr_title_template = "chore: release acme {version}"
 [acme.modules.release]
 enabled = true
 implementation = "cargo_dist"
+
+[acme.modules.release.cargo_dist]
+# Build the macOS archives on Linux.
+macos_builder = "zigbuild"

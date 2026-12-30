@@ -153,7 +153,7 @@ independent, and Merge consumes CI's declared checks.
 | Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). Trellis generates its own workflows; Acme owns none ([spec 0032](docs/specs/0032-trellis-release-execution.md)). |
 | Release execution | Optional `release`: `"cargo_dist"`, `"rust_coordinated"` or `"trellis"` | Acme handoff/check/status workflows and `.github/acme/release.py`. Native publishers own their outputs. Cargo-dist uses the fixed `release` label and validated human-merged handoff; other variants retain their options and qualification boundaries. |
 
-Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. Unsupported module stubs are absent; automatic dispatch remains paused. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
+Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. Unsupported module stubs are absent; automatic dispatch under specs 0010/0011 is retired. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
 
 Identical label definitions coalesce; conflicts fail before writes. There is no
 selectable labels module. Omitted forms are disabled. Set
@@ -202,8 +202,14 @@ The installed workflow reads `AGENTS.md` and `docs/specs/` from the default
 branch. Manual runs default to preview, and can select a label to assess only the open
 issues that have it. If the open issues do not fit in one prompt, the report lists the
 issues that the run did not assess and the run is `incomplete`. Preview makes no issue writes but
-uses paid inference. The owner must approve each [operational gate](docs/specs/0023-scheduled-issue-management.md#workflow-installation-and-qualification-193)
-before use. The Rust CLI never runs Copilot.
+uses paid inference.
+
+Adoption activates the module; no repository variables are required. Manual runs write
+repairs only if you select `apply`. **If you set `schedule`, each scheduled run writes
+repairs.** To review results first, omit `schedule` and start manual previews. Runs that
+write need an `ACME_ISSUE_JOURNAL_KEY` secret: a unique random value of at least 32 bytes.
+To stop the module, disable its workflow in GitHub, or set `enabled = false` and sync.
+The Rust CLI never runs Copilot.
 
 ### Spec issues
 

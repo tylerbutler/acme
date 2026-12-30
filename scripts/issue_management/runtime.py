@@ -97,14 +97,12 @@ def gate(stage):
         env["GITHUB_REPOSITORY"] != REPOSITORY or not SETTINGS["report_issue"]
         or not ref.startswith("refs/heads/")
         or env["GITHUB_WORKFLOW_REF"] != f"{REPOSITORY}/{WORKFLOW}@{ref}"
-        or env.get("INFERENCE_ENABLED") != "true"
         or event not in ("workflow_dispatch", "schedule")
-        or event == "schedule" and (not SETTINGS["schedule"] or env.get("SCHEDULE_ENABLED") != "true")
+        or event == "schedule" and not SETTINGS["schedule"]
         or env["APPLY"] not in ("true", "false")
-        or env["APPLY"] == "true" and env.get("WRITES_ENABLED") != "true"
         or stage in ("apply", "preview") and (stage == "apply") != (env["APPLY"] == "true")
     ):
-        raise ValueError("Workflow repository, event, ref or activation gates do not match")
+        raise ValueError("Workflow repository, event, ref or apply mode do not match")
     return {
         "repository": REPOSITORY, "repository_id": int(env["GITHUB_REPOSITORY_ID"]),
         "run_id": str(int(env["GITHUB_RUN_ID"])), "attempt": int(env["GITHUB_RUN_ATTEMPT"]),
