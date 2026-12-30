@@ -183,6 +183,20 @@ for manual runs only. Review the `acme render` output before adoption.
 `acme sync --check` and read-only `acme doctor` detect local drift. Disabling
 the module removes its unchanged managed files on the next sync.
 
+The assessment step reads its Copilot token from the `ACME_ISSUE_COPILOT_TOKEN`
+repository secret. To use another secret, name it (never its value):
+
+```toml
+inference_token_secret = "GH_PAT"
+```
+
+Use a dedicated token that has only Copilot access if you can. It limits the damage if
+the pinned CLI or its tool limits fail while it reads untrusted issue text. A shared
+token can have wider access, such as permission to assign builders. The setting cannot
+name `ACME_ISSUE_JOURNAL_KEY`. Read-only `acme doctor` checks that the selected
+repository secret exists, but not what the token can do. It reports `UNVERIFIED` if it
+cannot read the secret names.
+
 The installed workflow reads `AGENTS.md` and `docs/specs/` from the default
 branch. Manual runs default to preview, and can select a label to assess only the open
 issues that have it. If the open issues do not fit in one prompt, the report lists the

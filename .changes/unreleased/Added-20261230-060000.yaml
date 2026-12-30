@@ -1,0 +1,3 @@
+kind: Added
+body: Set `inference_token_secret` in `[acme.modules.issue_management]` to select the repository secret for the assessment step. The default is still `ACME_ISSUE_COPILOT_TOKEN`. Read-only `acme doctor` now checks that the selected secret exists.
+time: 2026-12-30T06:00:00.000000000Z
