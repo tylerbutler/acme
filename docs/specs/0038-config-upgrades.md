@@ -82,7 +82,8 @@ Compare versions by SemVer precedence. To upgrade, sync:
 1. Applies the records in memory and sets `acme.version` to the binary's version.
 2. Validates the result. If it is invalid and no `ask` is open, sync fails and writes nothing:
    either the old config was already invalid, or a record is missing.
-3. Writes the config file, and prints each change and notice.
+3. Writes the config file, and prints each change and notice. If there are notices, it also
+   tells the user to copy them into the PR description, because the diff does not show them.
 4. If an `ask` is open, lists each missing setting with its message, and exits with a failure.
    It does not change generated files, native pins or ownership records.
 5. Otherwise, continues with a normal sync.
@@ -103,6 +104,7 @@ Upgrading factory/factory.toml from 0.14.0 to 0.18.0
   removed  modules.issue_management.coverage
   notice   Scheduled issue-management runs now write repairs. Remove `schedule` to
            keep manual runs only.
+Copy the notices into the PR description. The diff does not show them.
 ```
 
 `acme sync --check` prints the same report, writes nothing and fails if an upgrade is pending.
@@ -148,7 +150,8 @@ change that is missing here.
 ## Acceptance scenarios
 
 1. A valid 0.14.0 config that uses `coverage`, `ubuntu-22.04` and `schedule` upgrades in one
-   sync. The new config validates, unrelated bytes are the same, and the notice is printed.
+   sync. The new config validates, unrelated bytes are the same, and the notice is printed
+   with the reminder to copy it into the PR description.
    A second sync is clean.
 2. With a test record that has an open `ask`, sync writes the config, names the setting, changes
    no other file and fails. After the setting is added, sync completes.
