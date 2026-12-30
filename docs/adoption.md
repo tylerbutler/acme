@@ -513,9 +513,12 @@ The owner must approve live runs and check coexistence with the publisher.
 See the [release-intent contract](specs/0026-release-intent-module.md)
 for configuration and workflow permission details.
 
-## Manage individual TOML settings
+## Manage individual TOML, JSON, and JSONC settings
 
-Use `[[acme.settings]]` for additional keys in existing project files:
+Use `[[acme.settings]]` for additional keys in existing project files. Acme
+uses strict JSON for `.json` files, JSONC for `.jsonc` files, and TOML for
+`.toml` files. Set `format = "jsonc"` to use JSONC syntax in a `.json` file.
+Do not use different formats for claims in the same file.
 
 ```toml
 [[acme.settings]]
@@ -529,11 +532,26 @@ file = "Cargo.toml"
 key = "package.publish"
 mode = "verify"
 value = false
+
+[[acme.settings]]
+file = "settings.json"
+key = "editor.formatOnSave"
+mode = "managed"
+value = true
+
+[[acme.settings]]
+file = "legacy-settings.json"
+key = "editor.formatOnSave"
+format = "jsonc"
+mode = "managed"
+value = true
 ```
 
 Preview with `acme sync --check`. `init` and `sync` replace local edits to
-managed values, add guidance comments and record the claims in format 2 of
-`factory/managed-files.json`. A table value owns the entire subtree. Do not
+managed values and record the claims in format 2 of `factory/managed-files.json`.
+TOML and JSONC claims use guidance comments. Strict JSON does not use markers
+because JSON does not allow comments. Acme preserves unrelated bytes when it
+edits JSON and JSONC files. A table value owns the entire subtree. Do not
 overlap another claim or a managed file. Removing a claim leaves its value
 in place. Verify-only mismatches fail checks and commands but do not block
 other managed writes. `doctor` reports drift; `doctor --fix` never edits
