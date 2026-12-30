@@ -1,5 +1,8 @@
 # Exact external tool dependencies for built-in modules
 
+**Changie workflows:** [spec 0036](0036-simpler-changie-release-intent.md) replaces the
+trusted-workflow version check below for Changie.
+
 ## Schema 2 amendment
 
 For the owner-approved [#374](https://github.com/tylerbutler/acme/issues/374)

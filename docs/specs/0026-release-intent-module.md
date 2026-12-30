@@ -3,6 +3,9 @@
 **Trellis:** [spec 0032](0032-trellis-release-execution.md) replaces every
 Trellis requirement below. Only the Changie requirements still apply.
 
+**Changie workflows:** [spec 0036](0036-simpler-changie-release-intent.md) replaces the
+conflicting workflow, version-check and tool-provisioning requirements below.
+
 ## Schema 2 amendment
 
 For the owner-approved [#374](https://github.com/tylerbutler/acme/issues/374)
