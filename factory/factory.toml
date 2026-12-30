@@ -1,7 +1,7 @@
 # Approved acme settings in the shared factory document.
 [acme]
 schema_version = 2
-version = "0.14.0"
+version = "0.16.0"
 repository = "tylerbutler/acme"
 
 [acme.modules.toolchain]
@@ -11,6 +11,9 @@ implementation = "mise"
 [acme.modules.issue_forms]
 enabled = true
 blank_issues_enabled = false
+
+[acme.modules.spec_issues]
+enabled = true
 
 [acme.modules.intake]
 enabled = true
