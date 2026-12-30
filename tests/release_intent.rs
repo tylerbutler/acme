@@ -324,7 +324,7 @@ fn workflow_steps(workflow: &str, job: &str) -> Vec<Value> {
 
 #[test]
 fn release_intent_accepts_changie_with_each_supported_runner() {
-    for runner in ["ubuntu-26.04", "ubuntu-24.04", "ubuntu-22.04"] {
+    for runner in ["ubuntu-26.04", "ubuntu-24.04"] {
         let input = changie_config(true, runner);
         assert_schema_matches_parser(&input);
         let config =
@@ -332,6 +332,14 @@ fn release_intent_accepts_changie_with_each_supported_runner() {
         let serialized = serde_json::to_value(config).unwrap();
         assert_eq!(serialized["modules"]["release_intent"]["runs_on"], runner);
     }
+}
+
+#[test]
+fn release_intent_rejects_the_retired_ubuntu_2204_runner() {
+    let input = changie_config(true, "ubuntu-22.04");
+    let error = FactoryConfig::from_toml(&input).unwrap_err().to_string();
+    assert!(error.contains("ubuntu-22.04"), "{error}");
+    assert_schema_matches_parser(&input);
 }
 
 #[test]

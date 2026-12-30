@@ -1288,7 +1288,6 @@ fn release_intent_substitutions(
     let runs_on = match runs_on {
         crate::config::ReleaseRunner::Ubuntu2604 => "ubuntu-26.04",
         crate::config::ReleaseRunner::Ubuntu2404 => "ubuntu-24.04",
-        crate::config::ReleaseRunner::Ubuntu2204 => "ubuntu-22.04",
     };
     Ok(vec![
         ("RUNS_ON", yaml_scalar(runs_on)),
