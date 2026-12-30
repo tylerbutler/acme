@@ -15,11 +15,11 @@
         ".cargo/config.toml": null,
         "Cargo.lock": "4c43f9ce2cb3e1eb8c697dd076b4bfc8c78cfb2515cbdffb74ebce07803c9e80",
         "Cargo.toml": "d263876958ecc80e51400f57e18fd327f743ef7f78555a6c45568790225162c2",
-        "dist-workspace.toml": "46b2769a513de53115541d84b031c2f06c000c370489093b7dcb6c7a5d624ac0",
+        "dist-workspace.toml": "0b162869e9d29d4fe4a00b0b3e0167cb33576e01bfd32ec51bd81f34f77919a4",
         "rust-toolchain.toml": "76d8136bdb3fe6fcbb84adb7776de07b90e1063951f1a29592d44ef470707db8"
       },
       "outputs": {
-        ".github/workflows/release.yml": "dc863be94781b71ce7b048a5be6bec55b90adc17d692bc9948bf04eddb5e0815"
+        ".github/workflows/release.yml": "98592c4bd95228e1d7babc0080de6762b7be96502076f36f5f7562f9f163f0f0"
       }
     }
   ]

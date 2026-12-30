@@ -62,7 +62,3 @@ pr_title_template = "chore: release acme {version}"
 [acme.modules.release]
 enabled = true
 implementation = "cargo_dist"
-
-[acme.modules.release.cargo_dist]
-# Build the macOS archives on Linux.
-macos_builder = "zigbuild"
