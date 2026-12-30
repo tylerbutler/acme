@@ -62,7 +62,7 @@ The following settings are author proposals, not owner decisions:
 | Placement | One managed workflow per opted-in repository with a read-only reasoning job and a bounded write executor |
 | Cadence | Weekly; owner selects the day/time before activation. Manual checks use the same scope and limits. |
 | Reporting | Actions summary and retained run artifact, plus changed findings in one owner-designated open `tracking` issue |
-| Bounds | Ten minutes, 500 read requests, 2,000 open issues, 200 specs, 5,000 all-state issue records, 20 mutation requests and three new coverage trackers per run |
+| Bounds | Thirty minutes, 500 read requests, 8 MB of stored evidence, 2,000 open issues, 200 specs, 5,000 all-state issue records, 20 mutation requests and three new coverage trackers per run |
 | Credential separation | Repository `GITHUB_TOKEN` for the write executor; separately approved inference access for the reasoning job, subject to runtime capability checks |
 
 The standing 5000-AI-credit cap applies to the main agent run. Count failed
@@ -109,6 +109,76 @@ PRs to assess identity, duplicate candidates and delivery.
 Record pagination boundaries and observed issue revisions. GitHub provides no
 atomic repository snapshot. Follow same-repository references only; report an
 external prerequisite without fetching or changing its repository.
+
+### Evidence files and lookup
+
+*Amendment for [#413](https://github.com/tylerbutler/acme/issues/413). Merging it
+authorizes that one task.*
+
+A capture of Acme's evidence is too large for one prompt. Capture it once, save it
+to local files, and let the model open the files that it needs.
+
+**Capture**
+
+- Read all issue comments through the repository-wide comments endpoint, not with
+  one request for each issue.
+- Keep only the fields that the assessment, executor and reports use. Count the
+  stored evidence against the byte limit, not the raw API responses. Keep a separate
+  size limit for each response.
+- Capture the full text and comments of open and closed issues, and every spec.
+- Capture the files and diffs of PRs that a spec or an open issue references. For
+  other PRs, keep the metadata that the issue list already returns.
+- If a limit is reached, report `incomplete` and do not run the model.
+
+**Prompt**
+
+The prompt contains the task, the trusted instructions, the full text of open issues
+and an index of all other evidence. The index gives each closed issue's title, state,
+labels and links, each spec's path, each PR's title, state and changed file names, and
+the evidence file for each item. Measure the prompt before inference. Stop if it is
+larger than a fixed limit that leaves room for lookups and the response.
+
+**Lookup**
+
+- Write the evidence as plain files in a new directory that contains nothing else.
+  Use generated file names, not names from issue or PR text.
+- Run the pinned CLI in that directory with only its `view`, `grep` and `glob`
+  tools. Deny file access outside the directory, including the temporary directory.
+  Provide no shell, write, network, MCP or agent tools, and no live GitHub access.
+- Make the files read-only and check their digests after the model exits. A change
+  fails the run.
+- Use the CLI's `long_context` tier. Automatic compaction of the conversation can
+  lose exact wording, so quotes are still checked against the captured bytes.
+
+Evidence text stays untrusted when the model opens it. A lookup adds no authority and
+cannot change which files, tools or targets are available.
+
+**Assessment**
+
+- Assess every open issue. Use closed issues as evidence and as coverage candidates;
+  do not require a separate assessment for each one.
+- Before the model proposes a new tracker, it must review every open issue, and every
+  closed issue that names the spec. The validator computes that list from the capture.
+- A quote must match the captured file. A completion claim of `partial`,
+  `implemented`, `pending-release` or `pending-adoption` must cite a captured PR.
+- If the model did not open the evidence for a claim, or the capture does not contain
+  it, the result is `unverified` or `unknown`, never absence.
+
+**Offline checks**
+
+1. A fixture at least as large as Acme's repository completes the capture within the
+   limits. Fixtures at each limit, and one above it, show the stop before inference.
+2. A stub CLI confirms the exact tool, directory and context arguments. Paths outside
+   the evidence directory are not offered.
+3. Changed evidence files, wrong quotes, missing candidates and unsupported completion
+   claims fail validation.
+4. Hostile issue text and file names cannot change the arguments or evidence paths.
+5. The write rules, freshness checks and journal behavior do not change.
+
+Offline checks do not prove that the CLI enforces its tool and path limits. Confirm
+that in the first reviewed preview run, before writes are turned on.
+
+### Decision evidence
 
 For each decision, retain source URLs/revisions, the relevant requirement or
 issue text, the reasoning, counterevidence and the proposed action. Distinguish
