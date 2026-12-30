@@ -5,6 +5,8 @@ and replaces schema 1.**
 
 ## Schema 2 amendment
 
+Implementation issue: https://github.com/tylerbutler/acme/issues/374
+
 The owner approved this concrete amendment and its bounded implementation for
 [#374](https://github.com/tylerbutler/acme/issues/374) in a direct CLI
 plan-approval interaction, against default-branch revision
