@@ -444,7 +444,12 @@ spec PR exists, add its `Spec:` and `Spec PR:` links to the issue.
 List prerequisite issues with full links in the spec's `Prerequisites` section, and add
 them to the implementation issue as "blocked by" links. The optional
 [spec issues](README.md#spec-issues) module checks the line and adds the links after the
-merge. The spec PR closes only the authoring issue. The implementation PR closes only the
+merge. It then removes `needs-spec` from open issues that a changed spec names for
+the first time across all specs. A failed link leaves the label. Later spec edits
+do not remove a label that a person added again; remove it by hand if the amendment
+settles it. Until a project adopts this behavior, remove the label by hand.
+Removal is not approval or proof of readiness. Use `blocked` for explicit pauses.
+The spec PR closes only the authoring issue. The implementation PR closes only the
 implementation issue. If the owner rejects the spec, close its implementation issue as not
 planned.
 
@@ -465,8 +470,8 @@ It rejects duplicate or conflicting `Task type:` fields and noncanonical
 field spelling or spacing. Titles, `needs-spec` and quoted examples never
 opt in. The spec-request form supplies the required marker field.
 After a spec merges, update the issue body to replace draft references and
-stale status text and remove `needs-spec`. Opening or merging a spec PR does
-not update the issue.
+stale status text, and remove `needs-spec` if the module did not remove it.
+Opening or merging a spec PR does not update the issue body.
 
 Before assigning a task or requesting the owner's ready-label route, run
 `just check-build-approval OWNER/REPO ISSUE_NUMBER DEFAULT_BRANCH`.
