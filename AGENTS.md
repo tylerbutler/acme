@@ -187,16 +187,30 @@ scope needs no further owner approval. Issues track that work. Any agent may
 open those issues and start them through the merged-spec route under
 "Build routes". Before opening an issue, check that no open issue already
 covers that task. Each issue names the spec section or phase that it
-implements. A spec that states it does not authorize implementation
-authorizes nothing. A spec that does not define bounded tasks authorizes none;
-report it instead. Prerequisites that the spec states still apply. When the
+implements. A spec that does not define bounded tasks authorizes none;
+report it instead. Superseded or historical sections authorize nothing.
+Prerequisites that the spec states still apply. When the
 spec orders its phases, start a later phase only after each earlier phase's
 implementation PR is human-merged. Trackers do not gain approval from a merged
 spec.
 
-This rule covers spec 0033 and later specs. Specs 0001 through 0032 keep the
-status that their text gives them. A later human-merged amendment can bring an
-older spec under this rule by saying so.
+This rule covers spec 0033 and later specs, and every spec amendment merged
+on or after 2026-12-29, whatever the number of the spec it amends. Such an
+amendment authorizes its own bounded tasks, not the rest of an older spec.
+Otherwise, specs 0001 through 0032 keep the status that their text gives them.
+
+When you draft a spec or amendment, never write that it, or merging it, does
+not authorize implementation, in the document or in its PR description. Do not
+require separate owner approval to start its tasks. Do not copy such text from
+older specs. If the work is not ready to build, do not present the spec for
+merge: keep its PR in draft and list the open decisions. State real
+prerequisites and phase order as usual. You can state that a spec does not
+cover the separate operations listed under "Build authorization", such as
+release publication or live adoption.
+
+If a covered spec still says that it does not authorize implementation, that
+statement has no effect. The merge is the approval. Report the text so that it
+can be removed.
 
 ### Dispatch-time verification
 
@@ -327,10 +341,8 @@ issue.
    issue covered by a human-merged spec under "Merged specs". The merge is the
    approval; no owner trigger is needed. Before it starts, the agent runs
    `just check-build-approval` and verifies that:
-   - the spec is 0033 or later, or a human-merged amendment brings it under
-     "Merged specs";
-   - the spec is on the default branch with no statement that it does not
-     authorize implementation;
+   - "Merged specs" covers the spec or the amendment that defines the task;
+   - the spec or amendment is on the default branch;
    - the issue is inside the spec's bounded tasks;
    - prerequisites are met, and each earlier phase's implementation PR is
      human-merged when the spec orders its phases;

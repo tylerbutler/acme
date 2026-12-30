@@ -35,9 +35,10 @@ paid inference. Build-cloud still requires an owner-applied ready label.
 [Spec 0031](../docs/specs/0031-intake-validated-bug-assignment.md) proposes
 opt-in assignment of Intake-validated bugs.
 Follow [build authorization](../AGENTS.md#build-authorization). Human merge of
-spec 0033 or a later spec authorizes the bounded implementation tasks that the
-spec defines ([merged specs](../AGENTS.md#merged-specs)). Research/design-only
-documents and roadmaps must state that they do not authorize implementation.
+a spec or spec amendment authorizes the bounded implementation tasks that it
+defines ([merged specs](../AGENTS.md#merged-specs)). Specs must not disclaim
+that authorization. Research documents and roadmaps outside `docs/specs/`
+define no bounded tasks and authorize none.
 Historical documentation merges do not gain retroactive build authorization.
 
 The M0 scope deferred the CLI, a second template, holdout, local builds,

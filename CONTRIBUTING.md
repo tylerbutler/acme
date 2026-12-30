@@ -116,8 +116,8 @@ Do not enable an agent workflow or create a secret as part of an unrelated PR.
 The repository owner approves a build by adding `ready-for-agent`, which runs
 the gated Build-cloud workflow, or by assigning Copilot to the issue directly.
 Direct assignment skips the workflow's spec check. Human
-merge of spec 0033 or a later spec also authorizes the bounded tasks that the
-spec defines; any agent may then start a covered `task` issue through the
+merge of a spec or spec amendment also authorizes the bounded tasks that it
+defines, as [merged specs](AGENTS.md#merged-specs) describes; any agent may then start a covered `task` issue through the
 merged-spec route. Each route approves a build, not a merge. See
 [Build routes](AGENTS.md#build-routes).
 
