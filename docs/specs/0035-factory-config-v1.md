@@ -212,7 +212,7 @@ comments or foreign data.
 | `[acme.toolchain.acme]` | All projects. Require `bootstrap` and `version`. Outside bootstrap, the concrete binary version must match before writes. `init` still forbids bootstrap. `[acme.bootstrap]` is unrelated history. |
 | `[acme.risk]` | All projects, including non-agent changes to managed files. Preserve all five fields and human-merge and never-agent boundaries. This does not implement path-author enforcement. |
 | `[acme.budget]` | Required if Intake or Build-cloud is enabled, including staged workflows. Otherwise optional. A present table must be complete. For active consumers require `enforce_monthly = false`, `enforce_ai_credits = true`, a positive `max_ai_credits_per_run` and `reason`. Preserve each project's approved limit. No implicit allowance or new spending authority. |
-| `gh-aw` | Each consuming agent manifest declares `gh-aw = "=1.4.8"` under `[dependencies]`. No factory field or native mise claim. Neither release intent nor issue management consumes this compiler or an AI budget. |
+| `gh-aw` | Each consuming agent manifest declares `gh-aw = "=1.4.8"` under `[dependencies]`. No factory field or native mise claim. Issue management declares this compiler, but has fixed credit limits and no `[acme.budget]` requirement ([spec 0023](0023-scheduled-issue-management.md#amendment-run-the-assessment-with-gh-aw)). Release intent consumes neither. |
 | Release tools and App credentials | Selected release integrations retain their manifest pins, trusted-base and native-file checks, and credential-name requirements even with no agents. No inference token substitutes for an App credential. |
 
 ### Example A: no agents

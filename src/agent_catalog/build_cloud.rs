@@ -10,13 +10,13 @@ pub(super) fn settings(config: &FactoryConfig) -> Option<AgentSettings<'_>> {
         .build_cloud
         .active()
         .map(|build| AgentSettings {
-            engine: &build.engine,
             extra_secrets: vec![("assignment", &build.assignment_token_secret)],
             extra_models: vec![AgentModel {
                 role: "builder",
                 configured: &build.builder_model,
                 runtime_selection: builder_selection,
             }],
+            ..AgentSettings::from_engine(&build.engine)
         })
 }
 

@@ -1,4 +1,4 @@
-"""Run the installed workflow stages with fake GitHub and Copilot transports."""
+"""Run the workflow stages with a fake GitHub transport and a fake agent."""
 
 import base64
 import copy
@@ -9,44 +9,32 @@ import importlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
-import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
-WORKFLOW = ".github/workflows/issue-management.yml"
+WORKFLOW = ".github/workflows/issue-management.lock.yml"
+PREVIOUS_WORKFLOW = ".github/workflows/issue-management.yml"
 SPEC = "docs/specs/demo.md"
 
 
 def install(test, repository, report):
+    """Copy the bundled tools and bind them to a repository, as the renderer does."""
     directory = tempfile.TemporaryDirectory()
     test.addCleanup(directory.cleanup)
     root = Path(directory.name)
-    source = (ROOT / "tests/fixtures/factory-no-release.toml").read_text()
-    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
-    source = re.sub(r'version = ".*"', f'version = "{version}"', source)
-    for module in ("intake", "build_cloud", "ci", "merge"):
-        source = source.replace(f"[acme.modules.{module}]\nenabled = true",
-                                f"[acme.modules.{module}]\nenabled = false")
-    source = source.replace("tylerbutler/acme", repository).replace('needs = ["triaged-issue"]', "needs = []")
-    source += f"""
-[acme.modules.issue_management]
-enabled = true
-report_issue = {report}
-schedule = {{day=1,hour=7,minute=30}}
-"""
-    (root / "factory.toml").write_text(source)
-    subprocess.run([str(ROOT / "target/debug/acme"), "render", "--config", "factory.toml",
-                    "--output", "out"], cwd=root, check=True)
-    if shutil.which("actionlint"):
-        subprocess.run(["actionlint", str(root / "out" / WORKFLOW)], check=True)
+    tools = root / "out/.github/acme"
+    shutil.copytree(ROOT / "scripts/issue_management", tools / "issue_management",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    (tools / "issue_management/settings.json").write_text(json.dumps({
+        "repository": repository, "instructions": ["AGENTS.md"], "report_issue": report,
+        "schedule": {"day": 1, "hour": 7, "minute": 30},
+    }))
     sys.path.insert(0, str(root / "out/.github/acme"))
     previous = {k: sys.modules.pop(k) for k in list(sys.modules) if k.split(".")[0] == "issue_management"}
 
@@ -62,13 +50,8 @@ schedule = {{day=1,hour=7,minute=30}}
 
 
 class WorkflowTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        subprocess.run(["cargo", "build", "--quiet", "--locked", "--bin", "acme"], cwd=ROOT, check=True)
-
     def setup_repo(self, repo="other/project", report=42):
         root, self.runtime = install(self, repo, report)
-        self.marker = importlib.import_module("issue_management.evidence").OPEN_ISSUES
         self.repo, self.report = repo, report
         self.output = root / "issue-management"
         self.env = {
@@ -78,7 +61,7 @@ class WorkflowTests(unittest.TestCase):
             "GITHUB_ACTOR": "owner", "GITHUB_TRIGGERING_ACTOR": "owner", "RUNNER_TEMP": str(root),
             "GITHUB_STEP_SUMMARY": str(root / "summary"),
             "ACME_ISSUE_JOURNAL_KEY": "fake" * 10,
-            "GH_TOKEN": "fake-read-or-write", "COPILOT_GITHUB_TOKEN": "fake-inference",
+            "GH_TOKEN": "fake-read-or-write",
         }
         self.issues = {
             n: {"number": n, "updated_at": "v1", "labels": [{"name": role}], "state": "open",
@@ -92,9 +75,14 @@ class WorkflowTests(unittest.TestCase):
         self.model = "gpt-6-luna"
         self.permission = "admin"
         self.finding_subject = 3
-        self.quote = None
-        self.tamper = False
-        self.command = None
+        self.quotes = {}
+        self.edit = lambda result: None
+        self.submit = lambda text: [text]
+        self.between = lambda bundle: None
+        self.evidence = None
+        self.submitted = None
+        self.exits = {}
+        self.previous_runs = {}
         self.extra_reads = 0
 
     def request(self, method, endpoint, payload, timeout):
@@ -111,6 +99,8 @@ class WorkflowTests(unittest.TestCase):
                     "head_branch": "main", "event": self.env["GITHUB_EVENT_NAME"],
                     "repository": {"id": 123}, "actor": {"login": "owner"},
                     "triggering_actor": {"login": "owner"}, "run_attempt": 1}, None
+        if path.startswith("/actions/runs/"):
+            return self.previous_runs[int(path.split("/")[-1])], None
         if path == "/collaborators/owner/permission":
             return {"permission": self.permission, "role_name": self.permission}, None
         if path == "/commits/main":
@@ -154,36 +144,24 @@ class WorkflowTests(unittest.TestCase):
             issue["updated_at"] += "+"
         return copy.deepcopy(issue), None
 
-    def copilot(self, command, **kwargs):
-        self.assertNotIn("GH_TOKEN", kwargs["env"])
-        self.assertNotIn("ACME_ISSUE_JOURNAL_KEY", kwargs["env"])
-        self.assertEqual(command[command.index("--model") + 1], "gpt-6-luna")
-        self.assertEqual(command[command.index("--max-ai-credits") + 1], "5000")
-        usage = Path(command[command.index("--usage-output-file") + 1])
-        usage.write_text(json.dumps({"modelMetrics": {self.model: {"requests": {"count": 1}}},
-                                     "totalNanoAiu": 123}))
-        self.command = command, kwargs
-        directory = Path(kwargs["cwd"])
-        self.evidence = {item.name: item.read_text() for item in directory.iterdir()}
-        self.home = Path(kwargs["env"]["HOME"])
-        self.assertFalse(self.home.is_relative_to(directory) or usage.is_relative_to(directory))
-        if self.tamper:
-            directory.chmod(0o700)
-            (directory / "issue-1.md").chmod(0o600)
-            (directory / "issue-1.md").write_text("changed")
-        task, data = kwargs["input"].decode().split(self.marker, 1)
-        self.assertIn(self.repo, task)
-        inventory = json.loads((self.output / "inventory.json").read_text())
-        self.assertIn(inventory["digest"], task)
+    def agent(self, root):
+        """Read the evidence files and write the artifact that gh-aw uploads."""
+        self.evidence = {item.name: item.read_text() for item in (root / "evidence").iterdir()}
+        task = self.evidence["assess.md"]
+        values = dict(line.split(": ", 1) for line in task.splitlines() if ": " in line and line[0] != "{")
+        self.assertEqual(values["Repository"], self.repo)
         rows = []
-        for item in map(json.loads, data.splitlines()):
+        for line in task.split("Open issues to assess:\n", 1)[1].splitlines():
+            header, body = self.evidence[line.removeprefix("- ")].split("\n\n", 1)
+            item = json.loads(header.removeprefix(values["Item marker"] + " "))
             n = item["number"]
             rows.append({
                 "number": n, "role": "task" if n == 2 else "tracking",
                 "category": "bug" if n == 2 else "none", "specification": "not-required",
                 "human_decision": "none", "rationale": "Issue scope", "counterevidence": [],
                 "evidence": [{"url": item["url"], "revision": item["revision"], "kind": "fact",
-                              "quote": self.quote or item["body"], "explanation": "Captured goal"}],
+                              "quote": self.quotes.get(n, body.split("\n")[0][:80]),
+                              "explanation": "Captured goal"}],
             })
         assessed = {row["number"] for row in rows}
         operations = [op for op in (
@@ -192,29 +170,54 @@ class WorkflowTests(unittest.TestCase):
         ) if op["issue"] in assessed]
         findings = [{"key": f"issue:{self.finding_subject}", "resolved": False,
                      "content": "Verify crash reproduction."}] if self.finding_subject in assessed else []
-        proposal = {"repository": self.repo, "policy_revision": SHA,
-                    "operations": operations, "findings": findings}
-        result = {"repository": self.repo, "inventory_digest": inventory["digest"], "policy_revision": SHA,
-                  "proposal": proposal, "issues": rows}
-        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(result).encode())
+        result = {
+            "repository": self.repo, "inventory_digest": values["Inventory digest"],
+            "policy_revision": values["Policy revision"], "issues": rows,
+            "proposal": {"repository": self.repo, "policy_revision": SHA,
+                         "operations": operations, "findings": findings},
+        }
+        self.edit(result)
+        artifact = root / "agent"
+        artifact.mkdir(exist_ok=True)
+        texts = self.submit(json.dumps(result))
+        self.submitted = "".join(
+            json.dumps({"type": "submit_assessment", "assessment": text}) + "\n" for text in texts
+        ).encode()
+        (artifact / "safeoutputs.jsonl").write_bytes(self.submitted)
+        # gh-aw changes text in this file, for example mentions and links.
+        (artifact / "agent_output.json").write_text(json.dumps({
+            "items": [{"type": "submit_assessment", "assessment": "changed"} for _ in texts], "errors": [],
+        }))
+        (artifact / "agent_usage.json").write_text(json.dumps({"primary_model": self.model, "ai_credits": 12.5}))
 
     def stages(self, apply=True):
         self.env["APPLY"] = "true" if apply else "false"
+        self.exits = {}
         report = self.output / "report.json"
-        with patch.object(self.runtime, "request", self.request), \
-                patch.object(subprocess, "run", self.copilot), tempfile.TemporaryDirectory() as writer:
-            for stage in ("capture", "assess", "apply" if apply else "preview"):
+        outputs = {}
+        with patch.object(self.runtime, "request", self.request), tempfile.TemporaryDirectory() as writer:
+            for stage in ("capture", "check", "apply") if apply else ("capture", "check"):
                 env = self.env.copy()
+                output = Path(env["RUNNER_TEMP"]) / f"{stage}-output"
+                output.write_text("")
+                env["GITHUB_OUTPUT"] = str(output)
                 if stage == "apply":
                     env["RUNNER_TEMP"] = writer
                     bundle = shutil.copytree(self.output, Path(writer) / "issue-management")
+                    self.between(bundle)
                     report = bundle / "report.json"
+                    env["CHECK_DIGEST"] = outputs["check"]
                 else:
                     del env["ACME_ISSUE_JOURNAL_KEY"]
-                del env["GH_TOKEN" if stage == "assess" else "COPILOT_GITHUB_TOKEN"]
+                if stage != "capture":
+                    env["CAPTURE_DIGEST"] = outputs["capture"]
+                if stage == "check":
+                    self.agent(Path(env["RUNNER_TEMP"]))
                 with patch.dict(os.environ, env, clear=True):
-                    if self.runtime.run(stage):
-                        break
+                    self.exits[stage] = self.runtime.run(stage)
+                outputs[stage] = output.read_text().removeprefix("digest=").strip()
+                if self.exits[stage]:
+                    break
             return json.loads(report.read_text())
 
     def test_two_installations_preview_apply_and_replay(self):
@@ -232,6 +235,7 @@ class WorkflowTests(unittest.TestCase):
                 self.writes.clear()
                 replay = self.stages()
                 self.assertEqual(replay["status"], "complete/no changes", replay)
+                self.assertEqual(replay["model"]["observed_serving_model"], "gpt-6-luna")
                 self.assertEqual(self.writes, [])
 
     def test_fail_closed_before_writes(self):
@@ -245,7 +249,16 @@ class WorkflowTests(unittest.TestCase):
         self.permission = "admin"
         self.model = "other-model"
         self.assertEqual(self.stages()["status"], "failed")
+        self.model = "gpt-6-luna-2026-10-01"
+        self.assertEqual(self.stages(False)["status"], "complete/no changes")
         self.assertEqual(self.writes, [])
+
+    def test_a_run_without_model_evidence_reports_it_as_unknown(self):
+        self.setup_repo()
+        self.model = None
+        result = self.stages(False)
+        self.assertEqual(result["status"], "complete/no changes", result)
+        self.assertIsNone(result["model"]["observed_serving_model"])
 
     def test_finding_on_report_issue_ignores_only_this_runs_confirmed_comments(self):
         self.setup_repo()
@@ -310,7 +323,7 @@ class WorkflowTests(unittest.TestCase):
         with patch.dict(self.runtime.SETTINGS, schedule=None):
             result = self.stages()
         self.assertEqual(result["status"], "failed", result)
-        self.assertIsNone(self.command)
+        self.assertIsNone(self.evidence)
         self.assertEqual(self.writes, [])
 
     def record_creation(self, state):
@@ -318,7 +331,7 @@ class WorkflowTests(unittest.TestCase):
         record = {
             "key": f"<!-- acme-issue-coverage:{self.repo}:{SPEC} -->", "spec_revision": SHA,
             "evidence_digest": "e" * 64, "body_digest": "b" * 64, "receipt_id": 7, "receipt_digest": "c" * 64,
-            "run": {"run_id": "50", "workflow_id": "5", "workflow_path": WORKFLOW,
+            "run": {"run_id": "50", "workflow_id": "5", "workflow_path": PREVIOUS_WORKFLOW,
                     "trusted_revision": SHA, "event": "schedule"},
             "state": state, "issue_number": None, "issue_url": None,
         }
@@ -342,36 +355,175 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(result["status"], status, result["recovery"])
                 self.assertEqual("reconcile receipt #7" in " ".join(result["recovery"]), state == "pending")
                 self.assertFalse(any(path == "/issues" for _, path, _ in self.writes))
-                self.assertNotIn("acme-issue-record", self.command[1]["input"].decode())
+                self.assertNotIn("acme-issue-record", "".join(self.evidence.values()))
 
-    def test_model_gets_only_lookup_tools_in_the_evidence_directory(self):
+    def use_previous_workflow(self, **changes):
+        """Move the retained journal to a run of the workflow file of version 0.17."""
+        records = []
+        for comment in self.comments[self.report]:
+            if comment["body"].startswith("<!-- acme-issue-record:"):
+                encoded = comment["body"].split(":v1:")[1].split(":")[0]
+                data = json.loads(bytes.fromhex(encoded))
+                data["record"]["run"].update(
+                    {"run_id": "50", "workflow_id": "4", "workflow_path": PREVIOUS_WORKFLOW} | changes)
+                binding = json.dumps([123, self.repo, self.report, data], sort_keys=True, separators=(",", ":"))
+                signature = hmac.digest(
+                    self.env["ACME_ISSUE_JOURNAL_KEY"].encode(),
+                    hashlib.sha256(binding.encode()).hexdigest().encode(), "sha256").hex()
+                comment["body"] = (
+                    f"<!-- acme-issue-record:v1:{json.dumps(data).encode().hex()}:{signature} -->")
+                records.append(comment)
+        self.previous_runs[50] = {
+            "id": 50, "workflow_id": 4, "path": PREVIOUS_WORKFLOW, "head_sha": SHA, "head_branch": "main",
+            "event": "workflow_dispatch", "repository": {"id": 123},
+        }
+        return records
+
+    def retained_removal(self):
+        """Retain a repair by the previous workflow that a person then reverted."""
+        self.setup_repo()
+        self.assertEqual(self.stages()["status"], "complete/changes")
+        self.issues[1]["labels"] = [{"name": "task"}]
+        self.issues[1]["updated_at"] += "+"
+        self.writes.clear()
+
+    def test_signed_records_of_the_previous_workflow_stay_valid_history(self):
+        self.retained_removal()
+        self.assertTrue(self.use_previous_workflow())
+        result = self.stages()
+        self.assertIn("retained confirmed outcome", " ".join(result["recovery"]))
+        self.assertEqual(self.writes, [])
+
+    def test_a_previous_record_needs_the_same_run_checks(self):
+        for change in ({"head_sha": "b" * 40}, {"path": ".github/workflows/other.yml"}, {"workflow_id": 9},
+                       {"event": "push"}, {"repository": {"id": 9}}, {"head_branch": "other"}):
+            with self.subTest(change=change):
+                self.retained_removal()
+                self.use_previous_workflow()
+                self.previous_runs[50].update(change)
+                self.assertIn("provenance is inconsistent", " ".join(self.stages()["recovery"]))
+                self.assertEqual(self.writes, [])
+
+    def test_a_forged_previous_record_is_rejected(self):
+        self.retained_removal()
+        record = self.use_previous_workflow()[0]
+        record["body"] = record["body"][:-68] + "0" * 64 + " -->"
+        self.assertIn("Invalid or discontinuous", " ".join(self.stages()["recovery"]))
+        self.assertEqual(self.writes, [])
+
+    def test_a_new_run_from_the_previous_workflow_is_rejected(self):
+        self.setup_repo()
+        self.env["GITHUB_WORKFLOW_REF"] = f"{self.repo}/{PREVIOUS_WORKFLOW}@refs/heads/main"
+        self.assertEqual(self.stages()["status"], "failed")
+        self.setup_repo()
+        request = self.request
+
+        def previous(method, endpoint, payload, timeout):
+            data, link = request(method, endpoint, payload, timeout)
+            return (data | {"path": PREVIOUS_WORKFLOW} if endpoint.endswith("/actions/runs/57") else data), link
+
+        self.request = previous
+        self.assertIn("Untrusted workflow run", self.stages()["recovery"][0])
+        self.assertIsNone(self.evidence)
+        self.assertEqual(self.writes, [])
+
+    def test_agent_gets_only_captured_evidence_files(self):
         self.setup_repo()
         self.issues[1]["title"] = "--allow-all-tools ../../x"
         self.stages(False)
-        command, options = self.command
-        self.assertEqual(command, [
-            str(Path(self.env["RUNNER_TEMP"]) / "copilot"), "--model", "gpt-6-luna", "--context", "default",
-            "--max-ai-credits", "5000", "--no-custom-instructions", "--no-ask-user", "--disable-builtin-mcps",
-            "--disallow-temp-dir", "--available-tools=view,grep,glob", "--silent",
-            "--usage-output-file", command[-1],
-        ])
         self.assertEqual(set(self.evidence), {
-            "issue-1.md", "issue-2.md", "issue-3.md", f"issue-{self.report}.md", "spec-001.md",
+            "assess.md", "index.jsonl", "instructions-001.md", "issue-1.md", "issue-2.md", "issue-3.md",
+            f"issue-{self.report}.md", "spec-001.md",
         })
         self.assertEqual(self.evidence["spec-001.md"], "Deliver the importer")
-        self.assertFalse(Path(options["cwd"]).exists())
 
-    def test_changed_evidence_files_and_wrong_quotes_fail_the_run(self):
-        for name, value, message in (
-            ("tamper", True, "Evidence files changed"), ("quote", "Not in the issue", "captured bytes"),
+    def test_a_submission_problem_fails_the_run_and_keeps_the_raw_text(self):
+        def change(**values):
+            return lambda result: result.update(values)
+
+        for name, edit, submit in (
+            ("no submission", None, lambda text: []),
+            ("two submissions", None, lambda text: [text, text]),
+            ("invalid JSON", None, lambda text: [text + "}"]),
+            ("too long", None, lambda text: [text + " " * 1_000_000]),
+            ("wrong repository", change(repository="wrong/project"), None),
+            ("wrong inventory digest", change(inventory_digest="0" * 64), None),
+            ("wrong policy revision", change(policy_revision="b" * 40), None),
+            ("operation kind", lambda r: r["proposal"]["operations"][0].update(kind="assign"), None),
+            ("operation target", lambda r: r["proposal"]["operations"][0].update(issue=42), None),
+            ("operation label", lambda r: r["proposal"]["operations"][0].update(add=["ready-for-agent"]), None),
         ):
             with self.subTest(name=name):
                 self.setup_repo()
-                setattr(self, name, value)
+                self.edit = edit or self.edit
+                self.submit = submit or self.submit
                 result = self.stages()
-                self.assertEqual(result["status"], "failed", result)
-                self.assertIn(message, result["recovery"][0])
+                self.assertEqual((result["status"], result["stage"]), ("failed", "check"), result)
+                self.assertEqual((self.output / "submission.jsonl").read_bytes(), self.submitted)
                 self.assertEqual(self.writes, [])
+
+    def test_changed_evidence_or_submission_fails_the_run(self):
+        for name in ("state.json", "inventory.json", "submission.jsonl", "checked.json"):
+            with self.subTest(name=name):
+                self.setup_repo()
+                self.between = lambda bundle: (bundle / name).write_bytes(
+                    (bundle / name).read_bytes().replace(b"1", b"2"))
+                result = self.stages()
+                self.assertEqual((result["status"], result["stage"]), ("failed", "apply"), result)
+                self.assertEqual(self.writes, [])
+
+    def test_a_wrong_quote_blocks_only_its_own_issue(self):
+        self.setup_repo()
+        self.quotes[1] = "Not in the <img src=x> issue"
+        self.finding_subject = 1
+        result = self.stages()
+        self.assertEqual(result["status"], "incomplete", result)
+        self.assertEqual(self.exits, {"capture": 0, "check": 0, "apply": 1})
+        self.assertEqual(self.issues[1]["labels"], [{"name": "task"}])
+        self.assertIn({"name": "bug"}, self.issues[2]["labels"])
+        self.assertFalse(any("Verify crash" in c["body"] for c in self.comments[self.report]))
+        self.assertEqual(result["rejected_issues"], [{
+            "number": 1, "reason": "Evidence quote does not match captured bytes",
+            "quote": self.quotes[1], "url": f"https://github.com/{self.repo}/issues/1",
+        }])
+        self.assertEqual((self.output / "submission.jsonl").read_bytes(), self.submitted)
+        summary = Path(self.env["GITHUB_STEP_SUMMARY"]).read_text()
+        self.assertIn("#1: Evidence quote does not match captured bytes", summary)
+        self.assertIn(f"https://github.com/{self.repo}/issues/1", summary)
+        self.assertIn("Not in the &lt;img src=x&gt; issue", summary)
+
+    def test_a_rejected_issue_keeps_its_published_finding(self):
+        self.setup_repo()
+        self.assertEqual(self.stages()["status"], "complete/changes")
+        self.quotes[self.finding_subject] = "Not in the issue"
+        self.edit = lambda result: result["proposal"]["findings"][0].update(resolved=True)
+        self.writes.clear()
+        self.assertEqual(self.stages()["status"], "incomplete")
+        self.assertEqual(self.writes, [])
+
+    def test_a_preview_with_a_rejected_issue_is_incomplete(self):
+        self.setup_repo()
+        self.quotes[1] = "Not in the issue"
+        result = self.stages(False)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(self.exits["check"], 1)
+        self.assertEqual([op["issue"] for op in result["proposed_actions"]], [2])
+
+    def test_a_missing_result_is_unassessed(self):
+        self.setup_repo()
+        self.edit = lambda result: result["issues"].pop(0)
+        result = self.stages()
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(len(result["scope"]["unassessed"]), 1)
+        self.assertEqual(result["rejected_issues"], [])
+
+    def test_all_rejected_issues_fail_the_run(self):
+        self.setup_repo()
+        self.quotes = dict.fromkeys(self.issues, "Not in the issue")
+        result = self.stages()
+        self.assertEqual((result["status"], result["stage"]), ("failed", "check"))
+        self.assertEqual(len(result["rejected_issues"]), 4)
+        self.assertEqual(self.writes, [])
 
     def test_manual_label_run_assesses_only_matching_issues(self):
         self.setup_repo()
@@ -384,14 +536,14 @@ class WorkflowTests(unittest.TestCase):
             "label": "Pick me", "assessed": [2], "unassessed": [], "not_selected": [1, 3, self.report],
         })
         self.assertEqual(self.issues[1]["labels"], [{"name": "task"}])
-        self.command = None
+        self.evidence = None
         for label, status in (("absent", "incomplete"), ("x" * 51, "failed"), ("a\nb", "failed")):
             with self.subTest(label=label):
                 self.env["ISSUE_LABEL"] = label
                 self.assertEqual(self.stages()["status"], status)
-                self.assertIsNone(self.command)
+                self.assertIsNone(self.evidence)
 
-    def test_prompt_limit_reports_unassessed_issues_and_keeps_independent_repairs(self):
+    def test_selection_limit_reports_unassessed_issues_and_keeps_independent_repairs(self):
         self.setup_repo()
         self.issues[2]["updated_at"] = "v2"
         self.issues[3]["body"] = "Coordinate reproduction. " + "x" * 360_000
@@ -407,4 +559,4 @@ class WorkflowTests(unittest.TestCase):
         limits = dataclasses.replace(self.runtime.LIMITS, open_issues=3)
         with patch.object(self.runtime, "LIMITS", limits):
             self.assertEqual(self.stages()["status"], "incomplete")
-        self.assertIsNone(self.command)
+        self.assertIsNone(self.evidence)

@@ -7,11 +7,11 @@ use std::fmt::Write;
 use std::path::Path;
 
 pub(super) fn settings(config: &FactoryConfig) -> Option<AgentSettings<'_>> {
-    config.modules.intake.active().map(|intake| AgentSettings {
-        engine: &intake.engine,
-        extra_secrets: Vec::new(),
-        extra_models: Vec::new(),
-    })
+    config
+        .modules
+        .intake
+        .active()
+        .map(|intake| AgentSettings::from_engine(&intake.engine))
 }
 
 pub(super) fn configure_map(config: &FactoryConfig, map: &mut ModuleMap) {

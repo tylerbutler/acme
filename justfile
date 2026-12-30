@@ -83,6 +83,10 @@ prove-event-gates:
 prove-compilation:
     cargo test --locked --test compiled_compiler -- --ignored
 
+# Requires the Copilot CLI version that the compiled workflow installs. Uses a local fake model and no token.
+prove-agent-limits copilot:
+    ACME_COPILOT_CLI={{quote(absolute_path(copilot))}} python3 -m unittest discover -s tests -p test_issue_management_agent_limits.py -v
+
 # Applies the hand-built GitHub settings; never enables an agent.
 bootstrap-github:
     python3 scripts/bootstrap-github.py

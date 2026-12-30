@@ -279,9 +279,6 @@ fn make_record(
         let manifest = module
             .manifest()
             .map_err(|source| error(source.to_string()))?;
-        if manifest.name == "issue-management" && !config.modules.issue_management_enabled() {
-            continue;
-        }
         if manifest.name == "spec-issues" && !config.modules.spec_issues.enabled() {
             continue;
         }
@@ -308,7 +305,7 @@ fn make_record(
             }
         }
     }
-    for module in agents {
+    for module in agents.iter().filter(|module| module.enabled(config)) {
         assets.insert(
             format!("module:{}", module.module.name()),
             hash(module.manifest_toml.as_bytes()),

@@ -1,9 +1,14 @@
 use acme::FactoryConfig;
-use acme::render::{build_render_plan, render_to_directory_with_compiled_inputs};
+use acme::render::{
+    build_agent_source_plan, build_render_plan, render_to_directory_with_compiled_inputs,
+    sync_repository_with_compiled_inputs,
+};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "support/compiled_fixture.rs"]
+mod compiled_fixture;
 #[path = "support/config_document.rs"]
 mod config_document;
 #[path = "support/native_project.rs"]
@@ -255,8 +260,6 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
 
 #[test]
 fn issue_management_is_opt_in_and_scoped_to_each_repository() {
-    use acme::render::sync_repository;
-
     let mut doc = base_document();
     doc["acme"]["modules"]["ci"]["enabled"] = false.into();
     doc["acme"]["modules"]["merge"]["enabled"] = false.into();
@@ -290,12 +293,22 @@ fn issue_management_is_opt_in_and_scoped_to_each_repository() {
         )).unwrap();
         let config = parse(&doc);
         let root = TempDir::new("issue-management");
-        sync_repository(&config, &root.0, false).unwrap();
-        assert!(sync_repository(&config, &root.0, true).unwrap().is_clean());
+        let fixture = compiled_fixture::ReviewFixture::new();
+        let review = issue_review(&fixture, &doc, &root);
+        sync_repository_with_compiled_inputs(&config, &root.0, false, Some(&review)).unwrap();
+        assert!(
+            sync_repository_with_compiled_inputs(&config, &root.0, true, Some(&review))
+                .unwrap()
+                .is_clean()
+        );
         let tools = root.0.join(".github/acme");
-        let workflow = root.0.join(".github/workflows/issue-management.yml");
-        let yaml = fs::read_to_string(&workflow).unwrap();
-        assert!(yaml.contains("15 6 * * 2") && yaml.contains(repository));
+        let workflow = root.0.join(".github/workflows/issue-management.md");
+        let lock = root.0.join(".github/workflows/issue-management.lock.yml");
+        let source = fs::read_to_string(&workflow).unwrap();
+        assert!(source.contains("  schedule:\n    - cron: '15 6 * * 2'\n"));
+        assert!(source.contains(&format!("if: github.repository == '{repository}' && ")));
+        assert!(!source.contains("tylerbutler/acme") && !source.contains("example/repository"));
+        assert!(lock.is_file());
         let local = serde_json::from_slice::<serde_json::Value>(
             &fs::read(tools.join("issue_management/settings.json")).unwrap(),
         )
@@ -303,28 +316,109 @@ fn issue_management_is_opt_in_and_scoped_to_each_repository() {
         assert_eq!(local["repository"], repository);
         assert_eq!(local["report_issue"], report);
         assert!(local.get("coverage").is_none());
-        let output = std::process::Command::new("python3")
-            .current_dir(&tools)
-            .args(["-B", "issue-management.py", "task"])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let task = String::from_utf8(output.stdout).unwrap();
-        assert!(
-            task.contains(repository)
-                && !task.contains("tylerbutler/acme")
-                && !task.contains("#186")
-        );
         fs::write(tools.join("unrelated"), "keep").unwrap();
         doc["acme"]["modules"]["issue_management"]["enabled"] = false.into();
-        sync_repository(&parse(&doc), &root.0, false).unwrap();
-        assert!(!workflow.exists() && !tools.join("issue_management/executor.py").exists());
+        sync_repository_with_compiled_inputs(&parse(&doc), &root.0, false, None).unwrap();
+        assert!(!workflow.exists() && !lock.exists());
+        assert!(!tools.join("issue_management/executor.py").exists());
         assert!(tools.join("unrelated").exists());
         assert!(!root.0.join(".github/labels.yml").exists());
+    }
+}
+
+fn issue_document(fields: &str) -> toml::Value {
+    let mut doc = base_document();
+    doc["acme"]["modules"]["ci"]["enabled"] = false.into();
+    doc["acme"]["modules"]["merge"]["enabled"] = false.into();
+    insert_key(
+        &mut doc["acme"]["modules"],
+        "issue_management",
+        toml::from_str::<toml::Value>(&format!("enabled = true\nreport_issue = 42\n{fields}"))
+            .unwrap(),
+    );
+    doc
+}
+
+fn issue_review(
+    fixture: &compiled_fixture::ReviewFixture,
+    doc: &toml::Value,
+    root: &TempDir,
+) -> PathBuf {
+    fs::write(root.0.join("AGENTS.md"), "Project instructions.\n").unwrap();
+    fs::write(root.0.join("approved.toml"), toml::to_string(doc).unwrap()).unwrap();
+    fixture
+        .refresh(&root.0, std::path::Path::new("approved.toml"))
+        .unwrap()
+}
+
+/// Return the rendered gh-aw source of the workflow.
+fn issue_source(fields: &str) -> String {
+    let config =
+        FactoryConfig::from_toml(&toml::to_string(&issue_document(fields)).unwrap()).unwrap();
+    let root = TempDir::new("issue-management-source");
+    fs::write(root.0.join("AGENTS.md"), "Project instructions.\n").unwrap();
+    let plan = build_agent_source_plan(&config, &root.0).unwrap();
+    let output = plan
+        .outputs
+        .into_iter()
+        .find(|output| output.path == ".github/workflows/issue-management.md")
+        .unwrap();
+    String::from_utf8(output.contents).unwrap()
+}
+
+#[test]
+fn issue_management_needs_reviewed_compiled_inputs() {
+    let doc = issue_document("");
+    let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+    let root = TempDir::new("issue-management-uncompiled");
+    fs::write(root.0.join("AGENTS.md"), "Project instructions.\n").unwrap();
+    let error = sync_repository_with_compiled_inputs(&config, &root.0, false, None)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("compile"), "{error}");
+    assert!(!root.0.join(".github").exists());
+}
+
+#[test]
+fn issue_management_removes_only_an_unmodified_previous_workflow() {
+    const PREVIOUS: &str = ".github/workflows/issue-management.yml";
+    const RECORD: &str = "factory/managed-files.json";
+    for modified in [false, true] {
+        let doc = issue_document("");
+        let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+        let root = TempDir::new("issue-management-upgrade");
+        let fixture = compiled_fixture::ReviewFixture::new();
+        let review = issue_review(&fixture, &doc, &root);
+        sync_repository_with_compiled_inputs(&config, &root.0, false, Some(&review)).unwrap();
+
+        // Restore the record and the file that an earlier version installed.
+        fs::write(root.0.join(PREVIOUS), "name: previous\n").unwrap();
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.0.join(RECORD)).unwrap()).unwrap();
+        let entries = record["entries"].as_array_mut().unwrap();
+        entries.push(serde_json::json!({
+            "module": "issue-management",
+            "path": PREVIOUS,
+            "sha256": "24b17cfa1650ecfdc25df67101cb61f9c82e6df602cab0c6979e13837fbf7043",
+        }));
+        entries.sort_by_key(|entry| {
+            (
+                entry["module"].as_str().unwrap().to_owned(),
+                entry["path"].as_str().unwrap().to_owned(),
+            )
+        });
+        fs::write(
+            root.0.join(RECORD),
+            format!("{}\n", serde_json::to_string_pretty(&record).unwrap()),
+        )
+        .unwrap();
+        if modified {
+            fs::write(root.0.join(PREVIOUS), "name: edited by a person\n").unwrap();
+        }
+
+        let result = sync_repository_with_compiled_inputs(&config, &root.0, false, Some(&review));
+        assert_eq!(result.is_err(), modified, "{result:?}");
+        assert_eq!(root.0.join(PREVIOUS).exists(), modified);
     }
 }
 
@@ -334,34 +428,93 @@ fn issue_management_needs_no_repository_variables() {
         ("", false),
         ("schedule = { day = 2, hour = 6, minute = 15 }\n", true),
     ] {
-        let mut doc = base_document();
-        doc["acme"]["modules"]["ci"]["enabled"] = false.into();
-        doc["acme"]["modules"]["merge"]["enabled"] = false.into();
-        insert_key(
-            &mut doc["acme"]["modules"],
-            "issue_management",
-            toml::from_str::<toml::Value>(&format!(
-                "enabled = true\nreport_issue = 42\n{schedule}"
-            ))
-            .unwrap(),
-        );
-        let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
-        let root = TempDir::new("issue-management-activation");
-        let dest = TempDir::new("issue-management-activation-output");
-        render_to_directory_with_compiled_inputs(&config, &root.0, &dest.0, None).unwrap();
-        let workflow =
-            fs::read_to_string(dest.0.join(".github/workflows/issue-management.yml")).unwrap();
-
-        assert!(!workflow.contains("vars."), "{workflow}");
-        assert_eq!(workflow.contains("cron:"), has_cron, "{workflow}");
+        let source = issue_source(schedule);
+        assert!(!source.contains("vars."), "{source}");
+        assert_eq!(source.contains("cron:"), has_cron, "{source}");
         // A manual run writes only if the caller selects apply. A scheduled run writes.
         assert!(
-            workflow.contains("  APPLY: ${{ inputs.apply || github.event_name == 'schedule' }}\n")
+            source.contains("  APPLY: ${{ inputs.apply || github.event_name == 'schedule' }}\n")
         );
-        assert!(workflow.contains(
-            "    needs: assess\n    if: inputs.apply || github.event_name == 'schedule'\n"
+        assert!(source.contains(
+            "    needs: [capture, agent, detection, check]\n    if: inputs.apply || github.event_name == 'schedule'\n"
         ));
     }
+}
+
+#[test]
+fn issue_management_lock_gives_issue_writes_only_to_apply_and_activation() {
+    let lock: serde_json::Value = serde_yaml_ng::from_str(include_str!(
+        "fixtures/source-v2/.github/workflows/issue-management.lock.yml"
+    ))
+    .unwrap();
+    assert_eq!(lock["permissions"], serde_json::json!({}));
+    let jobs = lock["jobs"].as_object().unwrap();
+    let writers = jobs
+        .iter()
+        .filter(|(_, job)| {
+            job["permissions"].is_string() || job["permissions"]["issues"] == "write"
+        })
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(writers, ["activation", "apply"]);
+    assert_eq!(
+        jobs["agent"]["permissions"],
+        serde_json::json!({"contents": "read"})
+    );
+
+    // The activation job runs before the model. It has no step that writes to an issue.
+    assert_eq!(jobs["activation"]["needs"], "pre_activation");
+    let activation = jobs["activation"].to_string();
+    for writer in [
+        "add_reaction",
+        "add_workflow_run_comment",
+        "create_issue",
+        "createComment",
+        "issues.create",
+    ] {
+        assert!(!activation.contains(writer), "{writer}");
+    }
+
+    // A preview does not start the apply job. The other jobs must succeed first.
+    let condition = jobs["apply"]["if"].as_str().unwrap();
+    assert!(condition.contains("(inputs.apply || github.event_name == 'schedule')"));
+    for job in ["check", "apply"] {
+        let condition = jobs[job]["if"].as_str().unwrap();
+        assert!(!condition.contains("always()") && !condition.contains("cancelled()"));
+        assert!(condition.contains("needs.detection.outputs.detection_success == 'true'"));
+    }
+    let needs = |job: &str| {
+        jobs[job]["needs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|need| need.as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(needs("check"), ["agent", "capture", "detection"]);
+    assert_eq!(needs("apply"), ["agent", "capture", "check", "detection"]);
+    for (name, job) in jobs {
+        assert_eq!(
+            job.to_string().contains("ACME_ISSUE_JOURNAL_KEY"),
+            name == "apply",
+            "{name}"
+        );
+    }
+
+    // These limits keep other tools, networks and models from the agent.
+    let agent = jobs["agent"].to_string();
+    assert!(agent.contains("--available-tools=view,grep,glob,safeoutputs"));
+    assert!(agent.contains("--exclude-env COPILOT_GITHUB_TOKEN"));
+    assert!(
+        agent.contains(r#"modelFallback\\\":{\\\"enabled\\\":false}"#),
+        "{agent}"
+    );
+    assert!(agent.contains(r#"GH_AW_MAX_AI_CREDITS=\"5000\""#));
+    assert!(
+        jobs["detection"]
+            .to_string()
+            .contains(r#"MAX_AI_CREDITS=\"400\""#)
+    );
 }
 
 #[test]
@@ -392,40 +545,22 @@ fn issue_management_coverage_table_must_be_deleted() {
 }
 
 #[test]
-fn issue_management_gives_the_selected_secret_only_to_the_assessment_step() {
-    let mut doc = base_document();
-    doc["acme"]["modules"]["ci"]["enabled"] = false.into();
-    doc["acme"]["modules"]["merge"]["enabled"] = false.into();
-    let mut workflow = |secret: &str| {
-        insert_key(
-            &mut doc["acme"]["modules"],
-            "issue_management",
-            toml::from_str::<toml::Value>(&format!("enabled = true\nreport_issue = 42\n{secret}"))
-                .unwrap(),
-        );
-        let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
-        let root = TempDir::new("issue-management-secret");
-        let dest = TempDir::new("issue-management-secret-output");
-        render_to_directory_with_compiled_inputs(&config, &root.0, &dest.0, None).unwrap();
-        fs::read_to_string(dest.0.join(".github/workflows/issue-management.yml")).unwrap()
-    };
-    let default = workflow("");
-    let shared = workflow("inference_token_secret = \"GH_PAT\"");
-
-    for (yaml, secret) in [(&default, "ACME_ISSUE_COPILOT_TOKEN"), (&shared, "GH_PAT")] {
-        let steps = yaml
-            .split("\n      - ")
-            .filter(|step| step.contains("secrets."))
+fn issue_management_gives_the_selected_secret_only_to_the_engine() {
+    let default = issue_source("");
+    let shared = issue_source("inference_token_secret = \"GH_PAT\"");
+    for (source, secret) in [(&default, "ACME_ISSUE_COPILOT_TOKEN"), (&shared, "GH_PAT")] {
+        let secrets = source
+            .lines()
+            .filter(|line| line.contains("secrets."))
+            .map(str::trim)
             .collect::<Vec<_>>();
-        assert_eq!(steps.len(), 2, "{yaml}");
-        assert!(steps[0].contains("issue-management.py assess"));
-        assert!(steps[0].contains(&format!(
-            "COPILOT_GITHUB_TOKEN: ${{{{ secrets.{secret} }}}}"
-        )));
-        assert_eq!(steps[0].matches("secrets.").count(), 1);
-        assert!(steps[1].contains("issue-management.py apply"));
-        assert_eq!(steps[1].matches("secrets.").count(), 1);
-        assert!(steps[1].contains("secrets.ACME_ISSUE_JOURNAL_KEY"));
+        assert_eq!(
+            secrets,
+            [
+                format!("COPILOT_GITHUB_TOKEN: ${{{{ secrets.{secret} }}}}").as_str(),
+                "ACME_ISSUE_JOURNAL_KEY: ${{ secrets.ACME_ISSUE_JOURNAL_KEY }}",
+            ]
+        );
     }
     assert_eq!(
         shared,

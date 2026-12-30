@@ -266,10 +266,6 @@ pub enum TemplateInputs {
     SpecIssues {
         repository: String,
     },
-    IssueManagement {
-        repository: String,
-        config: crate::config::IssueManagementConfig,
-    },
     Release {
         repository: String,
         label: crate::config::ReleaseLabel,
@@ -691,11 +687,6 @@ fn plan_with_catalog(
             return Err(RenderPlanError(format!("missing catalog module {name}")));
         }
     }
-    if config.modules.issue_management_enabled() && !modules.contains_key("issue-management") {
-        return Err(RenderPlanError(
-            "missing catalog module issue-management".into(),
-        ));
-    }
 
     let mut external_stages = external_stages(config, agents)?;
     let mut nodes = BTreeMap::new();
@@ -805,11 +796,6 @@ fn module_enabled(
             ConfigBinding::ModuleSection("modules.issue_forms"),
             "enabled-issue-forms",
             config.modules.issue_forms_enabled(),
-        ),
-        "issue-management" => (
-            ConfigBinding::ModuleSection("modules.issue_management"),
-            "enabled-issue-management",
-            config.modules.issue_management_enabled(),
         ),
         "spec-issues" => (
             ConfigBinding::ModuleSection("modules.spec_issues"),
@@ -985,15 +971,6 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     match path {
         ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
-        },
-        ".github/workflows/issue-management.yml"
-        | ".github/acme/issue_management/settings.json" => TemplateInputs::IssueManagement {
-            repository: config.repository.clone(),
-            config: modules
-                .issue_management
-                .as_ref()
-                .expect("selected module")
-                .clone(),
         },
         ".github/workflows/acme-release.yml"
         | ".github/workflows/acme-release-status.yml"

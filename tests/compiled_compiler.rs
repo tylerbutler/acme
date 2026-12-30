@@ -448,3 +448,33 @@ jobs:
         }
     }
 }
+
+#[test]
+#[ignore = "requires installed gh-aw v1.4.8 and actionlint; run just prove-compilation"]
+fn pinned_compiler_matches_the_reviewed_issue_management_lock() {
+    const LOCK: &str = ".github/workflows/issue-management.lock.yml";
+    let repository = Workspace::new();
+    let mut config =
+        FactoryConfig::from_toml(include_str!("fixtures/factory-no-release.toml")).unwrap();
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.version);
+    config.modules.intake.disable();
+    config.modules.build_cloud.disable();
+    config.modules.issue_management = serde_json::from_value(serde_json::json!({
+        "enabled": true,
+        "report_issue": 42,
+        "schedule": {"day": 2, "hour": 6, "minute": 15},
+    }))
+    .unwrap();
+    let review = Workspace::new();
+    let directory = review.0.join("review");
+    compile_agent_workflows(&config, &repository.0, &directory).unwrap();
+    validate_compiled_inputs(&config, &repository.0, &directory).unwrap();
+    let lock = fs::read_to_string(directory.join(LOCK)).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/source-v2")
+        .join(LOCK);
+    if std::env::var_os("ACME_UPDATE_SOURCE_FIXTURES").is_some() {
+        fs::write(&fixture, &lock).unwrap();
+    }
+    assert_eq!(lock, fs::read_to_string(fixture).unwrap());
+}

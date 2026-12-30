@@ -200,6 +200,9 @@ class Incomplete(Exception):
     pass
 
 
+SPEC_PATH = re.compile(r"docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\.md")
+
+
 class InvalidProposal(ValueError):
     pass
 
@@ -223,6 +226,7 @@ class ExecutorConfig:
     max_proposal_bytes: int
     terminal_seconds: float = 10
     events: tuple[str, ...] = ("schedule", "workflow_dispatch")
+    previous_workflow_path: str | None = None
 
     def __post_init__(self) -> None:
         if self.repository != REPOSITORY or SETTINGS["report_issue"] not in (None, self.report_issue):
@@ -335,7 +339,7 @@ def validate_proposal_shape(value: Any) -> None:
                 raise InvalidProposal("Empty label delta")
         else:
             path = _text(op["spec_path"], limit=300)
-            if not re.fullmatch(r"docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\.md", path):
+            if not SPEC_PATH.fullmatch(path):
                 raise InvalidProposal("Expected a canonical spec path")
         if kind == "reference":
             if op["incorrect_reference"] is not None:
@@ -617,6 +621,11 @@ class Executor:
             if finding is not None:
                 self._fresh_finding(finding)
 
+    def _known_workflow(self, run: RunIdentity) -> bool:
+        if run.workflow_path == self.config.workflow_path:
+            return run.workflow_id == self.config.workflow_id
+        return run.workflow_path == self.config.previous_workflow_path is not None
+
     def _check_mutation(self, key: str, target: int, kind: str, payload: Any) -> None:
         existing = self._read("read_mutation", key)
         if existing is not None:
@@ -624,8 +633,7 @@ class Executor:
                 not isinstance(existing, MutationRecord) or existing.key != key
                 or existing.target != target or existing.kind != kind
                 or existing.payload_digest != digest(payload)
-                or existing.run.workflow_id != self.config.workflow_id
-                or existing.run.workflow_path != self.config.workflow_path
+                or not self._known_workflow(existing.run)
                 or existing.run.event not in self.config.events
                 or self._read("verify_run", existing.run) != existing.run
                 or existing.state not in {"pending", "confirmed", "rejected"}

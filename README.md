@@ -146,7 +146,7 @@ independent, and Merge consumes CI's declared checks.
 | Tool pins | Optional `toolchain`: `implementation = "mise"` | Supported selected-tool keys in root `mise.toml` or `.mise.toml`; never Rust's primary toolchain or the whole file. |
 | Issue intake | `intake`: bundled Copilot `gh-aw` workflow | `.github/workflows/intake.{md,lock.yml}`. Declares its labels; does not require forms. |
 | Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`; optional module-local chooser policy. Declares its static labels. |
-| Issue management | Optional `issue_management` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
+| Issue management | Optional `issue_management` | `.github/workflows/issue-management.{md,lock.yml}`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. A bundled Copilot `gh-aw` workflow. See [setup](#issue-management). |
 | Spec issues | Optional `spec_issues` | `.github/workflows/acme-spec-issues.yml` and `.github/acme/spec-issues.py`. See [setup](#spec-issues). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Review and merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
@@ -180,19 +180,24 @@ Use your own issue number. If your config has an
 `[acme.modules.issue_management.coverage]` table, delete it. The module assesses open
 issues only and does not create issues for specs.
 The example schedules Tuesday at 06:15 UTC (Sunday is 0). Omit `schedule`
-for manual runs only. Review the `acme render` output before adoption.
+for manual runs only. This module is a `gh-aw` workflow: run `acme compile` and review its
+output before `acme sync --compiled-inputs DIR`, even if it is your only agent module.
+Start it by its file name, `issue-management.lock.yml`. An upgrade from version 0.17 or
+earlier removes an unmodified `issue-management.yml`.
 `acme sync --check` and read-only `acme doctor` detect local drift. Disabling
 the module removes its unchanged managed files on the next sync.
 
-The assessment step reads its Copilot token from the `ACME_ISSUE_COPILOT_TOKEN`
+The agent reads its Copilot token from the `ACME_ISSUE_COPILOT_TOKEN`
 repository secret. To use another secret, name it (never its value):
 
 ```toml
 inference_token_secret = "GH_PAT"
 ```
 
-Use a dedicated token that has only Copilot access if you can. It limits the damage if
-the pinned CLI or its tool limits fail while it reads untrusted issue text. A shared
+Use a dedicated token that has only Copilot access if you can. `gh-aw` keeps the token
+outside the agent's container, and the agent has only file lookup tools and one submit
+tool. A dedicated token limits the damage if those limits fail while the agent reads
+untrusted issue text. A shared
 token can have wider access, such as permission to assign builders. The setting cannot
 name `ACME_ISSUE_JOURNAL_KEY`. Read-only `acme doctor` checks that the selected
 repository secret exists, but not what the token can do. It reports `UNVERIFIED` if it
@@ -200,8 +205,11 @@ cannot read the secret names.
 
 The installed workflow reads `AGENTS.md` and `docs/specs/` from the default
 branch. Manual runs default to preview, and can select a label to assess only the open
-issues that have it. If the open issues do not fit in one prompt, the report lists the
-issues that the run did not assess and the run is `incomplete`. Preview makes no issue writes but
+issues that have it. If the open issues do not fit the evidence limit, the report lists the
+issues that the run did not assess and the run is `incomplete`. A result with a wrong
+quote or an invalid field is rejected for its issue only. The report gives the reason, and
+the run is `incomplete`, but valid repairs for other issues still apply. The `check`
+artifact keeps the agent's raw submission. Preview makes no issue writes but
 uses paid inference.
 
 Adoption activates the module; no repository variables are required. Manual runs write
@@ -399,6 +407,7 @@ cargo run -- doctor --config /path/to/approved-v2.toml --compiled-inputs /tmp/ac
 
 `just check` runs release/installed-factory checks, `rustfmt`, Clippy, config and schema sync checks, and Rust and Python tests. Two optional proof targets run additional local verification:
 
+- `just prove-agent-limits /path/to/copilot`: runs the pinned Copilot CLI with the compiled issue-management arguments against a local fake model, and checks that the agent can only look up files and submit. It uses no token.
 - `just prove-compilation`: verifies actual `gh-aw` repeatability, model-role separation, and compile→render→sync→toolchain-disable lifecycle (requires local `gh-aw` `v1.4.8` and `actionlint`).
 - `ACME_GH_AW_ACTIONS=/path/to/gh-aw-actions just prove-event-gates`: runs source-v2 compiled guard scripts against fake GitHub state using `github/gh-aw-actions` at `77d9990c6365a3aec005be071518ac236abafce5` and Node.js. `test_missing_issue_scope_blocks_assignment` remains an expected failure: scope is owner/builder guidance, not a deterministic assignment gate. It is a qualification gap, not a proved restriction.
 
