@@ -5,7 +5,10 @@
 [#263](https://github.com/tylerbutler/acme/pull/263).
 The specification does not authorize deployment, operational writes or
 activation. Track acme qualification in
-[#186](https://github.com/tylerbutler/acme/issues/186).**
+[#186](https://github.com/tylerbutler/acme/issues/186).
+Amended for [#414](https://github.com/tylerbutler/acme/issues/414): merging the
+[inference secret](#inference-secret) section authorizes the one task that it
+defines.**
 
 ## Goal and basis
 
@@ -63,7 +66,7 @@ The following settings are author proposals, not owner decisions:
 | Cadence | Weekly; owner selects the day/time before activation. Manual checks use the same scope and limits. |
 | Reporting | Actions summary and retained run artifact, plus changed findings in one owner-designated open `tracking` issue |
 | Bounds | Ten minutes, 500 read requests, 2,000 open issues, 200 specs, 5,000 all-state issue records, 20 mutation requests and three new coverage trackers per run |
-| Credential separation | Repository `GITHUB_TOKEN` for the write executor; separately approved inference access for the reasoning job, subject to runtime capability checks |
+| Credential separation | Repository `GITHUB_TOKEN` for the write executor; the owner-selected [inference secret](#inference-secret) for the reasoning job, subject to runtime capability checks |
 
 The standing 5000-AI-credit cap applies to the main agent run. Count failed
 requests, retries and recovery/report writes within the finite bounds. Do not
@@ -96,6 +99,45 @@ freshness checks, run limits and reporting. Retain the existing finite write
 set, duplicate prevention, durable receipts and recovery requirements.
 Qualify the integration with fake dependencies in two repositories before
 separate live qualification. No other repository installation is part of #193.
+
+### Inference secret
+
+The owner decided on 2026-12-29 that Acme uses the same inference token for this
+module as for its other agent workflows. Add one optional setting:
+
+```toml
+[acme.modules.issue_management]
+enabled = true
+report_issue = 42
+inference_token_secret = "GH_PAT"
+```
+
+- The value names a repository secret, never its value. Apply the same name rules
+  as the other agent modules' `inference_token_secret`.
+- If the setting is omitted, use `ACME_ISSUE_COPILOT_TOKEN`. Existing configs then
+  render the same bytes.
+- Reject `ACME_ISSUE_JOURNAL_KEY`. The signing key must never reach the model step.
+- The setting has no `engine` table, because this module fixes its engine and model.
+
+The rendered workflow gives the selected secret only to the assessment step, as
+`COPILOT_GITHUB_TOKEN`. The capture, preview and apply steps keep using the
+repository `GITHUB_TOKEN`. The assessment step still runs the pinned CLI with no
+repository tools, no built-in MCP servers and an empty working directory.
+
+Read-only doctor checks that the selected secret name exists. It reports
+`UNVERIFIED` when it cannot read the secret names. It cannot check the token's
+access or whether the token permits inference.
+
+**Tradeoff:** a dedicated Copilot-only token limits the damage if the pinned CLI or
+its tool limits fail while it reads untrusted issue text. A shared token can have
+wider access. For example, Acme's `GH_PAT` can also assign builders. The README must
+state this tradeoff and recommend a dedicated token for projects that can use one.
+
+**Implementation task:** [#414](https://github.com/tylerbutler/acme/issues/414)
+delivers the setting, schema, rendering, doctor check, README text and offline tests
+in one PR. The tests cover the default, a shared secret, invalid names, the rejected
+signing key, and the steps that receive the secret. Acme's own config selects
+`GH_PAT` in a later adoption change, after a release contains the setting.
 
 ## Inventory, reasoning and evidence
 
@@ -375,7 +417,7 @@ operation. Use the literal value `true` to open a gate.
 
 | Variable | Effect |
 | --- | --- |
-| `ACME_ISSUE_INFERENCE` | Allow the read job to use `ACME_ISSUE_COPILOT_TOKEN`, a dedicated Copilot-only secret. Manual runs require a maintainer or administrator on the default branch. |
+| `ACME_ISSUE_INFERENCE` | Allow the read job to use the selected [inference secret](#inference-secret). Manual runs require a maintainer or administrator on the default branch. |
 | `ACME_ISSUE_SCHEDULE` | Allow the configured weekly UTC event. Without a configured schedule, Actions has no cron trigger. |
 | `ACME_ISSUE_WRITES` | Allow the separate issue-write job for explicit manual apply and enabled scheduled runs. Scheduled runs preview when writes are off. |
 
@@ -390,8 +432,10 @@ independent evidence of the last record during qualification. GitHub does
 not guarantee exactly-once delivery.
 
 `runtime.py` captures repository identity, default-branch instructions,
-issue discussions, specs and PRs. The Copilot process receives a data copy,
-no GitHub write token and no repository tools. The executor checks the same
+issue discussions, specs and PRs. The Copilot process receives a data copy, the
+selected inference secret and no repository tools. It never receives the write
+executor's token or the signing key. A shared inference secret can itself have
+GitHub write access; see the [tradeoff](#inference-secret). The executor checks the same
 run attempt, validates the proposal and rereads evidence before writing.
 Actions serializes manual and scheduled runs. The proposed bounds above
 are hard ceilings for this implementation, not approved live settings.
