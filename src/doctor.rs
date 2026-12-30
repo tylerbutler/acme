@@ -217,7 +217,7 @@ fn run_checks(
         }
     };
     if independent
-        || config.modules.issue_management_enabled()
+        || config.modules.issue_automation_enabled()
         || preset != Preset::RustCli
         || config.modules.ci.management() == CiManagement::Existing
         || config.modules.release.enabled()
@@ -230,7 +230,7 @@ fn run_checks(
             Ok(Preset::RustCli)
                 if config.modules.ci.management() == CiManagement::Existing
                     || config.modules.release.enabled()
-                    || config.modules.issue_management_enabled() =>
+                    || config.modules.issue_automation_enabled() =>
             {
                 run_existing_cli_doctor(config, root, github, compiled_inputs, &mut report);
                 return report;
@@ -702,7 +702,10 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
             continue;
         }
         // The release doctor checks typed templates only when the release module is selected.
-        if matches!(name, "github-release-execution" | "issue-management") {
+        if matches!(
+            name,
+            "github-release-execution" | "issue-management" | "spec-issues"
+        ) {
             continue;
         }
         if name == "release_intent"
@@ -920,6 +923,9 @@ fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: 
         ConfigBinding::ModuleSection("modules.ci") => name == "ci" && config.modules.ci.enabled(),
         ConfigBinding::ModuleSection("modules.issue_management") => {
             name == "issue-management" && config.modules.issue_management_enabled()
+        }
+        ConfigBinding::ModuleSection("modules.spec_issues") => {
+            name == "spec-issues" && config.modules.spec_issues.enabled()
         }
         ConfigBinding::ModuleSection("modules.issue_forms") => {
             name == "issue-forms" && config.modules.issue_forms_enabled()

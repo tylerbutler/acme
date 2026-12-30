@@ -663,6 +663,9 @@ fn output_substitutions(
             Ok(vec![("DIST_VERSION", tool_version(output, "cargo-dist")?)])
         }
         TemplateInputs::ReleaseBuild => release_build_substitutions(output),
+        TemplateInputs::SpecIssues { repository } => {
+            Ok(vec![("SPEC_REPOSITORY", repository.clone())])
+        }
         TemplateInputs::IssueManagement { repository, config } => {
             Ok(issue_management_substitutions(repository, config))
         }

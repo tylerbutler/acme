@@ -878,6 +878,8 @@ pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub issue_management: Module<IssueManagementConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
+    pub spec_issues: Module<SpecIssuesModuleConfig>,
+    #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub intake: Module<IntakeModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub build_cloud: Module<BuildCloudModuleConfig>,
@@ -897,6 +899,11 @@ impl ModulesConfig {
         self.issue_management.enabled()
     }
 
+    /// Return whether a module installs a workflow that writes to issues without a compiler.
+    pub(crate) fn issue_automation_enabled(&self) -> bool {
+        self.issue_management.enabled() || self.spec_issues.enabled()
+    }
+
     #[must_use]
     pub fn issue_forms_enabled(&self) -> bool {
         self.issue_forms.enabled()
@@ -910,6 +917,12 @@ pub struct IssueFormsModuleConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "bool")]
     pub blank_issues_enabled: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpecIssuesModuleConfig {
+    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1799,6 +1812,18 @@ impl ModuleSettings for IssueFormsModuleConfig {
     }
     fn has_retained_settings(&self) -> bool {
         self.blank_issues_enabled.is_some()
+    }
+}
+
+impl ModuleSettings for SpecIssuesModuleConfig {
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+    fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+    fn has_retained_settings(&self) -> bool {
+        false
     }
 }
 

@@ -16,8 +16,10 @@ defines.**
 authorizes that one task.*
 
 This module assesses open issues. It does not look for untracked specs and does not
-create issues. The [spec handoff](0022-spec-implementation-issue-lifecycle.md) opens
-the implementation issue when an opted-in spec merges.
+create issues. The [spec issue check](0022-spec-implementation-issue-lifecycle.md) makes
+sure that each new or edited spec names its implementation issue.
+
+Implementation issue: https://github.com/tylerbutler/acme/issues/413
 
 The task for #413 delivers this amendment in one PR:
 
