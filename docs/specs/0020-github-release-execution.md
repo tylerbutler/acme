@@ -1122,7 +1122,8 @@ snapshot fails instead of being refreshed. Ordinary sync, `sync --check`,
 doctor, integration verification and exact-approved-merge handoff retain their
 existing semantics.
 
-Spec 0026 defines workflow ordering and pinned tool provisioning. Validation
+[spec 0036](0036-simpler-changie-release-intent.md) defines workflow
+ordering and pinned tool provisioning. Validation
 failures leave the old record intact and stop the action before it commits or
 pushes a successful release-PR update. Native/project tool changes can remain
 in a failed workspace. Existing staged-I/O and concurrent-writer limits apply;
