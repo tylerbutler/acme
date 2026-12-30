@@ -429,8 +429,9 @@ fn missing_settings(root: &Path, settings: &BTreeMap<String, Vec<u8>>) -> String
     let missing: String = planned
         .iter()
         .filter(|(key, value)| current.get(*key) != Some(value))
-        .map(|(key, value)| format!("{key} = {value}\n"))
-        .collect();
+        .fold(String::new(), |lines, (key, value)| {
+            lines + key + " = " + &value.to_string() + "\n"
+        });
     if missing.is_empty() {
         return missing;
     }
