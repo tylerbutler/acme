@@ -26,7 +26,7 @@ pub fn plan_mise(
     plan_mise_with_settings(root, mode, requirements, &BTreeMap::new())
 }
 
-fn requires_mise(name: &str, mode: MiseManagement) -> bool {
+fn supported_mise_tool(name: &str, mode: MiseManagement) -> bool {
     matches!(name, "changie" | "trellis" | "cargo-dist" | ACME)
         || mode == MiseManagement::Managed && matches!(name, "gh-aw" | "cargo-zigbuild" | "zig")
 }
@@ -38,13 +38,21 @@ pub fn plan_mise_with_settings(
     settings: &BTreeMap<String, Vec<u8>>,
 ) -> Result<MisePlan, SyncError> {
     let preparation = requirements.contains_key(ACME);
-    let requirements: BTreeMap<_, _> = requirements
+    let supported: BTreeMap<_, _> = requirements
         .iter()
-        .filter(|(name, _)| requires_mise(name, mode))
+        .filter(|(name, _)| supported_mise_tool(name, mode))
         .collect();
-    if requirements.is_empty() {
+    if supported.is_empty() {
         return Ok(MisePlan::default());
     }
+    let requirements: BTreeMap<_, _> = supported
+        .into_iter()
+        .filter(|(name, _)| {
+            mode == MiseManagement::Managed
+                || name.as_str() == "trellis"
+                || preparation && matches!(name.as_str(), "cargo-dist" | ACME)
+        })
+        .collect();
     let root = checked_root(root, "toolchain")?;
     let native = crate::release_intent::read_optional_mise(&root, settings).map_err(SyncError)?;
     let (path, document) = match native {
@@ -70,18 +78,16 @@ pub fn plan_mise_with_settings(
         None if mode == MiseManagement::Managed => {
             ("mise.toml", toml::Value::Table(toml::Table::new()))
         }
-        None if requirements
-            .keys()
-            .all(|name| name.as_str() == "cargo-dist") =>
-        {
-            return Ok(MisePlan::default());
-        }
+        None if requirements.is_empty() => return Ok(MisePlan::default()),
         None => {
             return Err(SyncError(
                 "selected modules require one regular root mise.toml or .mise.toml".into(),
             ));
         }
     };
+    if requirements.is_empty() {
+        return Ok(MisePlan::default());
+    }
     let tools = document
         .get("tools")
         .map(|value| {
@@ -113,9 +119,6 @@ pub fn plan_mise_with_settings(
             )));
         }
         if mode == MiseManagement::Unmanaged {
-            if value.is_none() && name == "cargo-dist" && !preparation {
-                continue;
-            }
             let version = value
                 .and_then(|value| value.as_str().or_else(|| value.get("version")?.as_str()))
                 .and_then(|value| {
@@ -211,13 +214,16 @@ mod tests {
     }
 
     #[test]
-    fn unmanaged_toolchain_still_checks_active_requirements() {
+    fn unmanaged_toolchain_checks_only_consumed_pins() {
         let root = Root::new();
         let versions = requirements("changie", "1.27.0");
-        assert!(plan_mise(&root.0, MiseManagement::Unmanaged, &versions).is_err());
+        assert!(plan_mise(&root.0, MiseManagement::Unmanaged, &versions).is_ok());
         let file = root.0.join("mise.toml");
         fs::write(&file, "[tools]\nchangie = \"1.26.0\"\n").unwrap();
-        assert!(plan_mise(&root.0, MiseManagement::Unmanaged, &versions).is_err());
+        assert!(plan_mise(&root.0, MiseManagement::Unmanaged, &versions).is_ok());
+        let mut with_compiler = versions.clone();
+        with_compiler.extend(requirements("gh-aw", "1.4.8"));
+        assert!(plan_mise(&root.0, MiseManagement::Unmanaged, &with_compiler).is_ok());
         let source = "[tools]\nchangie = { version = \"v1.27.0\", extra = true }\n";
         fs::write(&file, source).unwrap();
         let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();

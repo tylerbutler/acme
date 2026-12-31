@@ -123,6 +123,51 @@ class IssueReviewTests(unittest.TestCase):
         })
         validate_assessment(inventory, review.assessment, assessed=(2,))
 
+    def test_quote_comparison_normalizes_whitespace_only(self):
+        cases = (
+            (
+                "Coordinate the parser.\n  Keep `Parser` exact.",
+                "Coordinate the parser. Keep `Parser` exact.",
+            ),
+            (
+                "Coordinate the parser. Keep `Parser` exact.",
+                "Coordinate the parser.\n  Keep `Parser` exact.",
+            ),
+        )
+        for source, quote in cases:
+            with self.subTest(source=source, quote=quote):
+                inventory, assessment = two_issues()
+                inventory["issues"][0]["body"] = source
+                assessment["issues"][0]["evidence"][0]["quote"] = quote
+                bind(inventory, assessment)
+                self.assertEqual(review_assessment(inventory, assessment).rejected, ())
+
+    def test_non_whitespace_quote_differences_still_reject_the_issue(self):
+        source = "Coordinate the parser. Keep `Parser` exact."
+        quotes = (
+            "Coordinate the renderer. Keep `Parser` exact.",
+            "Coordinate the parser, Keep `Parser` exact.",
+            "coordinate the parser. Keep `Parser` exact.",
+            "Coordinate the parser. Keep Parser` exact.",
+        )
+        for quote in quotes:
+            with self.subTest(quote=quote):
+                inventory, assessment = two_issues()
+                inventory["issues"][0]["body"] = source
+                assessment["issues"][0]["evidence"][0]["quote"] = quote
+                bind(inventory, assessment)
+                review = review_assessment(inventory, assessment)
+                self.assert_only_second_issue_stays(review)
+                self.assertEqual(review.rejected[0]["quote"], quote)
+                self.assertEqual(review.rejected[0]["url"], ISSUE_URL)
+
+    def test_whitespace_only_quote_is_invalid(self):
+        inventory, assessment = two_issues()
+        assessment["issues"][0]["evidence"][0]["quote"] = " \n\t  "
+        review = review_assessment(inventory, assessment)
+        self.assert_only_second_issue_stays(review)
+        self.assertEqual(review.rejected[0]["reason"], "Invalid evidence quote")
+
     def test_an_invalid_issue_result_rejects_only_that_issue(self):
         def row(**changes):
             return lambda a: a["issues"][0].update(changes)
