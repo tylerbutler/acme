@@ -687,6 +687,12 @@ That job cross-builds the macOS targets on Linux with cargo-zigbuild and runs
 silicon) and 10.12 (Intel) or later, and packaging fails if a binary needs a
 newer version. Cargo-dist still uploads every asset.
 
+The release workflows install prebuilt cargo-dist, cargo-zigbuild and Zig with a
+pinned mise setup step. With `[acme.modules.toolchain]` enabled, sync also manages
+`tools.cargo-zigbuild` and `tools.zig` in the root mise config. If the project commits a
+`mise.lock`, run `mise lock` after sync, because the setup step then installs only
+locked tools.
+
 To turn on zigbuild in a project that already has `release.yml`:
 
 1. Set `macos_builder = "zigbuild"` in the factory config.

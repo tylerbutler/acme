@@ -475,13 +475,10 @@ mod tool_dependency_tests {
             .iter()
             .find(|output| output.path == ".github/workflows/acme-release-check.yml")
             .unwrap();
-        assert!(
-            std::str::from_utf8(&release_check.contents)
-                .unwrap()
-                .contains(
-                    "cargo +stable install cargo-dist --version 0.33.1-rc.2+reviewed --locked"
-                )
-        );
+        let text = std::str::from_utf8(&release_check.contents).unwrap();
+        assert!(text.contains("install_args: cargo-dist@0.33.1-rc.2+reviewed\n"));
+        assert!(text.contains("mise exec cargo-dist@0.33.1-rc.2+reviewed -- python3"));
+        assert!(!text.contains("cargo +stable install"));
         let check = bytes
             .outputs
             .iter()
@@ -602,6 +599,14 @@ mod tool_dependency_tests {
                 .unwrap()
         };
         let plan = settings(&zigbuild_versions);
+        let mise = std::str::from_utf8(&plan.after["mise.toml"]).unwrap();
+        assert!(mise.contains(
+            "# Managed by Acme. The cargo-dist integration requires cargo-zigbuild.\n\
+             cargo-zigbuild = \"0.25.1\"\n"
+        ));
+        assert!(mise.contains(
+            "# Managed by Acme. The cargo-dist integration requires zig.\nzig = \"0.17.1\"\n"
+        ));
         let dist: toml::Value =
             toml::from_str(std::str::from_utf8(&plan.after["dist-workspace.toml"]).unwrap())
                 .unwrap();
@@ -611,6 +616,8 @@ mod tool_dependency_tests {
             toml::Value::Array(vec![crate::release::ZIGBUILD_JOB.into()])
         );
         let unhooked = settings(&default_versions);
+        let mise = std::str::from_utf8(&unhooked.after["mise.toml"]).unwrap();
+        assert!(!mise.contains("zig"));
         let dist: toml::Value =
             toml::from_str(std::str::from_utf8(&unhooked.after["dist-workspace.toml"]).unwrap())
                 .unwrap();

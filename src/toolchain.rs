@@ -26,6 +26,11 @@ pub fn plan_mise(
     plan_mise_with_settings(root, mode, requirements, &BTreeMap::new())
 }
 
+fn requires_mise(name: &str, mode: MiseManagement) -> bool {
+    matches!(name, "changie" | "trellis" | "cargo-dist" | ACME)
+        || mode == MiseManagement::Managed && matches!(name, "gh-aw" | "cargo-zigbuild" | "zig")
+}
+
 pub fn plan_mise_with_settings(
     root: &Path,
     mode: MiseManagement,
@@ -35,11 +40,7 @@ pub fn plan_mise_with_settings(
     let preparation = requirements.contains_key(ACME);
     let requirements: BTreeMap<_, _> = requirements
         .iter()
-        .filter(|(name, _)| match name.as_str() {
-            // Only managed mode needs the compiler pin.
-            "gh-aw" => mode == MiseManagement::Managed,
-            name => matches!(name, "changie" | "trellis" | "cargo-dist" | ACME),
-        })
+        .filter(|(name, _)| requires_mise(name, mode))
         .collect();
     if requirements.is_empty() {
         return Ok(MisePlan::default());
@@ -91,19 +92,19 @@ pub fn plan_mise_with_settings(
         .transpose()?;
     let mut pins = BTreeMap::new();
     for (name, required) in requirements {
-        let key = if name == "trellis" {
-            let short = tools.and_then(|tools| tools.get("trellis"));
-            let qualified = tools.and_then(|tools| tools.get(TRELLIS));
-            if short.is_some() && qualified.is_some() {
-                return Err(SyncError(format!(
-                    "{path} must not define both Trellis tool identifiers"
-                )));
+        let key = match name.as_str() {
+            "trellis" => {
+                let short = tools.and_then(|tools| tools.get("trellis"));
+                let qualified = tools.and_then(|tools| tools.get(TRELLIS));
+                if short.is_some() && qualified.is_some() {
+                    return Err(SyncError(format!(
+                        "{path} must not define both Trellis tool identifiers"
+                    )));
+                }
+                if short.is_some() { name } else { TRELLIS }
             }
-            if qualified.is_some() { TRELLIS } else { name }
-        } else if name == "gh-aw" {
-            GH_AW
-        } else {
-            name
+            "gh-aw" => GH_AW,
+            _ => name,
         };
         let value = tools.and_then(|tools| tools.get(key));
         if value.is_some_and(|value| !value.is_str() && !value.is_table()) {
@@ -179,7 +180,7 @@ mod tests {
         let plan = plan_mise(
             &root.0,
             MiseManagement::Managed,
-            &requirements("zig", "0.17.1"),
+            &requirements("unsupported-tool", "1.0.0"),
         )
         .unwrap();
         assert!(plan.path.is_none());
@@ -222,6 +223,37 @@ mod tests {
         let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
         assert!(plan.pins.is_empty());
         assert_eq!(fs::read_to_string(file).unwrap(), source);
+    }
+
+    #[test]
+    fn mise_manages_the_macos_builder_pins_only_when_selected() {
+        let root = Root::new();
+        let mut versions = requirements("cargo-zigbuild", "0.25.1");
+        versions.extend(requirements("zig", "0.17.1"));
+        let plan = plan_mise(&root.0, MiseManagement::Managed, &versions).unwrap();
+        assert_eq!(plan.pins, versions);
+        // The generated workflow names both versions, so project pins do not matter.
+        fs::write(
+            root.0.join("mise.toml"),
+            "[tools]\ncargo-zigbuild = \"0.20.0\"\nzig = \"0.13.0\"\n",
+        )
+        .unwrap();
+        let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
+        assert!(plan.pins.is_empty());
+    }
+
+    #[test]
+    fn mise_manages_compiler_and_macos_builder_pins_together() {
+        let root = Root::new();
+        let mut versions = requirements("gh-aw", "1.4.8");
+        versions.extend(requirements("cargo-zigbuild", "0.25.1"));
+        versions.extend(requirements("zig", "0.17.1"));
+        let plan = plan_mise(&root.0, MiseManagement::Managed, &versions).unwrap();
+        assert_eq!(plan.pins[GH_AW], versions["gh-aw"]);
+        assert_eq!(plan.pins["cargo-zigbuild"], versions["cargo-zigbuild"]);
+        assert_eq!(plan.pins["zig"], versions["zig"]);
+        let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
+        assert!(plan.pins.is_empty());
     }
 
     #[test]

@@ -41,7 +41,9 @@ impl Claim {
                     .to_owned();
             }
             Some(name)
-                if self.owner == "release" || self.owner == "toolchain" && name == "cargo-dist" =>
+                if self.owner == "release"
+                    || self.owner == "toolchain"
+                        && matches!(name, "cargo-dist" | "cargo-zigbuild" | "zig") =>
             {
                 return format!("# Managed by Acme. The cargo-dist integration requires {name}.");
             }
@@ -78,7 +80,14 @@ impl Claim {
             | ("release", Some(name @ "cargo-dist"))
             | (
                 "toolchain",
-                Some(name @ ("trellis" | "changie" | "cargo-dist" | crate::toolchain::ACME)),
+                Some(
+                    name @ ("trellis"
+                    | "changie"
+                    | "cargo-dist"
+                    | "cargo-zigbuild"
+                    | "zig"
+                    | crate::toolchain::ACME),
+                ),
             ) => {
                 MISE_CONFIGS.contains(&path)
                     && (self.key == ["tools", name]
