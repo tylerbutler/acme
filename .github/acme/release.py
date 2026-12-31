@@ -1249,9 +1249,8 @@ def plan_artifact(plan, target):
     return artifact
 
 
-def build_matrix(plan, mode):
+def build_matrix(plan):
     """Split the cargo-dist build matrix into native jobs and macOS zigbuild targets."""
-    require(mode in ("release", "check"), "mode must be release or check")
     include = plan.get("ci", {}).get("github", {}).get("artifacts_matrix", {}).get("include", [])
     require(isinstance(include, list), "plan artifacts_matrix.include must be a list")
     native, macos = [], []
@@ -1263,12 +1262,12 @@ def build_matrix(plan, mode):
             require(len(targets) == 1, "a macOS build entry must hold exactly one target")
             plan_artifact(plan, targets[0])
             macos.append(targets[0])
-        elif mode == "release":
+        else:
             native.append(entry)
     tag = plan.get("announcement_tag")
-    require(mode == "check" or isinstance(tag, str) and re.fullmatch(r"[A-Za-z0-9_./-]+", tag),
-            "release plan must name a safe announcement tag")
-    return {"native": {"include": native}, "macos": sorted(macos), "tag": tag or ""}
+    require(isinstance(tag, str) and re.fullmatch(r"[A-Za-z0-9_./-]+", tag),
+            "plan must name a safe announcement tag")
+    return {"native": {"include": native}, "macos": sorted(macos), "tag": tag}
 
 
 def minimum_macos(data):
@@ -1347,7 +1346,6 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     matrix = commands.add_parser("build-matrix")
     matrix.add_argument("--plan", required=True)
-    matrix.add_argument("--mode", required=True, choices=("release", "check"))
     package = commands.add_parser("package-zigbuild")
     for option in ("--plan", "--target", "--binaries", "--output"):
         package.add_argument(option, required=True)
@@ -1374,7 +1372,7 @@ def main(argv=None):
                 path.write_bytes(json_bytes(value))
 
         if args.command == "build-matrix":
-            split = build_matrix(json.loads(Path(args.plan).read_text()), args.mode)
+            split = build_matrix(json.loads(Path(args.plan).read_text()))
             for key, value in split.items():
                 print(f"{key}={value if isinstance(value, str) else json.dumps(value)}")
             return 0

@@ -1,6 +1,6 @@
 {
   "format_version": 2,
-  "acme_version": "0.18.0-dev.g5920fed",
+  "acme_version": "0.18.0-dev.g3dd3671",
   "entries": [
     {
       "module": "issue-forms",
@@ -45,7 +45,7 @@
     {
       "module": "issue-management",
       "path": ".github/acme/issue_management/github.py",
-      "sha256": "ffdd44b4d0126cecc3a3df71741100d6ae7e52caf04ff93ebc8d4f3ab54ed77f"
+      "sha256": "d25f9a606ddc9a97dd853aeb597be3ad36bec664e0423f6f0c728e0946cc1115"
     },
     {
       "module": "issue-management",
@@ -55,7 +55,7 @@
     {
       "module": "issue-management",
       "path": ".github/acme/issue_management/reasoning.py",
-      "sha256": "d0f418127df14351eaacf502a612c0cf1bc5965a42c3f17109e5a58e9b618430"
+      "sha256": "58aca7790b79645166d0da59f29702134cd57676a11795dbe128c475c2a42feb"
     },
     {
       "module": "issue-management",
@@ -75,7 +75,7 @@
     {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
-      "sha256": "70639532a3c3a947b682962b385a9eb69cb1ac134e91412f7ce92722d7c024b6"
+      "sha256": "35e357a3f6a7e02e48e209badd25546fb5c7ed182868ecba00a8956bd95c60dd"
     },
     {
       "module": "spec-issues",
@@ -100,7 +100,7 @@
     {
       "module": "github-release-execution",
       "path": ".github/workflows/acme-release-build.yml",
-      "sha256": "8bacb5a047fab0bb76647ebe39db885c4570bbc17c6651f3d84e1421abbf6886"
+      "sha256": "149aff0498f6f154793fd4b60381abaac6f4c035af748f6332635e80d26e2de0"
     },
     {
       "module": "github-release-execution",
@@ -155,12 +155,12 @@
     {
       "module": "issue-management",
       "path": ".github/workflows/issue-management.lock.yml",
-      "sha256": "3a6f0fb7ff7267d86352b51403a07644d5a201eed45749f56152b1e2c9ae47ea"
+      "sha256": "7e8bb0c2aef1c878d534862b1b3dedcbb18629d1e5d67527abf46a7cfdecad2b"
     },
     {
       "module": "issue-management",
       "path": ".github/workflows/issue-management.md",
-      "sha256": "869ff27b44fed18e741d703cd6d6c42d974588981cc2e441191a85053a980736"
+      "sha256": "daf2bb0645fc0f1778c1313d6bf4b3e2ac83b91756a787fc416f7b528e55e10d"
     },
     {
       "module": "release_intent",
@@ -218,6 +218,16 @@
     },
     {
       "owner": "toolchain",
+      "setting": "actionlint",
+      "path": "mise.toml",
+      "key": [
+        "tools",
+        "actionlint"
+      ],
+      "last_value": "1.7.12"
+    },
+    {
+      "owner": "toolchain",
       "setting": "cargo-dist",
       "path": "mise.toml",
       "key": [
@@ -248,13 +258,23 @@
     },
     {
       "owner": "toolchain",
+      "setting": "gh-aw",
+      "path": "mise.toml",
+      "key": [
+        "tools",
+        "github:github/gh-aw"
+      ],
+      "last_value": "1.4.8"
+    },
+    {
+      "owner": "toolchain",
       "setting": "github:tylerbutler/acme",
       "path": "mise.toml",
       "key": [
         "tools",
         "github:tylerbutler/acme"
       ],
-      "last_value": "0.18.0-dev.g5920fed"
+      "last_value": "0.18.0-dev.g3dd3671"
     },
     {
       "owner": "toolchain",

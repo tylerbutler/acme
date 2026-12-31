@@ -16,7 +16,7 @@ from .executor import (
 from .inventory import (
     JOURNAL, Inventory, REPOSITORY, RUN_LIMITS, SETTINGS, keep_listed_pull, pull_text,
 )
-from .reasoning import evidence_sources
+from .reasoning import contradicts_operation, evidence_sources
 
 
 WORKFLOW = ".github/workflows/issue-management.lock.yml"
@@ -207,7 +207,8 @@ class Backend:
         facts = tuple(e["url"] for e in row["evidence"] if e["kind"] == "fact")
         # The executor compares each source and discussion snapshot before any write.
         return Review(decision_id, self.identity["revision"], digest(op), bool(facts),
-                      not row["counterevidence"], row["human_decision"] == "conflicting", facts)
+                      not contradicts_operation(row["counterevidence"], op),
+                      row["human_decision"] == "conflicting", facts)
 
     def signature(self, data):
         binding = (self.identity["repository_id"], REPOSITORY, REPORT, data)

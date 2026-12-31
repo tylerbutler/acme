@@ -1,12 +1,14 @@
 [tools]
+# Managed by Acme. The agent modules require this gh-aw version.
 "github:github/gh-aw" = { version = "1.4.8", bin = "gh-aw" }
+# Managed by Acme. The enabled agent modules require this version.
 actionlint = "1.7.12"
 # Managed by Acme. The cargo-dist integration requires zig.
 zig = "0.17.1"
 # Managed by Acme. The cargo-dist integration requires cargo-zigbuild.
 cargo-zigbuild = "0.25.1"
 # Managed by Acme. Set acme.version in the factory config.
-"github:tylerbutler/acme" = "0.18.0-dev.g5920fed"
+"github:tylerbutler/acme" = "0.18.0-dev.g3dd3671"
 # Managed by Acme. The cargo-dist integration requires cargo-dist.
 cargo-dist = "0.34.0"
 # Managed by Acme. The changie release-intent integration requires this version.
