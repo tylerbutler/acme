@@ -100,10 +100,11 @@ This does not permit overlapping project claims or whole-file ownership.
   `acme sync --check`. Do not rewrite approved factory config automatically.
 - **Native files.** Use [spec 0033](0033-managed-config-settings.md) claims.
   Preserve string or table form, table options, tool spelling, comments and
-  unrelated bytes. Insert missing pins as strings. Release intent requires
-  exactly one root `mise.toml` or `.mise.toml`. Cargo-dist alone skips mise
-  when neither exists. Reject ambiguous or unsafe files and duplicate Trellis
-  identifiers. Never create a mise file or edit `gleam.toml`.
+  unrelated bytes. Insert missing pins as strings. When toolchain management
+  is disabled, validate a requirement only if a generated workflow or command
+  reads that pin from the project's mise config. Reject ambiguous or unsafe
+  files and duplicate Trellis identifiers. Never create a mise file or edit
+  `gleam.toml`.
 - **Ownership.** Read existing format-2 records. Replace obsolete Acme
   guidance pointing to removed factory fields with guidance identifying
   the managing integration. Preserve user comments. On final relinquishment,
