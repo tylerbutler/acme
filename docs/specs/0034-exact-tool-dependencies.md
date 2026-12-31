@@ -77,6 +77,7 @@ the requirements used by enabled implementations:
 | `release.implementation = "cargo-dist"` | `cargo-dist` | `dist-workspace.toml` `[dist].cargo-dist-version` and `tools.cargo-dist` in an existing root mise file |
 | `release_intent.implementation = "changie"` | `changie` | Root mise `tools.changie` |
 | `release_intent` or `release` with `implementation = "trellis"` | `trellis` | Root mise `tools.trellis` or `tools."github:tylerbutler/trellis"` |
+| Enabled agent modules | `gh-aw` | Root mise `tools."github:github/gh-aw"` with `bin = "gh-aw"`, only with Mise toolchain management |
 
 The release-intent manifest lists alternatives, not two prerequisites.
 Selecting Changie must not check, install or modify Trellis, or vice versa.

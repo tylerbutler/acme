@@ -4,6 +4,7 @@ use std::path::Path;
 
 const TRELLIS: &str = "github:tylerbutler/trellis";
 pub const ACME: &str = "github:tylerbutler/acme";
+pub const GH_AW: &str = "github:github/gh-aw";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MiseManagement {
@@ -34,7 +35,11 @@ pub fn plan_mise_with_settings(
     let preparation = requirements.contains_key(ACME);
     let requirements: BTreeMap<_, _> = requirements
         .iter()
-        .filter(|(name, _)| matches!(name.as_str(), "changie" | "trellis" | "cargo-dist" | ACME))
+        .filter(|(name, _)| match name.as_str() {
+            // Only managed mode needs the compiler pin.
+            "gh-aw" => mode == MiseManagement::Managed,
+            name => matches!(name, "changie" | "trellis" | "cargo-dist" | ACME),
+        })
         .collect();
     if requirements.is_empty() {
         return Ok(MisePlan::default());
@@ -95,6 +100,8 @@ pub fn plan_mise_with_settings(
                 )));
             }
             if qualified.is_some() { TRELLIS } else { name }
+        } else if name == "gh-aw" {
+            GH_AW
         } else {
             name
         };
@@ -172,7 +179,7 @@ mod tests {
         let plan = plan_mise(
             &root.0,
             MiseManagement::Managed,
-            &requirements("gh-aw", "1.4.8"),
+            &requirements("zig", "0.17.1"),
         )
         .unwrap();
         assert!(plan.path.is_none());

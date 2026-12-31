@@ -214,7 +214,7 @@ comments or foreign data.
 | `[acme.toolchain.acme]` | All projects. Require `bootstrap` and `version`. Outside bootstrap, the concrete binary version must match before writes. `init` still forbids bootstrap. `[acme.bootstrap]` is unrelated history. |
 | `[acme.risk]` | All projects, including non-agent changes to managed files. Preserve all five fields and human-merge and never-agent boundaries. This does not implement path-author enforcement. |
 | `[acme.budget]` | Required if Intake or Build-cloud is enabled, including staged workflows. Otherwise optional. A present table must be complete. For active consumers require `enforce_monthly = false`, `enforce_ai_credits = true`, a positive `max_ai_credits_per_run` and `reason`. Preserve each project's approved limit. No implicit allowance or new spending authority. |
-| `gh-aw` | Each consuming agent manifest declares `gh-aw = "=1.4.8"` under `[dependencies]`. No factory field or native mise claim. Issue management declares this compiler, but has fixed credit limits and no `[acme.budget]` requirement ([spec 0023](0023-scheduled-issue-management.md#amendment-run-the-assessment-with-gh-aw)). Release intent consumes neither. |
+| `gh-aw` | Each consuming agent manifest declares `gh-aw = "=1.4.8"` under `[dependencies]`. No factory field. With Mise toolchain management enabled, Acme manages the pin `tools."github:github/gh-aw"` with `bin = "gh-aw"`. Issue management declares this compiler, but has fixed credit limits and no `[acme.budget]` requirement ([spec 0023](0023-scheduled-issue-management.md#amendment-run-the-assessment-with-gh-aw)). Release intent consumes neither. |
 | Release tools and App credentials | Selected release integrations retain their manifest pins, trusted-base and native-file checks, and credential-name requirements even with no agents. No inference token substitutes for an App credential. |
 
 ### Example A: no agents
@@ -469,7 +469,7 @@ handoff. Disabling a local module does not turn off remote automation.
 | [0004](0004-m3-render-sync-contract.md), [0005](0005-m4-init-template-contract.md), [0006](0006-m5-agent-modules-contract.md) | Rename the binary pin, move engine fields and compiler requirements, and rebind review inputs. Preserve ownership, init restrictions and offline compilation. |
 | [0023](0023-scheduled-issue-management.md), [0025](0025-configurable-repo-and-ruleset-settings.md), [0027](0027-module-scoped-composition.md), [0028](0028-managed-ci-implementations.md) | Apply uniform selection, manifest-only edges, one status list and implementation-local CI options. Keep independent resource selection. |
 | [0020](0020-github-release-execution.md), [0026](0026-release-intent-module.md), [0029](0029-multi-target-release-execution.md), [0032](0032-trellis-release-execution.md) | Nest release fields and update bundled readers. No change to publisher ownership or activation. |
-| [0033](0033-managed-config-settings.md), [0034](0034-exact-tool-dependencies.md) | Preserve project claims and exact release pins. Add a compiler requirement, not a command to install or manage gh-aw. |
+| [0033](0033-managed-config-settings.md), [0034](0034-exact-tool-dependencies.md) | Preserve project claims and exact release pins. Add a compiler requirement and its managed mise pin, not a command to install gh-aw. |
 
 ### Delivery boundaries
 

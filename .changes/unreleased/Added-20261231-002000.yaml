@@ -1,0 +1,3 @@
+kind: Added
+body: With the toolchain module and an agent module enabled, `sync` now manages the gh-aw pin in the root mise config, with `bin = "gh-aw"`. Run `mise install` to get the compiler that `compile` needs.
+time: 2026-12-31T00:20:00Z

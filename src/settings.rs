@@ -4,6 +4,7 @@ use crate::FactoryConfig;
 use crate::config::SettingMode;
 use crate::release_intent::MISE_CONFIGS;
 use crate::render::{SyncError, read_regular};
+use crate::toolchain::GH_AW;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +35,10 @@ impl Claim {
             None => "the matching [[acme.settings]] entry".to_owned(),
             Some(crate::toolchain::ACME) => {
                 return "# Managed by Acme. Set acme.version in the factory config.".to_owned();
+            }
+            Some("gh-aw") => {
+                return "# Managed by Acme. The agent modules require this gh-aw version."
+                    .to_owned();
             }
             Some(name)
                 if self.owner == "release" || self.owner == "toolchain" && name == "cargo-dist" =>
@@ -78,6 +83,14 @@ impl Claim {
                 MISE_CONFIGS.contains(&path)
                     && (self.key == ["tools", name]
                         || name == "trellis" && self.key == ["tools", TRELLIS])
+                    && self
+                        .last_value
+                        .as_str()
+                        .is_some_and(crate::release_intent::is_exact_tool_version)
+            }
+            ("toolchain", Some("gh-aw")) => {
+                MISE_CONFIGS.contains(&path)
+                    && self.key == ["tools", GH_AW]
                     && self
                         .last_value
                         .as_str()
@@ -225,7 +238,11 @@ fn module_claims(
             crate::toolchain::plan_mise(root, crate::toolchain::MiseManagement::Managed, versions)?;
         if let Some(path) = mise.path {
             for (key, version) in mise.pins {
-                let name = if key == TRELLIS { "trellis" } else { &key };
+                let name = match key.as_str() {
+                    TRELLIS => "trellis",
+                    GH_AW => "gh-aw",
+                    name => name,
+                };
                 claims.push(Claim {
                     owner: "toolchain".into(),
                     setting: Some(name.into()),
@@ -309,6 +326,11 @@ impl Plan {
         let recorded = old.map(|c| &c.last_value);
         let configured = (mode != "relinquish").then_some(&claim.last_value);
         let differs = current.as_ref() != configured;
+        // Without `bin`, mise installs an executable with a different name.
+        let needs_bin =
+            mode == "managed" && claim.owner == "toolchain" && claim.key[1..] == [GH_AW];
+        let missing_bin =
+            needs_bin && lookup(&doc, &claim.key).is_some_and(|pin| pin.get("bin").is_none());
         let status = match mode {
             "relinquish" => "relinquishment",
             "verify" if differs => {
@@ -317,6 +339,7 @@ impl Plan {
             }
             "verify" => "verified",
             _ if old.is_none() => "new claim",
+            _ if missing_bin && !differs && recorded == configured => "local drift",
             _ if differs && current.as_ref() != recorded && recorded != configured => {
                 "local drift and approved update"
             }
@@ -332,8 +355,11 @@ impl Plan {
             let next = editor::edit(text, &key, configured, &marker)?;
             marker_changed |= !differs && *text != next;
             *text = next;
+            if needs_bin {
+                *text = editor::add_missing_field(text, &claim.key, "bin", "gh-aw")?;
+            }
         }
-        let clean = !differs && !marker_changed && !record_changed;
+        let clean = !differs && !missing_bin && !marker_changed && !record_changed;
         self.checks.push((clean, format!(
             "{status}: {} {}:{:?} mode={mode} recorded={} current={} configured={} marker_changed={marker_changed} record_changed={record_changed}",
             claim.owner, claim.path, claim.key, shown(recorded), shown(current.as_ref()), shown(configured)
