@@ -1,7 +1,7 @@
 name: Acme release build
 
 # cargo-dist calls this workflow as its local-artifacts job when macos_builder = "zigbuild".
-# A pull request runs only the macOS cross-builds as a non-publishing check.
+# A pull request builds the same targets. This workflow never publishes.
 on:
   workflow_call:
     inputs:
@@ -47,9 +47,7 @@ jobs:
           else
             printf '%s' "$PLAN" > "$RUNNER_TEMP/plan.json"
           fi
-          mode=release
-          if [ -z "$PLAN" ]; then mode=check; fi
-          python3 .github/acme/release.py build-matrix --plan "$RUNNER_TEMP/plan.json" --mode "$mode" >> "$GITHUB_OUTPUT"
+          python3 .github/acme/release.py build-matrix --plan "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
       - name: Keep the plan for the macOS jobs
         uses: @@ACME_PIN_ACTIONS_UPLOAD_ARTIFACT@@
         with:
@@ -119,6 +117,7 @@ jobs:
           path: |
             ${{ steps.cargo-dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}
+          retention-days: 3
 
   macos:
     name: Cross-build ${{ matrix.target }} with cargo-zigbuild
@@ -168,4 +167,4 @@ jobs:
             target/distrib/*.tar.xz.sha256
             target/distrib/*-dist-manifest.json
           if-no-files-found: error
-          retention-days: ${{ inputs.plan == '' && 3 || 0 }}
+          retention-days: 3
