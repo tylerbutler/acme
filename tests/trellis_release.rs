@@ -269,6 +269,51 @@ fn sync_requires_a_trellis_pin_before_generation() {
 }
 
 #[test]
+fn missing_trellis_pin_previews_the_installable_name_without_writes() {
+    let project = Project::new();
+    fs::remove_file(project.0.join("mise.toml")).unwrap();
+    let error = project.sync(&both()).unwrap_err();
+    assert!(
+        error
+            .contains("new claim: toolchain mise.toml:[\"tools\", \"github:tylerbutler/trellis\"]"),
+        "{error}"
+    );
+    assert!(
+        error.contains(&format!("pin github:tylerbutler/trellis {VERSION}")),
+        "{error}"
+    );
+    assert!(!project.0.join("mise.toml").exists());
+    assert!(!project.0.join(RECORD).exists());
+    assert!(!project.0.join("factory/managed-files.json").exists());
+}
+
+#[test]
+fn existing_trellis_pins_keep_their_name_options_and_ownership() {
+    for key in ["trellis", "github:tylerbutler/trellis"] {
+        let project = Project::new();
+        let original = format!("[tools.\"{key}\"]\nversion = '{VERSION}'\nother = 1\n");
+        project.write("mise.toml", &original);
+        project.sync(&both()).unwrap();
+        let managed = fs::read_to_string(project.0.join("mise.toml")).unwrap();
+        assert!(managed.contains(&format!("[tools.\"{key}\"]")), "{managed}");
+        assert!(managed.contains("other = 1"), "{managed}");
+        let record = project.json("factory/managed-files.json");
+        let pin = &record["settings"][0];
+        assert_eq!(pin["owner"], "toolchain");
+        assert_eq!(pin["setting"], "trellis");
+        assert_eq!(pin["key"], json!(["tools", key]));
+        assert_eq!(pin["last_value"], VERSION);
+        project.sync(&both()).unwrap();
+        assert_eq!(
+            fs::read_to_string(project.0.join("mise.toml")).unwrap(),
+            managed
+        );
+        assert_eq!(project.json("factory/managed-files.json"), record);
+        assert!(project.check(&both()).unwrap().is_clean());
+    }
+}
+
+#[test]
 fn trellis_modules_take_no_settings_and_do_not_mix_with_other_tools() {
     let schema = serde_json::to_value(acme::config::factory_schema()).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();
