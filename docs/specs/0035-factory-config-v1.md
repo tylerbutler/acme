@@ -63,11 +63,13 @@ Reject unsafe/ambiguous files, duplicate aliases and conflicting claims
 before writes.
 
 When management is omitted or disabled, do not edit native pin files.
-Enabled consumers still validate their requirements. Verify formerly owned
-pins against their records, then relinquish only ownership metadata, leaving
-native bytes and comments unchanged. Changed or missing owned pins block
-automatic relinquishment. Transfer valid legacy release-module Mise claims
-to toolchain ownership without deleting or reinserting their assignments.
+Validate a requirement only if a generated workflow or command reads that pin
+from the project's mise config ([#463](https://github.com/tylerbutler/acme/issues/463)).
+Verify formerly owned pins against their records, then relinquish only
+ownership metadata, leaving native bytes and comments unchanged. Changed or
+missing owned pins block automatic relinquishment. Transfer valid legacy
+release-module Mise claims to toolchain ownership without deleting or
+reinserting their assignments.
 Release retains native publication-setting ownership. Ordinary obsolete-key
 handling for enabled management remains bounded to verified owned keys.
 
