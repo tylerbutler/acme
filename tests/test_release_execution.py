@@ -1265,14 +1265,16 @@ class ZigbuildTests(HandoffFixture):
 
     def test_build_matrix_moves_macos_targets_to_zigbuild(self):
         plan = zigbuild_plan()
-        split = release.build_matrix(plan, "release")
+        split = release.build_matrix(plan)
         self.assertEqual(split["macos"], ["aarch64-apple-darwin", "x86_64-apple-darwin"])
         self.assertEqual([e["runner"] for e in split["native"]["include"]], ["ubuntu-22.04"])
         self.assertEqual(split["tag"], "v1.1.0")
-        self.assertEqual(release.build_matrix(plan, "check")["native"], {"include": []})
+        for tag in (None, "", "v1 $(id)"):
+            with self.subTest(tag=tag), self.assertRaisesRegex(release.ReleaseError, "announcement tag"):
+                release.build_matrix({**plan, "announcement_tag": tag})
         plan["ci"]["github"]["artifacts_matrix"]["include"][0]["targets"].append("x86_64-apple-darwin")
         with self.assertRaisesRegex(release.ReleaseError, "exactly one target"):
-            release.build_matrix(plan, "release")
+            release.build_matrix(plan)
 
     def test_package_writes_the_cargo_dist_archive_checksum_and_manifest(self):
         binaries = self.root / "bin"
