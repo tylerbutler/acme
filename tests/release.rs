@@ -676,6 +676,34 @@ fn sync_restores_fixed_settings_in_the_workspace() {
 }
 
 #[test]
+fn unmanaged_cargo_dist_without_preparation_ignores_mise_pin() {
+    for contents in [
+        None,
+        Some("[tools]\n"),
+        Some("[tools]\ncargo-dist = '0.1.0'\n"),
+    ] {
+        let project = Project::new();
+        let mut config = config();
+        config.modules.toolchain.disable();
+        if let Some(contents) = contents {
+            project.write("mise.toml", contents);
+        }
+        sync_repository(&config, &project.0, false).unwrap();
+        assert!(
+            sync_repository(&config, &project.0, true)
+                .unwrap()
+                .is_clean()
+        );
+        assert_eq!(
+            fs::read_to_string(project.0.join("mise.toml"))
+                .ok()
+                .as_deref(),
+            contents
+        );
+    }
+}
+
+#[test]
 fn cargo_dist_manages_an_existing_mise_pin_without_owning_the_file() {
     let project = Project::new();
     let mut config = config();

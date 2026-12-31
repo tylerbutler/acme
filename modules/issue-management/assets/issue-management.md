@@ -273,9 +273,10 @@ and revision from its metadata. For a spec, PR or instruction file, quote its fi
 its url and revision from the index or `assess.md`. A PR url is
 `https://github.com/`, the repository, `/pull/` and the number.
 
-Copy each quote exactly from one place in the file, with its Markdown, punctuation and
-line breaks. Prefer a short quote. A quote that differs by one character rejects the
-complete result for its issue.
+Copy each quote from one place in the file. When you compare a quote with its source,
+treat each run of whitespace as one space. Make no other allowance. Prefer a short quote
+from one line where possible. Keep backticks, capitals and punctuation. Do not join or
+reword sentences.
 
 State counterevidence and unknowns honestly. Explain why plausible alternatives do not
 apply before you propose a correction. Bind each correction to a captured fact about its
