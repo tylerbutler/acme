@@ -379,6 +379,8 @@ mod tool_dependency_tests {
                 .unwrap();
         config.version = env!("CARGO_PKG_VERSION").into();
         config.modules.release.disable();
+        config.modules.intake.disable();
+        config.modules.build_cloud.disable();
         let mut catalog = builtin_modules().to_vec();
         let ci = catalog
             .iter_mut()

@@ -402,7 +402,8 @@ normal separate approval.
 
 Author nonempty `AGENTS.md` and valid `commit-types.json` before planning.
 Selected agent manifests require `gh-aw = "=1.4.8"`; do not put a compiler
-version in project config or native mise claims. Each enabled agent needs its
+version in project config. With toolchain management, sync manages the
+`"github:github/gh-aw"` mise pin with `bin = "gh-aw"`. Each enabled agent needs its
 complete module-local `.engine`, `provider = "copilot"` and an
 `inference_token_secret` name. Build-cloud additionally requires
 `assignment_token_secret` and `engine.builder_model`; the two credential names
@@ -410,7 +411,7 @@ may differ. Keep L3 autonomy, review off and the explicit approved AI-credit
 budget, even when workflow flags are off. See the complete
 [Intake and Build-cloud examples](specs/0035-factory-config-v1.md#agent-inputs).
 
-Install gh-aw `v1.4.8`, native actionlint `1.7.12` or later and Git `2.28` or
+Install gh-aw `v1.4.8` (or run `mise install` after sync adds the pin), native actionlint `1.7.12` or later and Git `2.28` or
 later before compilation. Compile into a fresh directory, review the source,
 locks, helper and record, then preview and check:
 

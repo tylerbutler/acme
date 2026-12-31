@@ -3193,6 +3193,38 @@ fn copy_assets(root: &Path) {
     write_factory_resources(&agent_config(), root);
 }
 
+/// Write the managed pin only when an agent module requires it.
+fn write_compiler_pin(config: &FactoryConfig, root: &Path) {
+    if !(config.modules.intake.enabled()
+        || config.modules.build_cloud.enabled()
+        || config.modules.issue_management.enabled())
+    {
+        let _ = fs::remove_file(root.join("mise.toml"));
+        let _ = fs::remove_file(root.join("factory/managed-files.json"));
+        return;
+    }
+    fs::write(
+        root.join("mise.toml"),
+        "[tools]\n# Managed by Acme. The agent modules require this gh-aw version.\n\
+         \"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"gh-aw\" }\n",
+    )
+    .unwrap();
+    let record = json!({
+        "format_version": 2,
+        "acme_version": env!("CARGO_PKG_VERSION"),
+        "entries": [],
+        "settings": [{
+            "owner": "toolchain",
+            "setting": "gh-aw",
+            "path": "mise.toml",
+            "key": ["tools", "github:github/gh-aw"],
+            "last_value": "1.4.8"
+        }]
+    });
+    fs::create_dir_all(root.join("factory")).unwrap();
+    fs::write(root.join("factory/managed-files.json"), record.to_string()).unwrap();
+}
+
 fn write_factory_resources(config: &FactoryConfig, root: &Path) {
     use acme::render::TemplateInputs;
     let Ok(mut m2) = FactoryConfig::from_toml(&shared_config::document(config)) else {
@@ -3207,6 +3239,7 @@ fn write_factory_resources(config: &FactoryConfig, root: &Path) {
     if rendered.exists() {
         fs::remove_dir_all(rendered).unwrap();
     }
+    write_compiler_pin(config, root);
     let Ok(plan) = acme::render::build_render_plan(config) else {
         return;
     };

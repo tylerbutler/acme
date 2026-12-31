@@ -121,6 +121,14 @@ fn fails(output: &Output, message: &str) {
     );
 }
 
+/// Remove the notes for clean settings from the command output.
+fn file_changes(stdout: &[u8]) -> String {
+    String::from_utf8_lossy(stdout)
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("current: "))
+        .collect()
+}
+
 fn disable_intake(config: &mut toml::Value) {
     for module in ["intake", "build_cloud"] {
         config["modules"][module]["enabled"] = false.into();
@@ -281,7 +289,7 @@ fn sync_creates_sorted_hashed_inventory_and_second_sync_is_a_noop() {
     let workspace = Workspace::new();
     workspace.sync();
     let record = workspace.record();
-    assert_eq!(record["format_version"], 1);
+    assert_eq!(record["format_version"], 2);
     assert_eq!(record["acme_version"], env!("CARGO_PKG_VERSION"));
     let all_entries = record["entries"].as_array().unwrap();
     assert_eq!(all_entries.len(), 14);
@@ -413,7 +421,7 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
             writeln!(expected, "update {CI}").unwrap();
         }
         writeln!(expected, "update {RECORD}").unwrap();
-        assert_eq!(String::from_utf8(check.stdout).unwrap(), expected);
+        assert_eq!(file_changes(&check.stdout), expected);
         assert_eq!(tree(&workspace.0), before);
 
         workspace.sync();
@@ -739,12 +747,7 @@ fn record_only_drift_including_generator_version_requires_sync() {
         let before = tree(&workspace.0);
         let output = workspace.run(&["sync", "--check"]);
         fails(&output, "drift");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .collect::<Vec<_>>(),
-            vec![format!("update {RECORD}")]
-        );
+        assert_eq!(file_changes(&output.stdout), format!("update {RECORD}\n"));
         assert_eq!(tree(&workspace.0), before);
         workspace.sync();
         assert_eq!(fs::read(workspace.0.join(RECORD)).unwrap(), canonical);
@@ -1459,4 +1462,104 @@ fn macos_sync_accepts_tmp_alias_and_rejects_user_symlinks_under_tmp() {
     symlink(&repo, &user_link).unwrap();
     let err = acme::render::sync_repository(&config, &user_link, true).unwrap_err();
     assert!(err.to_string().contains("symlink"), "{err}");
+}
+
+#[test]
+fn agent_modules_share_one_managed_compiler_pin() {
+    let workspace = Workspace::new();
+    let native = workspace.0.join("mise.toml");
+    let marker = "# Managed by Acme. The agent modules require this gh-aw version.";
+    let claims = || {
+        workspace.record()["settings"]
+            .as_array()
+            .map_or(0, |settings| {
+                settings
+                    .iter()
+                    .filter(|claim| claim["setting"] == "gh-aw")
+                    .count()
+            })
+    };
+    workspace.sync();
+    assert_eq!(
+        fs::read_to_string(&native).unwrap(),
+        format!(
+            "[tools]\n{marker}\n\"github:github/gh-aw\" = {{ version = \"1.4.8\", bin = \"gh-aw\" }}"
+        )
+    );
+    assert_eq!(claims(), 1);
+    succeeds(&workspace.run(&["sync", "--check"]));
+
+    for (authored, expected) in [
+        (
+            "\"github:github/gh-aw\" = \"1.4.8\" # keep\n",
+            "\"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"gh-aw\" } # keep\n",
+        ),
+        (
+            "\"github:github/gh-aw\" = { version = \"1.4.8\", extra = true } # keep\n",
+            "\"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"gh-aw\", extra = true } # keep\n",
+        ),
+        (
+            "\"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"other\" }\n",
+            "\"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"other\" }\n",
+        ),
+    ] {
+        fs::write(&native, format!("[tools]\n# Authored\n{authored}")).unwrap();
+        workspace.sync();
+        assert_eq!(
+            fs::read_to_string(&native).unwrap(),
+            format!("[tools]\n# Authored\n{marker}\n{expected}")
+        );
+        succeeds(&workspace.run(&["sync", "--check"]));
+    }
+
+    fs::write(
+        &native,
+        "[tools.\"github:github/gh-aw\"]\nversion = \"1.4.8\" # keep\n",
+    )
+    .unwrap();
+    workspace.sync();
+    let expected = format!(
+        "[tools.\"github:github/gh-aw\"]\nbin = \"gh-aw\"\n{marker}\nversion = \"1.4.8\" # keep\n"
+    );
+    assert_eq!(fs::read_to_string(&native).unwrap(), expected);
+    let without_bin = expected.replace("bin = \"gh-aw\"\n", "");
+    fs::write(&native, &without_bin).unwrap();
+    let output = workspace.run(&["sync", "--check"]);
+    fails(&output, "drift");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("local drift: toolchain"));
+    assert_eq!(fs::read_to_string(&native).unwrap(), without_bin);
+    workspace.sync();
+    assert_eq!(fs::read_to_string(&native).unwrap(), expected);
+
+    workspace.change(|config| config["modules"]["intake"]["enabled"] = false.into());
+    workspace.sync();
+    assert_eq!(claims(), 1);
+    workspace.change(|config| config["modules"]["build_cloud"]["enabled"] = false.into());
+    workspace.sync();
+    assert_eq!(claims(), 0);
+    assert_eq!(
+        fs::read_to_string(&native).unwrap(),
+        expected.replace(&format!("{marker}\n"), "")
+    );
+}
+
+#[test]
+fn disabled_toolchain_neither_writes_nor_requires_the_compiler_pin() {
+    let workspace = Workspace::new();
+    let disable =
+        |config: &mut toml::Value| config["modules"]["toolchain"]["enabled"] = false.into();
+    workspace.sync();
+    let native = fs::read(workspace.0.join("mise.toml")).unwrap();
+    workspace.change(disable);
+    workspace.sync();
+    assert_eq!(fs::read(workspace.0.join("mise.toml")).unwrap(), native);
+    assert!(
+        workspace.record()["settings"]
+            .as_array()
+            .is_none_or(|settings| settings.iter().all(|claim| claim["setting"] != "gh-aw"))
+    );
+    fs::remove_file(workspace.0.join("mise.toml")).unwrap();
+    workspace.sync();
+    succeeds(&workspace.run(&["sync", "--check"]));
+    assert!(!workspace.0.join("mise.toml").exists());
 }
