@@ -336,8 +336,10 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 Module manifests require Changie 1.27.0, Trellis 1.11.0 and cargo-dist 0.34.0.
 Optional `modules.toolchain` with `implementation = "mise"` manages selected
 supported pins and may create a missing `mise.toml`; no required pins means
-no empty file. Omission/disable leaves native pins project-owned but validates
-active consumers. Disabling verifies owned pin values, removes only their
+no empty file. For agent modules, it also manages the
+`"github:github/gh-aw"` pin with `bin = "gh-aw"`. Omission/disable leaves native
+pins project-owned and validates active consumers, but does not require the
+gh-aw pin. Disabling verifies owned pin values, removes only their
 ownership metadata and preserves native bytes and comments; modified or
 missing pins require a manual handoff. Existing release-owned Mise claims
 transfer only after path/value/record validation. Release keeps its publishing

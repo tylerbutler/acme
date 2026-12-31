@@ -4,6 +4,7 @@ use std::path::Path;
 
 const TRELLIS: &str = "github:tylerbutler/trellis";
 pub const ACME: &str = "github:tylerbutler/acme";
+pub const GH_AW: &str = "github:github/gh-aw";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MiseManagement {
@@ -28,7 +29,7 @@ pub fn plan_mise(
 fn supported_mise_tool(name: &str, mode: MiseManagement) -> bool {
     matches!(name, "changie" | "trellis" | "cargo-dist" | ACME)
         || (mode == MiseManagement::Managed
-            && matches!(name, "actionlint" | "cargo-zigbuild" | "zig"))
+            && matches!(name, "actionlint" | "gh-aw" | "cargo-zigbuild" | "zig"))
 }
 
 pub fn plan_mise_with_settings(
@@ -98,17 +99,19 @@ pub fn plan_mise_with_settings(
         .transpose()?;
     let mut pins = BTreeMap::new();
     for (name, required) in requirements {
-        let key = if name == "trellis" {
-            let short = tools.and_then(|tools| tools.get("trellis"));
-            let qualified = tools.and_then(|tools| tools.get(TRELLIS));
-            if short.is_some() && qualified.is_some() {
-                return Err(SyncError(format!(
-                    "{path} must not define both Trellis tool identifiers"
-                )));
+        let key = match name.as_str() {
+            "trellis" => {
+                let short = tools.and_then(|tools| tools.get("trellis"));
+                let qualified = tools.and_then(|tools| tools.get(TRELLIS));
+                if short.is_some() && qualified.is_some() {
+                    return Err(SyncError(format!(
+                        "{path} must not define both Trellis tool identifiers"
+                    )));
+                }
+                if short.is_some() { name } else { TRELLIS }
             }
-            if short.is_some() { name } else { TRELLIS }
-        } else {
-            name
+            "gh-aw" => GH_AW,
+            _ => name,
         };
         let value = tools.and_then(|tools| tools.get(key));
         if value.is_some_and(|value| !value.is_str() && !value.is_table()) {
@@ -188,7 +191,7 @@ mod tests {
         let plan = plan_mise(
             &root.0,
             MiseManagement::Managed,
-            &requirements("gh-aw", "1.4.8"),
+            &requirements("unsupported-tool", "1.0.0"),
         )
         .unwrap();
         assert!(plan.path.is_none());
@@ -226,6 +229,9 @@ mod tests {
         let file = root.0.join("mise.toml");
         fs::write(&file, "[tools]\nchangie = \"1.26.0\"\n").unwrap();
         assert!(plan_mise(&root.0, MiseManagement::Unmanaged, &versions).is_ok());
+        let mut with_compiler = versions.clone();
+        with_compiler.extend(requirements("gh-aw", "1.4.8"));
+        assert!(plan_mise(&root.0, MiseManagement::Unmanaged, &with_compiler).is_ok());
         let source = "[tools]\nchangie = { version = \"v1.27.0\", extra = true }\n";
         fs::write(&file, source).unwrap();
         let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
@@ -246,6 +252,20 @@ mod tests {
             "[tools]\ncargo-zigbuild = \"0.20.0\"\nzig = \"0.13.0\"\n",
         )
         .unwrap();
+        let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
+        assert!(plan.pins.is_empty());
+    }
+
+    #[test]
+    fn mise_manages_compiler_and_macos_builder_pins_together() {
+        let root = Root::new();
+        let mut versions = requirements("gh-aw", "1.4.8");
+        versions.extend(requirements("cargo-zigbuild", "0.25.1"));
+        versions.extend(requirements("zig", "0.17.1"));
+        let plan = plan_mise(&root.0, MiseManagement::Managed, &versions).unwrap();
+        assert_eq!(plan.pins[GH_AW], versions["gh-aw"]);
+        assert_eq!(plan.pins["cargo-zigbuild"], versions["cargo-zigbuild"]);
+        assert_eq!(plan.pins["zig"], versions["zig"]);
         let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
         assert!(plan.pins.is_empty());
     }
