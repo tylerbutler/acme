@@ -94,7 +94,7 @@ pub fn plan_mise_with_settings(
                     "{path} must not define both Trellis tool identifiers"
                 )));
             }
-            if qualified.is_some() { TRELLIS } else { name }
+            if short.is_some() { name } else { TRELLIS }
         } else {
             name
         };
