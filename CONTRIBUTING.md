@@ -72,6 +72,14 @@ needed only to recompile agent workflows with `just workflows`, not for
 `just check`. See [Recompile workflow fixtures](docs/bootstrap.md#recompile-workflow-fixtures)
 for the existing setup commands.
 
+CI also runs `just prove-compilation`, which needs both tools. If you change
+`modules/issue-management/assets/issue-management.md`, refresh the stored lock and
+review its diff:
+
+```sh
+ACME_UPDATE_SOURCE_FIXTURES=1 just prove-compilation
+```
+
 ## Reviewing render snapshots
 
 `cargo test --locked --test render` checks the sorted inventory and the exact
