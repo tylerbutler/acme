@@ -83,7 +83,7 @@ the requirements used by enabled implementations:
 | `release.cargo_dist.macos_builder = "zigbuild"` | `cargo-zigbuild` and `zig` | Root mise `tools.cargo-zigbuild` and `tools.zig`, only with Mise toolchain management enabled |
 | `release_intent.implementation = "changie"` | `changie` | Root mise `tools.changie` |
 | `release_intent` or `release` with `implementation = "trellis"` | `trellis` | Root mise `tools.trellis` or `tools."github:tylerbutler/trellis"` |
-| An enabled `intake`, `build-cloud` or `issue-management` module | `actionlint` | Root mise `tools.actionlint`, only with Mise toolchain management enabled |
+| An enabled `intake`, `build-cloud` or `issue-management` module | `actionlint` | Root mise `tools.actionlint` or `tools."aqua:rhysd/actionlint"`, only with Mise toolchain management enabled |
 | Enabled agent modules | `gh-aw` | Root mise `tools."github:github/gh-aw"` with `bin = "gh-aw"`, only with Mise toolchain management |
 
 The release-intent manifest lists alternatives, not two prerequisites.
@@ -94,6 +94,8 @@ reason to fall back to a literal in code.
 
 `acme compile` reads the actionlint minimum from the enabled agent modules'
 manifest dependencies and accepts stable versions at or above that minimum.
+Sync therefore keeps an existing actionlint pin at a later stable version and
+records that version. It replaces any other version with the declared one.
 
 Before any writes, group active requirements by tool. Equal versions resolve
 to one pin. Different versions fail with the tool, each requesting module
@@ -114,7 +116,7 @@ This does not permit overlapping project claims or whole-file ownership.
   unrelated bytes. Insert missing pins as strings. When toolchain management
   is disabled, validate a requirement only if a generated workflow or command
   reads that pin from the project's mise config. Reject ambiguous or unsafe
-  files and duplicate Trellis identifiers. Never create a mise file or edit
+  files and duplicate Trellis or actionlint identifiers. Never create a mise file or edit
   `gleam.toml`.
 - **Ownership.** Read existing format-2 records. Replace obsolete Acme
   guidance pointing to removed factory fields with guidance identifying

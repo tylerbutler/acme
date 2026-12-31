@@ -4,7 +4,7 @@ use crate::FactoryConfig;
 use crate::config::SettingMode;
 use crate::release_intent::MISE_CONFIGS;
 use crate::render::{SyncError, read_regular};
-use crate::toolchain::GH_AW;
+use crate::toolchain::{ACTIONLINT, GH_AW};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -96,7 +96,8 @@ impl Claim {
             ) => {
                 MISE_CONFIGS.contains(&path)
                     && (self.key == ["tools", name]
-                        || name == "trellis" && self.key == ["tools", TRELLIS])
+                        || name == "trellis" && self.key == ["tools", TRELLIS]
+                        || name == "actionlint" && self.key == ["tools", ACTIONLINT])
                     && self
                         .last_value
                         .as_str()
@@ -255,6 +256,7 @@ fn module_claims(
                 let name = match key.as_str() {
                     TRELLIS => "trellis",
                     GH_AW => "gh-aw",
+                    ACTIONLINT => "actionlint",
                     name => name,
                 };
                 claims.push(Claim {

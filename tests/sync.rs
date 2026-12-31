@@ -1565,6 +1565,61 @@ fn agent_modules_share_one_managed_compiler_pin() {
 }
 
 #[test]
+fn sync_keeps_a_newer_or_qualified_actionlint_pin() {
+    let marker = "# Managed by Acme. The enabled agent modules require this version.";
+    for (authored, expected) in [
+        ("actionlint = \"1.7.13\"", "actionlint = \"1.7.13\""),
+        (
+            "actionlint = { version = \"1.8.0\", os = [\"linux\"] }",
+            "actionlint = { version = \"1.8.0\", os = [\"linux\"] }",
+        ),
+        (
+            "\"aqua:rhysd/actionlint\" = \"1.7.12\"",
+            "\"aqua:rhysd/actionlint\" = \"1.7.12\"",
+        ),
+        (
+            "\"aqua:rhysd/actionlint\" = \"1.7.13\"",
+            "\"aqua:rhysd/actionlint\" = \"1.7.13\"",
+        ),
+        ("actionlint = \"1.7.11\"", "actionlint = \"1.7.12\""),
+        ("actionlint = \"1.8.0-rc.1\"", "actionlint = \"1.7.12\""),
+        ("actionlint = \"latest\"", "actionlint = \"1.7.12\""),
+    ] {
+        let workspace = Workspace::new();
+        let native = workspace.0.join("mise.toml");
+        fs::write(&native, format!("[tools]\n{authored}\n")).unwrap();
+        workspace.sync();
+        let synced = fs::read_to_string(&native).unwrap();
+        assert!(
+            synced.contains(&format!("{marker}\n{expected}\n")),
+            "{authored}: {synced}"
+        );
+        assert_eq!(synced.matches("actionlint").count(), 1, "{synced}");
+        succeeds(&workspace.run(&["sync", "--check"]));
+    }
+
+    let workspace = Workspace::new();
+    let native = workspace.0.join("mise.toml");
+    workspace.sync();
+    let raised = fs::read_to_string(&native)
+        .unwrap()
+        .replace("actionlint = \"1.7.12\"", "actionlint = \"1.7.13\"");
+    fs::write(&native, &raised).unwrap();
+    fails(&workspace.run(&["sync", "--check"]), "drift");
+    workspace.sync();
+    assert_eq!(fs::read_to_string(&native).unwrap(), raised);
+    succeeds(&workspace.run(&["sync", "--check"]));
+
+    let both = "[tools]\nactionlint = \"1.7.12\"\n\"aqua:rhysd/actionlint\" = \"1.7.12\"\n";
+    fs::write(&native, both).unwrap();
+    fails(
+        &workspace.run(&["sync"]),
+        "must not define both actionlint tool identifiers",
+    );
+    assert_eq!(fs::read_to_string(&native).unwrap(), both);
+}
+
+#[test]
 fn disabled_toolchain_neither_writes_nor_requires_the_compiler_pin() {
     let workspace = Workspace::new();
     let disable =

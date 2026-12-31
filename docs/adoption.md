@@ -411,8 +411,10 @@ may differ. Keep L3 autonomy, review off and the explicit approved AI-credit
 budget, even when workflow flags are off. See the complete
 [Intake and Build-cloud examples](specs/0035-factory-config-v1.md#agent-inputs).
 
-Install gh-aw `v1.4.8` (or run `mise install` after sync adds the pin), native actionlint `1.7.12` or later and Git `2.28` or
-later before compilation. Compile into a fresh directory, review the source,
+Before compilation, install gh-aw `v1.4.8`, native actionlint `1.7.12` or later,
+and Git `2.28` or later. After sync adds the gh-aw and actionlint pins,
+`mise install` installs both. Sync keeps a later stable actionlint pin.
+Compile into a fresh directory, review the source,
 locks, helper and record, then preview and check:
 
 ```sh

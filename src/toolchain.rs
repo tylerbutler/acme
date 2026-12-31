@@ -5,6 +5,7 @@ use std::path::Path;
 const TRELLIS: &str = "github:tylerbutler/trellis";
 pub const ACME: &str = "github:tylerbutler/acme";
 pub const GH_AW: &str = "github:github/gh-aw";
+pub const ACTIONLINT: &str = "aqua:rhysd/actionlint";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MiseManagement {
@@ -30,6 +31,29 @@ fn supported_mise_tool(name: &str, mode: MiseManagement) -> bool {
     matches!(name, "changie" | "trellis" | "cargo-dist" | ACME)
         || (mode == MiseManagement::Managed
             && matches!(name, "actionlint" | "gh-aw" | "cargo-zigbuild" | "zig"))
+}
+
+/// Return the mise tool name for a pin. Keep the name that the project already uses.
+fn pin_key<'a>(
+    path: &str,
+    tools: Option<&toml::Table>,
+    name: &'a str,
+) -> Result<&'a str, SyncError> {
+    let (label, qualified, default) = match name {
+        "trellis" => ("Trellis", TRELLIS, TRELLIS),
+        "actionlint" => ("actionlint", ACTIONLINT, name),
+        "gh-aw" => return Ok(GH_AW),
+        _ => return Ok(name),
+    };
+    let pinned = |key| tools.is_some_and(|tools| tools.contains_key(key));
+    match (pinned(name), pinned(qualified)) {
+        (true, true) => Err(SyncError(format!(
+            "{path} must not define both {label} tool identifiers"
+        ))),
+        (true, false) => Ok(name),
+        (false, true) => Ok(qualified),
+        (false, false) => Ok(default),
+    }
 }
 
 pub fn plan_mise_with_settings(
@@ -99,39 +123,33 @@ pub fn plan_mise_with_settings(
         .transpose()?;
     let mut pins = BTreeMap::new();
     for (name, required) in requirements {
-        let key = match name.as_str() {
-            "trellis" => {
-                let short = tools.and_then(|tools| tools.get("trellis"));
-                let qualified = tools.and_then(|tools| tools.get(TRELLIS));
-                if short.is_some() && qualified.is_some() {
-                    return Err(SyncError(format!(
-                        "{path} must not define both Trellis tool identifiers"
-                    )));
-                }
-                if short.is_some() { name } else { TRELLIS }
-            }
-            "gh-aw" => GH_AW,
-            _ => name,
-        };
+        let key = pin_key(path, tools, name)?;
         let value = tools.and_then(|tools| tools.get(key));
         if value.is_some_and(|value| !value.is_str() && !value.is_table()) {
             return Err(SyncError(format!(
                 "{path} tools.{key} must be one string or table pin"
             )));
         }
+        let version = value
+            .and_then(|value| value.as_str().or_else(|| value.get("version")?.as_str()))
+            .and_then(|value| {
+                semver::Version::parse(value.strip_prefix('v').unwrap_or(value)).ok()
+            });
         if mode == MiseManagement::Unmanaged {
-            let version = value
-                .and_then(|value| value.as_str().or_else(|| value.get("version")?.as_str()))
-                .and_then(|value| {
-                    semver::Version::parse(value.strip_prefix('v').unwrap_or(value)).ok()
-                });
             if version.as_ref() != Some(required) {
                 return Err(SyncError(format!(
                     "{path} tools.{key} must match the selected module requirement {required}"
                 )));
             }
         } else {
-            pins.insert(key.to_owned(), required.clone());
+            // `acme compile` accepts later stable actionlint versions.
+            let newer = version.filter(|version| {
+                name == "actionlint"
+                    && version.pre.is_empty()
+                    && version.build.is_empty()
+                    && version > required
+            });
+            pins.insert(key.to_owned(), newer.unwrap_or_else(|| required.clone()));
         }
     }
     Ok(MisePlan {
