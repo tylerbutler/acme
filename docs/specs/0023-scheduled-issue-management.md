@@ -451,6 +451,13 @@ cannot justify a write. Use these rules:
 
 Failed reads mean `unverified`, not absence or completion.
 
+Each counterevidence entry names the judgment that it contradicts: `role`,
+`category`, `specification` or `none`. Reject an operation if an entry
+contradicts the judgment that the operation relies on. Role labels rely on
+`role`, `bug` and `idea` on `category`, and `needs-spec` and spec references
+on `specification`. Other counterevidence stays in the report and does not
+block the operation.
+
 ### Clear decisions and human review
 
 A clear decision has enough current evidence to explain the correction and

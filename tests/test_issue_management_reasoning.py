@@ -105,13 +105,15 @@ def two_issues():
     return inventory, assessment
 
 
-class IssueReviewTests(unittest.TestCase):
+class IssueReviewAssertions:
     def assert_only_second_issue_stays(self, review):
         self.assertEqual([item["number"] for item in review.rejected], [1])
         self.assertEqual([row["number"] for row in review.assessment["issues"]], [2])
         self.assertEqual([op["issue"] for op in review.assessment["proposal"]["operations"]], [2])
         self.assertEqual([f["key"] for f in review.assessment["proposal"]["findings"]], ["issue:2"])
 
+
+class IssueReviewTests(IssueReviewAssertions, unittest.TestCase):
     def test_a_wrong_quote_rejects_only_its_issue_and_is_reported(self):
         inventory, assessment = two_issues()
         assessment["issues"][0]["evidence"][0]["quote"] = "coordinate the Parser."
@@ -255,7 +257,7 @@ class IssueReviewTests(unittest.TestCase):
                     review_assessment(inventory, assessment)
 
 
-class ReasoningContractTests(unittest.TestCase):
+class ReasoningContractTests(IssueReviewAssertions, unittest.TestCase):
     def test_clear_correction_with_spec_evidence_is_valid(self):
         inventory, assessment = example()
         self.assertEqual(validate_assessment(inventory, assessment), assessment["proposal"])
@@ -322,6 +324,68 @@ class ReasoningContractTests(unittest.TestCase):
         assessment["issues"][0].update(human_decision="none", role="unverified")
         with self.assertRaisesRegex(AssessmentError, "contradicts"):
             validate_assessment(inventory, assessment)
+
+    def test_counterevidence_requires_exact_fields_and_valid_values(self):
+        for value in (
+            "text", None, {}, ["text"], [None], [{}],
+            [{"statement": "text"}], [{"contradicts": "role"}],
+            [{"statement": "text", "contradicts": "role", "extra": True}],
+            [{"statement": "", "contradicts": "role"}],
+            [{"statement": 1, "contradicts": "role"}],
+            [{"statement": "text", "contradicts": "other"}],
+            [{"statement": "text", "contradicts": []}],
+        ):
+            inventory, assessment = two_issues()
+            assessment["issues"][0]["counterevidence"] = value
+            with self.subTest(value=value):
+                self.assert_only_second_issue_stays(review_assessment(inventory, assessment))
+
+    def test_counterevidence_blocks_only_operations_relying_on_its_judgment(self):
+        operations = (
+            ({"kind": "labels", "decision_id": "x", "issue": 1,
+              "add": ["tracking"], "remove": []}, {"role"}),
+            ({"kind": "labels", "decision_id": "x", "issue": 1,
+              "add": [], "remove": ["task"]}, {"role"}),
+            ({"kind": "labels", "decision_id": "x", "issue": 1,
+              "add": ["bug"], "remove": ["idea"]}, {"category"}),
+            ({"kind": "labels", "decision_id": "x", "issue": 1,
+              "add": ["needs-spec"], "remove": []}, {"specification"}),
+            ({"kind": "labels", "decision_id": "x", "issue": 1,
+              "add": [], "remove": ["needs-spec"]}, {"specification"}),
+            ({"kind": "reference", "decision_id": "x", "issue": 1,
+              "spec_path": PATH, "incorrect_reference": None}, {"specification"}),
+            ({"kind": "labels", "decision_id": "x", "issue": 1,
+              "add": ["tracking", "bug"], "remove": ["needs-spec"]},
+             {"role", "category", "specification"}),
+        )
+        for operation, judgments in operations:
+            for judgment in ("role", "category", "specification", "none"):
+                with self.subTest(operation=operation, judgment=judgment):
+                    inventory, assessment = two_issues()
+                    row = assessment["issues"][0]
+                    row["category"] = "bug"
+                    if "needs-spec" in operation.get("add", []):
+                        row["specification"] = "missing"
+                    row["counterevidence"] = [{"statement": "Other evidence", "contradicts": judgment}]
+                    assessment["proposal"]["operations"][0] = operation
+                    review = review_assessment(inventory, assessment)
+                    if judgment in judgments:
+                        self.assert_only_second_issue_stays(review)
+                    else:
+                        self.assertEqual(review.rejected, ())
+                        self.assertEqual(review.assessment["issues"][0]["counterevidence"], row["counterevidence"])
+
+    def test_conflicting_human_decision_blocks_all_operation_kinds(self):
+        for operation in (
+            {"kind": "labels", "decision_id": "x", "issue": 1, "add": ["tracking"], "remove": []},
+            {"kind": "reference", "decision_id": "x", "issue": 1,
+             "spec_path": PATH, "incorrect_reference": None},
+        ):
+            inventory, assessment = two_issues()
+            assessment["issues"][0]["human_decision"] = "conflicting"
+            assessment["proposal"]["operations"][0] = operation
+            with self.subTest(operation=operation):
+                self.assert_only_second_issue_stays(review_assessment(inventory, assessment))
 
     def test_correction_requires_a_fact_about_its_own_issue(self):
         inventory, assessment = example()
