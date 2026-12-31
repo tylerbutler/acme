@@ -47,6 +47,10 @@ impl Claim {
             {
                 return format!("# Managed by Acme. The cargo-dist integration requires {name}.");
             }
+            Some("actionlint") if self.owner == "toolchain" => {
+                return "# Managed by Acme. The enabled agent modules require this version."
+                    .to_owned();
+            }
             Some(name) => {
                 return format!(
                     "# Managed by Acme. The {name} release-intent integration requires this version."
@@ -81,7 +85,8 @@ impl Claim {
             | (
                 "toolchain",
                 Some(
-                    name @ ("trellis"
+                    name @ ("actionlint"
+                    | "trellis"
                     | "changie"
                     | "cargo-dist"
                     | "cargo-zigbuild"
@@ -642,6 +647,47 @@ mod toolchain_tests {
             key: vec!["tools".into(), "changie".into()],
             last_value: "1.27.0".into(),
         }
+    }
+
+    #[test]
+    fn actionlint_claim_is_shared_and_requires_enabled_toolchain_management() {
+        let root = Root::new();
+        let source = include_str!("../tests/fixtures/factory-no-release.toml");
+        let config = FactoryConfig::from_toml(source).unwrap();
+        let versions = BTreeMap::from([("actionlint".to_owned(), semver::Version::new(1, 7, 12))]);
+
+        let claims = module_claims(&config, &root.0, false, &versions).unwrap();
+        let actionlint: Vec<_> = claims
+            .iter()
+            .filter(|claim| claim.key == ["tools", "actionlint"])
+            .collect();
+        assert_eq!(actionlint.len(), 1);
+        assert_eq!(actionlint[0].owner, "toolchain");
+        assert_eq!(actionlint[0].last_value, "1.7.12");
+        assert_eq!(
+            actionlint[0].marker(),
+            "# Managed by Acme. The enabled agent modules require this version."
+        );
+        actionlint[0].validate().unwrap();
+
+        let enabled_plan = plan(&config, &root.0, &[], &BTreeSet::new(), None, &versions).unwrap();
+        assert_eq!(enabled_plan.records.len(), 1);
+        assert!(enabled_plan.after.contains_key("mise.toml"));
+
+        let disabled = FactoryConfig::from_toml(&source.replace(
+            "[acme.modules.toolchain]\nenabled = true",
+            "[acme.modules.toolchain]\nenabled = false",
+        ))
+        .unwrap();
+        assert!(
+            module_claims(&disabled, &root.0, false, &versions)
+                .unwrap()
+                .is_empty()
+        );
+        let disabled_plan =
+            plan(&disabled, &root.0, &[], &BTreeSet::new(), None, &versions).unwrap();
+        assert!(disabled_plan.after.is_empty());
+        assert!(disabled_plan.records.is_empty());
     }
 
     #[test]

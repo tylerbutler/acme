@@ -316,6 +316,7 @@ fn full_reviewed_golden_render_adoption_and_check_never_invoke_compiler() {
         report.starts_with("create mise.toml\nupdate factory/managed-files.json\n"),
         "{report}"
     );
+    assert!(report.contains("new claim: toolchain mise.toml:[\"tools\", \"actionlint\"] mode=managed recorded=<absent> current=<absent> configured=\"1.7.12\" marker_changed=true record_changed=true\n"), "{report}");
     let record = fs::read(workspace.0.join(OWNERSHIP)).unwrap();
     let entries: Value = serde_json::from_slice(&record).unwrap();
     assert_eq!(entries["entries"].as_array().unwrap().len(), 14);

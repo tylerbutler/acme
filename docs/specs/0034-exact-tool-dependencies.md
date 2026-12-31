@@ -83,6 +83,7 @@ the requirements used by enabled implementations:
 | `release.cargo_dist.macos_builder = "zigbuild"` | `cargo-zigbuild` and `zig` | Root mise `tools.cargo-zigbuild` and `tools.zig`, only with Mise toolchain management enabled |
 | `release_intent.implementation = "changie"` | `changie` | Root mise `tools.changie` |
 | `release_intent` or `release` with `implementation = "trellis"` | `trellis` | Root mise `tools.trellis` or `tools."github:tylerbutler/trellis"` |
+| An enabled `intake`, `build-cloud` or `issue-management` module | `actionlint` | Root mise `tools.actionlint`, only with Mise toolchain management enabled |
 | Enabled agent modules | `gh-aw` | Root mise `tools."github:github/gh-aw"` with `bin = "gh-aw"`, only with Mise toolchain management |
 
 The release-intent manifest lists alternatives, not two prerequisites.
@@ -90,6 +91,9 @@ Selecting Changie must not check, install or modify Trellis, or vice versa.
 Other release implementations do not inherit cargo-dist merely because
 they share a manifest. Missing required declarations are errors, not a
 reason to fall back to a literal in code.
+
+`acme compile` reads the actionlint minimum from the enabled agent modules'
+manifest dependencies and accepts stable versions at or above that minimum.
 
 Before any writes, group active requirements by tool. Equal versions resolve
 to one pin. Different versions fail with the tool, each requesting module

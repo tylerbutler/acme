@@ -291,6 +291,15 @@ fn sync_creates_sorted_hashed_inventory_and_second_sync_is_a_noop() {
     let record = workspace.record();
     assert_eq!(record["format_version"], 2);
     assert_eq!(record["acme_version"], env!("CARGO_PKG_VERSION"));
+    let settings = record["settings"].as_array().unwrap();
+    assert_eq!(settings.len(), 2);
+    assert_eq!(settings[0]["owner"], "toolchain");
+    assert_eq!(settings[0]["setting"], "actionlint");
+    assert_eq!(settings[0]["key"], json!(["tools", "actionlint"]));
+    assert_eq!(settings[0]["last_value"], "1.7.12");
+    assert_eq!(settings[1]["setting"], "gh-aw");
+    assert_eq!(settings[1]["key"], json!(["tools", "github:github/gh-aw"]));
+    assert_eq!(settings[1]["last_value"], "1.4.8");
     let all_entries = record["entries"].as_array().unwrap();
     assert_eq!(all_entries.len(), 14);
     let entries: Vec<_> = all_entries
@@ -422,6 +431,7 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
         }
         writeln!(expected, "update {RECORD}").unwrap();
         assert_eq!(file_changes(&check.stdout), expected);
+        assert!(String::from_utf8_lossy(&check.stdout).contains("current: toolchain mise.toml:[\"tools\", \"actionlint\"] mode=managed recorded=\"1.7.12\" current=\"1.7.12\" configured=\"1.7.12\" marker_changed=false record_changed=false"));
         assert_eq!(tree(&workspace.0), before);
 
         workspace.sync();
@@ -748,6 +758,7 @@ fn record_only_drift_including_generator_version_requires_sync() {
         let output = workspace.run(&["sync", "--check"]);
         fails(&output, "drift");
         assert_eq!(file_changes(&output.stdout), format!("update {RECORD}\n"));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("current: toolchain mise.toml:[\"tools\", \"actionlint\"] mode=managed recorded=\"1.7.12\" current=\"1.7.12\" configured=\"1.7.12\" marker_changed=false record_changed=false"));
         assert_eq!(tree(&workspace.0), before);
         workspace.sync();
         assert_eq!(fs::read(workspace.0.join(RECORD)).unwrap(), canonical);
@@ -1469,6 +1480,7 @@ fn agent_modules_share_one_managed_compiler_pin() {
     let workspace = Workspace::new();
     let native = workspace.0.join("mise.toml");
     let marker = "# Managed by Acme. The agent modules require this gh-aw version.";
+    let lint_pin = "# Managed by Acme. The enabled agent modules require this version.\nactionlint = \"1.7.12\"";
     let claims = || {
         workspace.record()["settings"]
             .as_array()
@@ -1483,7 +1495,7 @@ fn agent_modules_share_one_managed_compiler_pin() {
     assert_eq!(
         fs::read_to_string(&native).unwrap(),
         format!(
-            "[tools]\n{marker}\n\"github:github/gh-aw\" = {{ version = \"1.4.8\", bin = \"gh-aw\" }}"
+            "[tools]\n{marker}\n\"github:github/gh-aw\" = {{ version = \"1.4.8\", bin = \"gh-aw\" }}\n{lint_pin}"
         )
     );
     assert_eq!(claims(), 1);
@@ -1503,23 +1515,29 @@ fn agent_modules_share_one_managed_compiler_pin() {
             "\"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"other\" }\n",
         ),
     ] {
-        fs::write(&native, format!("[tools]\n# Authored\n{authored}")).unwrap();
+        fs::write(
+            &native,
+            format!("[tools]\n# Authored\n{authored}{lint_pin}\n"),
+        )
+        .unwrap();
         workspace.sync();
         assert_eq!(
             fs::read_to_string(&native).unwrap(),
-            format!("[tools]\n# Authored\n{marker}\n{expected}")
+            format!("[tools]\n# Authored\n{marker}\n{expected}{lint_pin}\n")
         );
         succeeds(&workspace.run(&["sync", "--check"]));
     }
 
     fs::write(
         &native,
-        "[tools.\"github:github/gh-aw\"]\nversion = \"1.4.8\" # keep\n",
+        format!(
+            "[tools]\n{lint_pin}\n[tools.\"github:github/gh-aw\"]\nversion = \"1.4.8\" # keep\n"
+        ),
     )
     .unwrap();
     workspace.sync();
     let expected = format!(
-        "[tools.\"github:github/gh-aw\"]\nbin = \"gh-aw\"\n{marker}\nversion = \"1.4.8\" # keep\n"
+        "[tools]\n{lint_pin}\n[tools.\"github:github/gh-aw\"]\nbin = \"gh-aw\"\n{marker}\nversion = \"1.4.8\" # keep\n"
     );
     assert_eq!(fs::read_to_string(&native).unwrap(), expected);
     let without_bin = expected.replace("bin = \"gh-aw\"\n", "");
@@ -1539,7 +1557,10 @@ fn agent_modules_share_one_managed_compiler_pin() {
     assert_eq!(claims(), 0);
     assert_eq!(
         fs::read_to_string(&native).unwrap(),
-        expected.replace(&format!("{marker}\n"), "")
+        expected.replace(&format!("{marker}\n"), "").replace(
+            "# Managed by Acme. The enabled agent modules require this version.\n",
+            ""
+        )
     );
 }
 

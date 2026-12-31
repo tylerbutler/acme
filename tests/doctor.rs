@@ -3206,7 +3206,9 @@ fn write_compiler_pin(config: &FactoryConfig, root: &Path) {
     fs::write(
         root.join("mise.toml"),
         "[tools]\n# Managed by Acme. The agent modules require this gh-aw version.\n\
-         \"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"gh-aw\" }\n",
+         \"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"gh-aw\" }\n\
+         # Managed by Acme. The enabled agent modules require this version.\n\
+         actionlint = \"1.7.12\"\n",
     )
     .unwrap();
     let record = json!({
@@ -3214,6 +3216,12 @@ fn write_compiler_pin(config: &FactoryConfig, root: &Path) {
         "acme_version": env!("CARGO_PKG_VERSION"),
         "entries": [],
         "settings": [{
+            "owner": "toolchain",
+            "setting": "actionlint",
+            "path": "mise.toml",
+            "key": ["tools", "actionlint"],
+            "last_value": "1.7.12"
+        }, {
             "owner": "toolchain",
             "setting": "gh-aw",
             "path": "mise.toml",

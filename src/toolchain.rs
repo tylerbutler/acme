@@ -28,7 +28,8 @@ pub fn plan_mise(
 
 fn supported_mise_tool(name: &str, mode: MiseManagement) -> bool {
     matches!(name, "changie" | "trellis" | "cargo-dist" | ACME)
-        || mode == MiseManagement::Managed && matches!(name, "gh-aw" | "cargo-zigbuild" | "zig")
+        || (mode == MiseManagement::Managed
+            && matches!(name, "actionlint" | "gh-aw" | "cargo-zigbuild" | "zig"))
 }
 
 pub fn plan_mise_with_settings(
@@ -180,6 +181,13 @@ mod tests {
         assert_eq!(plan.path.as_deref(), Some("mise.toml"));
         assert_eq!(plan.pins, versions);
         assert!(!root.0.join("mise.toml").exists());
+        let versions = requirements("actionlint", "1.7.12");
+        let plan = plan_mise(&root.0, MiseManagement::Managed, &versions).unwrap();
+        assert_eq!(plan.path.as_deref(), Some("mise.toml"));
+        assert_eq!(plan.pins, versions);
+        let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
+        assert!(plan.path.is_none());
+        assert!(plan.pins.is_empty());
         let plan = plan_mise(
             &root.0,
             MiseManagement::Managed,

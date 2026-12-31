@@ -98,6 +98,7 @@ fn omitted_models_produce_deterministic_sources_and_only_declare_compiler_owners
     let config = config();
     let plan = workspace.plan(&config).unwrap();
     assert_eq!(plan, workspace.plan(&config).unwrap());
+    assert_eq!(plan.actionlint_minimum, semver::Version::new(1, 7, 12));
     assert_eq!(plan.outputs.len(), 3);
     for (path, expected, owner) in [
         (INTAKE, None, AgentModule::Intake),
