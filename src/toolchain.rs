@@ -34,13 +34,7 @@ pub fn plan_mise_with_settings(
     let preparation = requirements.contains_key(ACME);
     let requirements: BTreeMap<_, _> = requirements
         .iter()
-        .filter(|(name, _)| {
-            (mode == MiseManagement::Managed || name.as_str() != "actionlint")
-                && matches!(
-                    name.as_str(),
-                    "actionlint" | "changie" | "trellis" | "cargo-dist" | ACME
-                )
-        })
+        .filter(|(name, _)| supported_mise_requirement(name.as_str(), mode))
         .collect();
     if requirements.is_empty() {
         return Ok(MisePlan::default());
@@ -132,6 +126,14 @@ pub fn plan_mise_with_settings(
         path: (mode == MiseManagement::Managed).then(|| path.to_owned()),
         pins,
     })
+}
+
+fn supported_mise_requirement(name: &str, mode: MiseManagement) -> bool {
+    (mode == MiseManagement::Managed || name != "actionlint")
+        && matches!(
+            name,
+            "actionlint" | "changie" | "trellis" | "cargo-dist" | ACME
+        )
 }
 
 #[cfg(test)]

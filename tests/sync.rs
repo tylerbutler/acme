@@ -281,8 +281,14 @@ fn sync_creates_sorted_hashed_inventory_and_second_sync_is_a_noop() {
     let workspace = Workspace::new();
     workspace.sync();
     let record = workspace.record();
-    assert_eq!(record["format_version"], 1);
+    assert_eq!(record["format_version"], 2);
     assert_eq!(record["acme_version"], env!("CARGO_PKG_VERSION"));
+    let settings = record["settings"].as_array().unwrap();
+    assert_eq!(settings.len(), 1);
+    assert_eq!(settings[0]["owner"], "toolchain");
+    assert_eq!(settings[0]["setting"], "actionlint");
+    assert_eq!(settings[0]["key"], json!(["tools", "actionlint"]));
+    assert_eq!(settings[0]["last_value"], "1.7.12");
     let all_entries = record["entries"].as_array().unwrap();
     assert_eq!(all_entries.len(), 14);
     let entries: Vec<_> = all_entries
@@ -413,6 +419,11 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
             writeln!(expected, "update {CI}").unwrap();
         }
         writeln!(expected, "update {RECORD}").unwrap();
+        writeln!(
+            expected,
+            "current: toolchain mise.toml:[\"tools\", \"actionlint\"] mode=managed recorded=\"1.7.12\" current=\"1.7.12\" configured=\"1.7.12\" marker_changed=false record_changed=false"
+        )
+        .unwrap();
         assert_eq!(String::from_utf8(check.stdout).unwrap(), expected);
         assert_eq!(tree(&workspace.0), before);
 
@@ -743,7 +754,10 @@ fn record_only_drift_including_generator_version_requires_sync() {
             String::from_utf8_lossy(&output.stdout)
                 .lines()
                 .collect::<Vec<_>>(),
-            vec![format!("update {RECORD}")]
+            vec![
+                format!("update {RECORD}"),
+                "current: toolchain mise.toml:[\"tools\", \"actionlint\"] mode=managed recorded=\"1.7.12\" current=\"1.7.12\" configured=\"1.7.12\" marker_changed=false record_changed=false".to_owned()
+            ]
         );
         assert_eq!(tree(&workspace.0), before);
         workspace.sync();

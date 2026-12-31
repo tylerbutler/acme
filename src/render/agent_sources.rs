@@ -130,12 +130,19 @@ fn compiler_versions<'a>(
 ) -> Result<(String, semver::Version), RenderPlanError> {
     let mut pins =
         crate::manifest::resolve_dependencies(config, manifests).map_err(RenderPlanError)?;
-    if !pins.contains_key("gh-aw") {
+    if !pins.contains_key("gh-aw") || !pins.contains_key("actionlint") {
         let bundled = agents
             .iter()
             .map(|module| module.manifest().map_err(|e| error(e.to_string())))
             .collect::<Result<Vec<_>, _>>()?;
-        pins = crate::manifest::resolve_dependencies(config, &bundled).map_err(RenderPlanError)?;
+        let bundled =
+            crate::manifest::resolve_dependencies(config, &bundled).map_err(RenderPlanError)?;
+        for tool in ["gh-aw", "actionlint"] {
+            if let Some(version) = bundled.get(tool) {
+                pins.entry(tool.to_owned())
+                    .or_insert_with(|| version.clone());
+            }
+        }
     }
     let tag = format!(
         "v{}",

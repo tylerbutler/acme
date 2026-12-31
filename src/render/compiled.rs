@@ -140,14 +140,7 @@ pub fn compile_agent_workflows(
             String::from_utf8_lossy(&version.stdout).trim()
         )));
     }
-    let version = environment.run(&actionlint, &["-version"], &root)?;
-    if !version.status.success() || !supported_actionlint(&version.stdout, &plan.actionlint_minimum)
-    {
-        return Err(error(format!(
-            "compile requires native actionlint >={} with a parseable stable version; no Docker fallback or installation is attempted",
-            plan.actionlint_minimum
-        )));
-    }
+    require_actionlint(&environment, &actionlint, &root, &plan.actionlint_minimum)?;
     let git_marker = if plan.outputs.is_empty() {
         None
     } else {
@@ -464,6 +457,21 @@ impl Environment {
             .output()
             .map_err(|source| error(format!("cannot run {}: {source}", executable.display())))
     }
+}
+
+fn require_actionlint(
+    environment: &Environment,
+    executable: &Path,
+    root: &Path,
+    minimum: &semver::Version,
+) -> Result<(), CompileError> {
+    let version = environment.run(executable, &["-version"], root)?;
+    if !version.status.success() || !supported_actionlint(&version.stdout, minimum) {
+        return Err(error(format!(
+            "compile requires native actionlint >={minimum} with a parseable stable version; no Docker fallback or installation is attempted",
+        )));
+    }
+    Ok(())
 }
 
 fn supported_actionlint(bytes: &[u8], minimum: &semver::Version) -> bool {
