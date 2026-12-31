@@ -99,6 +99,7 @@ fn omitted_models_produce_deterministic_sources_and_only_declare_compiler_owners
     let config = config();
     let plan = workspace.plan(&config).unwrap();
     assert_eq!(plan, workspace.plan(&config).unwrap());
+    assert_eq!(plan.actionlint_minimum, semver::Version::new(1, 7, 12));
     assert_eq!(plan.outputs.len(), 3);
     for (path, expected, owner) in [
         (INTAKE, None, AgentModule::Intake),
@@ -147,9 +148,9 @@ fn omitted_models_produce_deterministic_sources_and_only_declare_compiler_owners
         assert!(!plan.outputs.iter().any(|output| output.path == path));
     }
     assert_eq!(plan.runtime_tools, ["gh", "python3"]);
-    assert_eq!(acme::builtin_modules().len(), 8);
+    assert_eq!(acme::builtin_modules().len(), 7);
     assert_eq!(build_render_plan(&config).unwrap().outputs.len(), 9);
-    assert_eq!(agent_modules().len(), 3);
+    assert_eq!(agent_modules().len(), 4);
 }
 
 #[test]
@@ -204,6 +205,40 @@ max_ai_credits_per_run = 2000
             && entry.kind == AgentPathKind::CompilerOutput
     }));
     assert_eq!(plan.runtime_tools, baseline.runtime_tools);
+}
+
+#[test]
+fn review_only_declares_its_compiler_dependencies() {
+    let workspace = Workspace::new();
+    let input = shared_config::with_settings(
+        FACTORY,
+        r#"[acme.modules.review]
+enabled = true
+triggers = ["on_demand"]
+max_findings = 3
+timeout_minutes = 7
+
+[acme.modules.review.engine]
+provider = "copilot"
+inference_token_secret = "REVIEW_TOKEN"
+max_ai_credits_per_run = 2000
+"#,
+    );
+    let mut config = FactoryConfig::from_toml(&input).unwrap();
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.version);
+    config.modules.intake.disable();
+    config.modules.build_cloud.disable();
+    let plan = workspace.plan(&config).unwrap();
+    let review = plan
+        .modules
+        .iter()
+        .find(|module| module.name == "review")
+        .unwrap();
+    assert_eq!(review.dependencies["gh-aw"].to_string(), "1.4.8");
+    assert_eq!(review.dependencies["actionlint"].to_string(), "1.7.12");
+    assert_eq!(plan.outputs.len(), 1);
+    assert_eq!(plan.outputs[0].path, REVIEW);
+    assert_eq!(plan.actionlint_minimum, semver::Version::new(1, 7, 12));
 }
 
 #[test]

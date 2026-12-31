@@ -72,6 +72,14 @@ needed only to recompile agent workflows with `just workflows`, not for
 `just check`. See [Recompile workflow fixtures](docs/bootstrap.md#recompile-workflow-fixtures)
 for the existing setup commands.
 
+CI also runs `just prove-compilation`, which needs both tools. If you change
+`modules/issue-management/assets/issue-management.md`, refresh the stored lock and
+review its diff:
+
+```sh
+ACME_UPDATE_SOURCE_FIXTURES=1 just prove-compilation
+```
+
 ## Reviewing render snapshots
 
 `cargo test --locked --test render` checks the sorted inventory and the exact
@@ -124,6 +132,34 @@ merged-spec route. Each route approves a build, not a merge. See
 Keep issues short: a brief goal, three to five acceptance scenarios and
 issue-specific non-goals. Do not repeat the standing rules in `AGENTS.md`.
 See [Writing issues](AGENTS.md#writing-issues).
+
+## Trial unreleased changes
+
+The owner can test merged but unreleased Acme changes in this repository:
+
+```sh
+just trial
+```
+
+The command needs Linux x86_64, Rust with `cargo`, `gh`, `mise`, gh-aw v1.4.8
+and actionlint. It builds `origin/main` in a temporary worktree as a version
+such as `0.18.0-dev.g328f669`. It publishes that build as a GitHub prerelease
+and opens a draft PR that upgrades the factory to it. Nothing is published if
+the build, compile, sync or release preparation check fails.
+
+To try a new module, check out the PR branch, enable the module in
+`factory/factory.toml`, then compile and sync with the dev build:
+
+```sh
+mise install
+review=$(mktemp -d)
+mise exec -- acme compile --output "$review"
+mise exec -- acme sync --compiled-inputs "$review"
+```
+
+To end a trial, revert its PR or adopt the next release. Each trial deletes
+older dev prereleases and unused dev tags, except the one that `main` pins.
+After that, CI fails on old commits and on open PRs that pin a deleted build.
 
 ## Changelog fragments
 

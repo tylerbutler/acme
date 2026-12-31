@@ -16,10 +16,12 @@ from .executor import (
 from .inventory import (
     JOURNAL, Inventory, REPOSITORY, RUN_LIMITS, SETTINGS, keep_listed_pull, pull_text,
 )
-from .reasoning import evidence_sources
+from .reasoning import contradicts_operation, evidence_sources
 
 
-WORKFLOW = ".github/workflows/issue-management.yml"
+WORKFLOW = ".github/workflows/issue-management.lock.yml"
+# Acme 0.17 and earlier used this file. Its signed records stay valid history.
+PREVIOUS_WORKFLOW = ".github/workflows/issue-management.yml"
 ROOT = f"repos/{REPOSITORY}"
 URL = f"https://github.com/{REPOSITORY}/"
 REPORT = SETTINGS["report_issue"]
@@ -67,11 +69,14 @@ class Backend:
             raise Incomplete("Report destination must be an open tracking issue")
         self.authorized = True
 
-    def valid_run(self, observed, run):
+    def valid_run(self, observed, run, previous=False):
+        current = run.workflow_id == self.run.workflow_id
         return (
             str(observed["id"]) == run.run_id
-            and str(observed["workflow_id"]) == run.workflow_id == self.run.workflow_id
-            and observed["path"] == run.workflow_path == WORKFLOW
+            and str(observed["workflow_id"]) == run.workflow_id
+            and observed["path"] == run.workflow_path
+            and (current and run.workflow_path == WORKFLOW
+                 or previous and not current and run.workflow_path == PREVIOUS_WORKFLOW)
             and observed["head_sha"] == run.trusted_revision
             and observed["head_branch"] == self.identity["branch"]
             and observed["event"] == run.event and run.event in ("schedule", "workflow_dispatch")
@@ -80,7 +85,7 @@ class Backend:
 
     def verify_run(self, run):
         observed = self.get(f"/actions/runs/{int(run.run_id)}")
-        return run if self.valid_run(observed, run) else None
+        return run if self.valid_run(observed, run, previous=True) else None
 
     def read_context(self):
         repo = self.get("")
@@ -92,7 +97,7 @@ class Backend:
         return Context(REPOSITORY, branch, revision, datetime.now(timezone.utc).isoformat(), self.run)
 
     def repository_lock(self):
-        # Actions holds the workflow concurrency group across both jobs.
+        # Actions holds the workflow concurrency group across all jobs.
         return nullcontext(self.authorized)
 
     def set_deadline(self, deadline):
@@ -202,7 +207,8 @@ class Backend:
         facts = tuple(e["url"] for e in row["evidence"] if e["kind"] == "fact")
         # The executor compares each source and discussion snapshot before any write.
         return Review(decision_id, self.identity["revision"], digest(op), bool(facts),
-                      not row["counterevidence"], row["human_decision"] == "conflicting", facts)
+                      not contradicts_operation(row["counterevidence"], op),
+                      row["human_decision"] == "conflicting", facts)
 
     def signature(self, data):
         binding = (self.identity["repository_id"], REPOSITORY, REPORT, data)

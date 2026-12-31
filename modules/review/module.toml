@@ -10,3 +10,4 @@ trigger = "Authorized pull request opened or on-demand command"
 
 [dependencies]
 gh-aw = "=1.4.8"
+actionlint = "=1.7.12"

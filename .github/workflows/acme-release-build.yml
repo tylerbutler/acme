@@ -34,14 +34,16 @@ jobs:
           persist-credentials: false
       - name: Install qualified cargo-dist for a pull request plan
         if: inputs.plan == ''
-        run: cargo +stable install cargo-dist --version 0.34.0 --locked
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # ratchet:jdx/mise-action@v5
+        with:
+          install_args: cargo-dist@0.34.0
       - id: split
         name: Split native and macOS targets
         env:
           PLAN: ${{ inputs.plan }}
         run: |
           if [ -z "$PLAN" ]; then
-            dist plan --output-format=json > "$RUNNER_TEMP/plan.json"
+            mise exec cargo-dist@0.34.0 -- dist plan --output-format=json > "$RUNNER_TEMP/plan.json"
           else
             printf '%s' "$PLAN" > "$RUNNER_TEMP/plan.json"
           fi
@@ -144,18 +146,14 @@ jobs:
         with:
           name: acme-release-build-plan-${{ github.run_attempt }}
           path: ${{ runner.temp }}/plan
-      - name: Install qualified zig
-        run: |
-          python3 -m venv "$RUNNER_TEMP/zig"
-          printf '%s\n' 'ziglang==0.17.1 --hash=sha256:ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54' > "$RUNNER_TEMP/zig-requirements.txt"
-          "$RUNNER_TEMP/zig/bin/pip" install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/zig-requirements.txt"
-          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
-      - name: Install qualified cargo-zigbuild
-        run: cargo +stable install cargo-zigbuild --version 0.25.1 --locked
+      - name: Install qualified cargo-zigbuild and zig
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # ratchet:jdx/mise-action@v5
+        with:
+          install_args: cargo-zigbuild@0.25.1 zig@0.17.1
       - name: Add Rust target
         run: rustup target add "$TARGET"
       - name: Cross-build with the dist profile
-        run: cargo zigbuild --locked --profile dist --target "$TARGET"
+        run: mise exec cargo-zigbuild@0.25.1 zig@0.17.1 -- cargo zigbuild --locked --profile dist --target "$TARGET"
       - name: Package in the cargo-dist format
         run: |
           python3 .github/acme/release.py package-zigbuild --plan "$RUNNER_TEMP/plan/plan.json" \

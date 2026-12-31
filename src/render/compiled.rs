@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const RECORD: &str = "compiled-workflows.json";
 const COMPILER: &str = "v1.4.8";
 const ACTION_SHA: &str = "77d9990c6365a3aec005be071518ac236abafce5";
-const ACTIONLINT_MINIMUM: (u32, u32, u32) = (1, 7, 12);
 // Preserve the reviewed version comments and manifest.
 // Resolve the tag only from the fixed local cache.
 const OPTIONS: &[&str] = &["--no-check-update", "--strict", "--action-mode", "action"];
@@ -141,12 +140,7 @@ pub fn compile_agent_workflows(
             String::from_utf8_lossy(&version.stdout).trim()
         )));
     }
-    let version = environment.run(&actionlint, &["-version"], &root)?;
-    if !version.status.success() || !supported_actionlint(&version.stdout) {
-        return Err(error(
-            "compile requires native actionlint >=1.7.12 with a parseable stable version; no Docker fallback or installation is attempted",
-        ));
-    }
+    require_actionlint(&environment, &actionlint, &root, &plan.actionlint_minimum)?;
     let git_marker = if plan.outputs.is_empty() {
         None
     } else {
@@ -279,9 +273,6 @@ fn make_record(
         let manifest = module
             .manifest()
             .map_err(|source| error(source.to_string()))?;
-        if manifest.name == "issue-management" && !config.modules.issue_management_enabled() {
-            continue;
-        }
         if manifest.name == "spec-issues" && !config.modules.spec_issues.enabled() {
             continue;
         }
@@ -308,7 +299,7 @@ fn make_record(
             }
         }
     }
-    for module in agents {
+    for module in agents.iter().filter(|module| module.enabled(config)) {
         assets.insert(
             format!("module:{}", module.module.name()),
             hash(module.manifest_toml.as_bytes()),
@@ -468,19 +459,32 @@ impl Environment {
     }
 }
 
-fn supported_actionlint(bytes: &[u8]) -> bool {
+fn require_actionlint(
+    environment: &Environment,
+    executable: &Path,
+    root: &Path,
+    minimum: &semver::Version,
+) -> Result<(), CompileError> {
+    let version = environment.run(executable, &["-version"], root)?;
+    if !version.status.success() || !supported_actionlint(&version.stdout, minimum) {
+        return Err(error(format!(
+            "compile requires native actionlint >={minimum} with a parseable stable version; no Docker fallback or installation is attempted",
+        )));
+    }
+    Ok(())
+}
+
+fn supported_actionlint(bytes: &[u8], minimum: &semver::Version) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
     let Some(version) = text.split_whitespace().next() else {
         return false;
     };
-    let mut parts = version.strip_prefix('v').unwrap_or(version).split('.');
-    let mut next = || parts.next().and_then(|part| part.parse::<u32>().ok());
-    let (Some(major), Some(minor), Some(patch)) = (next(), next(), next()) else {
+    let Ok(version) = semver::Version::parse(version.strip_prefix('v').unwrap_or(version)) else {
         return false;
     };
-    parts.next().is_none() && (major, minor, patch) >= ACTIONLINT_MINIMUM
+    version.pre.is_empty() && version.build.is_empty() && version >= *minimum
 }
 
 fn compiler_executable(path: &std::ffi::OsStr) -> Result<PathBuf, CompileError> {
@@ -729,13 +733,32 @@ mod tests {
 
     #[test]
     fn actionlint_requires_a_parseable_stable_minimum_version() {
-        for version in ["v1.7.12\n", "1.7.12\n", "v1.8.0\n", "v2.0.0\n"] {
-            assert!(supported_actionlint(version.as_bytes()), "{version:?}");
+        let minimum = crate::agent_catalog::agent_modules()[0]
+            .manifest()
+            .unwrap()
+            .dependencies["actionlint"]
+            .clone();
+        let at_minimum = format!("v{minimum}\n");
+        let mut later = minimum.clone();
+        later.patch += 1;
+        let later = format!("v{later}\n");
+        let earlier = (minimum.patch > 0).then(|| {
+            format!(
+                "v{}.{}.{}\n",
+                minimum.major,
+                minimum.minor,
+                minimum.patch - 1
+            )
+        });
+        for version in [&at_minimum, &later] {
+            assert!(
+                supported_actionlint(version.as_bytes(), &minimum),
+                "{version:?}"
+            );
         }
         for version in [
             "",
             "unknown",
-            "v1.7.11\n",
             "v0.9.99\n",
             "vv1.7.12\n",
             "v1.7\n",
@@ -743,8 +766,14 @@ mod tests {
             "v1.7.12-beta\n",
             "v999999999999999999999.0.0\n",
         ] {
-            assert!(!supported_actionlint(version.as_bytes()), "{version:?}");
+            assert!(
+                !supported_actionlint(version.as_bytes(), &minimum),
+                "{version:?}"
+            );
         }
-        assert!(!supported_actionlint(&[0xff]));
+        if let Some(earlier) = earlier {
+            assert!(!supported_actionlint(earlier.as_bytes(), &minimum));
+        }
+        assert!(!supported_actionlint(&[0xff], &minimum));
     }
 }

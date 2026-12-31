@@ -1,0 +1,3 @@
+kind: Added
+body: Manage the shared actionlint pin for enabled agent modules when toolchain management is enabled, and validate the installed actionlint version during compile.
+time: 2026-12-31T02:06:54.912840027Z

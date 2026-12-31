@@ -620,33 +620,6 @@ fn render_release_dist(
     Ok(rendered.into_bytes())
 }
 
-fn issue_management_substitutions(
-    repository: &str,
-    config: &crate::config::IssueManagementConfig,
-) -> Vec<(&'static str, String)> {
-    let schedule = config.schedule.as_ref().map_or_else(String::new, |s| {
-        format!(
-            "  schedule:\n    - cron: '{} {} * * {}'",
-            s.minute, s.hour, s.day
-        )
-    });
-    let settings = serde_json::json!({
-        "repository": repository,
-        "report_issue": config.report_issue,
-        "schedule": config.schedule,
-        "instructions": ["AGENTS.md"],
-    });
-    vec![
-        ("ISSUE_SETTINGS", settings.to_string()),
-        ("ISSUE_REPOSITORY", repository.to_owned()),
-        ("ISSUE_SCHEDULE", schedule),
-        (
-            "ISSUE_INFERENCE_SECRET",
-            config.inference_token_secret().to_owned(),
-        ),
-    ]
-}
-
 fn output_substitutions(
     output: &PlannedOutput,
     preset: Preset,
@@ -665,9 +638,6 @@ fn output_substitutions(
         TemplateInputs::ReleaseBuild => release_build_substitutions(output),
         TemplateInputs::SpecIssues { repository } => {
             Ok(vec![("SPEC_REPOSITORY", repository.clone())])
-        }
-        TemplateInputs::IssueManagement { repository, config } => {
-            Ok(issue_management_substitutions(repository, config))
         }
         TemplateInputs::Ci {
             required_check,
@@ -738,26 +708,12 @@ fn output_substitutions(
     }
 }
 
-/// Hold the reviewed `PyPI` `ziglang` wheel hash for `manylinux` `x86_64` and the pinned `zig` version.
-/// Change this pair together with the `zig` dependency in the release module manifest.
-const ZIG_WHEEL: (&str, &str) = (
-    "0.17.1",
-    "ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54",
-);
-
 fn release_build_substitutions(
     output: &PlannedOutput,
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
-    let zig = tool_version(output, "zig")?;
-    if zig != ZIG_WHEEL.0 {
-        return Err(RenderError(format!(
-            "zig {zig} has no reviewed ziglang wheel hash; update ZIG_WHEEL"
-        )));
-    }
     Ok(vec![
         ("DIST_VERSION", tool_version(output, "cargo-dist")?),
-        ("ZIG_VERSION", zig),
-        ("ZIG_WHEEL_SHA256", ZIG_WHEEL.1.to_owned()),
+        ("ZIG_VERSION", tool_version(output, "zig")?),
         (
             "CARGO_ZIGBUILD_VERSION",
             tool_version(output, "cargo-zigbuild")?,

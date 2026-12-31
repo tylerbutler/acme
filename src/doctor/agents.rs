@@ -1,7 +1,9 @@
-use super::{DoctorReport, GitHubTransport, api_failure, push, single_object, stable_path};
+use super::{
+    DoctorReport, GitHubTransport, UnverifiedCheck, api_failure, push, single_object, stable_path,
+};
 use crate::FactoryConfig;
 use crate::agent_catalog::workflow::environment_selection;
-use crate::agent_catalog::{AgentModuleDefinition, AgentPathKind, agent_modules};
+use crate::agent_catalog::{AgentModule, AgentModuleDefinition, AgentPathKind, agent_modules};
 use crate::render::{ValidatedCompiledInputs, read_regular};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -100,13 +102,14 @@ fn check_models(
             continue;
         };
         let name = module.workflow_name;
-        let controller = settings.engine.controller_model.as_ref();
-        let detection = settings.engine.detection_model.as_ref();
-        for (role, model) in [("controller", controller), ("detection", detection)] {
+        for (role, model) in [
+            ("controller", settings.controller_model),
+            ("detection", settings.detection_model),
+        ] {
             information(
                 report,
                 &format!("agent.models.{name}.{role}.configured"),
-                model.map_or("omitted; gh-aw runtime defaults", |model| model.as_str()),
+                model.unwrap_or("omitted; gh-aw runtime defaults"),
             );
         }
         let lock_path = format!(".github/workflows/{name}.lock.yml");
@@ -274,6 +277,22 @@ fn check_secrets(
     let id = "github.agent.secret-names";
     let pages = match github.get(&format!("{prefix}/actions/secrets?per_page=100")) {
         Ok(pages) => pages,
+        // Spec 0023 reports unreadable names as unverified. The other modules require them.
+        Err(error)
+            if modules
+                .iter()
+                .filter(|module| module.enabled(config))
+                .all(|module| module.module == AgentModule::IssueManagement) =>
+        {
+            report.unverified.push(UnverifiedCheck {
+                id: id.to_owned(),
+                detail: format!(
+                    "UNVERIFIED: cannot read repository secret names ({}).",
+                    error.description()
+                ),
+            });
+            return;
+        }
         Err(error) => {
             api_failure(report, id, error);
             return;
@@ -302,7 +321,7 @@ fn check_secrets(
         .iter()
         .filter_map(|module| (module.settings)(config).map(|settings| (module, settings)))
         .flat_map(|(module, settings)| {
-            std::iter::once(("inference", settings.engine.inference_token_secret.as_str()))
+            std::iter::once(("inference", settings.inference_secret))
                 .chain(settings.extra_secrets)
                 .map(move |(role, name)| (format!("{}.{role}", module.workflow_name), name))
         });

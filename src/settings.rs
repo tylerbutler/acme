@@ -4,6 +4,7 @@ use crate::FactoryConfig;
 use crate::config::SettingMode;
 use crate::release_intent::MISE_CONFIGS;
 use crate::render::{SyncError, read_regular};
+use crate::toolchain::{ACTIONLINT, GH_AW};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,10 +36,20 @@ impl Claim {
             Some(crate::toolchain::ACME) => {
                 return "# Managed by Acme. Set acme.version in the factory config.".to_owned();
             }
+            Some("gh-aw") => {
+                return "# Managed by Acme. The agent modules require this gh-aw version."
+                    .to_owned();
+            }
             Some(name)
-                if self.owner == "release" || self.owner == "toolchain" && name == "cargo-dist" =>
+                if self.owner == "release"
+                    || self.owner == "toolchain"
+                        && matches!(name, "cargo-dist" | "cargo-zigbuild" | "zig") =>
             {
                 return format!("# Managed by Acme. The cargo-dist integration requires {name}.");
+            }
+            Some("actionlint") if self.owner == "toolchain" => {
+                return "# Managed by Acme. The enabled agent modules require this version."
+                    .to_owned();
             }
             Some(name) => {
                 return format!(
@@ -73,11 +84,28 @@ impl Claim {
             | ("release", Some(name @ "cargo-dist"))
             | (
                 "toolchain",
-                Some(name @ ("trellis" | "changie" | "cargo-dist" | crate::toolchain::ACME)),
+                Some(
+                    name @ ("actionlint"
+                    | "trellis"
+                    | "changie"
+                    | "cargo-dist"
+                    | "cargo-zigbuild"
+                    | "zig"
+                    | crate::toolchain::ACME),
+                ),
             ) => {
                 MISE_CONFIGS.contains(&path)
                     && (self.key == ["tools", name]
-                        || name == "trellis" && self.key == ["tools", TRELLIS])
+                        || name == "trellis" && self.key == ["tools", TRELLIS]
+                        || name == "actionlint" && self.key == ["tools", ACTIONLINT])
+                    && self
+                        .last_value
+                        .as_str()
+                        .is_some_and(crate::release_intent::is_exact_tool_version)
+            }
+            ("toolchain", Some("gh-aw")) => {
+                MISE_CONFIGS.contains(&path)
+                    && self.key == ["tools", GH_AW]
                     && self
                         .last_value
                         .as_str()
@@ -185,11 +213,12 @@ fn migrate_toolchain_pin_records(
         {
             return Err(fail());
         }
+        // Without management, `plan` relinquishes this verified claim and removes its marker.
+        let mut verified = claim.clone();
         if mode == MiseManagement::Managed {
-            let mut transferred = claim.clone();
-            transferred.owner = "toolchain".into();
-            records.push(transferred);
+            verified.owner = "toolchain".into();
         }
+        records.push(verified);
     }
     Ok(records)
 }
@@ -225,7 +254,12 @@ fn module_claims(
             crate::toolchain::plan_mise(root, crate::toolchain::MiseManagement::Managed, versions)?;
         if let Some(path) = mise.path {
             for (key, version) in mise.pins {
-                let name = if key == TRELLIS { "trellis" } else { &key };
+                let name = match key.as_str() {
+                    TRELLIS => "trellis",
+                    GH_AW => "gh-aw",
+                    ACTIONLINT => "actionlint",
+                    name => name,
+                };
                 claims.push(Claim {
                     owner: "toolchain".into(),
                     setting: Some(name.into()),
@@ -309,6 +343,11 @@ impl Plan {
         let recorded = old.map(|c| &c.last_value);
         let configured = (mode != "relinquish").then_some(&claim.last_value);
         let differs = current.as_ref() != configured;
+        // Without `bin`, mise installs an executable with a different name.
+        let needs_bin =
+            mode == "managed" && claim.owner == "toolchain" && claim.key[1..] == [GH_AW];
+        let missing_bin =
+            needs_bin && lookup(&doc, &claim.key).is_some_and(|pin| pin.get("bin").is_none());
         let status = match mode {
             "relinquish" => "relinquishment",
             "verify" if differs => {
@@ -317,6 +356,7 @@ impl Plan {
             }
             "verify" => "verified",
             _ if old.is_none() => "new claim",
+            _ if missing_bin && !differs && recorded == configured => "local drift",
             _ if differs && current.as_ref() != recorded && recorded != configured => {
                 "local drift and approved update"
             }
@@ -332,8 +372,11 @@ impl Plan {
             let next = editor::edit(text, &key, configured, &marker)?;
             marker_changed |= !differs && *text != next;
             *text = next;
+            if needs_bin {
+                *text = editor::add_missing_field(text, &claim.key, "bin", "gh-aw")?;
+            }
         }
-        let clean = !differs && !marker_changed && !record_changed;
+        let clean = !differs && !missing_bin && !marker_changed && !record_changed;
         self.checks.push((clean, format!(
             "{status}: {} {}:{:?} mode={mode} recorded={} current={} configured={} marker_changed={marker_changed} record_changed={record_changed}",
             claim.owner, claim.path, claim.key, shown(recorded), shown(current.as_ref()), shown(configured)
@@ -610,6 +653,47 @@ mod toolchain_tests {
     }
 
     #[test]
+    fn actionlint_claim_is_shared_and_requires_enabled_toolchain_management() {
+        let root = Root::new();
+        let source = include_str!("../tests/fixtures/factory-no-release.toml");
+        let config = FactoryConfig::from_toml(source).unwrap();
+        let versions = BTreeMap::from([("actionlint".to_owned(), semver::Version::new(1, 7, 12))]);
+
+        let claims = module_claims(&config, &root.0, false, &versions).unwrap();
+        let actionlint: Vec<_> = claims
+            .iter()
+            .filter(|claim| claim.key == ["tools", "actionlint"])
+            .collect();
+        assert_eq!(actionlint.len(), 1);
+        assert_eq!(actionlint[0].owner, "toolchain");
+        assert_eq!(actionlint[0].last_value, "1.7.12");
+        assert_eq!(
+            actionlint[0].marker(),
+            "# Managed by Acme. The enabled agent modules require this version."
+        );
+        actionlint[0].validate().unwrap();
+
+        let enabled_plan = plan(&config, &root.0, &[], &BTreeSet::new(), None, &versions).unwrap();
+        assert_eq!(enabled_plan.records.len(), 1);
+        assert!(enabled_plan.after.contains_key("mise.toml"));
+
+        let disabled = FactoryConfig::from_toml(&source.replace(
+            "[acme.modules.toolchain]\nenabled = true",
+            "[acme.modules.toolchain]\nenabled = false",
+        ))
+        .unwrap();
+        assert!(
+            module_claims(&disabled, &root.0, false, &versions)
+                .unwrap()
+                .is_empty()
+        );
+        let disabled_plan =
+            plan(&disabled, &root.0, &[], &BTreeSet::new(), None, &versions).unwrap();
+        assert!(disabled_plan.after.is_empty());
+        assert!(disabled_plan.records.is_empty());
+    }
+
+    #[test]
     fn toolchain_claim_transfer_preserves_native_bytes() {
         let root = Root::new();
         let source = "# Authored tools\n[tools]\n\
@@ -636,19 +720,31 @@ mod toolchain_tests {
     }
 
     #[test]
-    fn disabled_toolchain_relinquishes_only_verified_metadata() {
+    fn disabled_toolchain_removes_only_the_record_and_marker() {
         let root = Root::new();
-        let source = "# Keep native pins and comments\n[tools]\nchangie = \"1.27.0\"\n";
-        fs::write(root.0.join("mise.toml"), source).unwrap();
-        let records = vec![pin("toolchain")];
-        let migrated =
-            migrate_toolchain_pin_records(&root.0, &records, MiseManagement::Unmanaged).unwrap();
-        assert!(migrated.is_empty());
-        assert_eq!(records.len(), 1);
-        assert_eq!(
-            fs::read_to_string(root.0.join("mise.toml")).unwrap(),
-            source
-        );
+        let marker = pin("toolchain").marker();
+        let expected = "# Keep native pins and comments\n[tools]\n# Mine\n\
+                        changie = { version = \"1.27.0\", extra = true } # keep\njust = \"1\"\n";
+        let source = expected.replace("changie =", &format!("{marker}\nchangie ="));
+        let config = FactoryConfig::from_toml(&format!(
+            "[acme]\nschema_version = 2\nversion = '{}'\nrepository = 'owner/project'\n[acme.modules]\n",
+            env!("CARGO_PKG_VERSION")
+        ))
+        .unwrap();
+        for owner in ["toolchain", "release_intent"] {
+            fs::write(root.0.join("mise.toml"), &source).unwrap();
+            let plan = plan(
+                &config,
+                &root.0,
+                &[pin(owner)],
+                &BTreeSet::new(),
+                None,
+                &BTreeMap::new(),
+            )
+            .unwrap();
+            assert!(plan.records.is_empty());
+            assert_eq!(plan.after["mise.toml"], expected.as_bytes(), "{owner}");
+        }
     }
 
     #[test]

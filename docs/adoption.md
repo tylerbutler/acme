@@ -117,8 +117,8 @@ implementation = "mise"
 ```
 
 Otherwise native pins stay project-owned but must satisfy selected consumers.
-Disabling management verifies recorded pins, relinquishes only metadata and
-leaves native file bytes unchanged. Modified/missing owned pins require
+Disabling management verifies recorded pins, then removes their records and
+"Managed by Acme" comments. The pins and all other content stay unchanged. Modified/missing owned pins require
 handoff. Enabled management may create a missing `mise.toml`.
 
 Move chooser policy under issue forms, or omit it for no chooser output.
@@ -402,7 +402,8 @@ normal separate approval.
 
 Author nonempty `AGENTS.md` and valid `commit-types.json` before planning.
 Selected agent manifests require `gh-aw = "=1.4.8"`; do not put a compiler
-version in project config or native mise claims. Each enabled agent needs its
+version in project config. With toolchain management, sync manages the
+`"github:github/gh-aw"` mise pin with `bin = "gh-aw"`. Each enabled agent needs its
 complete module-local `.engine`, `provider = "copilot"` and an
 `inference_token_secret` name. Build-cloud additionally requires
 `assignment_token_secret` and `engine.builder_model`; the two credential names
@@ -410,8 +411,10 @@ may differ. Keep L3 autonomy, review off and the explicit approved AI-credit
 budget, even when workflow flags are off. See the complete
 [Intake and Build-cloud examples](specs/0035-factory-config-v1.md#agent-inputs).
 
-Install gh-aw `v1.4.8`, native actionlint `1.7.12` or later and Git `2.28` or
-later before compilation. Compile into a fresh directory, review the source,
+Before compilation, install gh-aw `v1.4.8`, native actionlint `1.7.12` or later,
+and Git `2.28` or later. After sync adds the gh-aw and actionlint pins,
+`mise install` installs both. Sync keeps a later stable actionlint pin.
+Compile into a fresh directory, review the source,
 locks, helper and record, then preview and check:
 
 ```sh
@@ -685,6 +688,12 @@ That job cross-builds the macOS targets on Linux with cargo-zigbuild and runs
 `dist build` for the other targets. The binaries support macOS 11.0 (Apple
 silicon) and 10.12 (Intel) or later, and packaging fails if a binary needs a
 newer version. Cargo-dist still uploads every asset.
+
+The release workflows install prebuilt cargo-dist, cargo-zigbuild and Zig with a
+pinned mise setup step. With `[acme.modules.toolchain]` enabled, sync also manages
+`tools.cargo-zigbuild` and `tools.zig` in the root mise config. If the project commits a
+`mise.lock`, run `mise lock` after sync, because the setup step then installs only
+locked tools.
 
 To turn on zigbuild in a project that already has `release.yml`:
 

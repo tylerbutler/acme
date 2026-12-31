@@ -57,6 +57,154 @@ controls it.
 This replaces the separate approvals for inference, schedule and writes in earlier
 versions of this spec.
 
+## Amendment: run the assessment with gh-aw
+
+*Merging this amendment authorizes the one task below.*
+
+Implementation issue: https://github.com/tylerbutler/acme/issues/455
+
+This module calls the Copilot CLI directly. No version of this spec gave a reason for
+that. The owner decided on 2026-12-30 that Acme workflows that use Copilot should in
+general be gh-aw workflows, as Intake and Build-cloud are.
+
+The first [hosted preview](https://github.com/tylerbutler/acme/actions/runs/52853060792)
+also failed. The model assessed 26 open issues, and one quote that did not match its
+source discarded the complete result. The run did not keep the rejected output, so
+nobody can tell which quote was wrong.
+
+This amendment makes two changes. It moves the assessment to gh-aw, and it limits a bad
+quote to its own issue. The bounded write set, freshness checks, journal, model and run
+limits do not change.
+
+### Workflow
+
+Acme keeps the parts that decide what the model sees and what gets written. gh-aw runs
+the model between them.
+
+| Job | Owner | Work | GitHub access |
+| --- | --- | --- | --- |
+| Capture | Acme | Capture the evidence, write the files and record their digest as a job output | Read |
+| Agent | gh-aw | Read the files and submit one assessment | Contents read, not given to the agent |
+| Detection | gh-aw | Check the agent's output for threats | Contents read |
+| Check | Acme | Save and validate the assessment. In a preview run, also preview the repairs | Read |
+| Apply | Acme | Reread the evidence and write bounded repairs, only if `apply` is selected or the run is scheduled | Issues write |
+
+- Build the workflow from a bundled gh-aw source, like the other agent modules. Declare
+  `gh-aw = "=1.4.8"` in the module manifest. A project then needs `acme compile` before
+  `acme sync`, even if this is its only agent module.
+- Install `.github/workflows/issue-management.md` and `issue-management.lock.yml`. Remove
+  an unmodified `issue-management.yml` through the normal ownership rules.
+- Keep the module's settings, their defaults and the default secret name. Existing
+  configs stay valid. The engine and model stay fixed.
+- Use `gpt-6-luna` for the agent and for detection. Turn model fallback off for the
+  agent. gh-aw v1.4.8 has no such option for detection, so its proxy can still replace an
+  unavailable detection model. Keep the 5,000-credit limit for the agent. Limit detection
+  to 400 credits.
+- Detection must pass before Check or Apply starts. A detection failure ends the run.
+- Turn off every gh-aw feature that creates issues or comments, including failure
+  reports. The journal and the report issue stay the only written output.
+- Give the signing key only to Apply. Apply downloads the evidence that Capture uploaded,
+  not a copy from the agent job, and compares it with Capture's recorded digest.
+- Keep the maintainer check, the default-branch restriction, the same-attempt check and
+  the one-run-at-a-time group. The group covers the whole run.
+- Acme adds no repository variables. The compiled file reads gh-aw's own optional
+  `GH_AW_*` variables, as the other agent workflows do.
+
+### Agent limits
+
+The agent can use only `view`, `grep` and `glob`, plus one tool that submits the
+assessment. It gets no shell, file writes, GitHub tools, web access or allowed network
+domains. gh-aw's proxy holds the inference token outside the agent's container. Today the
+Copilot process has that token in its own environment.
+
+**Tradeoff:** the CLI currently can read only the evidence directory. Under gh-aw it can
+also read the workspace and gh-aw's working directory, and the container can see other
+runner files. Accept this because the container has no credentials and no open network
+access. Do not put a credential or the signing key in a file that the agent job can read.
+
+Before the rest of the work, prove these limits with the compiled command, the pinned CLI
+and a local fake model server. If the CLI offers any other tool, or a shell or write call
+succeeds, stop and report it. Do not relax the limits.
+
+### Evidence and submission
+
+gh-aw builds the prompt before Capture runs. Put the task and the trusted rules for the
+agent in the prompt. Put the instructions, the index and each open issue in evidence
+files, and name the file that lists the issues to assess. Apply the current 360,000-byte
+selection limit to the instructions, the index and the selected issue files together.
+
+The agent submits the assessment once, as one JSON string of at most 1,000,000 characters.
+gh-aw rewrites mentions, links and HTML in the output file that detection scans. Exact
+quotes cannot survive that. Check therefore reads the raw record of the same submission,
+`safeoutputs.jsonl`, and requires one submission in both files. **Tradeoff:** detection
+scans the rewritten text, not the exact bytes. Accept this because Check permits only the
+bounded write set, whatever the text says.
+
+### Rejected issue results
+
+Check saves the raw submission as a run artifact before it validates anything. It then
+decides as follows:
+
+| Problem | Result |
+| --- | --- |
+| No submission, more than one submission, or invalid JSON | The run fails |
+| Wrong repository, inventory digest or policy revision, or changed evidence | The run fails |
+| An operation kind, target or label that is not allowed | The run fails |
+| A wrong quote, an uncaptured source, a missing or invalid field, or a repeated result for one issue | Reject that issue |
+| An operation that its issue's assessment does not support | Reject that issue |
+| No result for an issue that was in scope | Report that issue as unassessed |
+
+- To reject an issue, drop its assessment and every operation and finding about it. Do
+  not repair the result or ask the model again. When you compare a quote with its source,
+  treat each run of whitespace as one space. Make no other allowance.
+- List each rejected issue in the summary and `report.json`, with the reason and, for a
+  quote, its text and source URL.
+- A rejected issue does not change or resolve a finding that an earlier run published.
+- A run with a rejected or unassessed issue is `incomplete`. Repairs for the other issues
+  can still be applied. If every issue is rejected, the run is `failed`.
+
+### Existing journals
+
+The workflow file name is part of each journal record. New records use the new file.
+Accept a correctly signed record from the previous `issue-management.yml` file as history,
+after the same run checks. Do not accept a new run from that file.
+
+### Task
+
+One PR for the implementation issue delivers this amendment:
+
+- Update the workflow source, the Python stages, the module manifest, rendering, doctor
+  and their tests, and the affected guidance in `README.md` and `AGENTS.md`.
+- Update the sentence in [spec 0035](0035-factory-config-v1.md) that says this module does
+  not use the gh-aw compiler, and the
+  [installation notes](#workflow-installation-and-qualification-193) in this spec.
+- Add a **Breaking** changelog entry. It tells users to run `acme compile`, and to start
+  the workflow by its new file name.
+
+Checks:
+
+1. The compiled workflow gives issue write access only to Apply and to gh-aw's activation
+   job. That job runs before the model and has no step that writes issues. A preview skips
+   Apply.
+2. Runtime tests cover each row of the table above, with the raw submission kept.
+3. A two-issue fixture with one wrong quote applies the repair for the other issue only.
+4. Journal tests accept old signed records and reject a forged one and a new run from the
+   old file.
+5. The fake-model check in [Agent limits](#agent-limits) passes.
+
+**Evidence so far:** a throwaway workflow with this job order compiled with gh-aw v1.4.8.
+Its output had an empty network allowlist, kept `COPILOT_GITHUB_TOKEN` out of the agent's
+container, and passed the tool list to the CLI. The pinned CLI v1.0.115 then passed the
+fake-model check with the compiled arguments. It offered only `view`, `rg`, `glob` and the
+submit tool, and it refused shell, write, web and sub-agent calls. Without
+`--available-tools` it offered a shell, so the workflow needs that argument. Reproduce this
+with `just prove-agent-limits /path/to/copilot`. No hosted run of this workflow exists.
+gh-aw's container, detection's behavior on this evidence and the submission size are not
+proven.
+
+This amendment does not check quotes while the agent runs. Consider that only if previews
+reject many issues.
+
 ## Goal and basis
 
 Use a scheduled reasoning agent to find open issues with wrong labels, wrong
@@ -162,10 +310,9 @@ inference_token_secret = "GH_PAT"
 - Reject `ACME_ISSUE_JOURNAL_KEY`. The signing key must never reach the model step.
 - The setting has no `engine` table, because this module fixes its engine and model.
 
-The rendered workflow gives the selected secret only to the assessment step, as
-`COPILOT_GITHUB_TOKEN`. The capture, preview and apply steps keep using the
-repository `GITHUB_TOKEN`. The assessment step still runs the pinned CLI with no
-built-in MCP servers and only the [local lookup tools](#evidence-files-and-lookup).
+The rendered workflow gives the selected secret only to gh-aw, as
+`COPILOT_GITHUB_TOKEN`. The capture, check and apply jobs use the repository
+`GITHUB_TOKEN`. The agent has only the tools in [Agent limits](#agent-limits).
 
 Read-only doctor checks that the selected secret name exists. It reports
 `UNVERIFIED` when it cannot read the secret names. It cannot check the token's
@@ -222,22 +369,24 @@ Use the CLI's `default` context tier, and pass it explicitly. Never use the
 Confirm it before the first preview run. The CLI starts to compact a conversation at
 about 80% of the tier's size.
 
-Limit the prompt to 360,000 bytes. At three bytes for each token, that is about
-120,000 tokens, and leaves the rest for lookups and the response.
+Limit the prompt and the files that the agent must read to 360,000 bytes together. At
+three bytes for each token, that is about 120,000 tokens, and leaves the rest for
+lookups and the response.
 
-**Prompt**
+**Prompt and required files**
 
-The prompt contains the task, the trusted instructions, the full text and comments of
-the open issues, and an index of all other evidence. The index gives each closed
+The prompt contains the task. The files that the agent must read contain the trusted
+instructions, the full text and comments of the open issues, and an index of all other
+evidence. See [Evidence and submission](#evidence-and-submission). The index gives each closed
 issue's title, state and labels, each spec's path and title, each PR's title and
 state, and the evidence file for each item. It contains no spec text. Leave the
-executor's signed journal records in the report issue out of the prompt. They are
+executor's signed journal records in the report issue out of these files. They are
 executor data, not discussion, and they grow with each run.
 
-If the prompt is too large, first move the index to evidence files and tell the model
-where to search. If it is still too large, include the most recently updated issues
-that fit. The report lists every open issue that this run did not assess, and such a
-run is `incomplete`.
+If the total is too large, first tell the agent to search the index instead of reading
+all of it. If it is still too large, select the most recently updated issues that fit.
+The report lists every open issue that this run did not assess, and such a run is
+`incomplete`.
 
 A manual run can select a label. It then assesses only open issues with that label,
 under the same limit.
@@ -246,11 +395,10 @@ under the same limit.
 
 - Write the evidence as plain files in a new directory that contains nothing else.
   Use generated file names, not names from issue or PR text.
-- Run the pinned CLI in that directory with only its `view`, `grep` and `glob`
-  tools. Deny file access outside the directory, including the temporary directory.
-  Provide no shell, write, network, MCP or agent tools, and no live GitHub access.
-- Make the files read-only and check their digests after the model exits. A change
-  fails the run.
+- Give the agent only the tools in [Agent limits](#agent-limits), and no live GitHub
+  access.
+- Make the files read-only. Later jobs use the evidence that Capture uploaded and check
+  it against Capture's digest. A difference fails the run.
 - Lookups can still fill the context, and compaction can lose exact wording. Check
   every quote against the captured bytes.
 
@@ -259,9 +407,10 @@ cannot change which files, tools or targets are available.
 
 **Assessment**
 
-- Assess every open issue in the prompt, and nothing else. Use closed issues, specs
+- Assess every selected open issue, and nothing else. Use closed issues, specs
   and PRs only as evidence about those issues.
-- A quote must match the captured file. Removing `needs-spec` because a spec covers the
+- A quote must match the captured file, apart from whitespace, or that issue's result is
+  [rejected](#rejected-issue-results). Removing `needs-spec` because a spec covers the
   issue needs a quote from that default-branch spec.
 - If the model did not open the evidence for a claim, or the capture does not contain
   it, the result is `unverified`, never absence.
@@ -272,20 +421,20 @@ cannot change which files, tools or targets are available.
    limits. Fixtures at each limit, and one above it, show the stop before inference.
 2. A fixture with too many open issues for one prompt keeps to the limit and reports
    each issue that it did not assess. A label run assesses only matching issues.
-3. A stub CLI confirms the exact tool and directory arguments and the `default` tier.
-   Paths outside the evidence directory are not offered.
-4. Changed evidence files, wrong quotes and hostile issue text or file names fail
-   validation or have no effect on the arguments and evidence paths.
+3. The compiled workflow has the exact tool arguments and the `default` tier.
+4. Changed evidence files fail the run. A wrong quote rejects its issue. Hostile issue
+   text or file names have no effect on the arguments and evidence paths.
 5. A proposal to create an issue fails validation. The other write rules, freshness
    checks and journal behavior do not change.
 
-The offline checks use a stub CLI, so they do not prove that the CLI enforces its tool
-and path limits. The real v1.0.115 binary was also run once with the workflow's exact
-command, a local fake model server and a fake token. It offered the model only `view`,
-`rg` (its name for `grep`) and `glob`, read the evidence files, and refused the usage
-file, its home directory, `/etc/passwd` and a shell call. That run did not use GitHub
-authentication or GPT-6 Luna. Confirm the limits again in the first reviewed preview
-run, before writes are turned on.
+The checks above do not prove that the CLI enforces its tool limits; the fake-model
+check in [Agent limits](#agent-limits) does. Before the gh-aw amendment, the real
+v1.0.115 binary was run once with the direct workflow's exact command, a local fake
+model server and a fake token. It offered the model only `view`, `rg` (its name for
+`grep`) and `glob`, read the evidence files, and refused the usage file, its home
+directory, `/etc/passwd` and a shell call. That run did not use GitHub authentication or
+GPT-6 Luna. Confirm the limits again in the first reviewed preview run, before writes
+are turned on.
 
 ### Decision evidence
 
@@ -301,6 +450,13 @@ cannot justify a write. Use these rules:
 | Readiness | Identify missing authorization, prerequisites, pauses and manual evidence separately from missing specification. Report uncertain readiness; do not change approval or execution state. |
 
 Failed reads mean `unverified`, not absence or completion.
+
+Each counterevidence entry names the judgment that it contradicts: `role`,
+`category`, `specification` or `none`. Reject an operation if an entry
+contradicts the judgment that the operation relies on. Role labels rely on
+`role`, `bug` and `idea` on `category`, and `needs-spec` and spec references
+on `specification`. Other counterevidence stays in the report and does not
+block the operation.
 
 ### Clear decisions and human review
 
@@ -474,8 +630,9 @@ The amendment leaves Intake, Build-cloud and the 0022 handoff unchanged.
 ### Workflow installation and qualification (#193)
 
 Follow the [configuration example](../../README.md#issue-management).
-The native Actions template in `modules/issue-management/assets/` renders
-to `.github/workflows/issue-management.yml` only in selected projects.
+The gh-aw source in `modules/issue-management/assets/` renders to
+`.github/workflows/issue-management.md` only in selected projects. `acme compile` makes
+`issue-management.lock.yml` from it.
 The source fixture in `scripts/issue_management/settings.json` has no live
 report target. Rendered settings use the destination repository. Do not transfer an existing journal to another report issue.
 
@@ -494,9 +651,9 @@ independent evidence of the last record during qualification. GitHub does
 not guarantee exactly-once delivery.
 
 `runtime.py` captures repository identity, default-branch instructions,
-issue discussions, specs and PRs. The Copilot process receives a data copy, the
-selected inference secret and only the local lookup tools. It never receives the write
-executor's token or the signing key. A shared inference secret can itself have
+issue discussions, specs and PRs. The agent job receives a copy of the evidence files.
+gh-aw's proxy holds the selected inference secret outside the agent's container. The agent
+job never receives the write executor's token or the signing key. A shared inference secret can itself have
 GitHub write access; see the [tradeoff](#inference-secret). The executor checks the same
 run attempt, validates the proposal and rereads evidence before writing.
 Actions serializes manual and scheduled runs. The proposed bounds above
@@ -522,13 +679,13 @@ documented `COPILOT_MODEL`. The required mapping is `copilot` with
 `COPILOT_MODEL=gpt-6-luna`.
 
 The CLI catalog does not prove [workflow integration access or serving identity](https://github.com/github/gh-aw/blob/8320375318b28229673a6b518c5208d774f7f30c/docs/adr/68819-fail-closed-on-copilot-model-substitution.md).
-The workflow selects `gpt-6-luna` explicitly and rejects missing or mixed
-model usage and missing credit totals. CLI usage metadata does not attest
-to the serving model. The offline model command cannot start inference.
+The workflow selects `gpt-6-luna` explicitly. Check fails the run if gh-aw's usage record
+names another model, and reports the model as unknown if the record names none. That
+record does not attest to the serving model. The offline model command cannot start inference.
 
 A read-only capture of Acme on 2026-12-29 completed in 125 requests, 49 seconds and
 3.1 MB of stored evidence. It had 30 open and 152 closed issues, 245 PRs, 33 specs and
-the files of 25 referenced PRs. The prompt was 277,754 bytes and included every open
+the files of 25 referenced PRs. The prompt of that version was 277,754 bytes and included every open
 issue. The capture used an owner's `gh` login on a local computer, not the workflow
 token, and no model read it.
 
@@ -544,13 +701,13 @@ zero writes. No live model, token, issue-write or scheduling check ran.
 
 | Acceptance scenario | Check and scope | Remaining gap |
 | --- | --- | --- |
-| 1: reasoning/authority | `python3 -m unittest discover -s tests -p test_issue_management_reasoning.py -v` checks captured evidence bindings, the spec quote for `needs-spec` removal, proposal/assessment consistency, hostile operation rejection and the model gate. Executor tests independently check the write allowlist. | Workflow access and serving-model examples still require separate qualification. |
-| 2: issues only | The reasoning and executor tests accept an uncited spec without a finding, and reject spec findings and issue creation. `cargo test --test module_portability` checks the instruction to delete the `coverage` table. `python3 -m unittest discover -s tests -p test_issue_management_evidence.py -v` checks the prompt limit, assessed scope, index and evidence files with a repository larger than Acme. | These are contract examples, not evidence that a live model will assess scope or open the correct files. |
+| 1: reasoning/authority | `python3 -m unittest discover -s tests -p test_issue_management_reasoning.py -v` checks captured evidence bindings, the spec quote for `needs-spec` removal, proposal/assessment consistency, rejection of one issue or of the run, hostile operation rejection and the model gate. Executor tests independently check the write allowlist. | Workflow access and serving-model examples still require separate qualification. |
+| 2: issues only | The reasoning and executor tests accept an uncited spec without a finding, and reject spec findings and issue creation. `cargo test --test module_portability` checks the instruction to delete the `coverage` table. `python3 -m unittest discover -s tests -p test_issue_management_evidence.py -v` checks the evidence limit, assessed scope, index and evidence files with a repository larger than Acme. | These are contract examples, not evidence that a live model will assess scope or open the correct files. |
 | 3: identity/recovery | `python3 -m unittest discover -s tests -p test_issue_management_executor.py -v` exercises fake-GitHub identity, receipts, serialization and interrupted-write outcomes. | Real retained provenance, token capabilities and Actions serialization are unqualified. Lifecycle #182 has no shared runtime helper here; affected mapping writes must stop. |
 | 4: freshness/bounds | Executor cases cover human reversals after confirmed repairs and insufficient capacity for a full role change. `python3 -m unittest discover -s tests -p test_issue_management_inventory.py -v` covers denied/truncated inventories, each limit and one above it, unknown references, and head or base changes during PR file pagination. | GitHub does not provide an atomic snapshot. Qualify rate limits and workload size before use. |
-| 5: reporting/installation | `python3 -m unittest discover -s tests -p test_issue_management_runtime.py -v` runs rendered stages with fake GitHub and Copilot transports in two repositories. It covers manual preview, apply, replay, label selection, the exact CLI arguments, changed evidence files, wrong quotes, unassessed issues and earlier creation records. | The owner has not qualified live events, artifact delivery, inference, credentials or issue writes. |
+| 5: reporting/installation | `python3 -m unittest discover -s tests -p test_issue_management_runtime.py -v` runs the bundled stages with a fake GitHub transport and a fake agent in two repositories. It covers manual preview, apply, replay, label selection, each row of [rejected issue results](#rejected-issue-results), and records from the previous workflow file. `cargo test --test module_portability` checks the permissions, limits and job order in the reviewed lock. `just prove-compilation` compares that lock with real compiler output. | The owner has not qualified live events, artifact delivery, inference, credentials or issue writes. |
 
-Use `python3 scripts/issue-management.py task` to inspect the reasoning task.
+The reasoning task is the body of `modules/issue-management/assets/issue-management.md`.
 `python3 scripts/issue-management.py model --engine copilot --model gpt-6-luna`
 must report that inference is disabled and exit with status 2.
 `python3 scripts/issue-management.py validate --inventory
@@ -561,7 +718,7 @@ The executor's no-write path uses its normal fresh-read validation but sends
 no mutations, including receipts or report comments.
 
 To qualify the module in a project, start with a manual preview. Check model access,
-CLI usage evidence, journal retention and workload size in that project.
+usage evidence, detection's result, journal retention and workload size in that project.
 Missing or uncertain lifecycle coordination blocks mapping writes, not unrelated
 findings. Verify manual caller authority, trusted workflow revision/event and token
 permissions before the first manual apply run or schedule.

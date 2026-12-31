@@ -46,6 +46,29 @@ fn consuming_agent_manifests_require_an_exact_compiler_pin() {
 }
 
 #[test]
+fn enabled_agent_manifests_share_the_actionlint_dependency() {
+    let config =
+        acme::FactoryConfig::from_toml(include_str!("fixtures/factory-no-release.toml")).unwrap();
+    for source in [
+        include_str!("../modules/intake/module.toml"),
+        include_str!("../modules/build-cloud/module.toml"),
+        include_str!("../modules/issue-management/module.toml"),
+    ] {
+        let manifest = ModuleManifest::from_toml(source).unwrap();
+        assert_eq!(
+            manifest.dependencies["actionlint"].to_string(),
+            "1.7.12",
+            "{}",
+            manifest.name
+        );
+    }
+
+    let modules = acme::render::configured_modules(&config).unwrap();
+    let resolved = acme::manifest::resolve_dependencies(&config, modules.iter()).unwrap();
+    assert_eq!(resolved["actionlint"].to_string(), "1.7.12");
+}
+
+#[test]
 fn accepts_only_full_exact_tool_requirements() {
     for requirement in ["=1.2.3", "=1.2.3-rc.1+build.02"] {
         ModuleManifest::from_toml(&format!(

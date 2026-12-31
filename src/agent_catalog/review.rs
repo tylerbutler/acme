@@ -8,11 +8,11 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 pub(super) fn settings(config: &FactoryConfig) -> Option<AgentSettings<'_>> {
-    config.modules.review.active().map(|review| AgentSettings {
-        engine: &review.engine,
-        extra_secrets: Vec::new(),
-        extra_models: Vec::new(),
-    })
+    config
+        .modules
+        .review
+        .active()
+        .map(|review| AgentSettings::from_engine(&review.engine))
 }
 
 pub(super) fn configure_map(config: &FactoryConfig, map: &mut ModuleMap) {

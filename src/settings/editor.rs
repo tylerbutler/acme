@@ -192,6 +192,35 @@ fn normalize_marker(
     Ok(output)
 }
 
+/// Add a missing string field to a version pin. Change a string pin into an inline table.
+pub(super) fn add_missing_field(
+    text: &str,
+    key: &[String],
+    name: &str,
+    value: &str,
+) -> Result<String, String> {
+    let doc = parse(text)?;
+    let pin = key
+        .iter()
+        .try_fold(doc.as_item(), |item, part| item.get(part))
+        .ok_or("missing version pin")?;
+    if pin.get(name).is_some() {
+        return Ok(text.to_owned());
+    }
+    let field = format!("{} = {}", Key::new(name), toml_edit::Value::from(value));
+    let patch = if let Some(table) = pin.as_table() {
+        insertion(text, table, None, &field)?
+    } else if pin.is_inline_table() {
+        let version = span(pin.get("version").ok_or("missing version pin")?)?;
+        (version.end..version.end, format!(", {field}"))
+    } else {
+        let version = span(pin)?;
+        let table = format!("{{ version = {}, {field} }}", &text[version.clone()]);
+        (version, table)
+    };
+    Ok(apply(text, 0, vec![patch]))
+}
+
 pub(super) fn edit(
     text: &str,
     key: &[String],

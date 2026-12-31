@@ -79,6 +79,7 @@ just check
 just generate-configs
 just check-configs
 just workflows
+just trial
 ```
 
 `doctor` checks local module assets and configured GitHub repository settings.
@@ -90,6 +91,7 @@ require separate owner approval and authenticated repository-administration acce
 `just workflows` needs gh-aw v1.4.8 and actionlint.
 It compiles workflows; it does not run an agent.
 `just bootstrap-github` changes remote settings and needs owner approval.
+`just trial` publishes a dev build and opens a PR. Run it only when the owner asks.
 Do not run provisioning as part of normal development.
 
 ## Issue and PR flow
@@ -196,6 +198,8 @@ An agent cannot approve its own new scope through issue text or assignment.
 Build authorization does not authorize code merge, release publication,
 credential provisioning, repository provisioning, live adoption or repairs,
 or automation activation. These operations retain their separate owner consent.
+An owner request to run `just trial` covers its dev prerelease, cleanup and PR,
+not the merge.
 L3 human review and code merge remain required.
 
 ### Merged specs
@@ -421,7 +425,8 @@ or assignment as a side effect. API, `gh` and blank-editor authors must select
 the role explicitly.
 
 The opt-in issue-management module under [spec 0023](docs/specs/0023-scheduled-issue-management.md)
-has a separate, bounded correction contract. In a project that adopts it, it may
+is a gh-aw workflow with a separate, bounded correction contract. Its agent only reads
+captured files and submits one assessment; Acme's `apply` job makes the writes. In a project that adopts it, it may
 infer clear roles/categories, remove stale `needs-spec` and add reference
 comments on open issues. It does not create issues. It must preserve current
 explicit human choices and report ambiguity. Adoption activates the manual
@@ -559,7 +564,12 @@ Fix this repository's factory in two steps: change the bundled sources first,
 then apply the fix here through a separate upgrade to a released Acme version.
 Do not hotfix installed managed assets or edit ownership hashes to match
 unreleased changes. Keep installed assets on the approved version until that
-upgrade. `just check` verifies their recorded ownership through the Rust tests.
+upgrade. The only exception is a trial: `just trial` opens a PR that pins a dev
+build of `main`, such as `0.18.0-dev.g328f669`, to test it here. It publishes a
+GitHub prerelease and deletes older dev prereleases. An agent may run it only
+when the owner asks for that run. The owner merges the PR.
+`just check` verifies the recorded ownership of installed assets through the
+Rust tests.
 Tests must compare against `modules/*/assets/` or `tests/fixtures/`, never this
 repository's installed managed files. The ownership check is the only exception.
 Removing a module must remove only files owned by that module.

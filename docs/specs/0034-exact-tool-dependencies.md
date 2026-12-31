@@ -1,5 +1,9 @@
 # Exact external tool dependencies for built-in modules
 
+Implementation issue: https://github.com/tylerbutler/acme/issues/463
+
+The owner approved the `cargo-zigbuild` and `zig` pins directly in a separate PR.
+
 **Changie workflows:** [spec 0036](0036-simpler-changie-release-intent.md) replaces the
 trusted-workflow version check below for Changie.
 
@@ -9,11 +13,13 @@ For the owner-approved [#374](https://github.com/tylerbutler/acme/issues/374)
 amendment against `430ed943f22c5f8ca967cb2631aa2b99f15ec58f`, use
 [spec 0035](0035-factory-config-v1.md#schema-2-amendment).
 Keep exact selected-manifest dependency resolution. Optional Mise toolchain
-management supplies supported native pins; without it, consumers validate
-their project-owned pins without editing them. Enabled management may create
-`mise.toml` when no root Mise file exists. Preserve aliases, unrelated bytes
-and safe ownership transitions. Rust uses its native toolchain pin; gh-aw
-still requires separate qualified extension/compiler verification.
+management supplies supported native pins; without it, validate only pins
+read by generated workflows or commands, without editing them. Disabling
+management removes the guidance comments of formerly managed pins. Enabled
+management may create `mise.toml` when no root Mise file exists. Preserve
+aliases, unrelated bytes and safe ownership transitions. Rust uses its native
+toolchain pin; gh-aw still requires separate qualified extension/compiler
+verification.
 No package.json backend or generic tool installation is added.
 
 **Status: implemented for [#303](https://github.com/tylerbutler/acme/issues/303) in
@@ -75,14 +81,22 @@ the requirements used by enabled implementations:
 | Selection | Active tool | Managed locations |
 | --- | --- | --- |
 | `release.implementation = "cargo-dist"` | `cargo-dist` | `dist-workspace.toml` `[dist].cargo-dist-version` and `tools.cargo-dist` in an existing root mise file |
+| `release.cargo_dist.macos_builder = "zigbuild"` | `cargo-zigbuild` and `zig` | Root mise `tools.cargo-zigbuild` and `tools.zig`, only with Mise toolchain management enabled |
 | `release_intent.implementation = "changie"` | `changie` | Root mise `tools.changie` |
 | `release_intent` or `release` with `implementation = "trellis"` | `trellis` | Root mise `tools.trellis` or `tools."github:tylerbutler/trellis"` |
+| An enabled `intake`, `build-cloud` or `issue-management` module | `actionlint` | Root mise `tools.actionlint` or `tools."aqua:rhysd/actionlint"`, only with Mise toolchain management enabled |
+| Enabled agent modules | `gh-aw` | Root mise `tools."github:github/gh-aw"` with `bin = "gh-aw"`, only with Mise toolchain management |
 
 The release-intent manifest lists alternatives, not two prerequisites.
 Selecting Changie must not check, install or modify Trellis, or vice versa.
 Other release implementations do not inherit cargo-dist merely because
 they share a manifest. Missing required declarations are errors, not a
 reason to fall back to a literal in code.
+
+`acme compile` reads the actionlint minimum from the enabled agent modules'
+manifest dependencies and accepts stable versions at or above that minimum.
+Sync therefore keeps an existing actionlint pin at a later stable version and
+records that version. It replaces any other version with the declared one.
 
 Before any writes, group active requirements by tool. Equal versions resolve
 to one pin. Different versions fail with the tool, each requesting module
@@ -100,10 +114,11 @@ This does not permit overlapping project claims or whole-file ownership.
   `acme sync --check`. Do not rewrite approved factory config automatically.
 - **Native files.** Use [spec 0033](0033-managed-config-settings.md) claims.
   Preserve string or table form, table options, tool spelling, comments and
-  unrelated bytes. Insert missing pins as strings. Release intent requires
-  exactly one root `mise.toml` or `.mise.toml`. Cargo-dist alone skips mise
-  when neither exists. Reject ambiguous or unsafe files and duplicate Trellis
-  identifiers. Never create a mise file or edit `gleam.toml`.
+  unrelated bytes. Insert missing pins as strings. When toolchain management
+  is disabled, validate a requirement only if a generated workflow or command
+  reads that pin from the project's mise config. Reject ambiguous or unsafe
+  files and duplicate Trellis or actionlint identifiers. Never create a mise file or edit
+  `gleam.toml`.
 - **Ownership.** Read existing format-2 records. Replace obsolete Acme
   guidance pointing to removed factory fields with guidance identifying
   the managing integration. Preserve user comments. On final relinquishment,
@@ -159,9 +174,9 @@ do not qualify other integrations or authorize live adoption.
    keeps unrelated TOML bytes and table options, replaces stale guidance,
    and reaches a clean second sync. Disabling the last consumer preserves
    the native value.
-4. Read-only checks detect drift without edits. Cargo-dist works without
-   mise, release intent does not, and a wrong executable or stale publisher
-   prevents sync from committing planned repairs.
+4. Read-only checks detect drift without edits. Without toolchain management,
+   require only pins read by generated workflows or commands. A wrong
+   executable or stale publisher prevents sync from committing planned repairs.
 5. For both intent tools, exercise generated checks with matching, missing
    and exact-but-wrong trusted pins. A correct PR-head pin cannot rescue
    a bad base. Show that failure precedes tool use.

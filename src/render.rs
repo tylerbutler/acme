@@ -266,10 +266,6 @@ pub enum TemplateInputs {
     SpecIssues {
         repository: String,
     },
-    IssueManagement {
-        repository: String,
-        config: crate::config::IssueManagementConfig,
-    },
     Release {
         repository: String,
         label: crate::config::ReleaseLabel,
@@ -383,6 +379,8 @@ mod tool_dependency_tests {
                 .unwrap();
         config.version = env!("CARGO_PKG_VERSION").into();
         config.modules.release.disable();
+        config.modules.intake.disable();
+        config.modules.build_cloud.disable();
         let mut catalog = builtin_modules().to_vec();
         let ci = catalog
             .iter_mut()
@@ -477,13 +475,10 @@ mod tool_dependency_tests {
             .iter()
             .find(|output| output.path == ".github/workflows/acme-release-check.yml")
             .unwrap();
-        assert!(
-            std::str::from_utf8(&release_check.contents)
-                .unwrap()
-                .contains(
-                    "cargo +stable install cargo-dist --version 0.33.1-rc.2+reviewed --locked"
-                )
-        );
+        let text = std::str::from_utf8(&release_check.contents).unwrap();
+        assert!(text.contains("install_args: cargo-dist@0.33.1-rc.2+reviewed\n"));
+        assert!(text.contains("mise exec cargo-dist@0.33.1-rc.2+reviewed -- python3"));
+        assert!(!text.contains("cargo +stable install"));
         let check = bytes
             .outputs
             .iter()
@@ -604,6 +599,14 @@ mod tool_dependency_tests {
                 .unwrap()
         };
         let plan = settings(&zigbuild_versions);
+        let mise = std::str::from_utf8(&plan.after["mise.toml"]).unwrap();
+        assert!(mise.contains(
+            "# Managed by Acme. The cargo-dist integration requires cargo-zigbuild.\n\
+             cargo-zigbuild = \"0.25.1\"\n"
+        ));
+        assert!(mise.contains(
+            "# Managed by Acme. The cargo-dist integration requires zig.\nzig = \"0.17.1\"\n"
+        ));
         let dist: toml::Value =
             toml::from_str(std::str::from_utf8(&plan.after["dist-workspace.toml"]).unwrap())
                 .unwrap();
@@ -613,6 +616,8 @@ mod tool_dependency_tests {
             toml::Value::Array(vec![crate::release::ZIGBUILD_JOB.into()])
         );
         let unhooked = settings(&default_versions);
+        let mise = std::str::from_utf8(&unhooked.after["mise.toml"]).unwrap();
+        assert!(!mise.contains("zig"));
         let dist: toml::Value =
             toml::from_str(std::str::from_utf8(&unhooked.after["dist-workspace.toml"]).unwrap())
                 .unwrap();
@@ -690,11 +695,6 @@ fn plan_with_catalog(
         if !modules.contains_key(name) {
             return Err(RenderPlanError(format!("missing catalog module {name}")));
         }
-    }
-    if config.modules.issue_management_enabled() && !modules.contains_key("issue-management") {
-        return Err(RenderPlanError(
-            "missing catalog module issue-management".into(),
-        ));
     }
 
     let mut external_stages = external_stages(config, agents)?;
@@ -805,11 +805,6 @@ fn module_enabled(
             ConfigBinding::ModuleSection("modules.issue_forms"),
             "enabled-issue-forms",
             config.modules.issue_forms_enabled(),
-        ),
-        "issue-management" => (
-            ConfigBinding::ModuleSection("modules.issue_management"),
-            "enabled-issue-management",
-            config.modules.issue_management_enabled(),
         ),
         "spec-issues" => (
             ConfigBinding::ModuleSection("modules.spec_issues"),
@@ -985,15 +980,6 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     match path {
         ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
-        },
-        ".github/workflows/issue-management.yml"
-        | ".github/acme/issue_management/settings.json" => TemplateInputs::IssueManagement {
-            repository: config.repository.clone(),
-            config: modules
-                .issue_management
-                .as_ref()
-                .expect("selected module")
-                .clone(),
         },
         ".github/workflows/acme-release.yml"
         | ".github/workflows/acme-release-status.yml"
