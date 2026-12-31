@@ -1,6 +1,10 @@
 [tools]
+# Managed by Acme. The cargo-dist integration requires zig.
+zig = "0.17.1"
+# Managed by Acme. The cargo-dist integration requires cargo-zigbuild.
+cargo-zigbuild = "0.25.1"
 # Managed by Acme. Set acme.version in the factory config.
-"github:tylerbutler/acme" = "0.17.0"
+"github:tylerbutler/acme" = "0.18.0-dev.g5920fed"
 # Managed by Acme. The cargo-dist integration requires cargo-dist.
 cargo-dist = "0.34.0"
 # Managed by Acme. The changie release-intent integration requires this version.

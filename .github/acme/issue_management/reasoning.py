@@ -1,10 +1,12 @@
 """Validate captured semantic assessments without running inference."""
 
+from collections import Counter, defaultdict
+from dataclasses import dataclass
 import json
 from pathlib import Path
 
-from .executor import InvalidProposal, validate_proposal_shape
-from .inventory import REPOSITORY, digest, pull_text
+from .executor import InvalidProposal, LABELS, SPEC_PATH, validate_proposal_shape
+from .inventory import REPOSITORY, SETTINGS, digest, pull_text
 
 
 REQUESTED_MODEL = "GPT-6 Luna"
@@ -12,7 +14,20 @@ MODEL_ID = "gpt-6-luna"
 
 
 class AssessmentError(ValueError):
-    pass
+    """Describe a rejected assessment. A quote error has the quote and its source."""
+
+    def __init__(self, message, **details):
+        super().__init__(message)
+        self.details = details
+
+
+@dataclass(frozen=True)
+class Review:
+    """Keep only valid issue results. Give a reason for each rejected result."""
+
+    assessment: dict
+    rejected: tuple[dict, ...]
+    missing: tuple[int, ...]
 
 
 def require_model(engine, model):
@@ -72,12 +87,15 @@ def validate_evidence(items, sources):
         exact(item, ("url", "revision", "quote", "kind", "explanation"), "evidence")
         if item["kind"] not in ("fact", "inference", "unknown"):
             raise AssessmentError("Evidence must distinguish facts, inference and unknowns")
+        text(item["url"], "evidence url")
         source = sources.get(item["url"])
         if source is None or source[0] is None or item["revision"] != source[0]:
             raise AssessmentError("Evidence source or revision was not captured")
         quote = text(item["quote"], "evidence quote")
         if quote not in source[1]:
-            raise AssessmentError("Evidence quote does not match captured bytes")
+            raise AssessmentError(
+                "Evidence quote does not match captured bytes", quote=quote, url=item["url"]
+            )
         text(item["explanation"], "evidence explanation")
 
 
@@ -86,11 +104,7 @@ def require_subject_fact(items, urls):
         raise AssessmentError("A correction requires a captured fact about its subject")
 
 
-def validate_assessment(inventory, assessment, assessed=None):
-    """Check evidence bindings, not the truth of semantic judgments.
-
-    Set `assessed` to the open issues in the prompt. The default is all open issues.
-    """
+def _check_run(inventory, assessment):
     expected_digest = digest({k: v for k, v in inventory.items() if k != "digest"})
     if inventory.get("digest") != expected_digest:
         raise AssessmentError("Inventory digest mismatch")
@@ -100,9 +114,7 @@ def validate_assessment(inventory, assessment, assessed=None):
         raise AssessmentError("Invalid inventory completeness")
     exact(
         assessment,
-        (
-            "repository", "inventory_digest", "policy_revision", "issues", "proposal",
-        ),
+        ("repository", "inventory_digest", "policy_revision", "issues", "proposal"),
         "assessment",
     )
     if (
@@ -112,102 +124,191 @@ def validate_assessment(inventory, assessment, assessed=None):
         or assessment["policy_revision"] != inventory.get("revision")
     ):
         raise AssessmentError("Assessment does not match the captured inventory")
-    sources = evidence_sources(inventory)
-    issues = {issue["number"]: issue for issue in inventory["issues"]}
-    if assessed is None:
-        assessed = [number for number, issue in issues.items() if issue["state"] == "open"]
-    if not isinstance(assessment["issues"], list):
-        raise AssessmentError("Missing issue assessments")
-    reviewed = {}
-    for item in assessment["issues"]:
-        exact(
-            item,
-            (
-                "number", "role", "category", "specification", "human_decision",
-                "rationale", "evidence", "counterevidence",
-            ),
-            "issue assessment",
-        )
-        number = item["number"]
-        if type(number) is not int or number not in assessed or number in reviewed:
-            raise AssessmentError("Assessed issue is repeated or not in the prompt")
-        if item["role"] not in ("task", "tracking", "unverified"):
-            raise AssessmentError("Invalid semantic role")
-        if item["category"] not in ("bug", "idea", "none", "unverified"):
-            raise AssessmentError("Invalid semantic category")
-        if item["specification"] not in ("covered", "missing", "unverified", "not-required"):
-            raise AssessmentError("Invalid specification assessment")
-        if item["human_decision"] not in ("preserved", "none", "conflicting"):
-            raise AssessmentError("Invalid human-decision assessment")
-        text(item["rationale"], "classification rationale")
-        strings(item["counterevidence"], "classification counterevidence")
-        validate_evidence(item["evidence"], sources)
-        reviewed[number] = item
-    if set(reviewed) != set(assessed):
-        raise AssessmentError("Every open issue in the prompt needs semantic review")
-    specs = {spec["path"]: spec["url"] for spec in inventory["specs"]}
     proposal = assessment["proposal"]
-    try:
-        validate_proposal_shape(proposal)
-    except InvalidProposal as error:
-        raise AssessmentError(str(error)) from error
+    exact(proposal, ("repository", "policy_revision", "operations", "findings"), "proposal")
     if (
         proposal["repository"] != REPOSITORY
         or proposal["policy_revision"] != inventory["revision"]
     ):
         raise AssessmentError("Invalid executor proposal")
-    for operation in proposal["operations"]:
-        item = reviewed.get(operation["issue"])
-        if item is None or item["human_decision"] == "conflicting" or item["counterevidence"]:
+    for value in (assessment["issues"], proposal["operations"], proposal["findings"]):
+        if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+            raise AssessmentError("Expected lists of issue results, operations and findings")
+
+
+def _check_authority(operations, assessed):
+    """Stop the run if an operation is outside the permitted write set."""
+    for operation in operations:
+        if operation.get("kind") not in ("labels", "reference"):
+            raise AssessmentError("Disallowed operation")
+        number = operation.get("issue")
+        if type(number) is not int or number not in assessed or number == SETTINGS["report_issue"]:
+            raise AssessmentError("Disallowed operation target")
+        for field in ("add", "remove"):
+            labels = operation.get(field)
+            if isinstance(labels, list) and any(
+                isinstance(label, str) and label not in LABELS for label in labels
+            ):
+                raise AssessmentError("Disallowed operation label")
+        path = operation.get("spec_path")
+        if isinstance(path, str) and not SPEC_PATH.fullmatch(path):
+            raise AssessmentError("Disallowed operation target")
+
+
+def _finding_issue(finding, numbers):
+    key = finding.get("key")
+    number = key.removeprefix("issue:") if isinstance(key, str) else ""
+    if key != f"issue:{number}" or number not in numbers:
+        raise AssessmentError("Findings require a stable captured issue scope")
+    return numbers[number]
+
+
+def _check_issue(item, operations, findings, issue, sources, specs):
+    exact(
+        item,
+        (
+            "number", "role", "category", "specification", "human_decision",
+            "rationale", "evidence", "counterevidence",
+        ),
+        "issue assessment",
+    )
+    if item["role"] not in ("task", "tracking", "unverified"):
+        raise AssessmentError("Invalid semantic role")
+    if item["category"] not in ("bug", "idea", "none", "unverified"):
+        raise AssessmentError("Invalid semantic category")
+    if item["specification"] not in ("covered", "missing", "unverified", "not-required"):
+        raise AssessmentError("Invalid specification assessment")
+    if item["human_decision"] not in ("preserved", "none", "conflicting"):
+        raise AssessmentError("Invalid human-decision assessment")
+    text(item["rationale"], "classification rationale")
+    strings(item["counterevidence"], "classification counterevidence")
+    validate_evidence(item["evidence"], sources)
+    try:
+        validate_proposal_shape({
+            "repository": REPOSITORY, "policy_revision": "captured",
+            "operations": operations, "findings": findings,
+        })
+    except InvalidProposal as error:
+        raise AssessmentError(str(error)) from error
+    for operation in operations:
+        if item["human_decision"] == "conflicting" or item["counterevidence"]:
             raise AssessmentError("Correction lacks an unambiguous semantic decision")
         urls = {
             f"https://github.com/{REPOSITORY}/issues/{operation['issue']}",
-            *(comment.get("html_url") for comment in issues[operation["issue"]]["comments_evidence"]),
+            *(comment.get("html_url") for comment in issue["comments_evidence"]),
         }
         require_subject_fact(item["evidence"], urls)
         if operation["kind"] == "labels":
-            for label in operation.get("add", []):
-                if label in ("task", "tracking") and item["role"] != label:
-                    raise AssessmentError("Role operation contradicts the assessment")
-                if label in ("bug", "idea") and item["category"] != label:
-                    raise AssessmentError("Category operation contradicts the assessment")
-                if label == "needs-spec" and item["specification"] != "missing":
-                    raise AssessmentError("needs-spec requires an established gap")
-            if "needs-spec" in operation.get("remove", []) and item["specification"] not in (
-                "covered", "not-required"
-            ):
-                raise AssessmentError("Unverified evidence cannot remove needs-spec")
-            if "needs-spec" in operation["remove"] and item["specification"] == "covered" and not any(
-                evidence["kind"] == "fact" and evidence["url"] in specs.values()
-                for evidence in item["evidence"]
-            ):
-                raise AssessmentError("Covered scope requires a quote from its default-branch spec")
-            for label in operation["remove"]:
-                if (
-                    label in ("task", "tracking") and item["role"] in (label, "unverified")
-                    or label in ("bug", "idea") and item["category"] in (label, "unverified")
-                ):
-                    raise AssessmentError("Label removal contradicts the assessment")
-        elif operation["kind"] == "reference" and operation["spec_path"] not in specs:
+            _check_labels(operation, item, specs)
+        elif operation["spec_path"] not in specs:
             raise AssessmentError("Reference target was not captured")
-    finding_keys = {finding["key"] for finding in proposal["findings"]}
-    if not finding_keys <= {f"issue:{number}" for number in reviewed}:
-        raise AssessmentError("Findings require a stable captured issue scope")
-    for item in reviewed.values():
+    if not findings and (
+        "unverified" in (item["role"], item["category"], item["specification"])
+        or item["human_decision"] == "conflicting"
+    ):
+        raise AssessmentError("Ambiguous issue requires an actionable finding")
+
+
+def _check_labels(operation, item, specs):
+    for label in operation["add"]:
+        if label in ("task", "tracking") and item["role"] != label:
+            raise AssessmentError("Role operation contradicts the assessment")
+        if label in ("bug", "idea") and item["category"] != label:
+            raise AssessmentError("Category operation contradicts the assessment")
+        if label == "needs-spec" and item["specification"] != "missing":
+            raise AssessmentError("needs-spec requires an established gap")
+    for label in operation["remove"]:
         if (
-            item["role"] == "unverified"
-            or item["category"] == "unverified"
-            or item["specification"] == "unverified"
-            or item["human_decision"] == "conflicting"
-        ) and f"issue:{item['number']}" not in finding_keys:
-            raise AssessmentError("Ambiguous issue requires an actionable finding")
-    return proposal
+            label in ("task", "tracking") and item["role"] in (label, "unverified")
+            or label in ("bug", "idea") and item["category"] in (label, "unverified")
+        ):
+            raise AssessmentError("Label removal contradicts the assessment")
+    if "needs-spec" in operation["remove"]:
+        if item["specification"] not in ("covered", "not-required"):
+            raise AssessmentError("Unverified evidence cannot remove needs-spec")
+        if item["specification"] == "covered" and not any(
+            evidence["kind"] == "fact" and evidence["url"] in specs.values()
+            for evidence in item["evidence"]
+        ):
+            raise AssessmentError("Covered scope requires a quote from its default-branch spec")
 
 
-def task_text():
-    return Path(__file__).with_name("task.txt").read_text().replace(
-        "{repository}", REPOSITORY
+def review_assessment(inventory, assessment, assessed=None):
+    """Check evidence bindings, not the truth of semantic judgments.
+
+    Raise an error for a problem that affects the run. Reject one issue for its own problem.
+    Set `assessed` to the open issues in the scope. The default is all open issues.
+    """
+    _check_run(inventory, assessment)
+    issues = {issue["number"]: issue for issue in inventory["issues"]}
+    if assessed is None:
+        assessed = [number for number, issue in issues.items() if issue["state"] == "open"]
+    sources = evidence_sources(inventory)
+    specs = {spec["path"]: spec["url"] for spec in inventory["specs"]}
+    proposal = assessment["proposal"]
+    _check_authority(proposal["operations"], assessed)
+
+    rows, operations, findings = defaultdict(list), defaultdict(list), defaultdict(list)
+    for item in assessment["issues"]:
+        if type(item.get("number")) is not int:
+            raise AssessmentError("An issue result has no issue number")
+        rows[item["number"]].append(item)
+    for operation in proposal["operations"]:
+        operations[operation["issue"]].append(operation)
+    numbers = {str(number): number for number in issues}
+    for finding in proposal["findings"]:
+        findings[_finding_issue(finding, numbers)].append(finding)
+    decisions = Counter(
+        operation["decision_id"] for operation in proposal["operations"]
+        if isinstance(operation.get("decision_id"), str)
     )
+
+    accepted, rejected = [], []
+    for number in sorted(rows.keys() | findings.keys()):
+        try:
+            if number not in assessed:
+                raise AssessmentError(
+                    "Assessed issue is not in the scope" if number in rows
+                    else "Findings require a stable captured issue scope"
+                )
+            if number not in rows:
+                continue
+            if len(rows[number]) > 1:
+                raise AssessmentError("Issue result is repeated")
+            _check_issue(
+                rows[number][0], operations[number], findings[number], issues[number], sources, specs
+            )
+            if any(decisions[operation["decision_id"]] > 1 for operation in operations[number]):
+                raise AssessmentError("Duplicate decision identity")
+        except AssessmentError as error:
+            rejected.append({"number": number, "reason": str(error)} | error.details)
+        else:
+            accepted.append(number)
+
+    def keep(items, number_of):
+        return [item for item in items if number_of(item) in accepted]
+
+    return Review(
+        assessment | {
+            "issues": keep(assessment["issues"], lambda item: item["number"]),
+            "proposal": proposal | {
+                "operations": keep(proposal["operations"], lambda item: item["issue"]),
+                "findings": keep(proposal["findings"], lambda item: _finding_issue(item, numbers)),
+            },
+        },
+        tuple(rejected),
+        tuple(sorted(set(assessed) - rows.keys())),
+    )
+
+
+def validate_assessment(inventory, assessment, assessed=None):
+    """Return the proposal only if each issue in the scope has a valid result."""
+    review = review_assessment(inventory, assessment, assessed)
+    if review.rejected:
+        raise AssessmentError(f"#{review.rejected[0]['number']}: {review.rejected[0]['reason']}")
+    if review.missing:
+        raise AssessmentError("Every open issue in the scope needs semantic review")
+    return assessment["proposal"]
 
 
 def load_json(path, max_bytes=8_000_000):

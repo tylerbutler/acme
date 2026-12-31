@@ -2,6 +2,8 @@
 
 Implementation issue: https://github.com/tylerbutler/acme/issues/463
 
+The owner approved the `cargo-zigbuild` and `zig` pins directly in a separate PR.
+
 **Changie workflows:** [spec 0036](0036-simpler-changie-release-intent.md) replaces the
 trusted-workflow version check below for Changie.
 
@@ -78,6 +80,7 @@ the requirements used by enabled implementations:
 | Selection | Active tool | Managed locations |
 | --- | --- | --- |
 | `release.implementation = "cargo-dist"` | `cargo-dist` | `dist-workspace.toml` `[dist].cargo-dist-version` and `tools.cargo-dist` in an existing root mise file |
+| `release.cargo_dist.macos_builder = "zigbuild"` | `cargo-zigbuild` and `zig` | Root mise `tools.cargo-zigbuild` and `tools.zig`, only with Mise toolchain management enabled |
 | `release_intent.implementation = "changie"` | `changie` | Root mise `tools.changie` |
 | `release_intent` or `release` with `implementation = "trellis"` | `trellis` | Root mise `tools.trellis` or `tools."github:tylerbutler/trellis"` |
 
