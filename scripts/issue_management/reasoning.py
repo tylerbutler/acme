@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 import json
+import re
 from pathlib import Path
 
 from .executor import InvalidProposal, LABELS, SPEC_PATH, validate_proposal_shape
@@ -60,6 +61,10 @@ def strings(value, context):
         text(item, context)
 
 
+def _normalize_whitespace(value):
+    return re.sub(r"\s+", " ", value)
+
+
 def evidence_sources(inventory):
     sources = {}
     for spec in inventory["instructions"] + inventory["specs"]:
@@ -92,7 +97,7 @@ def validate_evidence(items, sources):
         if source is None or source[0] is None or item["revision"] != source[0]:
             raise AssessmentError("Evidence source or revision was not captured")
         quote = text(item["quote"], "evidence quote")
-        if quote not in source[1]:
+        if _normalize_whitespace(quote) not in _normalize_whitespace(source[1]):
             raise AssessmentError(
                 "Evidence quote does not match captured bytes", quote=quote, url=item["url"]
             )
