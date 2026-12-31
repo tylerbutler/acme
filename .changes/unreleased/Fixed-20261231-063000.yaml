@@ -1,0 +1,3 @@
+kind: Fixed
+body: Keep an existing actionlint pin in mise when it uses a later stable version or the `aqua:rhysd/actionlint` name.
+time: 2026-12-31T06:30:00.000000000Z

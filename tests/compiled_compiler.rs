@@ -273,7 +273,7 @@ fn pinned_compiler_preserves_model_roles_and_repeatable_review_bytes() {
 
 #[test]
 #[ignore = "requires installed gh-aw v1.4.8 and actionlint; run just prove-compilation"]
-fn pinned_compile_render_sync_and_toolchain_disable_preserve_native_bytes() {
+fn pinned_compile_render_sync_and_toolchain_disable_preserve_native_pins() {
     let repository = Workspace::new();
     let document = shared_config::with_settings(
         include_str!("fixtures/factory-no-release.toml"),
@@ -302,7 +302,7 @@ fn pinned_compile_render_sync_and_toolchain_disable_preserve_native_bytes() {
     assert_eq!(files(&repository.0), before);
     acme::render::sync_repository_with_compiled_inputs(&config, &repository.0, false, Some(&first))
         .unwrap();
-    let native = fs::read(repository.0.join("mise.toml")).unwrap();
+    let native = fs::read_to_string(repository.0.join("mise.toml")).unwrap();
     let synced = files(&repository.0);
     for _ in 0..2 {
         assert!(
@@ -334,8 +334,17 @@ fn pinned_compile_render_sync_and_toolchain_disable_preserve_native_bytes() {
     )
     .unwrap();
     assert!(report.metadata_changed);
-    assert!(report.creates.is_empty() && report.updates.is_empty() && report.removals.is_empty());
-    assert_eq!(fs::read(repository.0.join("mise.toml")).unwrap(), native);
+    assert!(report.creates.is_empty() && report.removals.is_empty());
+    assert_eq!(report.updates, ["mise.toml"]);
+    let unmanaged: String = native
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("# Managed by Acme."))
+        .collect();
+    assert_ne!(unmanaged, native);
+    assert_eq!(
+        fs::read_to_string(repository.0.join("mise.toml")).unwrap(),
+        unmanaged
+    );
     let record: serde_json::Value =
         serde_json::from_slice(&fs::read(repository.0.join("factory/managed-files.json")).unwrap())
             .unwrap();
