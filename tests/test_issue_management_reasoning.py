@@ -12,6 +12,7 @@ from issue_management.reasoning import (
     AssessmentError,
     load_json,
     require_model,
+    review_assessment,
     validate_assessment,
 )
 
@@ -81,6 +82,132 @@ def example():
     }
     bind(inventory, assessment)
     return inventory, assessment
+
+
+def two_issues():
+    """Return an assessment that has one valid repair for each of two open issues."""
+    inventory, assessment = example()
+    inventory["issues"][1]["state"] = "open"
+    row = copy.deepcopy(assessment["issues"][0])
+    row.update(number=2, specification="not-required")
+    row["evidence"] = [{
+        "url": ISSUE_URL.replace("/1", "/2"), "revision": "revision-2", "kind": "fact",
+        "quote": "Author the specification", "explanation": "The goal is a spec.",
+    }]
+    assessment["issues"].append(row)
+    assessment["proposal"]["operations"].append({
+        "kind": "labels", "decision_id": "second", "issue": 2, "add": ["tracking"], "remove": [],
+    })
+    assessment["proposal"]["findings"] = [
+        {"key": f"issue:{number}", "content": "Check this", "resolved": False} for number in (1, 2)
+    ]
+    bind(inventory, assessment)
+    return inventory, assessment
+
+
+class IssueReviewTests(unittest.TestCase):
+    def assert_only_second_issue_stays(self, review):
+        self.assertEqual([item["number"] for item in review.rejected], [1])
+        self.assertEqual([row["number"] for row in review.assessment["issues"]], [2])
+        self.assertEqual([op["issue"] for op in review.assessment["proposal"]["operations"]], [2])
+        self.assertEqual([f["key"] for f in review.assessment["proposal"]["findings"]], ["issue:2"])
+
+    def test_a_wrong_quote_rejects_only_its_issue_and_is_reported(self):
+        inventory, assessment = two_issues()
+        assessment["issues"][0]["evidence"][0]["quote"] = "coordinate the Parser."
+        review = review_assessment(inventory, assessment)
+        self.assert_only_second_issue_stays(review)
+        self.assertEqual(review.rejected[0], {
+            "number": 1, "reason": "Evidence quote does not match captured bytes",
+            "quote": "coordinate the Parser.", "url": ISSUE_URL,
+        })
+        validate_assessment(inventory, review.assessment, assessed=(2,))
+
+    def test_an_invalid_issue_result_rejects_only_that_issue(self):
+        def row(**changes):
+            return lambda a: a["issues"][0].update(changes)
+
+        def operation(**changes):
+            return lambda a: a["proposal"]["operations"][0].update(changes)
+
+        def evidence(**changes):
+            return lambda a: a["issues"][0]["evidence"][0].update(changes)
+
+        def source(a):
+            a["issues"][0]["evidence"][0]["url"] = "https://github.com/other/repo/issues/1"
+
+        for name, change in {
+            "uncaptured source": source,
+            "stale revision": evidence(revision="old"),
+            "unhashable url": evidence(url=[]),
+            "missing field": lambda a: a["issues"][0].pop("rationale"),
+            "extra field": row(extra=1),
+            "invalid value": row(role="chief"),
+            "unhashable value": row(role=[]),
+            "missing evidence": row(evidence=[]),
+            "repeated result": lambda a: a["issues"].append(copy.deepcopy(a["issues"][0])),
+            "invalid operation field": operation(add="tracking"),
+            "missing operation field": lambda a: a["proposal"]["operations"][0].pop("decision_id"),
+            "repeated operation": lambda a: a["proposal"]["operations"].append(
+                dict(a["proposal"]["operations"][0], decision_id="again")),
+            "unsupported operation": row(role="task"),
+            "uncaptured spec": lambda a: a["proposal"]["operations"].append({
+                "kind": "reference", "decision_id": "ref", "issue": 1,
+                "spec_path": "docs/specs/uncaptured.md", "incorrect_reference": None}),
+            "invalid finding": lambda a: a["proposal"]["findings"][0].update(resolved="no"),
+        }.items():
+            with self.subTest(name=name):
+                inventory, assessment = two_issues()
+                change(assessment)
+                self.assert_only_second_issue_stays(review_assessment(inventory, assessment))
+
+    def test_a_shared_decision_identity_rejects_each_issue_that_uses_it(self):
+        inventory, assessment = two_issues()
+        assessment["proposal"]["operations"][1]["decision_id"] = "role"
+        self.assertEqual([r["number"] for r in review_assessment(inventory, assessment).rejected], [1, 2])
+
+    def test_a_missing_result_leaves_the_issue_unassessed(self):
+        inventory, assessment = two_issues()
+        assessment["issues"].pop(0)
+        review = review_assessment(inventory, assessment)
+        self.assertEqual((review.rejected, review.missing), ((), (1,)))
+        self.assertEqual([op["issue"] for op in review.assessment["proposal"]["operations"]], [2])
+        self.assertEqual([f["key"] for f in review.assessment["proposal"]["findings"]], ["issue:2"])
+
+    def test_a_result_for_an_issue_outside_the_scope_is_rejected(self):
+        inventory, assessment = two_issues()
+        assessment["proposal"]["operations"].pop(0)
+        assessment["proposal"]["findings"].pop(0)
+        review = review_assessment(inventory, assessment, assessed=(2,))
+        self.assertEqual([item["number"] for item in review.rejected], [1])
+        self.assertEqual([row["number"] for row in review.assessment["issues"]], [2])
+
+    def test_a_run_level_problem_raises(self):
+        def operation(**changes):
+            return lambda a: a["proposal"]["operations"][0].update(changes)
+
+        for name, change in {
+            "repository": lambda a: a.update(repository="other/project"),
+            "inventory digest": lambda a: a.update(inventory_digest="0" * 64),
+            "policy revision": lambda a: a.update(policy_revision="b" * 40),
+            "proposal repository": lambda a: a["proposal"].update(repository="other/project"),
+            "missing proposal": lambda a: a.pop("proposal"),
+            "issues type": lambda a: a.update(issues={}),
+            "row without a number": lambda a: a["issues"][0].pop("number"),
+            "operation kind": operation(kind="assign"),
+            "operation target": operation(issue=999),
+            "operation target type": operation(issue=True),
+            "operation label": operation(add=["ready-for-agent"]),
+            "reference target": lambda a: a["proposal"]["operations"].append({
+                "kind": "reference", "decision_id": "ref", "issue": 1,
+                "spec_path": "../README.md", "incorrect_reference": None}),
+            "finding scope": lambda a: a["proposal"]["findings"][0].update(key="run:1"),
+        }.items():
+            with self.subTest(name=name):
+                inventory, assessment = two_issues()
+                change(assessment)
+                with self.assertRaises(AssessmentError):
+                    review_assessment(inventory, assessment)
 
 
 class ReasoningContractTests(unittest.TestCase):
@@ -179,10 +306,10 @@ class ReasoningContractTests(unittest.TestCase):
             with self.subTest(label=label), self.assertRaises(AssessmentError):
                 validate_assessment(inventory, assessment)
 
-    def test_every_open_issue_in_the_prompt_and_no_other_needs_a_review(self):
+    def test_every_open_issue_in_the_scope_and_no_other_needs_a_review(self):
         inventory, assessment = example()
         assessment["issues"].append(dict(assessment["issues"][0], number=2))
-        with self.assertRaisesRegex(AssessmentError, "not in the prompt"):
+        with self.assertRaisesRegex(AssessmentError, "not in the scope"):
             validate_assessment(inventory, assessment)
         assessment["issues"] = []
         assessment["proposal"]["operations"] = []
@@ -272,6 +399,7 @@ class ReasoningContractTests(unittest.TestCase):
             report = json.loads(result.stdout)
             self.assertEqual(report["mutations"], 0)
             self.assertEqual(report["scope"]["assessed"], [1])
+            self.assertEqual(report["rejected_issues"], [])
             self.assertEqual(report["model"], {
                 "requested": "GPT-6 Luna", "configured": None, "observed_serving_model": None,
             })

@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(crate) mod agents;
-mod issue_management;
 mod release;
 mod release_intent;
 mod repair;
@@ -280,7 +279,6 @@ fn check_generated_remote(
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
     release_intent::check_remote(config, github, &prefix, report);
-    issue_management::check_remote(config, github, &prefix, report);
 }
 
 fn run_existing_cli_doctor(
@@ -358,7 +356,6 @@ fn run_existing_cli_doctor(
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
     release_intent::check_remote(config, github, &prefix, report);
-    issue_management::check_remote(config, github, &prefix, report);
 }
 
 fn check_existing_cli_local(
@@ -495,7 +492,6 @@ fn run_planned_doctor(
     check_actions_settings(github, &prefix, report);
     agents::check_remote(config, github, &prefix, report);
     release_intent::check_remote(config, github, &prefix, report);
-    issue_management::check_remote(config, github, &prefix, report);
 }
 
 fn check_library_prerequisites(
@@ -702,10 +698,7 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
             continue;
         }
         // The release doctor checks typed templates only when the release module is selected.
-        if matches!(
-            name,
-            "github-release-execution" | "issue-management" | "spec-issues"
-        ) {
+        if matches!(name, "github-release-execution" | "spec-issues") {
             continue;
         }
         if name == "release_intent"
@@ -921,9 +914,6 @@ fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: 
             name == "toolchain" && config.modules.toolchain.enabled()
         }
         ConfigBinding::ModuleSection("modules.ci") => name == "ci" && config.modules.ci.enabled(),
-        ConfigBinding::ModuleSection("modules.issue_management") => {
-            name == "issue-management" && config.modules.issue_management_enabled()
-        }
         ConfigBinding::ModuleSection("modules.spec_issues") => {
             name == "spec-issues" && config.modules.spec_issues.enabled()
         }

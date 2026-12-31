@@ -16,7 +16,6 @@ use std::path::Path;
 const LAYOUT: &[(usize, &str, &str, &str)] = &[
     (0, "Tools", "toolchain", "Toolchain"),
     (10, "Issues", "issue-forms", "Issue forms"),
-    (30, "Issues", "issue-management", "Issue management"),
     (35, "Issues", "spec-issues", "Spec issues"),
     (50, "Development", "ci", "CI"),
     (60, "Development", "merge", "Merge"),
@@ -196,16 +195,6 @@ impl Row {
         match manifest.name.as_str() {
             "toolchain" => row.actor = Actor::Automation("Mise"),
             "merge" => row.actor = Actor::Human,
-            "issue-management" => {
-                row.actor = Actor::Copilot;
-                if modules
-                    .issue_management
-                    .active()
-                    .is_some_and(|m| m.schedule.is_some())
-                {
-                    row.trigger.push_str(" or weekly schedule");
-                }
-            }
             "ci" if modules.ci.management() == CiManagement::Existing => {
                 row.actor = Actor::Automation("Existing CI");
                 row.input = "Existing CI revision".into();

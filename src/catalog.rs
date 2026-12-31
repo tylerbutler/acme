@@ -51,16 +51,7 @@ impl BuiltinModule {
     }
 }
 
-macro_rules! issue_tool {
-    ($file:literal) => {
-        ModuleAsset {
-            output_path: concat!(".github/acme/", $file),
-            contents: include_bytes!(concat!("../scripts/", $file)),
-        }
-    };
-}
-
-const MODULES: [BuiltinModule; 8] = [
+const MODULES: [BuiltinModule; 7] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/toolchain/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.toolchain"),
@@ -172,30 +163,6 @@ const MODULES: [BuiltinModule; 8] = [
                     "../modules/release-intent/assets/release-intent-changie.yml.tmpl"
                 ),
             },
-        ],
-    },
-    BuiltinModule {
-        manifest_toml: include_str!("../modules/issue-management/module.toml"),
-        binding: ConfigBinding::ModuleSection("modules.issue_management"),
-        retired_paths: &[],
-        assets: &[
-            ModuleAsset {
-                output_path: ".github/workflows/issue-management.yml",
-                contents: include_bytes!("../modules/issue-management/assets/workflow.yml.tmpl"),
-            },
-            ModuleAsset {
-                output_path: ".github/acme/issue_management/settings.json",
-                contents: b"@@ACME_ISSUE_SETTINGS@@\n",
-            },
-            issue_tool!("issue-management.py"),
-            issue_tool!("issue_management/inventory.py"),
-            issue_tool!("issue_management/evidence.py"),
-            issue_tool!("issue_management/reasoning.py"),
-            issue_tool!("issue_management/executor.py"),
-            issue_tool!("issue_management/reconcile.py"),
-            issue_tool!("issue_management/runtime.py"),
-            issue_tool!("issue_management/github.py"),
-            issue_tool!("issue_management/task.txt"),
         ],
     },
     BuiltinModule {

@@ -425,7 +425,8 @@ or assignment as a side effect. API, `gh` and blank-editor authors must select
 the role explicitly.
 
 The opt-in issue-management module under [spec 0023](docs/specs/0023-scheduled-issue-management.md)
-has a separate, bounded correction contract. In a project that adopts it, it may
+is a gh-aw workflow with a separate, bounded correction contract. Its agent only reads
+captured files and submits one assessment; Acme's `apply` job makes the writes. In a project that adopts it, it may
 infer clear roles/categories, remove stale `needs-spec` and add reference
 comments on open issues. It does not create issues. It must preserve current
 explicit human choices and report ambiguity. Adoption activates the manual

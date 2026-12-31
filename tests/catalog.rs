@@ -34,11 +34,6 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             ConfigBinding::ModuleSection("modules.release_intent"),
         ),
         (
-            "issue-management",
-            "enabled-issue-management",
-            ConfigBinding::ModuleSection("modules.issue_management"),
-        ),
-        (
             "spec-issues",
             "enabled-spec-issues",
             ConfigBinding::ModuleSection("modules.spec_issues"),
@@ -58,7 +53,6 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
                 "modules.ci" => assert!(config.modules.ci.enabled()),
                 "modules.toolchain" => assert!(config.modules.toolchain.enabled()),
                 "modules.issue_forms" => assert!(config.modules.issue_forms_enabled()),
-                "modules.issue_management" => assert!(!config.modules.issue_management_enabled()),
                 "modules.spec_issues" => assert!(!config.modules.spec_issues.enabled()),
                 "modules.release" => assert!(config.modules.release.enabled()),
                 "modules.release_intent" => {
@@ -166,11 +160,7 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         ),
     ];
     let modules = builtin_modules();
-    let assets: Vec<_> = modules
-        .iter()
-        .filter(|module| module.binding != ConfigBinding::ModuleSection("modules.issue_management"))
-        .flat_map(|module| module.assets)
-        .collect();
+    let assets: Vec<_> = modules.iter().flat_map(|module| module.assets).collect();
 
     assert_eq!(assets.len(), expected.len());
     for (asset, (path, contents)) in assets.iter().zip(expected) {

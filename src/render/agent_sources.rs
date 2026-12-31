@@ -102,7 +102,7 @@ pub fn build_agent_source_plan_with_modules(
                 let contents = if workflow {
                     (module.render_workflow)(config, repository, asset.contents)?
                 } else {
-                    asset.contents.to_vec()
+                    (module.render_helper)(config, asset.output_path, asset.contents)
                 };
                 plan.outputs.push(AgentSourceOutput {
                     module: module.module,

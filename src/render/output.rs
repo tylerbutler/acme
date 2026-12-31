@@ -620,33 +620,6 @@ fn render_release_dist(
     Ok(rendered.into_bytes())
 }
 
-fn issue_management_substitutions(
-    repository: &str,
-    config: &crate::config::IssueManagementConfig,
-) -> Vec<(&'static str, String)> {
-    let schedule = config.schedule.as_ref().map_or_else(String::new, |s| {
-        format!(
-            "  schedule:\n    - cron: '{} {} * * {}'",
-            s.minute, s.hour, s.day
-        )
-    });
-    let settings = serde_json::json!({
-        "repository": repository,
-        "report_issue": config.report_issue,
-        "schedule": config.schedule,
-        "instructions": ["AGENTS.md"],
-    });
-    vec![
-        ("ISSUE_SETTINGS", settings.to_string()),
-        ("ISSUE_REPOSITORY", repository.to_owned()),
-        ("ISSUE_SCHEDULE", schedule),
-        (
-            "ISSUE_INFERENCE_SECRET",
-            config.inference_token_secret().to_owned(),
-        ),
-    ]
-}
-
 fn output_substitutions(
     output: &PlannedOutput,
     preset: Preset,
@@ -665,9 +638,6 @@ fn output_substitutions(
         TemplateInputs::ReleaseBuild => release_build_substitutions(output),
         TemplateInputs::SpecIssues { repository } => {
             Ok(vec![("SPEC_REPOSITORY", repository.clone())])
-        }
-        TemplateInputs::IssueManagement { repository, config } => {
-            Ok(issue_management_substitutions(repository, config))
         }
         TemplateInputs::Ci {
             required_check,

@@ -6,24 +6,22 @@ from dataclasses import asdict
 import json
 import sys
 
-from issue_management.evidence import build_prompt
+from issue_management.evidence import build_evidence
 from issue_management.reasoning import (
     AssessmentError,
     REQUESTED_MODEL,
     load_json,
     require_model,
-    task_text,
-    validate_assessment,
+    review_assessment,
 )
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    stages = ("capture", "assess", "preview", "apply")
+    stages = ("capture", "check", "apply")
     for stage in stages:
         commands.add_parser(stage, help="Run the installed workflow stage")
-    commands.add_parser("task", help="Print the read-only reasoning task")
     model = commands.add_parser("model", help="Check the required model integration")
     model.add_argument("--engine", required=True)
     model.add_argument("--model", required=True)
@@ -36,15 +34,13 @@ def main(argv=None):
         from issue_management.runtime import run
         return run(args.command)
     try:
-        if args.command == "task":
-            print(task_text())
-        elif args.command == "model":
+        if args.command == "model":
             require_model(args.engine, args.model)
         else:
             inventory = load_json(args.inventory)
             assessment = load_json(args.assessment)
-            scope = build_prompt(inventory, args.label).scope
-            proposal = validate_assessment(inventory, assessment, scope.assessed)
+            scope = build_evidence(inventory, args.label).scope
+            review = review_assessment(inventory, assessment, scope.assessed)
             print(json.dumps({
                 "mode": "offline-validation",
                 "mutations": 0,
@@ -62,8 +58,10 @@ def main(argv=None):
                     )
                 },
                 "scope": asdict(scope),
-                "issue_assessments": assessment["issues"],
-                "proposal": proposal,
+                "rejected_issues": review.rejected,
+                "missing_issues": review.missing,
+                "issue_assessments": review.assessment["issues"],
+                "proposal": review.assessment["proposal"],
                 "gaps": [
                     "Semantic judgments are supplied evidence, not qualified model behavior.",
                     "Executor fresh-read, identity and provenance validation is still required.",

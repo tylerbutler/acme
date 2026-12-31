@@ -899,7 +899,7 @@ impl ModulesConfig {
         self.issue_management.enabled()
     }
 
-    /// Return whether a module installs a workflow that writes to issues without a compiler.
+    /// Return whether a module installs a workflow that writes to issues outside gh-aw's safe outputs.
     pub(crate) fn issue_automation_enabled(&self) -> bool {
         self.issue_management.enabled() || self.spec_issues.enabled()
     }
