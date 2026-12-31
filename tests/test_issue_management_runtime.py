@@ -238,6 +238,20 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(replay["model"]["observed_serving_model"], "gpt-6-luna")
                 self.assertEqual(self.writes, [])
 
+    def test_apply_allows_unrelated_counterevidence_and_rejects_relevant_evidence(self):
+        self.setup_repo()
+
+        def edit(result):
+            for row in result["issues"]:
+                if row["number"] in (1, 2):
+                    row["counterevidence"] = [{"statement": "Other evidence", "contradicts": "category"}]
+
+        self.edit = edit
+        result = self.stages()
+        self.assertEqual(self.issues[1]["labels"], [{"name": "tracking"}], result)
+        self.assertNotIn({"name": "bug"}, self.issues[2]["labels"])
+        self.assertEqual([entry["number"] for entry in result["rejected_issues"]], [2])
+
     def test_fail_closed_before_writes(self):
         self.setup_repo()
         for name, value in [("GITHUB_REPOSITORY", "wrong/repo"), ("GITHUB_REF", "refs/heads/pr"),

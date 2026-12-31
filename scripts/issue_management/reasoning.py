@@ -53,13 +53,6 @@ def text(value, context):
     return value
 
 
-def strings(value, context):
-    if not isinstance(value, list):
-        raise AssessmentError(f"Invalid {context}")
-    for item in value:
-        text(item, context)
-
-
 def evidence_sources(inventory):
     sources = {}
     for spec in inventory["instructions"] + inventory["specs"]:
@@ -163,6 +156,21 @@ def _finding_issue(finding, numbers):
     return numbers[number]
 
 
+def contradicts_operation(counterevidence, operation):
+    if operation["kind"] == "reference":
+        judgments = {"specification"}
+    else:
+        labels = set(operation["add"] + operation["remove"])
+        judgments = set()
+        if labels & {"task", "tracking"}:
+            judgments.add("role")
+        if labels & {"bug", "idea"}:
+            judgments.add("category")
+        if "needs-spec" in labels:
+            judgments.add("specification")
+    return any(entry["contradicts"] in judgments for entry in counterevidence)
+
+
 def _check_issue(item, operations, findings, issue, sources, specs):
     exact(
         item,
@@ -181,7 +189,13 @@ def _check_issue(item, operations, findings, issue, sources, specs):
     if item["human_decision"] not in ("preserved", "none", "conflicting"):
         raise AssessmentError("Invalid human-decision assessment")
     text(item["rationale"], "classification rationale")
-    strings(item["counterevidence"], "classification counterevidence")
+    if not isinstance(item["counterevidence"], list):
+        raise AssessmentError("Invalid classification counterevidence")
+    for entry in item["counterevidence"]:
+        exact(entry, ("statement", "contradicts"), "counterevidence")
+        text(entry["statement"], "counterevidence statement")
+        if entry["contradicts"] not in ("role", "category", "specification", "none"):
+            raise AssessmentError("Invalid counterevidence judgment")
     validate_evidence(item["evidence"], sources)
     try:
         validate_proposal_shape({
@@ -191,7 +205,8 @@ def _check_issue(item, operations, findings, issue, sources, specs):
     except InvalidProposal as error:
         raise AssessmentError(str(error)) from error
     for operation in operations:
-        if item["human_decision"] == "conflicting" or item["counterevidence"]:
+        if (item["human_decision"] == "conflicting"
+                or contradicts_operation(item["counterevidence"], operation)):
             raise AssessmentError("Correction lacks an unambiguous semantic decision")
         urls = {
             f"https://github.com/{REPOSITORY}/issues/{operation['issue']}",

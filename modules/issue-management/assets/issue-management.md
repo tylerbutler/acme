@@ -259,7 +259,11 @@ Every entry of `issues` has exactly `number`, `role`, `category`, `specification
 - `category`: `bug`, `idea`, `none` or `unverified`
 - `specification`: `covered`, `missing`, `not-required` or `unverified`
 - `human_decision`: `preserved`, `none` or `conflicting`
-- `counterevidence`: a string array
+- `counterevidence`: an array of objects, each with exactly `statement` and `contradicts`.
+  Use `role` for evidence against the role judgment, `category` for evidence against
+  the category judgment, and `specification` for evidence against the specification
+  judgment. Use `none` only when the evidence contradicts none of these judgments.
+  If unsure, name the affected judgment instead of `none`.
 
 Every `evidence` entry has exactly `url`, `revision`, `quote`, `kind` (`fact`, `inference`
 or `unknown`) and `explanation`. For an issue or a comment, quote its body and use the url
