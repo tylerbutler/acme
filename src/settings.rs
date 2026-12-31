@@ -36,7 +36,9 @@ impl Claim {
                 return "# Managed by Acme. Set acme.version in the factory config.".to_owned();
             }
             Some(name)
-                if self.owner == "release" || self.owner == "toolchain" && name == "cargo-dist" =>
+                if self.owner == "release"
+                    || self.owner == "toolchain"
+                        && matches!(name, "cargo-dist" | "cargo-zigbuild" | "zig") =>
             {
                 return format!("# Managed by Acme. The cargo-dist integration requires {name}.");
             }
@@ -82,6 +84,8 @@ impl Claim {
                     | "trellis"
                     | "changie"
                     | "cargo-dist"
+                    | "cargo-zigbuild"
+                    | "zig"
                     | crate::toolchain::ACME),
                 ),
             ) => {

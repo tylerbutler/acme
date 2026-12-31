@@ -21,6 +21,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Install qualified cargo-dist
-        run: cargo +stable install cargo-dist --version 0.34.0 --locked
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # ratchet:jdx/mise-action@v5
+        with:
+          install_args: cargo-dist@0.34.0
       - name: Check generated CI and non-publishing release plan
-        run: python3 .github/acme/release.py check
+        run: mise exec cargo-dist@0.34.0 -- python3 .github/acme/release.py check

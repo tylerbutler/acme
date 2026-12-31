@@ -7,7 +7,7 @@ from dataclasses import asdict
 from .executor import (
     Decision, Executor, FindingEvidence, Issue, RunResult, inventory_digest,
 )
-from .evidence import build_prompt
+from .evidence import build_evidence
 from .inventory import Inventory, digest
 from .reasoning import AssessmentError, REQUESTED_MODEL, evidence_sources, validate_assessment
 
@@ -73,7 +73,7 @@ def reconcile_inventory(inventory, assess, backend, config, *, no_write, scope=N
         result = RunResult(status="incomplete", recovery=inventory["gaps"], no_write=no_write)
     else:
         try:
-            scope = scope or build_prompt(inventory).scope
+            scope = scope or build_evidence(inventory).scope
             report["scope"] = asdict(scope)
             assessment = deepcopy(assess(deepcopy(inventory)))
             proposal = validate_assessment(inventory, assessment, scope.assessed)
@@ -90,7 +90,7 @@ def reconcile_inventory(inventory, assess, backend, config, *, no_write, scope=N
             )
             if scope.unassessed:
                 result.recovery.append(
-                    "The prompt limit left open issues unassessed: "
+                    "Open issues without an assessment: "
                     + ", ".join(f"#{number}" for number in scope.unassessed)
                 )
                 if result.status.startswith("complete/"):

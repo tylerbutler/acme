@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -1341,6 +1342,19 @@ class ZigbuildTests(HandoffFixture):
             for target, version in release.MACOS_MINIMUM.items():
                 self.assertIn(f"matrix.target == '{target}' && '{version[0]}.{version[1]}'", text)
             self.assertIn("MACOSX_DEPLOYMENT_TARGET: ", text)
+
+    def test_workflows_install_prebuilt_release_tools(self):
+        assets = Path(release.__file__).parent
+        for name in ("acme-release-build.yml", "acme-release-check.yml"):
+            for suffix in ("", ".tmpl"):
+                with self.subTest(name=name + suffix):
+                    text = (assets / (name + suffix)).read_text()
+                    self.assertNotIn("cargo +stable install", text)
+                    self.assertNotIn("ziglang", text)
+                    installed = re.findall(r"install_args: (.+)", text)
+                    self.assertTrue(installed)
+                    for tools in installed:
+                        self.assertIn(f"mise exec {tools} -- ", text)
 
     def test_dist_hook_settings_require_the_owned_build_workflow(self):
         path = self.root / "dist-workspace.toml"

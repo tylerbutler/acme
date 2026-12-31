@@ -94,7 +94,7 @@ pub fn plan_mise_with_settings(
                     "{path} must not define both Trellis tool identifiers"
                 )));
             }
-            if qualified.is_some() { TRELLIS } else { name }
+            if short.is_some() { name } else { TRELLIS }
         } else {
             name
         };
@@ -129,11 +129,11 @@ pub fn plan_mise_with_settings(
 }
 
 fn supported_mise_requirement(name: &str, mode: MiseManagement) -> bool {
-    (mode == MiseManagement::Managed || name != "actionlint")
-        && matches!(
-            name,
-            "actionlint" | "changie" | "trellis" | "cargo-dist" | ACME
-        )
+    match name {
+        "changie" | "trellis" | "cargo-dist" | ACME => true,
+        "actionlint" | "cargo-zigbuild" | "zig" => mode == MiseManagement::Managed,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -230,6 +230,23 @@ mod tests {
         let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
         assert!(plan.pins.is_empty());
         assert_eq!(fs::read_to_string(file).unwrap(), source);
+    }
+
+    #[test]
+    fn mise_manages_the_macos_builder_pins_only_when_selected() {
+        let root = Root::new();
+        let mut versions = requirements("cargo-zigbuild", "0.25.1");
+        versions.extend(requirements("zig", "0.17.1"));
+        let plan = plan_mise(&root.0, MiseManagement::Managed, &versions).unwrap();
+        assert_eq!(plan.pins, versions);
+        // The generated workflow names both versions, so project pins do not matter.
+        fs::write(
+            root.0.join("mise.toml"),
+            "[tools]\ncargo-zigbuild = \"0.20.0\"\nzig = \"0.13.0\"\n",
+        )
+        .unwrap();
+        let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
+        assert!(plan.pins.is_empty());
     }
 
     #[test]

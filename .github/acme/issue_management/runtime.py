@@ -1,27 +1,29 @@
-"""Run repository-bound Actions stages. Keep inference separate from issue writes."""
+"""Run repository-bound Actions stages around the gh-aw agent job."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
+import hashlib
+import html
 from http.client import HTTPSConnection, HTTPException
 import json
 import os
 from pathlib import Path
 import re
-import subprocess
-import tempfile
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from .evidence import build_prompt, check_evidence, evidence_directory
+from .evidence import build_evidence
 from .executor import ExecutorConfig, Incomplete
-from .github import Backend, WORKFLOW
+from .github import Backend, PREVIOUS_WORKFLOW, WORKFLOW
 from .inventory import Inventory, REPOSITORY, RUN_LIMITS as LIMITS, SETTINGS, digest
-from .reasoning import MODEL_ID, REQUESTED_MODEL, load_json, parse_json, validate_assessment
+from .reasoning import MODEL_ID, REQUESTED_MODEL, load_json, parse_json, review_assessment
 from .reconcile import reconcile_inventory
 
 
 MAX_WRITES = 20
 MAX_CREDITS = 5000
+MAX_ASSESSMENT_CHARACTERS = 1_000_000
+SUBMISSION = "submit_assessment"
 
 
 def request(method, endpoint, payload, timeout):
@@ -100,7 +102,7 @@ def gate(stage):
         or event not in ("workflow_dispatch", "schedule")
         or event == "schedule" and not SETTINGS["schedule"]
         or env["APPLY"] not in ("true", "false")
-        or stage in ("apply", "preview") and (stage == "apply") != (env["APPLY"] == "true")
+        or stage == "apply" and env["APPLY"] != "true"
     ):
         raise ValueError("Workflow repository, event, ref or apply mode do not match")
     return {
@@ -112,124 +114,209 @@ def gate(stage):
     }
 
 
-def assess(root, inventory, prompt, remaining):
-    token = os.environ["COPILOT_GITHUB_TOKEN"]
-    if not token or remaining <= 10:
-        raise ValueError("No approved inference credential or insufficient time for assessment")
-    with tempfile.TemporaryDirectory() as directory:
-        # The CLI can read its working directory. Keep its home and usage file outside.
-        home = Path(directory) / "home"
-        home.mkdir()
-        usage_path = Path(directory) / "usage.json"
-        with evidence_directory(Path(directory) / "evidence", prompt.files) as evidence:
-            # The CLI ignores standard input if the command has --prompt.
-            result = subprocess.run([
-                str(root / "copilot"), "--model", MODEL_ID, "--context", "default",
-                "--max-ai-credits", str(MAX_CREDITS),
-                "--no-custom-instructions", "--no-ask-user", "--disable-builtin-mcps",
-                "--disallow-temp-dir", "--available-tools=view,grep,glob", "--silent",
-                "--usage-output-file", str(usage_path),
-            ], input=prompt.text, capture_output=True, cwd=evidence, timeout=remaining - 10,
-                env={"HOME": str(home), "PATH": os.defpath, "COPILOT_AUTO_UPDATE": "false",
-                     "COPILOT_PLUGIN_DIR_ONLY": "true", "COPILOT_MODEL": MODEL_ID,
-                     "COPILOT_GITHUB_TOKEN": token})
-            check_evidence(evidence, prompt.files)
-        if result.returncode or len(result.stdout) > LIMITS.response_bytes:
-            raise ValueError("Pinned Copilot assessment failed or exceeded the output bound")
-        usage = load_json(usage_path, 100_000)
-        metrics = usage.get("modelMetrics")
-        cost = usage.get("totalNanoAiu")
-        if (not isinstance(metrics, dict) or set(metrics) != {MODEL_ID} or not metrics[MODEL_ID]
-                or type(cost) is not int or not 0 <= cost <= MAX_CREDITS * 10**9):
-            raise ValueError("Missing or unexpected Copilot model or credit evidence; no fallback")
-        assessment = parse_json(result.stdout)
-        validate_assessment(inventory, assessment, prompt.scope.assessed)
-        return assessment, cost
+def file_digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_output(value):
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as stream:
+        stream.write(f"digest={value}\n")
+
+
+def save_submission(artifact, target):
+    """Keep the raw submission before any check can fail."""
+    source = artifact / "safeoutputs.jsonl"
+    raw = b""
+    if source.is_file():
+        with source.open("rb") as stream:
+            raw = stream.read(LIMITS.response_bytes + 1)
+    target.write_bytes(raw)
+    if len(raw) > LIMITS.response_bytes:
+        raise ValueError("The submission exceeds the byte limit")
+
+
+def read_submission(path):
+    """Read the one submitted assessment.
+
+    gh-aw rewrites mentions and links in agent_output.json. Exact quotes need the raw record.
+    """
+    entries = [parse_json(line) for line in path.read_bytes().split(b"\n") if line.strip()]
+    found = submissions(entries)
+    if len(found) != 1:
+        raise ValueError(f"Expected one submitted assessment, found {len(found)}")
+    text = found[0].get("assessment")
+    if not isinstance(text, str) or len(text) > MAX_ASSESSMENT_CHARACTERS:
+        raise ValueError("The submitted assessment is not a string within the length limit")
+    return parse_json(text)
+
+
+def submissions(entries):
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        raise ValueError("Invalid agent output")
+    return [entry for entry in entries if str(entry.get("type")).replace("-", "_") == SUBMISSION]
+
+
+def read_usage(artifact):
+    """Return the model and the AI credits that the gh-aw proxy recorded."""
+    path = artifact / "agent_usage.json"
+    usage = load_json(path, 100_000) if path.is_file() else {}
+    model = usage.get("primary_model")
+    # The proxy can add the release date to the model name.
+    if model is not None and not re.fullmatch(re.escape(MODEL_ID) + r"(-\d{4}-\d{2}-\d{2})?", str(model)):
+        raise ValueError("The agent used an unexpected model; no fallback")
+    return {"observed_model": model, "ai_credits": usage.get("ai_credits")}
+
+
+def capture(folder, evidence_folder, state, identity, report):
+    state["identity"] = identity
+    api = API(state)
+    backend = Backend(api, identity)
+    backend.authorize()
+    state["workflow_id"] = backend.run.workflow_id
+    inventory = Inventory(api, LIMITS).capture(datetime.now(timezone.utc).isoformat())
+    (folder / "inventory.json").write_text(json.dumps(inventory))
+    if not inventory["complete"]:
+        raise Incomplete("; ".join(inventory["gaps"]))
+    if (inventory["revision"] != identity["revision"] or inventory["branch"] != identity["branch"]
+            or inventory["repository_id"] != identity["repository_id"]):
+        raise Incomplete("Capture changed repository or policy revision")
+    evidence = build_evidence(inventory, identity["label"])
+    report["scope"] = asdict(evidence.scope)
+    if not evidence.scope.assessed:
+        raise Incomplete("No selected open issue fits the evidence limit")
+    evidence_folder.mkdir(exist_ok=True)
+    for name, content in evidence.files.items():
+        (evidence_folder / name).write_bytes(content)
+    state.update(inventory=inventory["digest"], evidence=evidence.digest())
+    (folder / "state.json").write_text(json.dumps(state))
+    write_output(file_digest(folder / "state.json"))
+
+
+def load_capture(folder, identity):
+    """Load the evidence from the capture job. Compare it with the digest that the job reported."""
+    if file_digest(folder / "state.json") != os.environ["CAPTURE_DIGEST"]:
+        raise ValueError("Captured evidence changed")
+    state = load_json(folder / "state.json")
+    if state["identity"] != identity or not 0 <= time.time() - state["started"] < LIMITS.seconds:
+        raise Incomplete("Mismatched or expired workflow evidence")
+    inventory = load_json(folder / "inventory.json", LIMITS.bytes * 2)
+    if (not inventory["complete"] or inventory["digest"] != state["inventory"]
+            or digest({k: v for k, v in inventory.items() if k != "digest"}) != state["inventory"]):
+        raise ValueError("Captured evidence changed")
+    evidence = build_evidence(inventory, identity["label"])
+    if evidence.digest() != state["evidence"]:
+        raise ValueError("Captured evidence changed")
+    return state, inventory, evidence.scope
+
+
+def review(folder, inventory, scope, report):
+    """Keep the valid issue results. Report each issue without one."""
+    result = review_assessment(inventory, read_submission(folder / "submission.jsonl"), scope.assessed)
+    accepted = replace(
+        scope, assessed=tuple(sorted(row["number"] for row in result.assessment["issues"])),
+        unassessed=tuple(sorted(scope.unassessed + result.missing)),
+    )
+    report.update(scope=asdict(accepted), rejected_issues=list(result.rejected))
+    if not accepted.assessed:
+        if result.missing:
+            raise Incomplete("The assessment has no valid issue result")
+        raise ValueError("Every issue result was rejected")
+    return result.assessment, accepted
+
+
+def execute(state, identity, inventory, assessment, scope, report, write):
+    api = API(state, write=write)
+    backend = Backend(api, identity)
+    backend.authorize()
+    if backend.run.workflow_id != state["workflow_id"]:
+        raise Incomplete("Workflow identity changed")
+    backend.prepare(inventory, assessment)
+    if (state["reads"] >= LIMITS.requests or inventory["counts"]["records"] >= LIMITS.records
+            or len(inventory["pages"]) >= LIMITS.pages or api.deadline - time.monotonic() <= 10):
+        raise Incomplete("Insufficient shared budget for execution")
+    config = ExecutorConfig(
+        REPOSITORY, SETTINGS["report_issue"], backend.run.workflow_id, WORKFLOW,
+        LIMITS.requests - state["reads"], MAX_WRITES,
+        api.deadline - time.monotonic(), 20, 100, LIMITS.records - inventory["counts"]["records"],
+        LIMITS.open_issues, 5000, LIMITS.specs, LIMITS.pages - len(inventory["pages"]), 200_000,
+        previous_workflow_path=PREVIOUS_WORKFLOW,
+    )
+    report.update(reconcile_inventory(
+        inventory, lambda _: assessment, backend, config, no_write=not write, scope=scope,
+    ))
+    recovery = [f"#{item['number']} was rejected: {item['reason']}" for item in report["rejected_issues"]]
+    recovery += backend.pending_creations()
+    report["recovery"] += recovery
+    if recovery and report["status"].startswith("complete/"):
+        report["status"] = "incomplete"
+
+
+def write_summary(stage, state, report):
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as stream:
+        stream.write(f"### Issue management: {stage} — {report['status']}\n\n")
+        stream.write(f"Reads: {state['reads']}; mutations: {state['writes']}. See `report.json` for details.\n\n")
+        if report.get("rejected_issues"):
+            # GitHub does not interpret Markdown in a pre element.
+            stream.write("Rejected issue results:\n\n<pre>\n")
+            for item in report["rejected_issues"]:
+                stream.write(html.escape(f"#{item['number']}: {item['reason']}\n", quote=False))
+                if "quote" in item:
+                    quoted = json.dumps(item["quote"][:500], ensure_ascii=False)
+                    stream.write(html.escape(f"  {item['url']}\n  {quoted}\n", quote=False))
+            stream.write("</pre>\n\n")
 
 
 def run(stage):
     root = Path(os.environ["RUNNER_TEMP"])
     folder = root / "issue-management"
     folder.mkdir(exist_ok=True)
-    state_file = folder / "state.json"
-    inventory_file = folder / "inventory.json"
-    assessment_file = folder / "assessment.json"
+    submission_file = folder / "submission.jsonl"
+    checked_file = folder / "checked.json"
     state = {"started": time.time(), "reads": 0, "writes": 0}
+    usage = {}
     report = {"status": "failed", "stage": stage}
     try:
+        if stage == "check":
+            save_submission(root / "agent", submission_file)
         identity = gate(stage)
         if stage == "capture":
-            state["identity"] = identity
-            api = API(state)
-            backend = Backend(api, identity)
-            backend.authorize()
-            state["workflow_id"] = backend.run.workflow_id
-            inventory = Inventory(api, LIMITS).capture(datetime.now(timezone.utc).isoformat())
-            inventory_file.write_text(json.dumps(inventory))
-            if not inventory["complete"]:
-                raise Incomplete("; ".join(inventory["gaps"]))
-            if (inventory["revision"] != identity["revision"] or inventory["branch"] != identity["branch"]
-                    or inventory["repository_id"] != identity["repository_id"]):
-                raise Incomplete("Capture changed repository or policy revision")
-            state["inventory"] = inventory["digest"]
+            capture(folder, root / "evidence", state, identity, report)
+            report["status"] = "captured"
         else:
-            state = load_json(state_file)
-            if state["identity"] != identity or not 0 <= time.time() - state["started"] < LIMITS.seconds:
-                raise Incomplete("Mismatched or expired workflow evidence")
-            inventory = load_json(inventory_file, LIMITS.bytes * 2)
-            if (not inventory["complete"] or inventory["digest"] != state["inventory"]
-                    or digest({k: v for k, v in inventory.items() if k != "digest"}) != state["inventory"]):
-                raise Incomplete("Invalid captured inventory")
-            prompt = build_prompt(inventory, identity["label"])
-            report["scope"] = asdict(prompt.scope)
-            if not prompt.scope.assessed:
-                raise Incomplete("No selected open issue fits the prompt")
-            if stage == "assess":
-                assessment, cost = assess(
-                    root, inventory, prompt, state["started"] + LIMITS.seconds - time.time()
-                )
-                assessment_file.write_text(json.dumps(assessment))
-                state.update(assessment=digest(assessment), model=MODEL_ID, nano_aiu=cost)
+            state, inventory, scope = load_capture(folder, identity)
+            if stage == "check":
+                usage = read_usage(root / "agent")
+                output = load_json(root / "agent" / "agent_output.json")
+                # Detection reads this file. It must have the same number of submissions.
+                if len(submissions(output.get("items"))) != 1:
+                    raise ValueError("Expected one submitted assessment in the scanned output")
             else:
-                assessment = load_json(assessment_file)
-                if state["model"] != MODEL_ID or digest(assessment) != state["assessment"]:
-                    raise Incomplete("Assessment or model identity changed")
-                validate_assessment(inventory, assessment, prompt.scope.assessed)
-                api = API(state, write=stage == "apply")
-                backend = Backend(api, identity)
-                backend.authorize()
-                if backend.run.workflow_id != state["workflow_id"]:
-                    raise Incomplete("Workflow identity changed")
-                backend.prepare(inventory, assessment)
-                if (state["reads"] >= LIMITS.requests or inventory["counts"]["records"] >= LIMITS.records
-                        or len(inventory["pages"]) >= LIMITS.pages or api.deadline - time.monotonic() <= 10):
-                    raise Incomplete("Insufficient shared budget for execution")
-                config = ExecutorConfig(
-                    REPOSITORY, SETTINGS["report_issue"], backend.run.workflow_id, WORKFLOW,
-                    LIMITS.requests - state["reads"], MAX_WRITES,
-                    api.deadline - time.monotonic(), 20, 100, LIMITS.records - inventory["counts"]["records"],
-                    LIMITS.open_issues, 5000, LIMITS.specs, LIMITS.pages - len(inventory["pages"]), 200_000,
-                )
-                report.update(reconcile_inventory(
-                    inventory, lambda _: assessment, backend, config, no_write=not api.write,
-                    scope=prompt.scope,
-                ))
-                for pending in backend.pending_creations():
-                    report["recovery"].append(pending)
-                    if report["status"].startswith("complete/"):
-                        report["status"] = "incomplete"
-        if stage in ("capture", "assess"):
-            state_file.write_text(json.dumps(state))
-            report["status"] = "captured" if stage == "capture" else "assessed"
-    except (Incomplete, OSError, HTTPException, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+                if file_digest(checked_file) != os.environ["CHECK_DIGEST"]:
+                    raise ValueError("Checked submission changed")
+                checked = load_json(checked_file)
+                if (checked["capture"] != os.environ["CAPTURE_DIGEST"]
+                        or checked["submission"] != file_digest(submission_file)):
+                    raise ValueError("Checked submission changed")
+                usage = checked["usage"]
+            assessment, scope = review(folder, inventory, scope, report)
+            if stage == "check":
+                checked_file.write_text(json.dumps({
+                    "capture": os.environ["CAPTURE_DIGEST"], "submission": file_digest(submission_file),
+                    "usage": usage,
+                }))
+                write_output(file_digest(checked_file))
+            if stage == "check" and identity["apply"]:
+                # The apply job does the same fresh reads. Do not use the read budget two times.
+                report["status"] = "checked"
+            else:
+                execute(state, identity, inventory, assessment, scope, report, write=stage == "apply")
+    except (Incomplete, OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError) as error:
         report.update(status="incomplete" if isinstance(error, Incomplete) else "failed",
                       recovery=[str(error)])
     report.update(run=state, limits=asdict(LIMITS) | {
         "writes": MAX_WRITES, "credits": MAX_CREDITS,
     }, model={"requested": REQUESTED_MODEL, "configured": MODEL_ID,
-              "cli_usage_model": state.get("model"), "observed_serving_model": None})
+              "ai_credits": usage.get("ai_credits"), "observed_serving_model": usage.get("observed_model")})
     (folder / "report.json").write_text(json.dumps(report, indent=2))
-    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as stream:
-        stream.write(f"### Issue management: {stage} — {report['status']}\n\n")
-        stream.write(f"Reads: {state['reads']}; mutations: {state['writes']}. See `report.json` for details.\n\n")
+    write_summary(stage, state, report)
     return int(report["status"] in ("failed", "incomplete"))
