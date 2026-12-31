@@ -1,4 +1,6 @@
 [tools]
+"github:github/gh-aw" = { version = "1.4.8", bin = "gh-aw" }
+actionlint = "1.7.12"
 # Managed by Acme. The cargo-dist integration requires zig.
 zig = "0.17.1"
 # Managed by Acme. The cargo-dist integration requires cargo-zigbuild.

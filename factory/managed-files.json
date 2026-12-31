@@ -140,7 +140,7 @@
     {
       "module": "ci",
       "path": ".github/workflows/ci.yml",
-      "sha256": "6485317f0356be00c06ccd9b97f22fd1884b012139c3e429937c6c9bcf639aa4"
+      "sha256": "aac2f70e870aae799c3b59054b9e4a65fd65277b354dd4c3d15a30b535c470a1"
     },
     {
       "module": "intake",
