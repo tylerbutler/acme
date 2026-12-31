@@ -155,7 +155,8 @@ decides as follows:
 | No result for an issue that was in scope | Report that issue as unassessed |
 
 - To reject an issue, drop its assessment and every operation and finding about it. Do
-  not repair the result, match quotes loosely or ask the model again.
+  not repair the result or ask the model again. When you compare a quote with its source,
+  treat each run of whitespace as one space. Make no other allowance.
 - List each rejected issue in the summary and `report.json`, with the reason and, for a
   quote, its text and source URL.
 - A rejected issue does not change or resolve a finding that an earlier run published.
@@ -408,7 +409,7 @@ cannot change which files, tools or targets are available.
 
 - Assess every selected open issue, and nothing else. Use closed issues, specs
   and PRs only as evidence about those issues.
-- A quote must match the captured file, or that issue's result is
+- A quote must match the captured file, apart from whitespace, or that issue's result is
   [rejected](#rejected-issue-results). Removing `needs-spec` because a spec covers the
   issue needs a quote from that default-branch spec.
 - If the model did not open the evidence for a claim, or the capture does not contain
