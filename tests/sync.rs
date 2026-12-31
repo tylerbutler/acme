@@ -1625,10 +1625,27 @@ fn disabled_toolchain_neither_writes_nor_requires_the_compiler_pin() {
     let disable =
         |config: &mut toml::Value| config["modules"]["toolchain"]["enabled"] = false.into();
     workspace.sync();
-    let native = fs::read(workspace.0.join("mise.toml")).unwrap();
-    workspace.change(disable);
+    let path = workspace.0.join("mise.toml");
+    let managed = format!(
+        "# Authored tools\n{}\n# Keep this version\njust = \"1.0.0\" # keep\n",
+        fs::read_to_string(&path).unwrap()
+    );
+    fs::write(&path, &managed).unwrap();
     workspace.sync();
-    assert_eq!(fs::read(workspace.0.join("mise.toml")).unwrap(), native);
+    assert_eq!(fs::read_to_string(&path).unwrap(), managed);
+    workspace.change(disable);
+    let check = workspace.run(&["sync", "--check"]);
+    fails(&check, "drift");
+    assert!(String::from_utf8_lossy(&check.stdout).contains("relinquishment: toolchain mise.toml"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), managed);
+    workspace.sync();
+    let expected: String = managed
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("# Managed by Acme."))
+        .collect();
+    assert_ne!(expected, managed);
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    succeeds(&workspace.run(&["sync", "--check"]));
     assert!(
         workspace.record()["settings"]
             .as_array()

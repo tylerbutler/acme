@@ -62,11 +62,13 @@ comments, table-form tool options and an existing qualified Trellis alias.
 Reject unsafe/ambiguous files, duplicate aliases and conflicting claims
 before writes.
 
-When management is omitted or disabled, do not edit native pin files.
+When management is omitted or disabled, do not edit native pin files, except
+to remove the guidance comments of pins that Acme no longer manages.
 Validate a requirement only if a generated workflow or command reads that pin
 from the project's mise config ([#463](https://github.com/tylerbutler/acme/issues/463)).
-Verify formerly owned pins against their records, then relinquish only
-ownership metadata, leaving native bytes and comments unchanged. Changed or
+Verify formerly owned pins against their records, then remove only
+their records and guidance comments. Leave the pins, authored comments and all
+other bytes unchanged. Changed or
 missing owned pins block automatic relinquishment. Transfer valid legacy
 release-module Mise claims to toolchain ownership without deleting or
 reinserting their assignments.

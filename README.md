@@ -340,7 +340,7 @@ no empty file. For agent modules, it also manages the
 `"github:github/gh-aw"` pin with `bin = "gh-aw"`. Omission/disable leaves native
 pins project-owned and validates active consumers, but does not require the
 gh-aw pin. Disabling verifies owned pin values, removes only their
-ownership metadata and preserves native bytes and comments; modified or
+ownership records and "Managed by Acme" comments and preserves everything else; modified or
 missing pins require a manual handoff. Existing release-owned Mise claims
 transfer only after path/value/record validation. Release keeps its publishing
 keys in `dist-workspace.toml`; other packaging choices stay with the project.

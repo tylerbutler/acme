@@ -117,8 +117,8 @@ implementation = "mise"
 ```
 
 Otherwise native pins stay project-owned but must satisfy selected consumers.
-Disabling management verifies recorded pins, relinquishes only metadata and
-leaves native file bytes unchanged. Modified/missing owned pins require
+Disabling management verifies recorded pins, then removes their records and
+"Managed by Acme" comments. The pins and all other content stay unchanged. Modified/missing owned pins require
 handoff. Enabled management may create a missing `mise.toml`.
 
 Move chooser policy under issue forms, or omit it for no chooser output.
