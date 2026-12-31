@@ -77,12 +77,16 @@ the requirements used by enabled implementations:
 | `release.implementation = "cargo-dist"` | `cargo-dist` | `dist-workspace.toml` `[dist].cargo-dist-version` and `tools.cargo-dist` in an existing root mise file |
 | `release_intent.implementation = "changie"` | `changie` | Root mise `tools.changie` |
 | `release_intent` or `release` with `implementation = "trellis"` | `trellis` | Root mise `tools.trellis` or `tools."github:tylerbutler/trellis"` |
+| An enabled `intake`, `build-cloud` or `issue-management` module | `actionlint` | Root mise `tools.actionlint`, only with Mise toolchain management enabled |
 
 The release-intent manifest lists alternatives, not two prerequisites.
 Selecting Changie must not check, install or modify Trellis, or vice versa.
 Other release implementations do not inherit cargo-dist merely because
 they share a manifest. Missing required declarations are errors, not a
 reason to fall back to a literal in code.
+
+`acme compile` reads the actionlint minimum from the enabled agent modules'
+manifest dependencies and accepts stable versions at or above that minimum.
 
 Before any writes, group active requirements by tool. Equal versions resolve
 to one pin. Different versions fail with the tool, each requesting module

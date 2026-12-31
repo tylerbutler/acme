@@ -34,7 +34,13 @@ pub fn plan_mise_with_settings(
     let preparation = requirements.contains_key(ACME);
     let requirements: BTreeMap<_, _> = requirements
         .iter()
-        .filter(|(name, _)| matches!(name.as_str(), "changie" | "trellis" | "cargo-dist" | ACME))
+        .filter(|(name, _)| {
+            (mode == MiseManagement::Managed || name.as_str() != "actionlint")
+                && matches!(
+                    name.as_str(),
+                    "actionlint" | "changie" | "trellis" | "cargo-dist" | ACME
+                )
+        })
         .collect();
     if requirements.is_empty() {
         return Ok(MisePlan::default());
@@ -169,6 +175,13 @@ mod tests {
         assert_eq!(plan.path.as_deref(), Some("mise.toml"));
         assert_eq!(plan.pins, versions);
         assert!(!root.0.join("mise.toml").exists());
+        let versions = requirements("actionlint", "1.7.12");
+        let plan = plan_mise(&root.0, MiseManagement::Managed, &versions).unwrap();
+        assert_eq!(plan.path.as_deref(), Some("mise.toml"));
+        assert_eq!(plan.pins, versions);
+        let plan = plan_mise(&root.0, MiseManagement::Unmanaged, &versions).unwrap();
+        assert!(plan.path.is_none());
+        assert!(plan.pins.is_empty());
         let plan = plan_mise(
             &root.0,
             MiseManagement::Managed,
