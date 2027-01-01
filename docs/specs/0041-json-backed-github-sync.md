@@ -211,10 +211,12 @@ operation, including in unattended use. It is mutually exclusive with
 setup guidance. Declining an interactive import writes nothing and fails.
 
 Import reads complete repository-owned ruleset details and the supported
-repository settings. Export only writable policy fields; remove IDs, links,
-source metadata, timestamps and other server metadata. Do not export a raw
-repository response or credential-bearing fields. Preserve full policy
-semantics, including bypass actors and rule parameters.
+repository settings. Export only writable policy fields; remove the ruleset's
+`id` and `node_id`, links, source metadata, timestamps and other server
+metadata. Preserve policy references such as actor IDs, integration IDs and
+IDs inside rule parameters. Do not export a raw repository response or
+credential-bearing fields. Preserve full policy semantics, including bypass
+actors and rule parameters.
 
 Preserve every existing local policy definition. Import a remote name only
 when no local policy already declares that name; do not replace local
@@ -440,6 +442,10 @@ API basis:
   the seven supported PATCH fields and repository identity/permission evidence.
 
 ## Delivery
+
+Phases A and B provide internal capabilities, not an installed remote-sync
+command. The complete CLI and doctor guidance that directs users to it ship
+with phase C; do not advertise an unavailable repair command earlier.
 
 ### Phase A: JSON policy and read-only planning
 
