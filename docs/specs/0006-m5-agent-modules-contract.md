@@ -1,6 +1,9 @@
 # M5: rendered Intake and Build-cloud
 
-Implementation issue: none, the remaining review work moved to spec 0039
+Implementation issue: https://github.com/tylerbutler/acme/issues/486
+
+That issue covers [Compilation during sync](#compilation-during-sync). The remaining review
+work moved to [spec 0039](0039-composable-review.md).
 
 ## Schema 2 amendment
 
@@ -67,8 +70,11 @@ ready-label path. The contract below remains the installed default.
 
 ## Compilation and ownership handoff
 
-Use an explicit, separate acme compilation command. Normal `render`, `sync`
-and `sync --check` never invoke gh-aw. The compilation command uses the same
+Use an explicit, separate acme compilation command. `render` and `sync --check`
+never invoke gh-aw. `sync` invokes it only as
+[Compilation during sync](#compilation-during-sync) defines; that section also
+replaces the review-directory requirement in step 5 for `sync`, `sync --check`
+and `doctor`. The compilation command uses the same
 approved config, module assets, dependency checks and version checks as
 render planning.
 
@@ -93,7 +99,8 @@ render planning.
    review directory for full render or sync. Recompute expected sources from
    approved inputs and validate the record, versions, exact inventory, paths
    and file hashes before writes. Reject missing, stale, edited, extra or
-   incompatible compiled inputs; never recompile them implicitly.
+   incompatible compiled inputs; never recompile a supplied directory
+   implicitly.
 6. Apply M3 ownership, conflict, symlink and non-regular-file checks to the
    complete source/lock/helper plan before checkout mutation. Record these
    outputs in the existing managed-file record, written last. Check mode
@@ -111,6 +118,114 @@ against the pinned compiler. Do not normalize reviewed fixtures or hand-edit
 locks to hide compiler drift. Plain hashes do not authenticate an untrusted
 review directory; the owner reviews generated changes before publication.
 
+## Compilation during sync
+
+With `modules.toolchain` and an agent module enabled, one `acme sync` compiles the agent
+workflows and installs them. The person reviews the sources and lock files in the Git diff.
+This follows the rule that [spec 0032](0032-trellis-release-execution.md#generation-during-sync)
+sets for Trellis. For `gh-aw` and `actionlint`, it replaces the rule in
+[spec 0035](0035-factory-config-v1.md) that toolchain management does not install tools. It
+also replaces the manual compile step in
+[spec 0038](0038-config-upgrades.md) when the toolchain module is on.
+
+### Prerequisites
+
+- https://github.com/tylerbutler/acme/issues/482 adds generation during sync for Trellis.
+
+### Compilation record
+
+`factory/managed-files.json` records what the installed workflows were compiled from, in a
+new `compilation` object:
+
+```json
+"compilation": {
+  "compiler_version": "v1.4.8",
+  "options_sha256": "...",
+  "action_pins_sha256": "...",
+  "sources": {
+    ".github/workflows/intake.md": "..."
+  }
+}
+```
+
+- `sources` has the hash of each file that Acme gives to the compiler.
+- `options_sha256` covers the compiler options. `action_pins_sha256` covers the bundled
+  action pins.
+- The existing `entries` keep the hashes of the lock files. Do not repeat them.
+- Do not record the config hash, unrelated modules, timestamps, host paths or the
+  `actionlint` version. They do not change the compiled bytes.
+
+A record with this object uses format version 3, in which `settings` stays optional. Other
+records keep version 1 or 2. Sync removes the object when no agent module is enabled.
+
+The workflows are **current** if the recorded values match the values that Acme calculates
+from the config and its bundled files. A label change therefore needs no compilation. A
+change to a workflow's settings, its bundled source or the compiler does.
+
+The `compiled-workflows.json` record in a review directory does not change. It still covers
+the full config.
+
+### Sync
+
+1. Check the installed agent files for manual edits, with the existing ownership rules. An
+   edited file stops sync before any tool runs.
+2. If the workflows are current and no lock file is missing, skip compilation. Run no tools.
+3. Otherwise, compile and validate in the same isolated workspace as `acme compile`.
+4. Install the files with the normal sync writes, and write the record last.
+5. List each workflow that changed.
+
+Step 3 finishes before sync makes any write, including tool pins and Trellis files.
+
+**Tools.** Sync gets `gh-aw` and `actionlint` through mise, at the exact versions that it pins,
+whatever the project or global mise config selects. This can download them. Git must already
+be installed. If mise or Git is missing, sync fails before any write.
+
+**Failures.** If a download, compilation or validation fails, sync writes nothing. If a later
+write fails, the old record stays and the limits in [spec 0004](0004-m3-render-sync-contract.md)
+apply.
+
+**Supplied review directory.** `acme compile` does not change. With `--compiled-inputs DIR`,
+sync validates and installs that directory and does not compile. It writes the same
+`compilation` object.
+
+**Without the toolchain module.** Sync never compiles. If the workflows are current, it needs
+no review directory. Otherwise, it fails and prints the `acme compile` and
+`acme sync --compiled-inputs` commands.
+
+### Check mode, doctor and render
+
+`sync --check` and `doctor` run no tools and need no review directory. They compare the
+record and the installed files, and name each value that changed. If `--compiled-inputs` is
+supplied, they also validate that directory, as they do now.
+
+`render` still requires `--compiled-inputs`, because it has no installed record to use.
+
+### Upgrade
+
+A record from an earlier Acme version has no `compilation` object. `sync --check` fails and
+reports a pending compilation. The next sync compiles and adds the object, or asks for a
+review directory if the toolchain module is off.
+
+### Acceptance
+
+1. With the toolchain module, one sync compiles, validates, installs and lists the changed
+   workflows. A second sync is clean and runs no tools.
+2. If a tool is missing or a download, compilation or validation fails, sync writes nothing.
+   An edited agent file stops sync before any tool runs.
+3. `sync --check` runs no tools and needs no review directory. It fails if a workflow source,
+   the compiler version, the compiler options or the action pins changed. It names the change.
+   An unrelated config change does not make the workflows stale.
+4. `acme compile` and `--compiled-inputs` still work. They install the same bytes and the same
+   record as compilation during sync. Without the toolchain module, a stale workflow needs
+   them.
+5. A record with no `compilation` object upgrades in one sync.
+
+### Delivery
+
+Compilation during sync is one task. It updates `README.md`, `docs/adoption.md` and
+`docs/bootstrap.md`, and adds a changelog entry. It does not enable workflows, run inference, or
+change credentials or GitHub settings.
+
 ## Model configuration and compatibility
 
 ### Proposed Rust-library compatibility
@@ -120,7 +235,7 @@ preflight and explicit CI ownership selection. Existing CI can satisfy the
 declared CI capability without generated CI assets; it does not prove workflow
 semantics or executed results. Keep M5 source/lock/helper inventory, authored
 prerequisites, explicit compilation, captured review bytes and record validation
-in both CI modes. No implicit compile, activation or repair follows. Changes
+in both CI modes. No activation or repair follows. Changes
 to approved CI mode or config must invalidate stale compiled review inputs under
 the existing binding rules. Library runtime support awaits separate approvals.
 
@@ -238,8 +353,9 @@ agent-author/path restrictions.
    No rejected path can assign, merge or broaden permissions.
 3. Missing/wrong compiler tools, stale or edited review directories, extra or
    unsafe output paths, missing authored prerequisites and file conflicts
-   fail before checkout mutation. No implicit compilation, installation or
-   activation occurs. Removal preserves `AGENTS.md` and unrelated files.
+   fail before checkout mutation. No activation occurs, and no compilation or
+   installation outside [Compilation during sync](#compilation-during-sync).
+   Removal preserves `AGENTS.md` and unrelated files.
 4. Existing configs and omitted model fields preserve behavior; controller-only,
    detection-only and combined overrides affect only the intended model roles.
    New-project fixtures remain staged/inactive; live fixtures preserve approved
