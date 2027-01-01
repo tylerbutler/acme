@@ -521,6 +521,14 @@ preflight success alone does not authorize it.
 Do not restate human merge, draft PRs, `just check`, secrets, activation or
 paid-test limits in each issue.
 
+### Deferred capabilities
+
+If a documented scope limit makes you use a workaround or a manual step in each
+project, comment on the issue linked from that limit. State the file and
+setting, the projects affected, the workaround and its cost. If no issue is
+linked, tell the owner. Do not log hypothetical uses. A logged need is
+evidence, not approval to build.
+
 ## Risk boundaries
 
 All changes need human merge during bootstrap.

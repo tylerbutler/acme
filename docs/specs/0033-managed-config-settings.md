@@ -1,5 +1,9 @@
 # Managed settings in project-owned config files
 
+Implementation issues: https://github.com/tylerbutler/acme/issues/301,
+https://github.com/tylerbutler/acme/issues/394,
+https://github.com/tylerbutler/acme/issues/395
+
 ## Schema 2 amendment
 
 The owner approved [#374](https://github.com/tylerbutler/acme/issues/374)
@@ -386,7 +390,8 @@ back applies the configured value again.
    Reject duplicate, nested or unbalanced markers. The record stores the block
    ID and its last text.
 
-YAML is out of scope until a concrete need exists.
+YAML is out of scope until a concrete need exists. Log needs in
+[#490](https://github.com/tylerbutler/acme/issues/490).
 
 ### Reuse from #276
 

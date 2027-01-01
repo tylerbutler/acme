@@ -157,6 +157,10 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
                 .as_slice(),
         ),
         (
+            ".github/acme/link-changelog-prs.py",
+            include_bytes!("../modules/release-intent/assets/link-changelog-prs.py").as_slice(),
+        ),
+        (
             ".github/workflows/acme-spec-issues.yml",
             include_bytes!("../modules/spec-issues/assets/workflow.yml.tmpl").as_slice(),
         ),
