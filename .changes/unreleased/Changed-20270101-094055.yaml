@@ -1,9 +1,0 @@
-kind: Changed
-body: >-
-  With toolchain management enabled, `acme sync` updates the Trellis pin and
-  generated workflows together while preserving compatible action pins.
-  Failed generation leaves checkout workflows unchanged. After an interrupted
-  update, fix the cause and rerun with the same config; later manual edits
-  block recovery. If Git history cannot verify older recorded workflows,
-  use the printed manual handoff. Manage `gleam.toml` settings separately.
-time: 2027-01-01T09:40:55.122777053Z
