@@ -48,6 +48,7 @@ class GitHub:
         self.read_token = read_token
         self.assignment_token = assignment_token
         self.writes = writes
+        self.owned_comments = {}
 
     def _allowed_read(self, endpoint):
         root = f"repos/{self.repository}/"
@@ -70,15 +71,59 @@ class GitHub:
             )
         )
 
-    @staticmethod
-    def _valid_comment(body):
+    def _valid_comment(self, body):
+        comment = body.get("body") if isinstance(body, dict) else None
         return (
             isinstance(body, dict)
             and set(body) == {"body"}
-            and isinstance(body["body"], str)
-            and MARKER.search(body["body"]) is not None
-            and STATE.search(body["body"]) is not None
+            and isinstance(comment, str)
+            and re.fullmatch(
+                rf"<!-- acme-next-build:([1-9]\d*) -->\n"
+                r"State: (?:starting|started|not started|uncertain)\n"
+                rf"Spec: https://github\.com/{re.escape(self.repository)}/blob/[^\r\n]+/docs/specs/[A-Za-z0-9._/-]+\.md\n"
+                r"Spec commit: [0-9a-f]{40}\n"
+                rf"Run: https://github\.com/{re.escape(self.repository)}/actions/runs/[1-9]\d*/attempts/[1-9]\d*\n",
+                comment,
+            )
+            is not None
         )
+
+    def _valid_comment_update(self, endpoint, data):
+        match = re.fullmatch(
+            rf"repos/{re.escape(self.repository)}/issues/comments/([1-9]\d*)",
+            endpoint,
+        )
+        if match is None or not self._valid_comment(data):
+            return False
+        owned = self.owned_comments.get(int(match[1]))
+        if owned is None:
+            return False
+        number, original = owned
+        old_state = STATE.search(original)
+        new_state = STATE.search(data["body"])
+        return (
+            old_state is not None
+            and old_state[1] == "starting"
+            and new_state is not None
+            and new_state[1] in {"started", "not started", "uncertain"}
+            and int(MARKER.search(data["body"])[1]) == number
+            and data["body"]
+            == STATE.sub(f"State: {new_state[1]}", original, count=1)
+        )
+
+    def remember_comment(self, comment, number, expected_body):
+        if (
+            not isinstance(comment, dict)
+            or type(comment.get("id")) is not int
+            or comment["id"] < 1
+            or not isinstance(comment.get("user"), dict)
+            or comment["user"].get("login") != BOT
+            or comment.get("body") != expected_body
+            or not self._valid_comment({"body": expected_body})
+            or int(MARKER.search(expected_body)[1]) != number
+        ):
+            raise NextBuildError("GitHub did not confirm the start comment")
+        self.owned_comments[comment["id"]] = (number, expected_body)
 
     def request(self, method, endpoint, data=None, token="read"):
         if method == "GET" and token == "read" and data is None and self._allowed_read(endpoint):
@@ -93,7 +138,12 @@ class GitHub:
             )
             and self._valid_comment(data)
             and int(MARKER.search(data["body"])[1])
-            == int(re.search(r"/issues/([1-9]\d*)/comments\Z", endpoint)[1])
+            == int(
+                re.fullmatch(
+                    rf"repos/{re.escape(self.repository)}/issues/([1-9]\d*)/comments",
+                    endpoint,
+                )[1]
+            )
         ):
             pass
         elif (
@@ -104,7 +154,7 @@ class GitHub:
                 rf"repos/{re.escape(self.repository)}/issues/comments/[1-9]\d*",
                 endpoint,
             )
-            and self._valid_comment(data)
+            and self._valid_comment_update(endpoint, data)
         ):
             pass
         elif (
@@ -151,7 +201,11 @@ class GitHub:
                 raw = response.read(16 * 1024 * 1024 + 1)
                 if len(raw) > 16 * 1024 * 1024:
                     raise ApiError(endpoint)
-                return json.loads(raw) if raw else {}
+                result = json.loads(raw) if raw else {}
+                if method == "PATCH":
+                    comment_id = int(endpoint.rsplit("/", 1)[1])
+                    self.owned_comments.pop(comment_id, None)
+                return result
         except HTTPError as error:
             raise ApiError(endpoint, error.code) from error
         except (OSError, URLError, TimeoutError, ValueError) as error:
@@ -195,11 +249,13 @@ class GitHub:
         raise NextBuildError(f"GitHub returned too many pages for {endpoint}")
 
     def comment(self, number, body):
-        return self.request(
+        comment = self.request(
             "POST",
             f"repos/{self.repository}/issues/{number}/comments",
             {"body": body},
         )
+        self.remember_comment(comment, number, body)
+        return comment
 
     def update_comment(self, comment_id, body):
         return self.request(
@@ -308,14 +364,26 @@ def check_prerequisites(api, repository, items):
         try:
             if kind == "issues":
                 record = api.get(f"repos/{repository}/issues/{number}")
+                if not isinstance(record, dict) or record.get("state") not in {"open", "closed"}:
+                    raise NextBuildError(f"Cannot verify prerequisite issue #{number}")
                 if record.get("state") != "closed" or "pull_request" in record:
                     return "prerequisite issue is not closed"
             else:
                 record = api.get(f"repos/{repository}/pulls/{number}")
+                if (
+                    not isinstance(record, dict)
+                    or record.get("state") not in {"open", "closed"}
+                    or "merged_at" not in record
+                    or (
+                        record["merged_at"] is not None
+                        and not isinstance(record["merged_at"], str)
+                    )
+                ):
+                    raise NextBuildError(f"Cannot verify prerequisite pull request #{number}")
                 if record.get("state") != "closed" or not record.get("merged_at"):
                     return "prerequisite pull request is not merged"
-        except (ApiError, AttributeError, TypeError):
-            return "prerequisite cannot be verified"
+        except ApiError as error:
+            raise NextBuildError(f"Cannot read prerequisite #{number}") from error
     return None
 
 
@@ -342,18 +410,20 @@ def issue_start_states(api, number):
 def qualify(api, approval, repository, branch, number, named_specs):
     try:
         issue = api.get(f"repos/{repository}/issues/{number}")
-    except ApiError:
-        return None, "issue cannot be read"
+    except ApiError as error:
+        raise NextBuildError(f"Cannot read candidate issue #{number}") from error
     if not isinstance(issue, dict):
-        return None, "issue data cannot be verified"
+        raise NextBuildError(f"Cannot verify candidate issue #{number}")
     if "pull_request" in issue:
         return None, "implementation link is a pull request"
-    if issue.get("state") != "open":
+    if issue.get("state") not in {"open", "closed"}:
+        raise NextBuildError(f"Cannot verify candidate issue #{number} state")
+    if issue["state"] != "open":
         return None, "issue is closed"
     try:
         labels = approval.issue_labels(issue, "Next build")
-    except ValueError:
-        return None, "issue labels cannot be verified"
+    except ValueError as error:
+        raise NextBuildError(f"Cannot verify labels for issue #{number}") from error
     lowered = {label.casefold() for label in labels}
     if "task" not in labels:
         return None, "issue lacks the task label"
@@ -368,7 +438,17 @@ def qualify(api, approval, repository, branch, number, named_specs):
             repository, number, branch, api.get
         )
     except (ValueError, ApiError) as error:
-        return None, f"build approval check failed: {error}"
+        reason = str(error)
+        if reason.startswith(
+            (
+                "Issue has label blocked",
+                "Issue is already assigned to ",
+                "Issue is blocked by open issue ",
+                "Open pull request ",
+            )
+        ):
+            return None, f"build approval check failed: {reason}"
+        raise NextBuildError(f"Cannot verify build approval for issue #{number}") from error
     if evidence.get("task_type") == "spec-authoring":
         return None, "spec-authoring tasks are not build tasks"
     for spec_path, prerequisites in named_specs:
@@ -517,10 +597,6 @@ def active_builds(api, approval, repository, pending):
 
 
 def assigned_at(api, repository, number, issue, states):
-    if states:
-        comment = states[-1][0]
-        if isinstance(comment.get("created_at"), str):
-            return comment["created_at"]
     for event in api.pages(f"repos/{repository}/issues/{number}/timeline"):
         assignee = event.get("assignee") if isinstance(event, dict) else None
         if (
@@ -531,6 +607,10 @@ def assigned_at(api, repository, number, issue, states):
             and isinstance(event.get("created_at"), str)
         ):
             return event["created_at"]
+    if states and states[-1][1] in ("starting", "started", "uncertain"):
+        comment = states[-1][0]
+        if isinstance(comment.get("created_at"), str):
+            return comment["created_at"]
     if issue.get("assignees") and any(
         isinstance(assignee, dict) and assignee.get("login") == COPILOT
         for assignee in issue["assignees"]
@@ -599,6 +679,7 @@ def report(api, repository, branch, limit, event, allow_writes):
                 if (
                     not isinstance(comment, dict)
                     or type(comment.get("id")) is not int
+                    or comment.get("body") != body
                     or not isinstance(comment.get("user"), dict)
                     or comment["user"].get("login") != BOT
                 ):
@@ -618,7 +699,16 @@ def report(api, repository, branch, limit, event, allow_writes):
                     builder_instructions(named_specs[0][0]),
                 )
             except ApiError as error:
-                assigned = copilot_is_assignee(api, repository, number)
+                try:
+                    assigned = copilot_is_assignee(api, repository, number)
+                except (ApiError, NextBuildError):
+                    update_state(api, comment, "uncertain")
+                    skipped[number] = "assignment result is uncertain"
+                    failure = (
+                        f"Cannot verify assignment for issue #{number}; "
+                        "the result is uncertain and the run stopped"
+                    )
+                    break
                 if error.status is not None and 400 <= error.status < 500 and not assigned:
                     update_state(api, comment, "not started")
                     skipped[number] = "GitHub rejected the assignment"
@@ -633,7 +723,17 @@ def report(api, repository, branch, limit, event, allow_writes):
                 failure = f"Assignment result is uncertain for issue #{number}; the run stopped"
                 break
 
-            if not copilot_is_assignee(api, repository, number):
+            try:
+                assigned = copilot_is_assignee(api, repository, number)
+            except (ApiError, NextBuildError):
+                update_state(api, comment, "uncertain")
+                skipped[number] = "assignment result is uncertain"
+                failure = (
+                    f"Cannot verify assignment for issue #{number}; "
+                    "the result is uncertain and the run stopped"
+                )
+                break
+            if not assigned:
                 update_state(api, comment, "uncertain")
                 skipped[number] = "assignment response did not match issue state"
                 failure = f"Assignment result is uncertain for issue #{number}; the run stopped"
@@ -680,7 +780,7 @@ def builder_instructions(spec_path):
 
 def confirm_comment(api, number, expected):
     try:
-        return next(
+        comment = next(
             (
                 comment
                 for comment, state in issue_start_states(api, number)
@@ -688,6 +788,9 @@ def confirm_comment(api, number, expected):
             ),
             None,
         )
+        if comment is not None:
+            api.remember_comment(comment, number, expected)
+        return comment
     except (ApiError, NextBuildError):
         return None
 
@@ -712,6 +815,8 @@ def update_state(api, comment, state):
 
 def copilot_is_assignee(api, repository, number):
     issue = api.get(f"repos/{repository}/issues/{number}")
+    if not isinstance(issue, dict):
+        raise NextBuildError(f"Cannot verify assignees for issue #{number}")
     assignees = issue.get("assignees")
     if not isinstance(assignees, list) or any(
         not isinstance(item, dict) or not isinstance(item.get("login"), str)
@@ -803,7 +908,8 @@ def event_context(default_branch):
         workflow = payload.get("workflow_run", {})
         repository = payload.get("repository", {})
         if (
-            not isinstance(workflow, dict)
+            payload.get("action") != "completed"
+            or not isinstance(workflow, dict)
             or workflow.get("name") != "Acme spec issues"
             or workflow.get("event") != "push"
             or workflow.get("head_branch") != default_branch

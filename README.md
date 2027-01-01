@@ -148,12 +148,13 @@ independent, and Merge consumes CI's declared checks.
 | Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`; optional module-local chooser policy. Declares its static labels. |
 | Issue management | Optional `issue_management` | `.github/workflows/issue-management.{md,lock.yml}`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. A bundled Copilot `gh-aw` workflow. See [setup](#issue-management). |
 | Spec issues | Optional `spec_issues` | `.github/workflows/acme-spec-issues.yml` and `.github/acme/spec-issues.py`. See [setup](#spec-issues). |
+| Next build | Optional `next_build` | `.github/workflows/acme-next-build.yml` and `.github/acme/next-build.py`. See [setup](#next-build). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Review and merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
 | Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml` and `.github/acme/link-changelog-prs.py`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). Trellis generates its own workflows; Acme owns none ([spec 0032](docs/specs/0032-trellis-release-execution.md)). |
 | Release execution | Optional `release`: `"cargo_dist"`, `"rust_coordinated"` or `"trellis"` | Acme handoff/check/status workflows and `.github/acme/release.py`. Native publishers own their outputs. Cargo-dist uses the fixed `release` label and validated human-merged handoff; other variants retain their options and qualification boundaries. |
 
-Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. Unsupported module stubs are absent; automatic dispatch under specs 0010/0011 is retired. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
+Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. The optional `next_build` module starts only issues that already qualify through the merged-spec route; the automatic-dispatch designs in specs 0010/0011 remain retired. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
 
 Identical label definitions coalesce; conflicts fail before writes. There is no
 selectable labels module. Omitted forms are disabled. Set
@@ -261,6 +262,52 @@ GH_TOKEN="$(gh auth token)" python3 .github/acme/spec-issues.py check \
 ```
 
 See [spec 0022](docs/specs/0022-spec-implementation-issue-lifecycle.md).
+
+### Next build
+
+This optional module starts hosted Copilot on the next qualifying issue after a
+default-branch merge. It also runs when an issue closes, when `blocked` or
+`needs-spec` is removed, after the Spec issues workflow completes, or through a
+manual workflow run. Every run scans the full queue in ascending issue-number
+order; the event issue does not get priority.
+
+Enable `build_cloud` and `spec_issues`, then configure:
+
+```toml
+[acme.modules.next_build]
+enabled = true
+max_active_builds = 3
+```
+
+The limit must be positive and defaults to `3`. The module uses Build-cloud's
+`builder_model` and `assignment_token_secret`. Add the named assignment secret
+before enabling the workflow. That secret is available only to the assignment
+step. This module assigns hosted Copilot directly, so Build-cloud's AI-credit
+limit does not apply; `max_active_builds` is its only spending control.
+
+The queue requires an open issue with `task` and without `tracking`,
+`needs-spec` or `blocked`. The issue must pass the Build-cloud approval checks,
+must not be a spec-authoring task, and every prerequisite named by every
+authorizing spec must be a closed issue or merged pull request in this
+repository. It does not rely on "blocked by" links being present.
+
+Each assignment has a start comment. Confirmed rejections are marked `not
+started` and can be retried by a later run. A `starting` or `uncertain` comment
+is never retried automatically. If an active issue has no open pull request
+that closes it, the report flags it and keeps its slot. A person must confirm
+that no build is running, then remove the Copilot assignment and start comment
+before trying again.
+
+Run a read-only preview from the repository root with a `GH_TOKEN` that can
+read the repository:
+
+```sh
+GH_TOKEN="$(gh auth token)" python3 .github/acme/next-build.py preview
+```
+
+Preview writes nothing. It reports the active queue and the issues that would
+start. Read-only `acme doctor` checks rendered-file drift; it does not contact
+GitHub on behalf of this module.
 
 ## Shared factory configuration
 

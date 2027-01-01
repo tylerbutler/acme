@@ -993,7 +993,11 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
             repository: config.repository.clone(),
         },
         ".github/workflows/acme-next-build.yml" => {
-            let next_build = config.modules.next_build.active().expect("selected next_build");
+            let next_build = config
+                .modules
+                .next_build
+                .active()
+                .expect("selected next_build");
             let build_cloud = config
                 .modules
                 .build_cloud
