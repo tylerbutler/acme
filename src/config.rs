@@ -185,7 +185,13 @@ impl FactoryConfig {
             path: path.to_owned(),
             source,
         })?;
-        let mut config = Self::from_toml(&input)?;
+        let mut config = Self::from_toml(&input).map_err(|error| {
+            if crate::upgrades::upgrade_hint(&input) {
+                ConfigError::UpgradeAvailable(Box::new(error))
+            } else {
+                error
+            }
+        })?;
         config.source_path = Some(std::path::absolute(path).map_err(|source| ConfigError::Io {
             path: path.to_owned(),
             source,
@@ -280,6 +286,11 @@ impl FactoryConfig {
                 .validate()
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
         }
+        if let Some(module) = self.modules.spec_issues.as_ref() {
+            module
+                .validate()
+                .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        }
         if self
             .modules
             .next_build
@@ -351,6 +362,7 @@ pub struct CoordinatorConfig {
 
 #[derive(Debug)]
 pub enum ConfigError {
+    UpgradeAvailable(Box<Self>),
     Io { path: PathBuf, source: io::Error },
     Parse(toml::de::Error),
     UnsupportedSchemaVersion(u32),
@@ -506,6 +518,12 @@ fn validate_declared_variants(document: &toml::de::DeTable<'_>) -> Result<(), Co
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::UpgradeAvailable(source) => {
+                write!(
+                    f,
+                    "{source}\nRun `acme sync` to upgrade the factory config."
+                )
+            }
             Self::Io { path, source } => {
                 write!(
                     f,
@@ -537,6 +555,7 @@ impl fmt::Display for ConfigError {
 impl Error for ConfigError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
+            Self::UpgradeAvailable(source) => Some(source.as_ref()),
             Self::Io { source, .. } => Some(source),
             Self::Parse(source) => Some(source),
             Self::UnsupportedSchemaVersion(_)
@@ -901,6 +920,8 @@ pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub next_build: Module<NextBuildModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
+    pub agent_failure: Module<AgentFailureModuleConfig>,
+    #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub intake: Module<IntakeModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub build_cloud: Module<BuildCloudModuleConfig>,
@@ -933,6 +954,14 @@ impl ModulesConfig {
     }
 }
 
+impl FactoryConfig {
+    /// Return whether selected workflows write issues outside gh-aw safe outputs.
+    pub(crate) fn issue_automation_enabled(&self) -> bool {
+        self.modules.issue_automation_enabled()
+            || self.modules.agent_failure.enabled() && crate::agent_catalog::enabled(self)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct IssueFormsModuleConfig {
@@ -942,10 +971,69 @@ pub struct IssueFormsModuleConfig {
     pub blank_issues_enabled: Option<bool>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpecIssuesModuleConfig {
     pub enabled: bool,
+    #[serde(default)]
+    pub comment_on_skip: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<OutsideToolName>", extend("uniqueItems" = true))]
+    pub outside_tools: Option<Vec<OutsideToolName>>,
+}
+
+impl SpecIssuesModuleConfig {
+    fn validate(&self) -> Result<(), String> {
+        let mut names = std::collections::BTreeSet::new();
+        for name in self.outside_tools.iter().flatten() {
+            if !names.insert(name.0.to_ascii_lowercase()) {
+                return Err(
+                    "acme.modules.spec_issues.outside_tools names must be unique ignoring case"
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String")]
+pub struct OutsideToolName(String);
+
+impl TryFrom<String> for OutsideToolName {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty()
+            || value.len() > 64
+            || !value.as_bytes()[0].is_ascii_alphanumeric()
+            || !value.as_bytes()[value.len() - 1].is_ascii_alphanumeric()
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b" ._-".contains(&byte))
+        {
+            return Err(
+                "outside_tools names must be 1..64 ASCII letters, digits, spaces, dots, hyphens or underscores, starting and ending with a letter or digit",
+            );
+        }
+        Ok(Self(value))
+    }
+}
+
+impl JsonSchema for OutsideToolName {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "OutsideToolName".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9 ._-]*[A-Za-z0-9])?$"
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -959,6 +1047,12 @@ pub struct NextBuildModuleConfig {
 
 const fn default_max_active_builds() -> u32 {
     3
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentFailureModuleConfig {
+    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1891,6 +1985,18 @@ impl ModuleSettings for IssueFormsModuleConfig {
 }
 
 impl ModuleSettings for SpecIssuesModuleConfig {
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+    fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+    fn has_retained_settings(&self) -> bool {
+        self.comment_on_skip || self.outside_tools.is_some()
+    }
+}
+
+impl ModuleSettings for AgentFailureModuleConfig {
     fn enabled(&self) -> bool {
         self.enabled
     }

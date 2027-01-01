@@ -9,6 +9,9 @@ use crate::{ModuleAsset, builtin_modules};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 
+#[path = "agent_failure_tests.rs"]
+mod agent_failure_tests;
+
 const THIRD: AgentModule = AgentModule::new("third");
 const SOURCE: &str = ".github/workflows/third.md";
 const LOCK: &str = ".github/workflows/third.lock.yml";
@@ -62,6 +65,8 @@ fn third() -> AgentModuleDefinition {
         authored_prerequisites: &["third-input"],
         runtime_tools: &["third-tool"],
         workflow_name: "third",
+        display_name: |_| "Third".to_owned(),
+        source_events: &[],
         map: AgentMap {
             group: "Issues",
             label: "Third",

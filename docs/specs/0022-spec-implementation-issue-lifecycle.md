@@ -13,11 +13,15 @@ label. Amended for
 [open spec issues](#open-spec-issues) automatically, and for
 [#507](https://github.com/tylerbutler/acme/issues/507) to add the
 [outside tools list and behavioral evidence](#the-outside-tools-list).
+Amended for [#540](https://github.com/tylerbutler/acme/issues/540) to make
+[`needs-spec` a hard assignment block](#needs-spec-hard-assignment-block).
 Merging an amendment authorizes its task in
 [Implementation tasks](#implementation-tasks).**
 
 Implementation issues: https://github.com/tylerbutler/acme/issues/335, https://github.com/tylerbutler/acme/issues/442,
 https://github.com/tylerbutler/acme/issues/505, https://github.com/tylerbutler/acme/issues/508
+
+Implementation issue: https://github.com/tylerbutler/acme/issues/539
 
 ## Goal and basis
 
@@ -79,8 +83,8 @@ outside_tools = ["Trellis", "gh-aw"]
   `.github/acme/spec-issues.py`. The script holds all the logic; the workflow only
   runs it. Render, sync, removal and read-only doctor follow the existing module
   rules in [spec 0027](0027-module-scoped-composition.md).
-- Render the repository from `acme.repository`. The module declares the `needs-spec` and
-  `task` labels and needs no other module.
+- Render the repository from `acme.repository`. The module declares the `needs-spec`,
+  `task` and `documentation` labels and needs no other module.
 - The module works with every other module disabled. Its files do not name another module.
   A module that builds on it declares `needs = ["spec-issues"]`; this module does not
   change for it.
@@ -164,6 +168,13 @@ open "blocked by" links.
 
 A project can label an issue `needs-spec` while its design is open. A merged spec that names
 the issue settles that, so the second job removes the label.
+
+An active `needs-spec` label blocks agent assignment for every task type, including
+spec authoring. A canonical marker, merged spec or owner approval does not waive
+the label. Authoring issues use `task` and `documentation`, with the standalone
+`Task type: spec-authoring` marker and no `needs-spec`; the source implementation
+issue keeps `needs-spec` until its design is settled. The documentation label is
+not an assignment gate.
 
 - Remove it only from an open issue that a changed spec names now, and that no spec named at
   the commit before the push. A later correction to the spec then does not undo a label that
@@ -365,7 +376,8 @@ comments on the source issue in the two cases that need a person:
 
 - **Title:** `[spec] ` and the source title, without a leading tag such as `[idea]`. Remove
   control characters, and shorten the title to 200 characters.
-- **Labels:** `needs-spec` and `task`. If either label does not exist, the job fails before it
+- **Labels:** `task` and `documentation`, without `needs-spec`. If either creation label
+  does not exist, the job fails before it
   creates an issue.
 - **Body:** this fixed text, with only the source URL and number filled in:
 
@@ -400,6 +412,10 @@ The owner reviews and merges the spec.
 The job does not copy the source body or comments, because anyone can write them. It assigns
 nobody and starts no build.
 
+Creation and linking do not remove `needs-spec` from the source or replace its native
+"blocked by" link. Authoring without the label still needs no prospective spec or spec
+PR, subject to the existing marker, role and other eligibility checks in spec 0006.
+
 ### Limits and recovery
 
 - Only one run at a time works on the repository. A waiting run can replace another waiting
@@ -432,8 +448,9 @@ Without this module, the person who adds `needs-spec` opens the spec-authoring i
 ## Rollout and compatibility
 
 Update the authoring form in the `issue_forms` module to distinguish authoring checks
-from implementation checks. Update Acme's `AGENTS.md`. Do not change Intake,
-Build-cloud or their compiled outputs. Changes in `acme-template` need a separate task.
+from implementation checks. Update Acme's `AGENTS.md`. The hard-block amendment
+below adds bounded Build-cloud source changes; otherwise Intake, Build-cloud and
+installed compiled outputs remain unchanged. Changes in `acme-template` need a separate task.
 
 Until a project adopts the module, authors follow the same rule by hand. No
 retrospective migration follows from this spec.
@@ -498,7 +515,58 @@ Offline evidence does not establish real event delivery or token capabilities.
 
 - GitHub: claim "Trigger and permissions"; untested, live-only, real event delivery needs a live repository
 
+## `needs-spec` hard assignment block
+
+### Prerequisites
+
+Human merge of this amendment and the matching
+[spec 0006 amendment](0006-m5-agent-modules-contract.md#needs-spec-hard-assignment-block)
+precedes #539. The existing spec-authoring marker, fixed issue payload, required-label
+check, deduplication and native prerequisite-link behavior are in the checkout.
+No new earlier implementation task or live acceptance run is required.
+
+### Bounded implementation and evidence
+
+[#539](https://github.com/tylerbutler/acme/issues/539) delivers both amendments in one
+bounded implementation PR. Change the creation payload and required-label check in
+`modules/spec-issues/assets/spec-issues.py`, declare `documentation` alongside the
+retained `task` and source `needs-spec` labels in `modules/spec-issues/module.toml`,
+and change `modules/issue-forms/assets/spec-request.yml` to use `task` and
+`documentation` without `needs-spec`. Preserve the form's canonical marker.
+Declare the same `documentation` label in `modules/issue-forms/module.toml`, with
+identical color and description in both modules. This extends the issue-forms label
+list in [spec 0027](0027-module-scoped-composition.md#module-owned-labels-and-independent-forms-approved-resource-amendment);
+either module must work alone, and their combined labels must remain conflict-free.
+Include the helper/prompt changes and checks named in spec 0006, focused existing
+tests/rendered fixtures and matching shared guidance. Do not redesign creation,
+deduplication, skip rules, source labels or prerequisite links.
+
+Extend `tests/test_spec_issues.py` to assert the new fixed creation labels, fail
+before creation when either `task` or `documentation` is unavailable, and preserve
+the source's `needs-spec` label and native blocker link. Retain existing checks for
+last-labeler access, authoring/tracking skips, open/closed deduplication, specs on the
+default branch or in open PRs, unreadable evidence, repeated runs and write recovery.
+The post-merge source-label removal and prerequisite-link behavior stay unchanged.
+Extend `tests/module_portability.rs` and the existing rendered fixtures to cover
+the form's marker/labels and `documentation` declarations with each module alone
+and both enabled.
+Run `python3 -m unittest discover -s tests -p 'test_spec_issues.py'`, the helper and
+rendered-fixture checks in spec 0006,
+`cargo test --locked --test module_portability` and `just check`; record results at #539's
+revision. Do not add tests that duplicate CI policy.
+
+The released helper and current bundled form/payload still use the old exception
+and authoring labels. This documentation-only PR defines the correction; #539
+implements it in bundled sources. Keep installed managed assets, ownership hashes
+and the live version pin unchanged until a separate released-version upgrade.
+Do not bulk relabel existing issues or change workflow triggers, permissions,
+enablement or build routes.
+
 ## Implementation tasks
+
+[#539](https://github.com/tylerbutler/acme/issues/539) implements the
+[hard assignment block](#needs-spec-hard-assignment-block) and the matching spec 0006
+amendment with the bounded sources and regression evidence above.
 
 [#508](https://github.com/tylerbutler/acme/issues/508) adds the
 [outside tools list](#the-outside-tools-list) declaration check: the setting, schema,

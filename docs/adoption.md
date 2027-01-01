@@ -18,6 +18,104 @@ The schema-2 source contract is defined in
 released binary or an explicitly reviewed source build.
 This repository's installed factory uses schema 2 and pins Acme v0.14.0.
 
+## Spec issues and outside-tool evidence
+
+With a released Acme version that supports it, enable `spec_issues` and set
+`outside_tools` to opt in. Omission preserves existing behavior and workflow
+bytes; `[]` requires declarations without tool-mention search. This source
+change does not enable the setting in Acme or update installed managed assets.
+
+Follow the [declaration format](../README.md#outside-tool-declarations-and-evidence).
+New specs and edits that name a new open implementation issue need one
+`Outside tools` section; other edits without one warn. An implementation
+declaration of `none, REASON` is exempt. List each tool-dependent claim with its
+pin file, behavioral test files and dedicated CI check, or write `None, REASON`.
+Files must be safe regular files at the PR commit; native pins do not need a
+tool name. Missing or malformed entries fail. Unlisted configured mentions warn.
+
+The declaration check establishes fields and file existence, not coverage or
+successful execution. The link job does not consume these entries. Configure
+separate project-owned evidence jobs with fixed test commands, never command
+text read from a spec. Run them in ordinary unprivileged PR CI, including forks,
+without repository secrets or the link job's write permissions. Make their
+exact check names required through the normal ruleset configuration; Acme
+neither generates these jobs nor inspects CI policy or changes rulesets.
+Without required evidence checks, the setting is only a declaration gate.
+
+Each listed test must read its declared pin and run the real tool at that
+version. Report the resolved version and tests executed for the current
+revision. Missing tools, failed downloads, version mismatches, failed or
+skipped listed tests, and no executed test for a tested entry must fail the
+evidence check. Old results, skipped jobs and green aggregate CI are insufficient.
+Refresh the run after changes to the spec, tests or pin. When no tested entry
+needs evidence, report that explicitly rather than skipping a required test.
+
+Supply the listed tests in the spec PR or use tests already on the default
+branch. Spec authoring can include those tests and ordinary PR CI integration,
+but not other product implementation, automation activation or ruleset changes.
+For managed CI assets, change bundled sources first and adopt them only through
+a separate released-version upgrade. Do not hotfix installed files.
+
+Review behavioral assertions against the named claims. Preservation claims
+must test accepted edits and subsequent generated writes or deletions. A known
+counterexample must reject the original rule before the corrected rule passes;
+record both commands and results for the current revision. The
+[focused execution fixture](../tests/fixtures/spec-tool-evidence/) demonstrates
+this separation, not a universal test runner or a copy of project CI policy.
+
+`untested, live-only, REASON` is only for genuinely live-service claims. The
+declaration check requires the literal marker and a reason, warns, and leaves
+the gap unverified for owner review. Missing local tools, download failures,
+CI cost or missing implementation are not exceptions. Runnable local-tool
+claims need tests. Reviewers still judge coverage, completeness and whether
+the live-only reason is true.
+
+## Upgrade a schema-2 config
+
+Run the newer Acme binary against the approved config without changing its pin
+first:
+
+```sh
+acme sync --check --config factory/factory.toml
+acme sync --config factory/factory.toml
+git diff
+```
+
+Schema 2 with an `acme.version` pin of 0.14.0 or later supports automatic config
+upgrades. Sync applies all bundled records needed for that pin, updates the
+version and validates the result before writing. It edits only the named
+config's `[acme]` namespace and preserves unrelated bytes. Invalid conversions,
+rename conflicts, unsupported pins, downgrades and unsafe paths fail without
+writes. Older schemas and pins need the manual migration below.
+
+Review the changes and copy each behavior notice into the PR description:
+the config diff cannot show those effects. If sync lists a missing required
+setting, it writes only the converted config and fails. Choose its value, add
+the setting and rerun sync. It does not suggest values or ask interactive
+questions. A second sync uses the new pin and does not repeat the conversion.
+
+After conversion, normal sync can still fail, for example on locally edited
+owned files or missing compiled agent inputs. The upgraded config stays in
+place. For agent workflows, compile and review fresh inputs, then resume:
+
+```sh
+acme compile --output /tmp/acme-upgraded-review
+acme sync --compiled-inputs /tmp/acme-upgraded-review
+acme sync --check --compiled-inputs /tmp/acme-upgraded-review
+```
+
+`sync --check` prints the same config upgrade report but writes nothing and
+fails while an upgrade is pending. It does not inspect generated files until
+the config is upgraded. Other commands never upgrade the config; use sync
+when their error directs you to it.
+
+Versions use SemVer precedence. Numbered trial versions such as
+`0.18.0-dev.42.g5920fed` sort after `0.18.0-dev.9.gabcdef0`. A dev pin also gets
+the records from the preceding stable release boundary, so an idempotent
+change does not run twice but a notice can repeat on a later dev upgrade.
+Legacy unnumbered pins such as `0.18.0-dev.g5920fed` sort above numbered builds
+of the same release. Set that pin by hand once; `just trial` already writes it.
+
 ## Manual migration from schema 1 to 2
 
 Schema 2 is a breaking input contract, not an automatic migration.
@@ -533,6 +631,37 @@ That procedure records Acme's repository-specific setup; adapt it only within
 an approved target operation. Staging does not make inference free. Doctor checks
 secret-name presence, not token scope or serving-model identity.
 
+## Open and link spec issues
+
+Add this to an approved config to adopt the [spec issues module](../README.md#spec-issues):
+
+```toml
+[acme.modules.spec_issues]
+enabled = true
+comment_on_skip = false
+```
+
+Provision the labels declared by the version you adopt before enabling the workflow.
+The [hard-block amendment](specs/0022-spec-implementation-issue-lifecycle.md#needs-spec-hard-assignment-block)
+adds `documentation` to the retained `task` and source `needs-spec` labels.
+New authoring issues use `task` and `documentation` without `needs-spec`; the source
+keeps its label and native blocker link. `documentation` is not an assignment gate.
+Current bundled and released assets retain the old creation labels until #539 and
+a separate released-version upgrade, respectively.
+Review the new `issues: write` job: adoption starts label-event and six-hour scans of
+all open `needs-spec` issues, including the existing backlog. Each run opens at most
+10 fixed spec-authoring issues, oldest first, and adds their "blocked by" links.
+It assigns nobody and starts no build. The job checks the last labeler's current
+write access, accepts `github-actions[bot]`, and reuses existing spec issues.
+Default-branch specs and open spec PRs that name the issue prevent new issues.
+
+Leave `comment_on_skip` omitted or false to write no skip comments. Enable it to add
+fixed, deduplicated comments for outside labelers and issues already named by a spec.
+The summary reports skips and failures in either mode. Later scans repair failed links
+and recover uncertain creates; fix unreadable evidence or missing permissions before
+rerunning. Offline tests do not prove live event delivery or token permissions.
+This source change does not upgrade Acme's own installed factory.
+
 ## Prepare release PRs
 
 Add release intent without replacing an existing publisher. First check that
@@ -609,6 +738,68 @@ include push/manual triggers and have no Acme staging flag: agree on activation
 The owner must approve live runs and check coexistence with the publisher.
 See the [release-intent contract](specs/0026-release-intent-module.md)
 for configuration and workflow permission details.
+
+## Report agent workflow failures
+
+The optional schema-2 module reports failed, timed-out and startup-failed
+attempts of enabled Acme agent workflows:
+
+```toml
+[acme.modules.agent_failure]
+enabled = true
+```
+
+It owns only `.github/workflows/acme-agent-failure.yml`. With no enabled
+agents, it emits no workflow. Otherwise its sorted watch list comes from the
+selected agent definitions, not from checkout files. It excludes CI, releases,
+external workflows and GitHub's hosted Copilot builder.
+
+Compile fresh agent inputs with the pinned gh-aw compiler, review the sources
+and locks, then use `acme sync --compiled-inputs DIR` and repeat
+`acme sync --check --compiled-inputs DIR`. Enabling reporting changes watched
+sources' native failure-report controls and adds numeric source prefixes to
+source-mapped run names. The sources and locks still belong to their agent
+modules. Do not edit compiled locks or copy changes into installed assets.
+Use a supporting released Acme version for adoption.
+Compiler-version notification issues are also disabled, including for Issue
+management. The compiler-version check and its failure signal remain active.
+
+**Agree on activation before merging to the default branch.** The reporter
+must exist there to receive `workflow_run: completed` events. It replaces
+native gh-aw failure issues, rather than adding a second channel. Disabling
+the module and recompiling restores native reporting and removes only the
+reporter's unchanged owned file.
+
+An attributable attempt produces a fixed comment on its source issue or PR,
+including closed items, with an attempt-specific Actions link. Issue management
+has no single source item; its failures produce only a fixed reporter summary.
+Legacy, ambiguous or missing source metadata also produces no comment and
+opens no issue. Attribution does not search titles, branches, logs or agent
+text.
+
+The reporter uses only `GITHUB_TOKEN`, with Actions read and Issues write.
+It runs no model, checkout, repository code or downloaded artifact, and
+publishes no source text, agent text or logs. It does not diagnose, retry or
+repair failures.
+
+Delivery is **at most once**, not guaranteed exactly once. The earliest
+reporter run reserves an attempt; only its first attempt can post once.
+Repeated deliveries and reruns cannot take over after an interrupted
+publisher, failed read or uncertain POST. Missing or inconsistent reservation
+evidence requires human inspection. Retain reporter runs for the normal Actions
+retention period; deleted evidence is outside the deduplication guarantee.
+Old source runs or busy repositories can reach GitHub's 1,000-run query cap;
+incomplete enumeration produces no comment.
+
+Read-only `acme doctor --compiled-inputs DIR` checks the owned bytes and
+reporter enablement. Event delivery, effective token access and publication
+remain `UNVERIFIED`. Offline tests do not prove GitHub's startup metadata or
+Actions-list consistency. At first approved adoption, record live failure,
+timeout and startup-failure evidence where GitHub exposes those conclusions,
+and verify comment delivery and repeated-delivery behavior. Failures without
+a run/completion event, or a reporter that cannot start, remain visible only
+in Actions. See [spec 0040](specs/0040-agent-failure-reporting.md) for the
+fallback and reservation limits.
 
 ## Manage individual TOML settings
 
@@ -932,10 +1123,13 @@ permissions, activation handoff and assurance limits.
 ### Trellis releases
 
 Trellis generates the workflows; Acme checks and records them
-([spec 0032](specs/0032-trellis-release-execution.md)). You need Trellis 1.11.0
-or later.
+([spec 0032](specs/0032-trellis-release-execution.md)). This Acme version requires
+Trellis 1.11.0.
 
-1. Pin `"github:tylerbutler/trellis"` in the root mise config.
+1. Enable `[acme.modules.toolchain]` with `implementation = "mise"` and install
+   mise. Sync adds or updates the Trellis pin. Without this module, pin
+   `"github:tylerbutler/trellis"` at the required version in the root mise config
+   and install that version yourself.
 2. Select the workflows in `gleam.toml`:
 
    ```toml
@@ -955,8 +1149,15 @@ or later.
    implementation = "trellis"
    ```
 
-4. Run `trellis ci generate`, review the workflows, then run `acme sync`.
-   After you change the Trellis settings, do this step again.
+4. Run `acme sync` and review the pin, workflows and external record.
+   Sync uses `mise exec github:tylerbutler/trellis@1.11.0` regardless of other
+   mise selections and can download Trellis. The sync root must be the Git
+   repository root. After changing Trellis settings,
+   run sync again. Without toolchain management, run the pinned
+   `trellis ci generate` yourself before sync.
+   When toolchain management is enabled, sync rejects managed changes to
+   `gleam.toml`: Trellis cannot check the planned contents before sync writes
+   them. Remove managed claims for that file and manage its settings separately.
 5. Remove any other workflow that publishes the project.
 6. Add the repository secrets `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY`.
    Projects that publish to Hex also need `HEXPM_API_KEY`. `acme doctor`
@@ -965,6 +1166,35 @@ or later.
 A project whose packages are all `git_only` needs no Hex key. To use one module,
 list only its workflows: `pr` and `prepare` for `release_intent`, or `publish`
 for `release`. The required check for pull requests is `Trellis`.
+
+Sync checks all workflows Trellis can write or delete, including those of
+disabled modules and the retired `trellis-release.yml`. It stops before writes
+for manual edits, except updated action pins and `TRELLIS_VERSION`.
+Trellis preserves action pins and can replace or remove `TRELLIS_VERSION`;
+a value newer than the required Trellis prevents generation.
+Sync rejects divergent pins for the same action within a workflow because
+Trellis would replace them with the first pin. On Unix, sync also rejects
+hard-linked workflows before Trellis can modify another file.
+Move other edits into `[tools.trellis.ci]`, or run the printed generation
+command and review the diff before rerunning sync.
+
+Sync runs generation in a private Git workspace and replaces checkout workflows
+only after generation and its check succeed. A failed or interrupted generator
+cannot truncate checkout workflows. Sync does not roll back failed updates.
+A pending mark in `factory/external-files.json` makes `sync --check` and `doctor`
+fail until sync completes. The pending record also stores the exact before and
+after bytes of managed changes. Fix the reported cause and rerun with the same
+factory config; sync resumes only when each managed file matches one of those
+states. Later manual edits block recovery. If settings changed after only some
+workflows were replaced, sync may not distinguish that change from a manual edit.
+
+For legacy raw-hash records, sync can accept simultaneous action-pin and settings
+changes when Git history contains workflow bytes that match the recorded hash
+and differ from the current file only in permitted pins. It never trusts an
+unmatched historical revision. If the matching history is unavailable, run the
+printed generation command, review the workflows and rerun sync.
+Check mode and doctor run no tools and write nothing. Their hashes ignore
+action versions and `TRELLIS_VERSION`; review those pins in the PR diff.
 
 To move from `trellis_hex` or `[acme.modules.release_intent.trellis]`, remove
 those tables and follow the steps above. Sync deletes the old Acme workflows if

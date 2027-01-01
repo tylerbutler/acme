@@ -198,23 +198,36 @@ format. The summary does not approve a merge.
 Bounded tasks without `needs-spec` do not require a linked `docs/specs/` file
 for build approval. Use `needs-spec` as an opt-in design gate when an issue
 needs a settled specification before implementation (such as `idea` proposals,
-schema/config/module contract changes, or multi-issue work). When `needs-spec`
-is present on an implementation issue, write and merge the covering spec and
-remove `needs-spec` (or obtain explicit owner approval under the amendment
-exception) before build approval.
+schema/config/module contract changes, or multi-issue work). An active `needs-spec`
+label blocks agent assignment for every task type, including spec authoring.
+Neither a task-type marker nor owner approval waives the label. Settle the design
+through a merged spec or the approved-amendment route, then remove the label
+before dispatch.
 
-An explicitly marked spec-authoring task is a documentation-only exception that
-remains eligible even when `needs-spec` is present. Put exactly one standalone
+An explicitly marked spec-authoring task without `needs-spec` remains eligible
+without an existing spec. Put exactly one standalone
 line `Task type: spec-authoring` in the issue body and apply the `task` role
-without `tracking`. The marker does not grant approval: the owner must still
+without `tracking`. Use `documentation` as an authoring convention, not an
+assignment gate. The marker does not grant approval: the owner must still
 approve the bounded authoring task through the ready-label or direct-approval
 route. The future spec and its PR need not exist. Do not include an explicit
 `Spec PR` line on an authoring task; use a separate implementation task for
-that evidence. Authoring can change only spec documentation and directly
-related documentation, not code, tests, configuration or workflows. This
-restriction is builder guidance, not a mechanical changed-path policy. All
+that evidence. Authoring can change spec documentation, directly related
+documentation, the behavioral tests that the spec lists, and their ordinary
+unprivileged PR CI integration. Tests can run the real pinned tool directly or
+use a small model of the spec's rules; they need no product implementation.
+Authoring cannot change other product code, activate automation or change
+rulesets. Follow the bundled-source and separate released-version upgrade rules
+for managed CI assets; never hotfix installed managed files. This restriction
+is builder guidance, not a mechanical changed-path policy. All
 other gates and prerequisites still apply. Writing a spec does not authorize
 implementing it before its human merge.
+
+The released helper and current bundled sources still allow marked authoring
+with `needs-spec`. The amendments to specs 0006 and 0022 define the hard block;
+#539 implements it in bundled sources. Until a released-version upgrade installs
+the fix, check the label separately and do not rely on an authoring helper pass
+to establish its absence. Keep installed managed assets unchanged.
 
 Owner-triggered routes authorize implementation builds: the owner applies
 `ready-for-agent`, assigns Copilot directly, or explicitly instructs an agent
@@ -277,8 +290,8 @@ assigning directly, an agent assigning at the owner's explicit direction, or
 an agent assigning under the merged-spec route.
 
 Before assigning a task, verify build authorization (an owner trigger or a
-covering merged spec) for the issue's current scope, confirm `needs-spec` is not active (unless it is an eligible
-`spec-authoring` task or explicitly waived by the owner), and verify current
+covering merged spec) for the issue's current scope, confirm `needs-spec` is not
+active for any task type, and verify current
 prerequisites. When the issue links a `docs/specs/` file or explicit `Spec PR`,
 verify the default-branch spec and PR merge metadata (not issue closure or
 historical status text), or verify explicit owner approval under the
@@ -304,8 +317,8 @@ checkout and visible issue/PR context:
   are visible in the issue/PR context. Bounded tasks without `needs-spec` do
   not require a linked spec file.
 - The task scope is bounded to the assigned issue.
-- No active `blocked` label, no active `needs-spec` label (except on an
-  eligible `spec-authoring` task), no explicit owner stop instruction, and no
+- No active `blocked` label, no active `needs-spec` label, no explicit owner
+  stop instruction, and no
   visibly unmet prerequisite in the checkout blocks the work.
 
 Do not block solely because a bounded task without `needs-spec` has no linked
@@ -314,8 +327,8 @@ sandbox, or because a spec already on the default branch or the issue body
 still contains stale draft or proposed status prose. Note any factual status
 mismatch in the PR handoff instead. Stop and report a blocker if a linked spec
 is missing without a visible amendment or authoring exception, the scope is
-unbounded or ambiguous, an active `blocked`/`needs-spec` label (outside
-`spec-authoring`) or owner stop instruction is present, or required
+unbounded or ambiguous, an active `blocked`/`needs-spec` label or owner stop
+instruction is present, or required
 prerequisite code or contracts are missing from the checkout.
 
 Never infer authorization from an assignment for additional or out-of-scope
@@ -375,12 +388,12 @@ issue.
 1. **Label (`ready-for-agent`).** The owner applies `ready-for-agent`.
    Build-cloud checks the owner identity and
    `scripts/check-build-approval.py` eligibility (no `needs-spec` label, plus
-   verification of any linked spec and optional `Spec PR`, or documentation-only
+   verification of any linked spec and optional `Spec PR`, or bounded
    `spec-authoring` eligibility) before it assigns Copilot. That dispatch
    establishes build authorization for the assigned bounded issue.
 2. **Owner direct approval.** Always a valid assignment path for a bounded
-   issue, with no mandatory `docs/specs/` file required unless `needs-spec` is
-   set or the owner wants a spec first. The owner explicitly approves building
+   issue without `needs-spec`, with no mandatory `docs/specs/` file required
+   unless the owner wants a spec first. The owner explicitly approves building
    a bounded issue by assigning Copilot directly in GitHub or by explicitly
    instructing an agent to assign Copilot. Direct assignment does not run
    Build-cloud or apply its workflow eligibility check or
@@ -389,10 +402,10 @@ issue.
    builder applies only "Builder-time checks" above. When an agent assigns at
    the owner's explicit direction, no second assignment approval is required,
    but the assigning agent verifies at dispatch time the owner's approval for
-   the issue's current scope, no unresolved `needs-spec` blocker (unless
-   explicitly waived by the owner or marked `spec-authoring`), any linked spec
+   the issue's current scope, no active `needs-spec` label, any linked spec
    or approved amendment evidence, and current prerequisites. Marked authoring
-   approval covers documentation only.
+   approval covers the bounded authoring scope above, including listed
+   behavioral tests and ordinary PR CI integration.
 3. **Merged spec.** Any agent may assign Copilot to, or implement, a `task`
    issue covered by a human-merged spec under "Merged specs". The merge is the
    approval; no owner trigger is needed. Before it starts, the agent runs
@@ -478,8 +491,35 @@ assignment gate. Build-cloud and direct owner assignment remain unchanged. The `
 label does not mechanically prevent assignment through either route. Intake
 does not infer, apply or correct role labels.
 The sole helper exception is marked spec-authoring eligibility: it requires
-valid labels metadata with `task` and without `tracking`. Ordinary implementation
-validation does not gain a role gate.
+valid labels metadata with `task` and without `tracking`, and bypasses existing-spec
+evidence, not the `needs-spec` block. `documentation` is not an assignment gate.
+Ordinary implementation validation does not gain a role gate.
+
+### Issue titles
+
+Use `Area: specific outcome`, with the existing `[spec]`, `[idea]` or `[bug]`
+category prefix where applicable:
+
+```text
+[spec] Build approval: define the hard needs-spec gate
+Build approval: reject every needs-spec assignment
+[bug] Sync: reject symlink targets
+[idea] Intake: clarify implementation choices before assignment
+Build approval: authorization roadmap
+```
+
+Keep the area short and use the same name for related work. Name the concrete
+result, not a vague task such as "implement improvements". Related issues
+must be distinguishable by their outcomes, not just their phase numbers.
+Put spec and phase references in the body unless they are essential to
+distinguish the work.
+
+Keep roles in labels. Do not add `[task]`, `[tracking]` or `[build]` prefixes.
+Keep status and readiness out of titles. This is authoring guidance, not a
+mechanical title gate or permission for automated retitling.
+
+For existing open issues, prepare a finite before/after rename list for owner
+review before applying it. Leave closed history unchanged.
 
 ### Issue content
 
@@ -497,8 +537,9 @@ Keep issues short. Standing rules in this file always apply; do not repeat them.
   prerequisite prose. Link a governing spec when one applies. Do not copy spec
   text into the issue.
 
-Keep spec authoring and implementation in separate `task` issues. Before you open a spec
-PR, open the implementation issue and name it in the spec with the line
+Keep spec authoring and implementation in separate `task` issues. Label the authoring
+issue `task` and `documentation`, without `needs-spec`, and retain its canonical marker.
+Before you open a spec PR, open the implementation issue and name it in the spec with the line
 `Implementation issue: FULL_ISSUE_URL`. If the spec needs no implementation, write
 `Implementation issue: none, REASON`. When a PR edits an older spec without that line, add
 it. If an amendment adds work, name an open issue for that work. That issue adds no scope
@@ -516,6 +557,34 @@ Removal is not approval or proof of readiness. Use `blocked` for explicit pauses
 The spec PR closes only the authoring issue. The implementation PR closes only the
 implementation issue. If the owner rejects the spec, close its implementation issue as not
 planned.
+
+After a project adopts the spec issues module, its separate deterministic job opens
+and links spec-authoring issues for eligible open `needs-spec` issues. It checks the
+last labeler's write access, accepts `github-actions[bot]`, reuses existing authoring
+issues, and skips sources already named by a spec on the default branch or in an
+open PR. It scans label events and every six hours, including the existing backlog.
+It uses fixed bodies and assigns nobody. `comment_on_skip` optionally adds fixed
+comments for outside labelers and existing specs; it defaults to false.
+The amended creation contract uses `task` and `documentation` on the authoring
+issue, not `needs-spec`. The source keeps `needs-spec` and its native prerequisite
+link until the existing lifecycle settles its design. Current bundled and installed
+creation assets retain the old labels until implementation and upgrade, respectively.
+Without this module, open the authoring issue and add its "blocked by" link by hand.
+Installed assets gain this job only through a separate released-version upgrade.
+
+When `outside_tools` is enabled, follow the
+[outside-tool declarations and evidence](README.md#outside-tool-declarations-and-evidence)
+contract. Map each tool-dependent claim to behavioral assertions, a pin file,
+listed tests and a dedicated project-owned required CI check. Run fixed commands
+at the pin for the current revision. Missing tools, failed downloads, wrong
+versions, failed or skipped tests, and zero executed tests for a tested entry
+fail evidence. Old results, skipped jobs and green aggregate CI are not proof.
+Preservation claims test both accepted edits and subsequent generated changes.
+For a known counterexample, record commands and results that reject the original
+rule before accepting the correction. `untested, live-only, REASON` remains an
+owner-reviewed, unverified gap; runnable local-tool claims need tests. The
+declaration helper runs no listed commands and does not judge coverage or CI
+policy. The link and issue-opening jobs do not consume these declarations.
 
 When linking a spec, use a full GitHub file URL:
 `https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md`.
@@ -540,10 +609,12 @@ Opening or merging a spec PR does not update the issue body.
 Before assigning a task or requesting the owner's ready-label route, run
 `just check-build-approval OWNER/REPO ISSUE_NUMBER DEFAULT_BRANCH`.
 This uses the Build-cloud eligibility validator with read-only requests. Report
-any failure and repair the issue labels or references before proceeding. A pass
-confirms that `needs-spec` is absent and checks any linked spec file and
-optional spec-PR evidence, or verifies explicit documentation-only authoring
-eligibility. Authoring evidence does not claim a spec merge.
+any failure and repair the issue labels or references before proceeding. Under the
+amended contract, a pass confirms that `needs-spec` is absent for every task type.
+It checks linked spec files and optional spec-PR evidence, or verifies explicit
+bounded authoring eligibility. Authoring evidence does not claim a spec merge.
+The current authoring exception means a helper pass alone does not yet confirm
+the label's absence; apply the separate check above until the fix is installed.
 The bundled helper also fails for a `blocked` label, an assignee, an open
 "blocked by" issue, or an open linked pull request that closes the issue. It
 fails when GitHub reports blockers that it does not list. The installed copy
@@ -602,6 +673,14 @@ Do not start unrelated paid tests or enable deferred modules.
 
 ## Engineering rules
 
+Config contract changes need a TOML upgrade record under `migrations/`, as
+[spec 0038](docs/specs/0038-config-upgrades.md) defines. Add a record when a
+change removes, renames or newly requires a setting, narrows accepted values,
+or changes existing config behavior. Use `ask` only for required settings.
+Run `just check-migrations` to check the release boundary. Do not reuse removed
+or renamed settings, or replaced values, during the same release cycle.
+Change released records only to fix a defect.
+
 Use Rust 2024 and the pinned toolchain.
 Keep errors explicit; no success-shaped placeholders.
 Add focused tests for new behavior.
@@ -611,7 +690,7 @@ then apply the fix here through a separate upgrade to a released Acme version.
 Do not hotfix installed managed assets or edit ownership hashes to match
 unreleased changes. Keep installed assets on the approved version until that
 upgrade. The only exception is a trial: `just trial` opens a PR that pins a dev
-build of `main`, such as `0.18.0-dev.g328f669`, to test it here. It publishes a
+build of `main`, such as `0.18.0-dev.42.g328f669`, to test it here. It publishes a
 GitHub prerelease and deletes older dev prereleases. An agent may run it only
 when the owner asks for that run. The owner merges the PR.
 `just check` verifies the recorded ownership of installed assets through the
@@ -633,5 +712,8 @@ Do not add release, holdout, ops or local-orchestrator automation in M0.
 
 Run `just check` and the checks required by the changed spec.
 Report missing credentials and unverified acceptance checks explicitly.
+If you stop without completing the task, follow
+[incomplete builder handoff](#incomplete-builder-handoff). Reporting must not
+delay a required stop or change build authorization.
 Do not mark M0 complete until an owner-approved live loop test passes.
 The first released CLI must be built by hand and pinned by tag, not HEAD.

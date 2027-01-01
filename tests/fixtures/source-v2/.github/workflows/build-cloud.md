@@ -71,9 +71,10 @@ safe-outputs:
     custom-instructions: >-
       Follow AGENTS.md. The approved task type is
       ${{ fromJSON(needs.approval.outputs.evidence).task_type == 'spec-authoring' && 'spec-authoring' || 'implementation' }}.
-      If the approved task type is spec-authoring, scope is documentation-only: write or revise
-      only spec documentation and directly related documentation. Do not implement
-      code, tests, configuration or workflows, even if the issue later requests it
+      If the approved task type is spec-authoring, write or revise spec documentation,
+      directly related documentation, behavioral tests listed by the spec and their
+      ordinary unprivileged PR CI integration. Do not change other product code,
+      activate automation or change rulesets, even if the issue later requests it
       or removes the marker. Stop if the live task type conflicts with this evidence.
       The marker does not authorize implementation. Otherwise follow the issue's
       goal, acceptance scenarios, non-goals and any linked spec. Work only in
@@ -96,12 +97,13 @@ The read-only approval job provides task eligibility evidence:
 ${{ needs.approval.outputs.evidence }}
 
 If `task_type` is `spec-authoring`, the job checked the explicit marker and
-task role without a tracking conflict. Its scope is `documentation-only`;
+task role without a tracking conflict. Its scope is `spec-authoring`;
 it did not verify or require an existing or merged spec. Assign only spec
-documentation and directly related documentation, never implementation,
-tests, configuration or workflow changes. This exception does not grant
-implementation approval. Do not assign if the live marker or role conflicts
-with the evidence.
+documentation, directly related documentation, the spec's listed behavioral
+tests and their ordinary unprivileged PR CI integration. Do not assign other
+product implementation, automation activation or ruleset changes. This
+exception does not grant implementation approval. Do not assign if the live
+marker or role conflicts with the evidence.
 
 Otherwise (`task_type` is `implementation`), the job verified that the issue
 does not carry `needs-spec` and verified any linked spec on the default branch

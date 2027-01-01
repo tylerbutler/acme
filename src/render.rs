@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod agent_failure;
 pub(crate) mod agent_sources;
 pub(crate) mod compiled;
 mod init;
@@ -26,13 +27,14 @@ pub(crate) use init::validate_manifest as validate_native_manifest;
 pub(crate) use init::validate_package as validate_native_package;
 pub use output::{RenderError, render_to_directory, render_to_directory_with_compiled_inputs};
 pub use review::{review_ruleset, review_ruleset_bytes};
+pub(crate) use sync::recovery::ManagedRecovery;
 pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
     sync_repository_with_tools,
 };
 pub(crate) use sync::{
     check_directories, checked_root, read_regular, setting_checks, staged_replace,
-    verified_managed_files,
+    verified_managed_files, verify_snapshot,
 };
 
 #[cfg(target_os = "macos")]
@@ -271,12 +273,18 @@ pub enum TemplateInputs {
     },
     SpecIssues {
         repository: String,
+        comment_on_skip: bool,
+        outside_tools: Option<Vec<crate::config::OutsideToolName>>,
     },
     NextBuild {
         repository: String,
         max_active_builds: u32,
         builder_model: String,
         assignment_token_secret: String,
+    },
+    AgentFailure {
+        repository: String,
+        inventory: Vec<agent_failure::WatchedWorkflow>,
     },
     IssueManagement {
         repository: String,
@@ -717,12 +725,13 @@ fn plan_with_catalog(
     agents: &[AgentModuleDefinition],
 ) -> Result<RenderPlan, RenderPlanError> {
     crate::agent_catalog::validate(agents, catalog)?;
+    let failure_inventory = agent_failure::inventory(config, agents)?;
     let mut modules = BTreeMap::new();
     for module in catalog {
         let mut manifest = module
             .manifest()
             .map_err(|error| RenderPlanError(error.to_string()))?;
-        let enabled = module_enabled(config, module, &manifest)?;
+        let enabled = module_enabled(config, module, &manifest, agents)?;
         if enabled {
             resources::instantiate_labels(config, &mut manifest)?;
         }
@@ -768,6 +777,9 @@ fn plan_with_catalog(
                 .assets
                 .iter()
                 .filter(|asset| module_asset_selected(config, &name, asset.output_path))
+                .filter(|asset| {
+                    asset.output_path != agent_failure::WORKFLOW || !failure_inventory.is_empty()
+                })
             {
                 plan.outputs.push(PlannedOutput {
                     tool_versions: tool_versions.clone(),
@@ -782,7 +794,14 @@ fn plan_with_catalog(
     }
     plan.external_stages = external_stages;
     for output in &mut plan.outputs {
-        output.inputs = template_inputs(config, output.path);
+        output.inputs = if output.path == agent_failure::WORKFLOW {
+            TemplateInputs::AgentFailure {
+                repository: config.repository.clone(),
+                inventory: failure_inventory.clone(),
+            }
+        } else {
+            template_inputs(config, output.path)
+        };
     }
     plan.outputs.extend(resources::outputs(
         config,
@@ -840,6 +859,7 @@ fn module_enabled(
     config: &FactoryConfig,
     module: &BuiltinModule,
     manifest: &ModuleManifest,
+    agents: &[AgentModuleDefinition],
 ) -> Result<bool, RenderPlanError> {
     let (binding, gate, enabled) = match manifest.name.as_str() {
         "toolchain" => (
@@ -866,6 +886,12 @@ fn module_enabled(
             ConfigBinding::ModuleSection("modules.next_build"),
             "enabled-next-build",
             config.modules.next_build.enabled(),
+        ),
+        "agent_failure" => (
+            ConfigBinding::ModuleSection("modules.agent_failure"),
+            "human-merge",
+            config.modules.agent_failure.enabled()
+                && agents.iter().any(|module| module.enabled(config)),
         ),
         "review" => (
             ConfigBinding::ModuleSection("modules.review"),
@@ -914,7 +940,7 @@ fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanErro
     {
         module.validate().map_err(RenderPlanError)?;
     }
-    if config.modules.release.enabled() || config.modules.issue_automation_enabled() {
+    if config.modules.release.enabled() || config.issue_automation_enabled() {
         let valid_segment = |segment: &str| {
             !segment.is_empty()
                 && !matches!(segment, "." | "..")
@@ -936,8 +962,14 @@ fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanErro
 pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     validate_module_settings(config)?;
     if config.version != env!("CARGO_PKG_VERSION") {
+        let hint =
+            if config.schema_version == 2 && crate::upgrades::is_upgradable_pin(&config.version) {
+                "; run `acme sync` to upgrade the factory config"
+            } else {
+                ""
+            };
         return Err(RenderPlanError(format!(
-            "acme.version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
+            "acme.version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin{hint}",
             config.version,
             env!("CARGO_PKG_VERSION"),
             env!("CARGO_PKG_VERSION"),
@@ -1068,6 +1100,14 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         },
         ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
+            comment_on_skip: modules
+                .spec_issues
+                .as_ref()
+                .is_some_and(|settings| settings.comment_on_skip),
+            outside_tools: modules
+                .spec_issues
+                .as_ref()
+                .and_then(|module| module.outside_tools.clone()),
         },
         ".github/workflows/acme-next-build.yml" => next_build_template_inputs(config),
         ".github/workflows/issue-management.md" => TemplateInputs::IssueManagement {
@@ -1410,6 +1450,109 @@ fn m2_inventory() -> Result<BTreeMap<&'static str, String>, RenderPlanError> {
 #[cfg(test)]
 mod tests {
     use super::{ByteOutput, validate_byte_outputs};
+
+    fn spec_issues_workflow(declaration: &str) -> String {
+        let input = include_str!("../tests/fixtures/factory-spec-issues-only.toml")
+            .replace("example/spec-only", "example/first");
+        let mut config =
+            crate::FactoryConfig::from_toml(&format!("{input}\n{declaration}")).unwrap();
+        config.version = env!("CARGO_PKG_VERSION").to_owned();
+        let plan = super::build_render_plan(&config).unwrap();
+        let output = plan
+            .outputs
+            .iter()
+            .find(|output| output.path == ".github/workflows/acme-spec-issues.yml")
+            .unwrap();
+        String::from_utf8(
+            super::output::render_output(output, crate::presets::Preset::RustCli, None).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn spec_issues_omitted_outside_tools_preserves_workflow_bytes() {
+        let (_, expected) =
+            include_str!("../tests/snapshots/module_portability__spec_issues_example_first.snap")
+                .split_once("expression: yaml\n---\n")
+                .unwrap();
+        assert_eq!(spec_issues_workflow(""), expected);
+    }
+
+    #[test]
+    fn spec_issues_outside_tools_is_safe_json_for_only_the_check_job() {
+        let omitted = spec_issues_workflow("");
+        for names in [
+            serde_json::json!([]),
+            serde_json::json!(["Trellis", "gh-aw", "GitHub Actions", "v1.2_tool"]),
+        ] {
+            let workflow = spec_issues_workflow(&format!("outside_tools = {names}"));
+            let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+            let step = &parsed["jobs"]["check"]["steps"][1];
+            let json = step["env"]["ACME_OUTSIDE_TOOLS"].as_str().unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(json).unwrap(),
+                names
+            );
+            let run = step["run"].as_str().unwrap();
+            assert_eq!(
+                run,
+                "python3 -B .github/acme/spec-issues.py check --repository \"$ACME_REPOSITORY\" --base HEAD^1 --outside-tools \"$ACME_OUTSIDE_TOOLS\""
+            );
+            let (_, link) = workflow.split_once("\n  link:\n").unwrap();
+            let (_, omitted_link) = omitted.split_once("\n  link:\n").unwrap();
+            assert_eq!(link, omitted_link);
+            assert_eq!(workflow.matches("ACME_OUTSIDE_TOOLS").count(), 2);
+            assert!(parsed["env"].get("ACME_OUTSIDE_TOOLS").is_none());
+            assert!(!workflow.contains("@@"));
+        }
+    }
+
+    #[test]
+    fn spec_issues_renders_both_optional_settings() {
+        let workflow = spec_issues_workflow("comment_on_skip = true\noutside_tools = ['Trellis']");
+        let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+        let check = &parsed["jobs"]["check"]["steps"][1];
+        assert_eq!(
+            check["env"]["ACME_OUTSIDE_TOOLS"].as_str(),
+            Some("[\"Trellis\"]")
+        );
+        let open = &parsed["jobs"]["open"]["steps"][1];
+        assert!(
+            open["run"]
+                .as_str()
+                .unwrap()
+                .ends_with("--comment-on-skip true")
+        );
+        assert!(!workflow.contains("@@"));
+    }
+
+    #[test]
+    fn spec_authoring_form_matches_the_reviewed_fixtures() {
+        let input = format!(
+            "{}\n[acme.modules.issue_forms]\nenabled = true",
+            include_str!("../tests/fixtures/factory-spec-issues-only.toml")
+        );
+        let mut config = crate::FactoryConfig::from_toml(&input).unwrap();
+        config.version = env!("CARGO_PKG_VERSION").to_owned();
+        let plan = super::build_render_plan(&config).unwrap();
+        let output = plan
+            .outputs
+            .iter()
+            .find(|output| output.path == ".github/ISSUE_TEMPLATE/spec-request.yml")
+            .unwrap();
+        let bytes =
+            super::output::render_output(output, crate::presets::Preset::RustCli, None).unwrap();
+        assert_eq!(
+            bytes,
+            include_bytes!("../tests/fixtures/source-v2/.github/ISSUE_TEMPLATE/spec-request.yml")
+        );
+        assert_eq!(
+            bytes,
+            include_bytes!(
+                "../tests/snapshots/render__default__github__ISSUE_TEMPLATE__spec-request_yml.snap.txt"
+            )
+        );
+    }
 
     fn union_outputs(paths: &[&'static str]) -> Vec<ByteOutput> {
         paths

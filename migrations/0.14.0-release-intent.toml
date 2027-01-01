@@ -1,0 +1,7 @@
+last_version = "0.14.0"
+summary = "Release intent uses Ubuntu 24.04."
+
+[[change]]
+replace = "modules.release_intent.runs_on"
+from = "ubuntu-22.04"
+to = "ubuntu-24.04"

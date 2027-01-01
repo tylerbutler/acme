@@ -12,6 +12,7 @@ Install these tools before you start:
   `clippy`, and `llvm-tools-preview` components. rustup uses this toolchain
   when you run Rust commands in the repository.
 - Python 3.
+- Node.js, for the offline Actions failure-reporter tests.
 - just, to run the recipes in `justfile`.
 
 Clone the repository and run the local checks:
@@ -104,6 +105,19 @@ them. Never update installed assets to make a snapshot pass.
 
 ## Making changes
 
+Config contract changes must include a TOML record in `migrations/`. This
+includes removed, renamed or newly required settings, narrower accepted values,
+and behavior changes for existing config. See [spec 0038](docs/specs/0038-config-upgrades.md)
+for the operations and record order. Use `ask` only for a setting that validation
+requires, and `notice` for behavior changes or optional settings.
+
+Run `just check-migrations` before handoff. It reads stable tags from `origin`
+and fetches the newest tag if needed; dev tags do not count. A record absent
+from that release must name it in `last_version`. The three named historical
+records seed the initial 0.14–0.16 upgrade history before records first ship.
+Do not reuse removed or renamed settings, or replaced values, within a release
+cycle. Change released records only to fix a defect.
+
 Use Conventional Commits. `commit-types.json` defines the supported types.
 After changing it, run `just generate-configs`. Do not edit
 `.commitlintrc.json` directly.
@@ -159,7 +173,8 @@ just trial
 
 The command needs Linux x86_64, Rust with `cargo`, `gh`, `mise`, gh-aw v1.4.8
 and actionlint. It builds `origin/main` in a temporary worktree as a version
-such as `0.18.0-dev.g328f669`. It publishes that build as a GitHub prerelease
+such as `0.18.0-dev.42.g328f669`. The number counts commits on `main` since the
+newest stable release tag. It publishes that build as a GitHub prerelease
 and opens a draft PR that upgrades the factory to it. Nothing is published if
 the build, compile, sync or release preparation check fails.
 
@@ -258,8 +273,8 @@ the label does not authorize an agent to do it.
 When using the API, `gh` or a blank editor, select one role explicitly:
 
 ```sh
-gh issue create --repo OWNER/REPO --label tracking --title "Coordinate the rollout" --body-file tracker.txt
-gh issue create --repo OWNER/REPO --label task --title "Document the upgrade" --body-file task.txt
+gh issue create --repo OWNER/REPO --label tracking --title "Presets: Rust library onboarding roadmap" --body-file tracker.txt
+gh issue create --repo OWNER/REPO --label task --title "Factory: document the upgrade" --body-file task.txt
 ```
 
 The body files must contain the applicable goal, checks, links and non-goals.
@@ -277,6 +292,29 @@ add the new one without changing status labels or assignment. See the
 The opt-in [issue reconciler](docs/specs/0023-scheduled-issue-management.md)
 has a separate bounded correction contract. Installing the workflow does
 not authorize scheduled runs, inference or live repairs.
+
+### Issue titles
+
+Follow the [issue-title convention](AGENTS.md#issue-titles):
+`Area: specific outcome`, with `[spec]`, `[idea]` or `[bug]` where applicable.
+For example:
+
+```text
+[spec] Build approval: define the hard needs-spec gate
+Build approval: reject every needs-spec assignment
+[bug] Sync: reject symlink targets
+Presets: Rust library onboarding roadmap
+```
+
+Use a short, consistent area and a concrete outcome. Keep roles, status and
+readiness in labels, and put spec/phase references in the body unless needed
+to distinguish the work. Do not add `[task]`, `[tracking]` or `[build]` prefixes.
+Prepare an owner-reviewed rename list before changing existing open issues;
+do not automatically retitle issues or change closed history.
+
+The bundled issue forms provide title examples. This repository's installed
+forms gain the guidance only through a separate released-version factory
+upgrade; do not edit the managed copies to match bundled sources.
 
 ### Role-asset rollout
 

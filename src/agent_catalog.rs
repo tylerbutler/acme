@@ -59,6 +59,8 @@ pub struct AgentModuleDefinition {
     pub authored_prerequisites: &'static [&'static str],
     pub runtime_tools: &'static [&'static str],
     pub workflow_name: &'static str,
+    pub display_name: fn(&FactoryConfig) -> String,
+    pub source_events: &'static [SourceEvent],
     pub map: AgentMap,
     pub settings: fn(&FactoryConfig) -> Option<AgentSettings<'_>>,
     pub render_workflow: WorkflowRenderer,
@@ -108,6 +110,15 @@ pub struct AgentModel<'a> {
     pub role: &'static str,
     pub configured: &'a ModelId,
     pub runtime_selection: fn(&str) -> Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceEvent {
+    Issues,
+    PullRequest,
+    PullRequestTarget,
+    IssueComment,
 }
 
 impl AgentModuleDefinition {
@@ -164,6 +175,8 @@ const MODULES: [AgentModuleDefinition; 3] = [
         authored_prerequisites: &["AGENTS.md"],
         runtime_tools: &[],
         workflow_name: "intake",
+        display_name: |_| "Intake".to_owned(),
+        source_events: &[SourceEvent::Issues],
         map: AgentMap {
             group: "Issues",
             label: "Intake",
@@ -208,6 +221,8 @@ const MODULES: [AgentModuleDefinition; 3] = [
         authored_prerequisites: &["AGENTS.md", "commit-types.json"],
         runtime_tools: &["python3", "gh"],
         workflow_name: "build-cloud",
+        display_name: |_| "Build cloud".to_owned(),
+        source_events: &[SourceEvent::Issues],
         map: AgentMap {
             group: "Issues",
             label: "Build-cloud",
@@ -271,6 +286,8 @@ const MODULES: [AgentModuleDefinition; 3] = [
         authored_prerequisites: &["AGENTS.md"],
         runtime_tools: &["python3"],
         workflow_name: "issue-management",
+        display_name: |_| "Issue management".to_owned(),
+        source_events: &[],
         map: AgentMap {
             group: "Issues",
             label: "Issue management",

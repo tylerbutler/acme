@@ -149,6 +149,7 @@ independent, and Merge consumes CI's declared checks.
 | Issue management | Optional `issue_management` | `.github/workflows/issue-management.{md,lock.yml}`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. A bundled Copilot `gh-aw` workflow. See [setup](#issue-management). |
 | Spec issues | Optional `spec_issues` | `.github/workflows/acme-spec-issues.yml` and `.github/acme/spec-issues.py`. See [setup](#spec-issues). |
 | Next build | Optional `next_build` | `.github/workflows/acme-next-build.yml` and `.github/acme/next-build.py`. See [setup](#next-build). |
+| Agent failure reports | Optional `agent_failure` | `.github/workflows/acme-agent-failure.yml`, watching only enabled Acme agent workflows. See [adoption](docs/adoption.md#report-agent-workflow-failures). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Advisory review | Optional `review`: named `copilot_code_review` reviewer | `.github/rulesets/acme-review.json` for automatic reviews; no workflow or merge gate. See [adoption](docs/adoption.md#add-copilot-code-review). |
 | Merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
@@ -229,7 +230,28 @@ work. It uses no model and no stored secret.
 ```toml
 [acme.modules.spec_issues]
 enabled = true
+comment_on_skip = false
 ```
+
+The module opens a spec-authoring issue and links it as a blocker for each eligible
+open `needs-spec` issue. It scans on label events and every six hours, including issues
+labeled before adoption and labels added by Intake. It accepts the last labeler only
+with current write access, or `github-actions[bot]`. It skips tracking and authoring
+issues, reuses existing spec issues, and skips issues already named by a default-branch
+spec or an open spec PR. Closing the spec issue declines it.
+
+The opening job uses `issues: write`. Each run creates at most 10 issues, oldest first,
+with fixed bodies and no assignee. The
+[hard-block amendment](docs/specs/0022-spec-implementation-issue-lifecycle.md#needs-spec-hard-assignment-block)
+requires `task` and `documentation` on authoring issues, without `needs-spec`;
+the source keeps `needs-spec` and its native blocker link. `documentation` is not
+an assignment gate. Current bundled and released creation assets still use `task`
+and `needs-spec` until #539 and a separate released-version upgrade, respectively.
+Provision the labels declared by the version you adopt.
+Serialized runs repair missing links and recover lost create responses
+without retrying creation in the same run. The summary reports each outcome.
+`comment_on_skip` defaults to `false`; when enabled, the job adds one fixed comment per
+reason for outside labelers and existing specs, at most 10 comments per run.
 
 Open the implementation issue when you write the spec. Then name it in the spec:
 
@@ -251,7 +273,7 @@ your ruleset; Acme does not do that.
 
 The `Prerequisites` section is optional. After the spec change merges, the workflow adds a
 "blocked by" link from the implementation issue to each open issue that the section links.
-The check shows those links before the merge. The workflow never removes a link, and never
+The check shows those links before the merge. The link job never removes a link, and never
 creates, edits or closes an issue. It does not link PRs, issues in other repositories or
 entries without a link. If the workflow fails, correct the cause and run the job again.
 
@@ -263,6 +285,65 @@ GH_TOKEN="$(gh auth token)" python3 .github/acme/spec-issues.py check \
 ```
 
 See [spec 0022](docs/specs/0022-spec-implementation-issue-lifecycle.md).
+
+#### Outside-tool declarations and evidence
+
+Opt in to checking the outside tools that a spec relies on:
+
+```toml
+[acme.modules.spec_issues]
+enabled = true
+outside_tools = ["Trellis", "gh-aw"]
+```
+
+Omitting `outside_tools` preserves the existing check and rendered workflow bytes.
+An empty list enables declarations without searching for tool mentions. Names are
+unique ignoring case, contain 1–64 ASCII letters, digits, spaces, dots, hyphens or
+underscores, and start and end with a letter or digit.
+
+A new spec, or an edit that names a new open implementation issue in that spec,
+requires one `Outside tools` section. Other edits without a section warn. An
+implementation declaration of `none, REASON` is exempt.
+
+```markdown
+## Outside tools
+
+- Trellis: claim "Acceptance 6"; pin `modules/release-intent/module.toml`; test `tests/trellis_sync_rules.rs`; check "Spec tool evidence"
+- GitHub Actions: claim "Event delivery"; untested, live-only, needs a live repository
+```
+
+Use one single-line entry per claim, in the fixed field order above. Multiple test
+paths use inline code separated by commas. The pin selects the tested version;
+native files such as `.python-version` need not contain the tool's name. Pin and
+test paths must name safe regular files in the PR commit, not symlinks. If there
+are no tool-dependent claims, write `None, REASON` in the section. The check warns
+once for each unlisted configured tool mentioned outside code blocks, comments and URLs.
+It checks declarations only: it runs no listed tests or spec commands, prints no
+spec text, and supplies no execution evidence. The link job ignores declarations.
+For a local declaration check, add `--outside-tools '["Trellis","gh-aw"]'` to the
+command above, or `--outside-tools '[]'` without mention search.
+
+Before merge, each named, dedicated project-owned CI check must pass for the
+current revision. Make these checks required through the project's normal
+ruleset configuration. Run fixed test commands in ordinary unprivileged PR CI,
+including fork PRs, without secrets. Tests read the declared pin and run the real
+tool; report the resolved version and listed tests executed. Missing tools,
+download failures, wrong versions, failed or skipped tests, and zero executed
+tests for a tested entry must fail. Old results, skipped jobs and green aggregate
+CI are not evidence. Refresh evidence after spec, test or pin changes.
+
+Map claims to behavioral assertions, not smoke tests. Preservation claims test
+both what a tool's check accepts and what its next operation changes or deletes.
+For a known counterexample, show the command and result that reject the original
+rule, then those that accept the correction. Spec authors can add listed tests
+and their ordinary PR CI integration, without product implementation or managed
+asset hotfixes. See the focused project-owned example in
+[`tests/fixtures/spec-tool-evidence/`](tests/fixtures/spec-tool-evidence/).
+
+`untested, live-only, REASON` warns and remains an owner-reviewed, unverified gap.
+Only genuinely live-service claims qualify; runnable local-tool claims need tests.
+The helper does not judge coverage, inspect CI policy, generate test jobs or
+change rulesets. See [adoption guidance](docs/adoption.md#spec-issues-and-outside-tool-evidence).
 
 ### Next build
 
@@ -383,6 +464,14 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 
 `acme sync` records owned files in `factory/managed-files.json` (format 1 for whole files, format 2 when managed settings exist). Run `acme sync --check` to preview file and setting changes without writing; it exits nonzero on output or metadata drift.
 
+With a newer binary, sync first upgrades a schema-2 config pinned to Acme
+0.14.0 or later. It preserves unrelated bytes, reports changes and notices,
+and moves `acme.version` with the converted settings. Copy behavior notices
+into the PR description. If a required setting needs a decision, sync writes
+only the config and fails; fill it in and rerun. Check mode reports the same
+upgrade without writing or checking generated outputs. See
+[config upgrades](docs/adoption.md#upgrade-a-schema-2-config) for the full flow.
+
 `init` and `sync` restore managed TOML keys without owning the whole file.
 Module manifests require Changie 1.27.0, Trellis 1.11.0 and cargo-dist 0.34.0.
 Optional `modules.toolchain` with `implementation = "mise"` manages selected
@@ -398,14 +487,27 @@ keys in `dist-workspace.toml`; other packaging choices stay with the project.
 
 - First sync adopts existing files on exact byte match.
 - Sync verifies each owned file's recorded hash before updating or removing it, recreates missing owned files, and removes unmodified recorded outputs when you disable a module.
-- `render`, `init` and `sync` require root `acme.version` (without a `v` prefix) to match the running binary. There is no bootstrap exemption. Root-aware render validates planned native settings without editing the checkout.
-- Sync rejects symlinks, non-regular targets, and malformed records before writing. It stages replacements in sibling files, renames them into place, and writes `factory/managed-files.json` last. It provides no rollback on I/O failure and no concurrent-writer protection; resolve partial changes by hand before retrying.
+- `render` and `init` require root `acme.version` (without a `v` prefix) to match the running binary. Sync upgrades supported older pins first. There is no bootstrap exemption. Root-aware render validates planned native settings without editing the checkout.
+- Sync rejects symlinks, non-regular targets, and malformed records before writing. It stages replacements in sibling files, renames them into place, and writes `factory/managed-files.json` last. It provides no rollback on I/O failure and no concurrent-writer protection; some failures need manual recovery. Trellis-specific recovery is described below.
 
 See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rules and [spec 0005](docs/specs/0005-m4-init-template-contract.md) for `acme init`.
 
 ### External-tool outputs
 
 Modules can declare external tools and their input/output paths without taking ownership of those files. The cargo-dist and [Trellis](docs/adoption.md#trellis-releases) release integrations use this. For cargo-dist, ordinary `acme sync` requires cargo-dist `0.34.0` on `PATH`, runs `dist --version` and `dist generate --mode ci --check`, and records the validated input/output SHA-256 hashes in `factory/external-files.json`. It does not install tools or regenerate their files. After changing external inputs, run the pinned generator, then sync and review both the external changes and the updated record.
+
+With toolchain management enabled, `acme sync` updates the Trellis pin and
+runs the exact required Trellis through `mise exec` to generate workflows.
+This can download Trellis. Sync protects manual edits, preserves updated action
+pins, and records hashes without action versions or `TRELLIS_VERSION`.
+Generation runs in a private Git workspace, so failed generator writes leave
+checkout workflows unchanged. A failed update leaves a pending record with
+exact managed before/after bytes; fix the cause and rerun with the same config.
+Later manual edits block recovery. Legacy raw hashes can migrate through
+hash-matched Git history; unavailable history requires the printed manual handoff.
+`sync --check` and `doctor` run no tools and reject pending updates.
+Without toolchain management, sync only checks installed Trellis and records
+current workflows; the project must update the pin and generate workflows.
 
 Changie uses project-owned `.changie.yaml` replacements through native batch
 and merge, not Acme version-file lists or arbitrary preparation hooks. Its

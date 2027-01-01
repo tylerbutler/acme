@@ -18,6 +18,7 @@ pub struct AgentSourcePlan {
     /// Includes M2 capability providers and human stages in dependency order.
     pub modules: Vec<ModuleManifest>,
     pub outputs: Vec<AgentSourceOutput>,
+    pub failure_inventory: Vec<super::agent_failure::WatchedWorkflow>,
     /// Compiler outputs have ownership metadata, but never fabricated bytes.
     pub ownership: Vec<AgentOwnedPath>,
     /// Required on the workflow runner, not probed or executed during planning.
@@ -47,6 +48,7 @@ pub fn build_agent_source_plan_with_modules(
     agents: &[AgentModuleDefinition],
 ) -> Result<AgentSourcePlan, RenderPlanError> {
     let m2 = build_render_plan_with_agents(config, crate::builtin_modules(), agents)?;
+    let failure_inventory = super::agent_failure::inventory(config, agents)?;
     validate_agent_config(config)?;
     preflight_agent_ci(config, repository)?;
     let mut manifests: BTreeMap<_, _> = m2
@@ -63,6 +65,7 @@ pub fn build_agent_source_plan_with_modules(
         actionlint_minimum,
         modules: Vec::new(),
         outputs: Vec::new(),
+        failure_inventory: failure_inventory.clone(),
         ownership: Vec::new(),
         runtime_tools: Vec::new(),
     };
@@ -103,11 +106,17 @@ pub fn build_agent_source_plan_with_modules(
                 let workflow = module.ownership.iter().any(|entry| {
                     entry.path == asset.output_path && entry.kind == AgentPathKind::WorkflowSource
                 });
-                let contents = if workflow {
+                let mut contents = if workflow {
                     (module.render_workflow)(config, repository, asset.contents)?
                 } else {
                     (module.render_helper)(config, asset.output_path, asset.contents)
                 };
+                if let Some(entry) = failure_inventory
+                    .iter()
+                    .find(|entry| entry.source_path == asset.output_path)
+                {
+                    contents = super::agent_failure::source(&contents, entry)?;
+                }
                 plan.outputs.push(AgentSourceOutput {
                     module: module.module,
                     path: asset.output_path,

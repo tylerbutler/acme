@@ -137,7 +137,10 @@ fn prepare_release(config_path: &Path, check: bool) -> Result<(), String> {
 }
 
 fn sync(config_path: &Path, compiled_inputs: Option<&Path>, check: bool) -> Result<(), String> {
-    let config = FactoryConfig::load(config_path).map_err(|error| error.to_string())?;
+    let upgrade =
+        acme::upgrades::ConfigUpgrade::load(config_path).map_err(|error| error.to_string())?;
+    print!("{upgrade}");
+    let config = upgrade.apply(check).map_err(|error| error.to_string())?;
     let root =
         env::current_dir().map_err(|error| format!("failed to get current directory: {error}"))?;
     let report =
