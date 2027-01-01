@@ -109,9 +109,9 @@ fn raw_hash(bytes: &[u8]) -> String {
 
 fn hash(bytes: &[u8]) -> Result<String, SyncError> {
     let text = std::str::from_utf8(bytes).map_err(error)?;
-    if text.contains("\r\n") {
+    if text.contains('\r') {
         return Err(error(
-            "LF line endings required for Trellis workflows; set `text eol=lf` for these paths in .gitattributes and convert existing CRLF files",
+            "LF line endings required for Trellis workflows; set `text eol=lf` for these paths in .gitattributes and convert existing carriage returns",
         ));
     }
     let mut normalized = String::new();
@@ -255,9 +255,17 @@ pub(super) fn verify(root: &Path, definitions: &[ToolDefinition]) -> Result<(), 
     Ok(())
 }
 
-fn validate_selection(config: &FactoryConfig, root: &Path) -> Result<(), SyncError> {
-    let bytes =
-        read_regular(&root.join("gleam.toml"))?.ok_or_else(|| error("missing gleam.toml"))?;
+fn validate_selection(
+    config: &FactoryConfig,
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeSet<String>, SyncError> {
+    let bytes = match settings.get("gleam.toml") {
+        Some(bytes) => bytes.clone(),
+        None => {
+            read_regular(&root.join("gleam.toml"))?.ok_or_else(|| error("missing gleam.toml"))?
+        }
+    };
     let gleam: toml::Value =
         toml::from_str(std::str::from_utf8(&bytes).map_err(error)?).map_err(error)?;
     let workflows = gleam
@@ -274,6 +282,42 @@ fn validate_selection(config: &FactoryConfig, root: &Path) -> Result<(), SyncErr
         return Err(error(
             "gleam.toml does not select each enabled module's workflows",
         ));
+    }
+    Ok([
+        (PATHS[0], has("pr")),
+        (PATHS[1], has("prepare") || has("release")),
+        (PATHS[2], has("publish") || has("release")),
+    ]
+    .into_iter()
+    .filter_map(|(path, selected)| selected.then_some(path.to_owned()))
+    .collect())
+}
+
+fn protect_generator_targets(root: &Path, files: &Files) -> Result<(), SyncError> {
+    for (path, bytes) in files {
+        let Some(bytes) = bytes else { continue };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if root.join(path).metadata().map_err(error)?.nlink() > 1 {
+                return Err(error(format!("hard-linked Trellis workflow: {path}")));
+            }
+        }
+        let mut actions = BTreeMap::new();
+        for line in std::str::from_utf8(bytes).map_err(error)?.lines() {
+            let Some((prefix, reference)) = line.split_once("uses: ") else {
+                continue;
+            };
+            if !matches!(prefix.trim(), "" | "-") {
+                continue;
+            }
+            let Some((action, pin)) = reference.split_once('@') else {
+                continue;
+            };
+            if actions.insert(action, pin).is_some_and(|old| old != pin) {
+                return Err(error(format!("divergent action pins in {path}: {action}")));
+            }
+        }
     }
     Ok(())
 }
@@ -367,9 +411,10 @@ impl Generation {
     pub(crate) fn prepare(
         config: &FactoryConfig,
         root: &Path,
+        settings: &BTreeMap<String, Vec<u8>>,
         tools: &impl ExternalToolRunner,
     ) -> Result<Self, SyncError> {
-        validate_selection(config, root)?;
+        let selected = validate_selection(config, root, settings)?;
         let definitions = definitions(config);
         let before = read_regular(&root.join(RECORD))?;
         let previous = before
@@ -378,6 +423,7 @@ impl Generation {
             .transpose()?
             .flatten();
         let files = capture(root)?;
+        protect_generator_targets(root, &files)?;
         let repository = tools
             .run(root, "git", &["rev-parse", "--show-toplevel"])
             .map_err(error)?;
@@ -396,9 +442,15 @@ impl Generation {
             let Some(bytes) = bytes else { continue };
             let baseline = previous.as_ref().and_then(|record| record.baseline(path));
             let normalized = hash(bytes)?;
-            if baseline.is_some_and(|(_, old)| old == normalized || old == raw_hash(bytes))
-                || !required.contains(path)
-            {
+            if baseline.is_some_and(|(_, old)| old == normalized || old == raw_hash(bytes)) {
+                continue;
+            }
+            if baseline.is_some() && !selected.contains(path) {
+                return Err(error(format!(
+                    "possible manual edit to unselected workflow: {path}"
+                )));
+            }
+            if !required.contains(path) {
                 continue;
             }
             if let Some((version, _)) = baseline {

@@ -925,6 +925,64 @@ fn unedited_workflows_no_longer_selected_are_deleted_and_listed() {
 }
 
 #[test]
+fn omitted_unselected_workflow_is_not_accepted_as_validated() {
+    struct IgnoredUnselected(Generator);
+    impl ExternalToolRunner for IgnoredUnselected {
+        fn run(
+            &self,
+            root: &Path,
+            executable: &str,
+            arguments: &[&str],
+        ) -> Result<Vec<u8>, String> {
+            self.0.run(root, executable, arguments)
+        }
+
+        fn run_output(
+            &self,
+            root: &Path,
+            executable: &str,
+            arguments: &[&str],
+        ) -> Result<ToolOutput, String> {
+            let mut output = self.0.run_output(root, executable, arguments)?;
+            if arguments.last() == Some(&"--check") {
+                let stdout = String::from_utf8(output.stdout).unwrap();
+                output.stdout = stdout
+                    .split_inclusive('\n')
+                    .filter(|line| !line.starts_with(PUBLISH))
+                    .collect::<String>()
+                    .into_bytes();
+                if output.stdout.is_empty() {
+                    output.code = Some(0);
+                }
+            }
+            Ok(output)
+        }
+    }
+
+    let project = Project::new();
+    Generator::seed(&project, VERSION);
+    project
+        .sync_with(&both(), false, &Generator::default())
+        .unwrap();
+    project.write(PUBLISH, "name: edited without generated marker\n");
+    project.write(
+        "gleam.toml",
+        "name = 'demo'\nversion = '1.0.0'\n[tools.trellis.ci]\nworkflows = ['pr', 'prepare']\n",
+    );
+    let record = fs::read(project.0.join(RECORD)).unwrap();
+    let managed = fs::read(project.0.join("factory/managed-files.json")).unwrap();
+    let error = project
+        .sync_with(INTENT, false, &IgnoredUnselected(Generator::default()))
+        .unwrap_err();
+    assert!(error.contains(PUBLISH), "{error}");
+    assert_eq!(fs::read(project.0.join(RECORD)).unwrap(), record);
+    assert_eq!(
+        fs::read(project.0.join("factory/managed-files.json")).unwrap(),
+        managed
+    );
+}
+
+#[test]
 fn failed_generation_and_partial_generation_leave_a_recoverable_pending_record() {
     for first in [false, true] {
         for failure in ["postflight", "generate"] {
@@ -1055,6 +1113,87 @@ fn legacy_raw_hashes_remain_valid_until_sync_normalizes_them() {
     assert!(project.check(&both()).unwrap().is_clean());
     project.sync(&both()).unwrap();
     assert!(project.check(&both()).unwrap().is_clean());
+}
+
+#[test]
+fn carriage_returns_cannot_hide_workflow_changes() {
+    for ending in ["\r", "\r\n"] {
+        let project = Project::new();
+        project.sync(&both()).unwrap();
+        project.write(PR, &format!("name: Trellis PR{ending}"));
+        let error = project.check(&both()).unwrap_err();
+        assert!(error.contains("LF line endings"), "{error}");
+        let report =
+            run_doctor_with_compiled_inputs(&config(&both()), &project.0, &Secrets(&[]), None);
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| { check.id == "local.trellis.external-files" && !check.passed })
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn hard_linked_workflows_stop_before_writes() {
+    let project = Project::new();
+    Generator::seed(&project, VERSION);
+    let other = project.0.join("other.yml");
+    fs::hard_link(project.0.join(PR), &other).unwrap();
+    let before = fs::read(&other).unwrap();
+    let error = project.sync_with(&both(), false, &NoTools).unwrap_err();
+    assert!(error.contains("hard-linked"), "{error}");
+    assert_eq!(fs::read(other).unwrap(), before);
+    assert!(!project.0.join(RECORD).exists());
+    assert!(!project.0.join("factory/managed-files.json").exists());
+}
+
+#[test]
+fn divergent_action_pins_stop_before_writes() {
+    let project = Project::new();
+    Generator::seed(&project, VERSION);
+    let text = fs::read_to_string(project.0.join(PUBLISH)).unwrap();
+    project.write(PUBLISH, &(text + "  - uses: actions/checkout@other # v2\n"));
+    let error = project.sync_with(&both(), false, &NoTools).unwrap_err();
+    assert!(error.contains("divergent action pins"), "{error}");
+    assert!(!project.0.join(RECORD).exists());
+    assert!(!project.0.join("factory/managed-files.json").exists());
+}
+
+#[test]
+fn planned_trellis_selection_is_checked_before_writes() {
+    let project = Project::new();
+    let modules = format!(
+        "{}\n[[acme.settings]]\nfile = 'gleam.toml'\nkey = 'tools.trellis.ci.workflows'\nmode = 'managed'\nvalue = ['pr']\n",
+        both()
+    );
+    let before = fs::read(project.0.join("gleam.toml")).unwrap();
+    let error = project.sync_with(&modules, false, &NoTools).unwrap_err();
+    assert!(error.contains("does not select"), "{error}");
+    assert_eq!(fs::read(project.0.join("gleam.toml")).unwrap(), before);
+    assert!(!project.0.join(RECORD).exists());
+    assert!(!project.0.join("factory/managed-files.json").exists());
+}
+
+#[test]
+fn verify_mismatch_does_not_prevent_trellis_generation() {
+    let project = Project::new();
+    for path in [PR, PREPARE, PUBLISH] {
+        fs::remove_file(project.0.join(path)).unwrap();
+    }
+    project.write("other.toml", "enabled = true\n");
+    let modules = format!(
+        "{}\n[[acme.settings]]\nfile = 'other.toml'\nkey = 'enabled'\nmode = 'verify'\nvalue = false\n",
+        both()
+    );
+    let error = project
+        .sync_with(&modules, false, &Generator::default())
+        .unwrap_err();
+    assert!(error.contains("verify mismatch"), "{error}");
+    assert!(project.0.join(PR).is_file());
+    assert_eq!(project.json(RECORD).get("pending"), None);
+    assert!(project.0.join("factory/managed-files.json").is_file());
 }
 
 #[cfg(unix)]

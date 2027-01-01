@@ -955,14 +955,21 @@ disabled modules and the retired `trellis-release.yml`. It stops before writes
 for manual edits, except updated action pins and `TRELLIS_VERSION`.
 Trellis preserves action pins and can replace or remove `TRELLIS_VERSION`;
 a value newer than the required Trellis prevents generation.
+Sync rejects divergent pins for the same action within a workflow because
+Trellis would replace them with the first pin. On Unix, sync also rejects
+hard-linked workflows before Trellis can modify another file.
 Move other edits into `[tools.trellis.ci]`, or run the printed generation
 command and review the diff before rerunning sync.
 
 Sync does not roll back failed updates. A pending mark in
 `factory/external-files.json` makes `sync --check` and `doctor` fail until sync
 completes. Fix the reported cause and rerun sync. If settings changed after a
-partial generation, sync may not distinguish that change from a manual edit;
-use its printed generation command, review the diff, and rerun.
+partial generation, sync may not distinguish that change from a manual edit.
+An interrupted workflow write or a failure before the managed record is updated
+can also prevent an automatic retry. Review the affected files and records before
+recovery; do not assume that rerunning sync will complete the update.
+Legacy raw-hash records can also prevent a simultaneous action-pin and settings
+change from being accepted.
 Check mode and doctor run no tools and write nothing. Their hashes ignore
 action versions and `TRELLIS_VERSION`; review those pins in the PR diff.
 

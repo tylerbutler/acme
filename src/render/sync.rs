@@ -169,17 +169,19 @@ pub(super) fn sync_repository_with_modules(
         && config.modules.toolchain.enabled()
         && !crate::trellis::definitions(config).is_empty()
     {
+        let planned_settings = settings.after.clone();
         let prepared = prepare_sync(&root, false, changes, plan, &inventory, settings)?;
-        if prepared.report.verify_mismatch {
-            return Err(SyncError(prepared.report.to_string()));
-        }
-        let generation = crate::trellis::Generation::prepare(config, &root, tools)?;
+        let generation =
+            crate::trellis::Generation::prepare(config, &root, &planned_settings, tools)?;
         if prepared.report.is_clean() && generation.is_clean() {
             return Ok(prepared.report);
         }
         generation.save_pending(&root)?;
-        let mut report = prepared.apply(&root)?;
+        let mut report = prepared.apply_outputs(&root)?;
         generation.finish(&root, tools, &mut report)?;
+        if report.verify_mismatch {
+            return Err(SyncError(report.to_string()));
+        }
         return Ok(report);
     }
     if let Some(record) = crate::external::prepare(config, &root, check, tools, &settings.after)
@@ -394,6 +396,14 @@ struct PreparedSync {
 
 impl PreparedSync {
     fn apply(self, root: &Path) -> Result<SyncReport, SyncError> {
+        let report = self.apply_outputs(root)?;
+        if report.verify_mismatch {
+            return Err(SyncError(report.to_string()));
+        }
+        Ok(report)
+    }
+
+    fn apply_outputs(self, root: &Path) -> Result<SyncReport, SyncError> {
         apply_changes(
             root,
             &self.changes,
@@ -402,9 +412,6 @@ impl PreparedSync {
                 .metadata_changed
                 .then_some(self.new_bytes.as_slice()),
         )?;
-        if self.report.verify_mismatch {
-            return Err(SyncError(self.report.to_string()));
-        }
         Ok(self.report)
     }
 }
