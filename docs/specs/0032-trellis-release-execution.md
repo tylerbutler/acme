@@ -78,18 +78,23 @@ workflows. The person reviews both in the diff. Sync:
 
 1. Checks that `[tools.trellis.ci]` in `gleam.toml` selects the workflows of each enabled
    module.
-2. Checks for manual edits, as described below.
-3. Stops here if the pin and the record are current and the Trellis check passes.
-4. Saves the checked files' hashes in `factory/external-files.json` and marks the record as
-   pending.
+2. Runs `trellis ci generate --check` with the required version, even if every workflow
+   matches its recorded hash. A tool error stops sync before any write.
+3. Checks for manual edits, as described below, using the result from step 2.
+4. Finishes without writes only if the Trellis pin and record are current, the check in
+   step 2 passes, and no other sync changes are needed. Otherwise, saves the checked files'
+   hashes in `factory/external-files.json` and marks the record as pending.
 5. Makes the other sync changes, including the pin, and writes `factory/managed-files.json`
    last.
-6. Runs `trellis ci generate --check` with the required version. If that fails, it runs
-   `trellis ci generate`, without `--force`, and then the check again.
+6. Runs `trellis ci generate --check` with the required version again. Only exit code 1 leads
+   to `trellis ci generate`, without `--force`, and then the check again. Any other failure
+   stops sync and reports the tool's error.
 7. Records the version and hashes, clears the pending mark, and lists each workflow that
    changed or was deleted.
 
-Steps 1 and 2, and every other sync conflict check, finish before any write.
+A clean Trellis state does not skip other planned sync changes.
+
+Steps 1 to 3, and every other sync conflict check, finish before any write.
 
 **Trellis version.** Sync runs Trellis through `mise exec` with an exact
 `github:tylerbutler/trellis` version, whatever the project or global mise config selects.
@@ -111,11 +116,13 @@ Sync checks each file separately:
 | --- | --- |
 | Missing | Continue. This is not an edit. |
 | Matches its recorded hash | Continue |
-| Differs from the record, or has no record | Run `trellis ci generate --check` with the required version, then with the recorded version if there is one. Continue if either run does not list the file. Otherwise, stop and name the file. |
+| Differs from the record, or has no record | Use the required-version check from step 2, then run the check with the recorded version if needed and there is one. Continue if either run does not list the file. Otherwise, stop and name the file. |
 
-Only exit code 1 from the check means that files differ. For any other failure, such as a
-failed download or an invalid setting, sync stops before any write and reports the tool's
-error, not an edit.
+Only exit code 1 from Trellis's check means that files differ. A mise failure, such as a
+failed download, is a tool error, not workflow drift. Any other Trellis failure, such as an
+invalid setting, is also a tool error. These errors stop sync and report the tool's error,
+not an edit. Errors in step 2 or the recorded-version check stop sync before any write.
+Errors after writes leave the pending record; see **Failures**.
 
 If `gleam.toml` no longer selects a workflow, Trellis deletes its file. Sync permits this only
 if the file passes the check above.
@@ -158,7 +165,10 @@ the pin and the workflows are current. Otherwise, it fails and prints the comman
 10. An updated action pin and a settings change in the same sync do not stop it.
 11. An edit to a workflow of a disabled module, or to one that `gleam.toml` no longer selects,
     stops sync before any write.
-12. A failed download or an invalid setting is not reported as a manual edit.
+12. A failed download or an invalid setting is not reported as a manual edit. A preflight
+    failure stops sync before any write, even when every workflow matches its recorded hash.
+13. With the Trellis pin, record and workflows current, sync still repairs a missing managed
+    output or an outdated managed setting. A second sync is clean.
 
 ## Non-goals
 
