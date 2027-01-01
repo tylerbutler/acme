@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - name: Check changelog entry
         id: changie-check
-        uses: tylerbutler/actions/changie-check@a083de136dd121b00464e64e0ae745ed87ae9289 # ratchet:tylerbutler/actions/changie-check@main
+        uses: tylerbutler/actions/changie-check@cd0fefbe5263113bd48d29d830fc57248ad02cf4 # ratchet:tylerbutler/actions/changie-check@main
         with:
           changie-version: v1.27.0
           base-sha: ${{ github.event.pull_request.base.sha }}

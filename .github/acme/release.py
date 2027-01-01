@@ -26,8 +26,10 @@ DIST_WORKFLOW = ".github/workflows/release.yml"
 HANDOFF_WORKFLOW = ".github/workflows/acme-release.yml"
 ZIGBUILD_JOB = "./acme-release-build"
 ZIGBUILD_WORKFLOW = ".github/workflows/acme-release-build.yml"
+HOMEBREW_JOB = "./acme-publish-homebrew"
+HOMEBREW_WORKFLOW = ".github/workflows/acme-publish-homebrew.yml"
 INTEGRATION_JOBS = ("release", "acme-release", "acme-release-check", "acme-release-build",
-                    "acme-release-status")
+                    "acme-release-status", "acme-publish-homebrew")
 CUSTOM_JOB_SETTINGS = ("plan-jobs", "global-artifacts-jobs", "host-jobs", "publish-jobs",
                        "post-announce-jobs")
 # These are the Rust defaults, which native cargo-dist builds also use.
@@ -253,9 +255,27 @@ def active_settings(document):
             "acme.modules.release accepts only enabled, implementation and cargo_dist")
     if "cargo_dist" in release:
         options = release["cargo_dist"]
-        require(isinstance(options, dict) and set(options) == {"macos_builder"}
-                and options["macos_builder"] in ("cargo-dist", "zigbuild"),
-                "acme.modules.release.cargo_dist requires only macos_builder = cargo-dist or zigbuild")
+        require(isinstance(options, dict)
+                and set(options) <= {"macos_builder", "homebrew_publisher",
+                                     "app_id_secret", "app_private_key_secret"}
+                and any(key in options for key in ("macos_builder", "homebrew_publisher")),
+                "acme.modules.release.cargo_dist requires macos_builder or homebrew_publisher "
+                "and accepts only their App secret-name settings")
+        if "macos_builder" in options:
+            require(options["macos_builder"] in ("cargo-dist", "zigbuild"),
+                    "macos_builder requires cargo-dist or zigbuild")
+        if "homebrew_publisher" in options:
+            require(options["homebrew_publisher"] in ("cargo-dist", "github-app"),
+                    "homebrew_publisher requires cargo-dist or github-app")
+        if options.get("homebrew_publisher") == "github-app":
+            for key in ("app_id_secret", "app_private_key_secret"):
+                value = options.get(key)
+                require(isinstance(value, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", value)
+                        and not value.startswith("GITHUB_"),
+                        f"github-app requires {key} to be a valid secret name, not a value")
+        else:
+            require(not any(key in options for key in ("app_id_secret", "app_private_key_secret")),
+                    "Homebrew App secret names require homebrew_publisher = github-app")
     return config, "release", release
 
 
@@ -267,12 +287,15 @@ def repository_name(config):
     return f"{owner}/{name}" if owner and name else repository.get("full_name")
 
 
-def custom_job_names(dist, key):
+def custom_job_names(dist, key, homebrew_app=False):
     jobs = dist.get(key, [])
     require(isinstance(jobs, list) and all(isinstance(job, str) for job in jobs),
             f"{key} must be an array of strings")
     names = [job[2:] for job in jobs if job.startswith("./")]
-    require(all(re.fullmatch(r"[A-Za-z0-9_-]+", name) and name not in INTEGRATION_JOBS for name in names),
+    require(all(re.fullmatch(r"[A-Za-z0-9_-]+", name)
+                and (name not in INTEGRATION_JOBS
+                     or homebrew_app and key == "publish-jobs" and name == "acme-publish-homebrew")
+                for name in names),
             f"{key} custom jobs must be ./NAME and must not name an integration workflow")
     return names
 
@@ -350,15 +373,22 @@ def project_dist(read, exists):
     installers, publishers = dist.get("installers", []), dist.get("publish-jobs", [])
     require(isinstance(installers, list) and isinstance(publishers, list),
             f"{source}: installers and publish-jobs must be arrays")
-    tap = "homebrew" in publishers
+    homebrew_app = HOMEBREW_JOB in publishers
+    if homebrew_app:
+        require(not library and publishers.count(HOMEBREW_JOB) == 1 and "homebrew" not in publishers,
+                "github-app Homebrew publication requires a binary release, exactly one "
+                "./acme-publish-homebrew job and no built-in homebrew job")
+        require(read(HOMEBREW_WORKFLOW).strip(),
+                f"{HOMEBREW_WORKFLOW} must be a nonempty regular file")
+    tap = "homebrew" in publishers or homebrew_app
     require(set(installers) <= {"shell", "powershell", "homebrew"}
             and not any(item in publishers for item in ("npm", "crates-io")),
             f"{source}: this integration supports shell, PowerShell and Homebrew, not registry publishers")
     if tap:
         require("homebrew" in installers
-                and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", dist.get("tap", "")),
-                f"{source}: Homebrew requires installers and publish-jobs containing homebrew "
-                "and tap = \"OWNER/REPO\"; provide HOMEBREW_TAP_TOKEN separately")
+                and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", dist.get("tap", ""))
+                and all(part not in (".", "..") for part in dist["tap"].split("/")),
+                f"{source}: Homebrew requires its installer, a publisher and tap = \"OWNER/REPO\"")
     actions = {"actions/checkout", "actions/upload-artifact", "actions/download-artifact"}
     if dist.get("cache-builds", True):
         actions.add("swatinem/rust-cache")
@@ -372,11 +402,13 @@ def project_dist(read, exists):
             f"({', '.join(sorted(actions))}), then {REGENERATE}")
     return {"source": source, "settings": dist, "package": package,
             "targets": targets, "tap_selected": tap, "library": library, "publisher": publisher,
-            "zigbuild": zigbuild,
+            "zigbuild": zigbuild, "homebrew_app": homebrew_app,
             "custom_jobs": [] if library else [
                 f".github/workflows/{name}.yml"
-                for key in CUSTOM_JOB_SETTINGS for name in custom_job_names(dist, key)],
-            "custom_publish_jobs": [] if library else custom_job_names(dist, "publish-jobs")}
+                for key in CUSTOM_JOB_SETTINGS for name in custom_job_names(dist, key, homebrew_app)],
+            "custom_publish_jobs": [] if library else [
+                name for name in custom_job_names(dist, "publish-jobs", homebrew_app)
+                if name != "acme-publish-homebrew"]}
 
 
 def release_tag(dist):
@@ -724,6 +756,9 @@ def validate(api, root, repository, pr_number, config_path, run_id, historical=F
     require(repository_name(authored) == repository and merged_label == label,
             "merged release provider differs from current selection")
     dist = revision_dist(root, revision)
+    require(dist["homebrew_app"]
+            == (release.get("cargo_dist", {}).get("homebrew_publisher") == "github-app"),
+            "Homebrew publisher selection must match the ./acme-publish-homebrew job")
     verify_external(root, revision)
     inputs = release_inputs(root, revision, dist)
     version = dist["package"].get("version")
@@ -1140,7 +1175,10 @@ def observe(api, root, repository, run_id):
         result["build"] = job_outcome(jobs, lambda name: name.startswith("build-local-artifacts")
                                       or name == "build-global-artifacts")
         if dist["tap_selected"]:
-            result["tap_publication"] = job_outcome(jobs, lambda name: name == "publish-homebrew-formula")
+            tap_job = "custom-acme-publish-homebrew" if dist["homebrew_app"] else "publish-homebrew-formula"
+            result["tap_publication"] = job_outcome(
+                jobs, lambda name: name == tap_job
+                or dist["homebrew_app"] and name.startswith(tap_job + " / "))
             result["tap_scope"] = "authenticated cargo-dist job conclusion; tap installation is unverified"
         if dist["custom_publish_jobs"]:
             result["custom_publish_jobs"] = {
@@ -1249,9 +1287,8 @@ def plan_artifact(plan, target):
     return artifact
 
 
-def build_matrix(plan, mode):
+def build_matrix(plan):
     """Split the cargo-dist build matrix into native jobs and macOS zigbuild targets."""
-    require(mode in ("release", "check"), "mode must be release or check")
     include = plan.get("ci", {}).get("github", {}).get("artifacts_matrix", {}).get("include", [])
     require(isinstance(include, list), "plan artifacts_matrix.include must be a list")
     native, macos = [], []
@@ -1263,12 +1300,12 @@ def build_matrix(plan, mode):
             require(len(targets) == 1, "a macOS build entry must hold exactly one target")
             plan_artifact(plan, targets[0])
             macos.append(targets[0])
-        elif mode == "release":
+        else:
             native.append(entry)
     tag = plan.get("announcement_tag")
-    require(mode == "check" or isinstance(tag, str) and re.fullmatch(r"[A-Za-z0-9_./-]+", tag),
-            "release plan must name a safe announcement tag")
-    return {"native": {"include": native}, "macos": sorted(macos), "tag": tag or ""}
+    require(isinstance(tag, str) and re.fullmatch(r"[A-Za-z0-9_./-]+", tag),
+            "plan must name a safe announcement tag")
+    return {"native": {"include": native}, "macos": sorted(macos), "tag": tag}
 
 
 def minimum_macos(data):
@@ -1347,7 +1384,6 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     matrix = commands.add_parser("build-matrix")
     matrix.add_argument("--plan", required=True)
-    matrix.add_argument("--mode", required=True, choices=("release", "check"))
     package = commands.add_parser("package-zigbuild")
     for option in ("--plan", "--target", "--binaries", "--output"):
         package.add_argument(option, required=True)
@@ -1374,7 +1410,7 @@ def main(argv=None):
                 path.write_bytes(json_bytes(value))
 
         if args.command == "build-matrix":
-            split = build_matrix(json.loads(Path(args.plan).read_text()), args.mode)
+            split = build_matrix(json.loads(Path(args.plan).read_text()))
             for key, value in split.items():
                 print(f"{key}={value if isinstance(value, str) else json.dumps(value)}")
             return 0

@@ -1,6 +1,6 @@
 {
   "format_version": 2,
-  "acme_version": "0.18.0-dev.g5920fed",
+  "acme_version": "0.18.0-dev.g8d493a0",
   "entries": [
     {
       "module": "issue-forms",
@@ -20,7 +20,7 @@
     {
       "module": "issue-forms",
       "path": ".github/ISSUE_TEMPLATE/spec-request.yml",
-      "sha256": "f27be253944ae1ee5db143e0f6a28d547df64a4081eb96f1765863dd88bba5cb"
+      "sha256": "844fffcf455a127cdd9928fb0a1e48522a999c8be1245c524701a285725b47f0"
     },
     {
       "module": "issue-forms",
@@ -45,7 +45,7 @@
     {
       "module": "issue-management",
       "path": ".github/acme/issue_management/github.py",
-      "sha256": "ffdd44b4d0126cecc3a3df71741100d6ae7e52caf04ff93ebc8d4f3ab54ed77f"
+      "sha256": "d25f9a606ddc9a97dd853aeb597be3ad36bec664e0423f6f0c728e0946cc1115"
     },
     {
       "module": "issue-management",
@@ -55,7 +55,7 @@
     {
       "module": "issue-management",
       "path": ".github/acme/issue_management/reasoning.py",
-      "sha256": "d0f418127df14351eaacf502a612c0cf1bc5965a42c3f17109e5a58e9b618430"
+      "sha256": "58aca7790b79645166d0da59f29702134cd57676a11795dbe128c475c2a42feb"
     },
     {
       "module": "issue-management",
@@ -73,14 +73,19 @@
       "sha256": "8c4e1f637d80cd84e12e442ee5201cef4a1414e362e1ccf40533fb4e989dcb00"
     },
     {
+      "module": "release_intent",
+      "path": ".github/acme/link-changelog-prs.py",
+      "sha256": "b740f9483d54f0491af4143ba3236be828bdc30656396bf61f35506a881938a6"
+    },
+    {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
-      "sha256": "70639532a3c3a947b682962b385a9eb69cb1ac134e91412f7ce92722d7c024b6"
+      "sha256": "39eeacfb7ef211d16a2010cfa6ca058c2d967ac0ad0817ff6a945d6fbdb8bc25"
     },
     {
       "module": "spec-issues",
       "path": ".github/acme/spec-issues.py",
-      "sha256": "69b8b9329de0e2f223dc4ea51aa29917535e5cf4761024f69a00b533a8823c41"
+      "sha256": "bcb7b8676ad77187b9e9cf6981cb98103e75f62e2a1b4bf7e21e20652e2a049a"
     },
     {
       "module": "ci",
@@ -100,12 +105,12 @@
     {
       "module": "github-release-execution",
       "path": ".github/workflows/acme-release-build.yml",
-      "sha256": "8bacb5a047fab0bb76647ebe39db885c4570bbc17c6651f3d84e1421abbf6886"
+      "sha256": "854bbddef6a0d2760261e307ee714a210a826317ff779b68a5a0968818581e0d"
     },
     {
       "module": "github-release-execution",
       "path": ".github/workflows/acme-release-check.yml",
-      "sha256": "09249a2b2f5a83d4e73825a51a8c84ce638ed520c22db03798b6a5350ec6fc4e"
+      "sha256": "0dbab91625ae56566943f86368ed5f2f88acca2f0676173859571d9c6e668c54"
     },
     {
       "module": "github-release-execution",
@@ -120,27 +125,27 @@
     {
       "module": "spec-issues",
       "path": ".github/workflows/acme-spec-issues.yml",
-      "sha256": "8dc11fb1ed16d637ad59bd7317ea668cc7773351a17e58f7eb368bfbd6f6c7e5"
+      "sha256": "3d3cdc80886f2f907900b37cbc5c2d75cfa7baf28251b38be74a73f5b47c6407"
     },
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.lock.yml",
-      "sha256": "c394635987e36a669d4a3731648094989fbc415b02bde5e041953786c68f3410"
+      "sha256": "34cdceab00af4796e1b45c764266ea558759db933cc8679da6ce5e285f618488"
     },
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.md",
-      "sha256": "b55d000e11bd45ce6d99a4f6d59e9f929596027e647adb01167ac30a57edd941"
+      "sha256": "d673be0123f7af408fd6f2a3c23af5639b136ac238f7479e74fd8a3450049c36"
     },
     {
       "module": "release_intent",
       "path": ".github/workflows/changelog-check.yml",
-      "sha256": "0d9e998d105c09d56a5d7e2027704fffe889c2f6f96395bb3e8171670a3bebf5"
+      "sha256": "10e6a7a8edd199ee14b4379f35f481781d78ae758bd08bbd3ca97c0c676fe847"
     },
     {
       "module": "ci",
       "path": ".github/workflows/ci.yml",
-      "sha256": "7558c7edd4b2c25e1af714ef8a75a0621ee95b0894ba48f193ae4fddcf28c59e"
+      "sha256": "df579d835ed68c4a34b428a8ad9219d6aa5de1ad28275a740249824a9aeb5225"
     },
     {
       "module": "intake",
@@ -155,22 +160,22 @@
     {
       "module": "issue-management",
       "path": ".github/workflows/issue-management.lock.yml",
-      "sha256": "3a6f0fb7ff7267d86352b51403a07644d5a201eed45749f56152b1e2c9ae47ea"
+      "sha256": "7e8bb0c2aef1c878d534862b1b3dedcbb18629d1e5d67527abf46a7cfdecad2b"
     },
     {
       "module": "issue-management",
       "path": ".github/workflows/issue-management.md",
-      "sha256": "869ff27b44fed18e741d703cd6d6c42d974588981cc2e441191a85053a980736"
+      "sha256": "daf2bb0645fc0f1778c1313d6bf4b3e2ac83b91756a787fc416f7b528e55e10d"
     },
     {
       "module": "release_intent",
       "path": ".github/workflows/release-intent.yml",
-      "sha256": "412f2dc8b04c835c6535f5caf19178c2b748dcac884e4a9c896662e9a198c292"
+      "sha256": "5386f4f8bc8bd59aedf954f84ecb30e4ea18c8d8b9ec9e2c6ffad9750c87be6e"
     },
     {
       "module": "build_cloud",
       "path": "scripts/check-build-approval.py",
-      "sha256": "c54bb283b87452df342871d91bb1db1b6a15c8feeb6b339df1013351f5163f13"
+      "sha256": "d33063a38b5d8f04ab452df2a51e61b8c6b58156f6995920589b909078a60537"
     }
   ],
   "settings": [
@@ -218,6 +223,16 @@
     },
     {
       "owner": "toolchain",
+      "setting": "actionlint",
+      "path": "mise.toml",
+      "key": [
+        "tools",
+        "actionlint"
+      ],
+      "last_value": "1.7.12"
+    },
+    {
+      "owner": "toolchain",
       "setting": "cargo-dist",
       "path": "mise.toml",
       "key": [
@@ -248,13 +263,23 @@
     },
     {
       "owner": "toolchain",
+      "setting": "gh-aw",
+      "path": "mise.toml",
+      "key": [
+        "tools",
+        "github:github/gh-aw"
+      ],
+      "last_value": "1.4.8"
+    },
+    {
+      "owner": "toolchain",
       "setting": "github:tylerbutler/acme",
       "path": "mise.toml",
       "key": [
         "tools",
         "github:tylerbutler/acme"
       ],
-      "last_value": "0.18.0-dev.g5920fed"
+      "last_value": "0.18.0-dev.g8d493a0"
     },
     {
       "owner": "toolchain",
