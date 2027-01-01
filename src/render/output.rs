@@ -713,6 +713,17 @@ fn output_substitutions(
         TemplateInputs::SpecIssues { repository } => {
             Ok(vec![("SPEC_REPOSITORY", repository.clone())])
         }
+        TemplateInputs::NextBuild {
+            repository,
+            max_active_builds,
+            builder_model,
+            assignment_token_secret,
+        } => next_build_substitutions(
+            repository,
+            *max_active_builds,
+            builder_model,
+            assignment_token_secret,
+        ),
         TemplateInputs::AgentFailure {
             repository,
             inventory,
@@ -766,6 +777,29 @@ fn output_substitutions(
             preparation_config_path,
         ),
     }
+}
+
+fn next_build_substitutions(
+    repository: &str,
+    max_active_builds: u32,
+    builder_model: &str,
+    assignment_token_secret: &str,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    Ok(vec![
+        ("SPEC_REPOSITORY", repository.to_owned()),
+        (
+            "NEXT_BUILD_MAX_ACTIVE_BUILDS",
+            max_active_builds.to_string(),
+        ),
+        (
+            "NEXT_BUILD_BUILDER_MODEL",
+            serde_json::to_string(builder_model).map_err(|error| RenderError(error.to_string()))?,
+        ),
+        (
+            "NEXT_BUILD_ASSIGNMENT_SECRET",
+            assignment_token_secret.to_owned(),
+        ),
+    ])
 }
 
 fn release_build_substitutions(

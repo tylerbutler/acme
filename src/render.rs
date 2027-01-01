@@ -273,6 +273,12 @@ pub enum TemplateInputs {
     SpecIssues {
         repository: String,
     },
+    NextBuild {
+        repository: String,
+        max_active_builds: u32,
+        builder_model: String,
+        assignment_token_secret: String,
+    },
     AgentFailure {
         repository: String,
         inventory: Vec<agent_failure::WatchedWorkflow>,
@@ -873,6 +879,11 @@ fn module_enabled(
             "enabled-spec-issues",
             config.modules.spec_issues.enabled(),
         ),
+        "next_build" => (
+            ConfigBinding::ModuleSection("modules.next_build"),
+            "enabled-next-build",
+            config.modules.next_build.enabled(),
+        ),
         "agent_failure" => (
             ConfigBinding::ModuleSection("modules.agent_failure"),
             "human-merge",
@@ -1043,6 +1054,25 @@ fn dependency_order(
     Ok(order)
 }
 
+fn next_build_template_inputs(config: &FactoryConfig) -> TemplateInputs {
+    let next_build = config
+        .modules
+        .next_build
+        .active()
+        .expect("selected next_build");
+    let build_cloud = config
+        .modules
+        .build_cloud
+        .active()
+        .expect("next_build requires build_cloud");
+    TemplateInputs::NextBuild {
+        repository: config.repository.clone(),
+        max_active_builds: next_build.max_active_builds,
+        builder_model: build_cloud.builder_model.as_str().to_owned(),
+        assignment_token_secret: build_cloud.assignment_token_secret.clone(),
+    }
+}
+
 fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     let modules = &config.modules;
     let release_label = modules
@@ -1062,6 +1092,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
         },
+        ".github/workflows/acme-next-build.yml" => next_build_template_inputs(config),
         ".github/workflows/issue-management.md" => TemplateInputs::IssueManagement {
             repository: config.repository.clone(),
             config: config
