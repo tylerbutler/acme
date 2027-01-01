@@ -70,6 +70,52 @@ CI cost or missing implementation are not exceptions. Runnable local-tool
 claims need tests. Reviewers still judge coverage, completeness and whether
 the live-only reason is true.
 
+## Upgrade a schema-2 config
+
+Run the newer Acme binary against the approved config without changing its pin
+first:
+
+```sh
+acme sync --check --config factory/factory.toml
+acme sync --config factory/factory.toml
+git diff
+```
+
+Schema 2 with an `acme.version` pin of 0.14.0 or later supports automatic config
+upgrades. Sync applies all bundled records needed for that pin, updates the
+version and validates the result before writing. It edits only the named
+config's `[acme]` namespace and preserves unrelated bytes. Invalid conversions,
+rename conflicts, unsupported pins, downgrades and unsafe paths fail without
+writes. Older schemas and pins need the manual migration below.
+
+Review the changes and copy each behavior notice into the PR description:
+the config diff cannot show those effects. If sync lists a missing required
+setting, it writes only the converted config and fails. Choose its value, add
+the setting and rerun sync. It does not suggest values or ask interactive
+questions. A second sync uses the new pin and does not repeat the conversion.
+
+After conversion, normal sync can still fail, for example on locally edited
+owned files or missing compiled agent inputs. The upgraded config stays in
+place. For agent workflows, compile and review fresh inputs, then resume:
+
+```sh
+acme compile --output /tmp/acme-upgraded-review
+acme sync --compiled-inputs /tmp/acme-upgraded-review
+acme sync --check --compiled-inputs /tmp/acme-upgraded-review
+```
+
+`sync --check` prints the same config upgrade report but writes nothing and
+fails while an upgrade is pending. It does not inspect generated files until
+the config is upgraded. Other commands never upgrade the config; use sync
+when their error directs you to it.
+
+Versions use SemVer precedence. Numbered trial versions such as
+`0.18.0-dev.42.g5920fed` sort after `0.18.0-dev.9.gabcdef0`. A dev pin also gets
+the records from the preceding stable release boundary, so an idempotent
+change does not run twice but a notice can repeat on a later dev upgrade.
+Legacy unnumbered pins such as `0.18.0-dev.g5920fed` sort above numbered builds
+of the same release. Set that pin by hand once; `just trial` already writes it.
+
 ## Manual migration from schema 1 to 2
 
 Schema 2 is a breaking input contract, not an automatic migration.

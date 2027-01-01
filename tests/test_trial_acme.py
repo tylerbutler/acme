@@ -17,7 +17,20 @@ SPEC.loader.exec_module(trial)
 
 class HelperTests(unittest.TestCase):
     def test_dev_version(self):
-        self.assertEqual(trial.dev_version("v0.18.0", "0328669"), "0.18.0-dev.g0328669")
+        self.assertEqual(trial.dev_version("v0.18.0", 42, "0328669"),
+                         "0.18.0-dev.42.g0328669")
+
+    def test_commit_count_uses_the_newest_stable_main_tag(self):
+        run = mock.Mock(side_effect=["v0.9.0\nv0.17.0\nv0.18.0-dev.gaaaaaaa", "42"])
+        with mock.patch.object(trial, "run", run):
+            self.assertEqual(trial.commits_since_release(Path.cwd(), {}), 42)
+        self.assertEqual(run.call_args.args,
+                         ("git", "rev-list", "--count", "v0.17.0..origin/main"))
+
+    def test_commit_count_requires_a_stable_tag(self):
+        with mock.patch.object(trial, "run", return_value="v0.18.0-dev.1.gaaaaaaa"):
+            with self.assertRaisesRegex(trial.TrialError, "stable release"):
+                trial.commits_since_release(Path.cwd(), {})
 
     def test_pin_changes_only_the_root_version(self):
         text = '[acme]\nschema_version = 2\nversion = "0.17.0" # pin\n[other]\nversion = "0.17.0"\n'
@@ -39,13 +52,15 @@ class HelperTests(unittest.TestCase):
             release("v0.17.0", False), release("v0.18.0-rc.1"),
             release("v0.18.0-dev.gaaaaaaa", False), release("v0.18.0-dev.gbbbbbbb"),
             release("v0.18.0-dev.gccccccc"), release("v0.18.0-dev.gddddddd"),
+            release("v0.18.0-dev.9.gabcdef0"), release("v0.18.0-dev.42.gabcdef0"),
         ]
-        keep = {"v0.18.0-dev.gccccccc", "v0.18.0-dev.gddddddd"}
-        self.assertEqual(trial.stale_tags(releases, keep), ["v0.18.0-dev.gbbbbbbb"])
+        keep = {"v0.18.0-dev.gccccccc", "v0.18.0-dev.gddddddd", "v0.18.0-dev.42.gabcdef0"}
+        self.assertEqual(trial.stale_tags(releases, keep),
+                         ["v0.18.0-dev.gbbbbbbb", "v0.18.0-dev.9.gabcdef0"])
 
 
 COMMIT = "328f669" + "0" * 33
-VERSION = "0.18.0-dev.g328f669"
+VERSION = "0.18.0-dev.42.g328f669"
 TAG = f"v{VERSION}"
 BRANCH = f"chore/adopt-acme-{TAG}"
 WRITES = [("git", "push"), ("gh", "release", "create"), ("gh", "release", "delete"),
@@ -95,12 +110,18 @@ class FakeCommands:
         if "changie" in args:
             return {"auto": "v0.18.0", "patch": "v0.17.1"}[args[-1]]
         if args[:2] == ("git", "rev-parse"):
+            if "--is-shallow-repository" in args:
+                return "true"
             return COMMIT[:7] if "--short=7" in args else COMMIT
+        if args[:2] == ("git", "tag"):
+            return "v0.17.0\nv0.18.0-dev.gaaaaaaa"
+        if args[:2] == ("git", "rev-list"):
+            return "42"
         if args[:2] == ("git", "ls-remote"):
             if "--heads" in args:
                 return f"{COMMIT}\trefs/heads/{BRANCH}" if self.branch else ""
             return "\n".join(f"{COMMIT}\trefs/tags/{tag}" for tag in self.tags
-                             if args[-1] in (f"refs/tags/{tag}", "refs/tags/v*-dev.g*"))
+                             if args[-1] in (f"refs/tags/{tag}", "refs/tags/v*-dev.*"))
         if args[-1] == "--version":
             return f"acme {VERSION}"
         if args[:3] == ("gh", "release", "list"):
@@ -235,11 +256,14 @@ class FlowTests(unittest.TestCase):
         self.assertIn("could not remove", fake.errors)
 
     def test_cleanup_deletes_only_dev_tags_without_a_release(self):
-        orphan, released = "v0.17.0-dev.gaaaaaaa", "v0.17.1-dev.gbbbbbbb"
-        fake = self.trial(pin=released[1:], releases=[released],
-                          tags=[TAG, orphan, released, "v0.17.0-dev.guide"])
-        deletes = [call for call in fake.matching("git", "push") if "--delete" in call]
-        self.assertEqual(deletes, [("git", "push", "origin", "--delete", f"refs/tags/{orphan}")])
+        for orphan in ("v0.17.0-dev.2.gaaaaaaa", "v0.17.0-dev.gaaaaaaa"):
+            with self.subTest(orphan=orphan):
+                released = "v0.17.1-dev.gbbbbbbb"
+                fake = self.trial(pin=released[1:], releases=[released],
+                                  tags=[TAG, orphan, released, "v0.17.0-dev.guide"])
+                deletes = [call for call in fake.matching("git", "push") if "--delete" in call]
+                self.assertEqual(deletes,
+                                 [("git", "push", "origin", "--delete", f"refs/tags/{orphan}")])
 
     def test_cleanup_failure_still_returns_the_pull_request(self):
         fake = self.trial(releases=["v0.17.0-dev.gaaaaaaa"], fail="delete")
