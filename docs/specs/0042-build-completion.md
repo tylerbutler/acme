@@ -56,7 +56,9 @@ checks_file = "factory/build-completion-checks.json"
   `max_continuations` accepts 1–6; `max_elapsed_seconds` accepts 60–1800;
   `max_no_progress` accepts 1–3 and cannot exceed `max_continuations`.
   Reject wrong types, unknown fields and invalid combinations, even in a
-  disabled table. Rust parsing and generated schema must agree.
+  disabled table. Validate effective values after defaults: setting only
+  `max_continuations = 1` fails with guidance to also set `max_no_progress = 1`.
+  Do not silently clamp limits. Rust parsing and generated schema must agree.
 - `checks_file` is optional and has no default. It names a project-owned
   catalogue of existing local checks, not a generated asset. Without it,
   only independently retrievable CI results or explicit owner observations
@@ -107,8 +109,12 @@ exact-byte adoption rules; different bytes are a conflict.
 
 The owner must relocate or remove a conflicting user-owned stop hook before
 opting in. Discovery of a different effective hook set at runtime means
-`unverified`, not an assumption that Acme wins the decision. Cloud ignores
-CLI user/policy/settings sources; this contract makes no CLI composition claim.
+`unverified`, not an assumption that Acme wins the decision. Compare the
+checkout's hook inventory with authenticated default-branch bytes when available;
+an unavailable comparison is an explicit verification gap. A disabled unrelated
+hook file is preserved: `disableAllHooks` disables only entries in that file.
+Cloud ignores CLI user/policy/settings sources; this contract makes no CLI
+composition claim.
 
 Disablement or removal deletes only outputs whose bytes match their recorded
 ownership hashes. An edited owned file blocks sync before writes. Preserve
@@ -158,7 +164,7 @@ The first slice consumes the native camelCase payload:
 ```
 
 Validate field types, session association and repository root. The timestamp
-is epoch milliseconds; use a local monotonic clock for elapsed limits.
+is epoch milliseconds; it is informational, not the elapsed-limit clock.
 `stop_hook_active` indicates a turn already forced to continue. It is not
 an attempt counter or permission to reset state. Unsupported payload
 formats, missing fields or a different stop reason produce `unverified`.
@@ -206,9 +212,23 @@ committed factory outputs or a new approval store.
 The builder invokes the helper's `prepare` operation with candidate issue
 and PR identifiers, then proposes the finding/check mapping. The helper
 captures source bytes and identifiers through read-only authenticated
-GitHub access and the available assignment context. It must not scrape a
-prompt for approval or invent an undocumented task-metadata API. An
-unavailable authoritative association leaves the task unverified.
+GitHub access and the available assignment context. The minimum corroboration
+is one same-repository PR whose head repository, branch and SHA match the
+checkout, whose closing-issue association names exactly the candidate issue,
+and whose issue is assigned to Copilot. Bind that association to the native
+session ID. If a supported runtime supplies an authenticated task-to-issue
+association, it may replace the PR association before a PR exists.
+Candidate IDs or prompt text alone are insufficient; do not invent a
+task-metadata API. Missing or ambiguous corroboration leaves the task unverified.
+This establishes a cooperative task association, not attestation of hosted
+session identity against an adversarial builder.
+
+Use only authenticated read access already provided to the hook environment.
+An agent's MCP tools are not automatically available to a command hook.
+If no runtime-provided read mechanism or required network access exists,
+GitHub producers, owner observations and default-branch comparisons are
+unavailable. Record unknown evidence or an unverified task as appropriate;
+do not substitute developer credentials, provision a token or infer a pass.
 
 The task snapshot records repository identity, issue URL, assignment
 reference, approved issue/spec revision or digest, PR identity when present,
@@ -232,6 +252,16 @@ it against current source and evidence; do not trust its stored `resolved`,
 Source digests detect change, not authenticity. Agent-edited statuses,
 resolved review threads, issue closure, PR summaries and green aggregate CI
 cannot establish completion. An agent's comment cannot waive an owner's stop.
+
+Read owner stops from the source issue/PR through the authenticated API;
+verify the author's identity against the standing owner policy, not text
+that claims to quote the owner or author association alone. An applicable
+stop remains active until that owner withdraws it. Task-level authorization
+stops follow the standing builder-time rules, including active blocking labels
+or a missing required approved contract. A scoped owner stop or never-agent
+constraint prevents only the affected actions; unaffected approved work remains
+eligible. Unapproved scope expansion stays unknown pending an owner decision.
+Dependency blockers are classified separately below.
 
 **Trust limit:** this is a cooperative guard inside the builder's own
 sandbox. The builder can edit the helper and local journal, bypass the
@@ -328,13 +358,14 @@ Evaluate all required findings before selecting an outcome:
 
 | Condition, in priority order | Decision and outcome |
 | --- | --- |
-| An authenticated current owner stop or existing hard authorization stop applies | Allow `owner-stopped`; preserve work and list unfinished findings. Never continue against the stop. |
+| An authenticated current owner stop applies to the task | Allow `owner-stopped`; preserve work and list unfinished findings. Never continue against the stop. |
+| A standing task-level authorization stop applies | Allow `authorization-stopped`; cite the applicable rule and preserve unfinished work. |
 | Task identity, source reconciliation, runtime association or journal integrity is unavailable | Allow `unverified`; explain what is unknown. Do not reconstruct approval or reset missing counters. |
-| Any continuation, elapsed or no-progress limit is exhausted | Allow `incomplete-limit`; record the exhausted limit and remaining findings. |
+| Every required finding is resolved with current admissible evidence | Allow `complete`, limited to the declared evidence coverage. This is not merge approval. |
+| Unfinished findings remain and any continuation, elapsed or no-progress limit is exhausted | Allow `incomplete-limit`; record the exhausted limit and remaining findings. |
 | At least one independent approved finding is actionable | Block and request only those actions. Keep blocked and unknown findings visible. |
 | No action is established and at least one finding is unknown | Allow `unverified`; identify the evidence or owner decision needed. |
 | All unfinished findings are corroborably blocked | Allow `blocked`; give each blocker, affected findings and retry condition. |
-| Every required finding is resolved with current admissible evidence | Allow `complete`, limited to the declared evidence coverage. This is not merge approval. |
 
 A claimed blocker without corroboration is unknown, not verified blocked.
 When a safe, approved observation can settle it, that observation is actionable;
@@ -342,9 +373,14 @@ otherwise allow an unverified handoff. A finding count of zero, deleted criteria
 or a missing task record never yields complete.
 
 Count every emitted block, including evidence-refresh turns, against
-`max_continuations`. Measure elapsed time from session initialization, including
-work and waits. Persist counters before emitting the block. Duplicate startup
-events, a new head, `stop_hook_active = false`, or edited task state cannot
+`max_continuations`. Measure elapsed time from the first stop evaluation,
+including subsequent work and waits; the initial build does not consume this
+continuation allowance. `sessionStart` records an explicit not-started state.
+The first stop starts the clock once. Use Linux's process-independent monotonic
+clock within the same sandbox; a clock decrease or lost session association
+means unverified, not a wall-clock reset. Persist counters before emitting
+the block. Duplicate startup events, a new head, `stop_hook_active = false`,
+or edited task state cannot
 restart the allowance. Missing or corrupt progress state permits only an
 unverified stop. Serialize updates; concurrent or interrupted journal writes
 that cannot be reconciled also mean unverified, not a fresh allowance.
@@ -363,6 +399,13 @@ Keep the helper's entire stop evaluation within 20 seconds, below the
 do not poll for CI or wait for owner replies. If a decisive check cannot fit,
 mark the gap unknown instead of overrunning the hook. Acme's limits add no
 AI-credit accounting and cannot extend the hosted job's own limits.
+
+Run short decisive rechecks inline during stop evaluation, without another
+builder turn. Request an evidence-refresh turn only for a specific approved
+builder action that can produce admissible evidence, such as committing task
+inputs or obtaining a retrievable check result. A long local check whose
+receipt cannot be freshly verified is an evidence gap, not a reason to
+repeat that check indefinitely.
 
 GitHub documents an eight-consecutive-block runaway guard for **Copilot CLI**
 in its [decision reference](https://docs.github.com/en/copilot/reference/hooks-reference#agentstop--subagentstop-decision-control).
@@ -411,8 +454,9 @@ render/init/sync inventory and conflict/removal checks; session-local helper
 operations (`prepare`, `status`, `session-start`, `agent-stop`); evidence
 reconciliation, decision/limit rules, focused offline tests and adoption docs.
 Read-only doctor checks selected bytes, catalogue validity, conflicting hook
-entries and default-branch asset availability when access permits. It must
-report actual hook delivery, effective runtime permissions, evidence coverage
+entries and default-branch asset availability and hook conflicts when access
+permits. It must report actual hook delivery, effective runtime permissions,
+evidence coverage
 and hosted continuation as `UNVERIFIED`; it invokes no hook and repairs nothing.
 
 ### Prerequisites
@@ -441,10 +485,10 @@ fixtures, not installed managed files. Run focused checks first, then
 
 | Authoring scenario | Offline implementation evidence | Later hosted observation |
 | --- | --- | --- |
-| 1. Independent opt-in inventory and lifecycle | Config/schema fixtures for omission, disablement, limits and unknown fields; exact three-file inventory without `build_cloud`; deterministic render/init/sync/check/removal; user hook, edited-owned-file, symlink and catalogue conflicts fail before writes. | Released assets on the default branch load in an owner-direct assignment with no `build_cloud`; removal affects a later session and preserves user hooks. |
+| 1. Independent opt-in inventory and lifecycle | Config/schema fixtures for omission, disablement, effective default/limit combinations and unknown fields; exact three-file inventory without `build_cloud`; deterministic render/init/sync/check/removal; user hook, edited-owned-file, symlink and catalogue conflicts fail before writes. | Released assets on the default branch load in an owner-direct assignment with no `build_cloud`; removal affects a later session and preserves user hooks. |
 | 2. Per-finding scope and current evidence | A required criterion cannot disappear; unapproved scope/dependency cycles remain unknown; edited status, resolved thread and aggregate CI do not resolve it; fresh exact-head assertions do, while stale/skipped/zero-test results do not. Exercise every admitted producer and provenance failure. | Capture a real job/check and its assertions at the task head; revise relevant code and observe invalidation. Compare the helper report with the owner's assessment of coverage. |
 | 3. Actionable work versus legitimate stops | One blocked finding plus an independent actionable finding emits block; shared blockers, authenticated owner stops and unknown evidence emit the distinct allow outcome. Verify retained commits and remaining findings in the report. | Observe another turn doing the independent work; separately observe a truthful blocked/owner-stopped handoff without an unsolicited retry or lost work. |
-| 4. Runtime and bounded failure behavior | Pipe sanitized native payloads to the real helper; assert exact stdout/exit behavior, `stop_hook_active`, duplicate startup, total-time bounds, no-progress and continuation exhaustion, malformed/missing state, crash/timeout and concurrent-update handling. | Record actual payload shape, invocation, forced turn, elapsed/attempt counts and limit stop. Deliberately test a bounded hook failure and confirm it cannot be represented as verified enforcement. |
+| 4. Runtime and bounded failure behavior | Pipe sanitized native payloads to the real helper; assert exact stdout/exit behavior, `stop_hook_active`, duplicate startup, a long initial build followed by continuation, completion on the last allowed turn, total-time bounds, no-progress and continuation exhaustion, malformed/missing state, crash/timeout and concurrent-update handling. | Record actual payload shape, invocation, forced turn, elapsed/attempt counts and limit stop. Deliberately test a bounded hook failure and confirm it cannot be represented as verified enforcement. |
 | 5. Bounded task and evidence handoff | Test assignment-context adapters for owner-direct, owner-directed, merged-spec and dispatcher-produced assignments without coupling to dispatcher config; unsupported or ambiguous contexts remain unverified. Map all findings and gaps to a revision-specific handoff fixture. | Qualify each runtime/route actually claimed, with task/PR/session links and current revisions; leave all untested routes explicitly unverified. |
 
 The later pilot uses normal bounded approved work and the
@@ -457,9 +501,10 @@ is required. A block JSON object alone proves only the helper's request;
 the observed extra turn and action prove runtime continuation.
 
 **Current evidence gap:** no hosted pilot has run for this module.
-Payload availability, session association, default-branch discovery, helper
-availability, multi-hook conflicts, continuation delivery, journal persistence
-and final-handoff compliance remain unverified in each hosted runtime.
+Payload availability, session association, hook-environment authenticated read
+access, default-branch discovery, helper availability, multi-hook conflicts,
+continuation delivery, journal persistence and final-handoff compliance remain
+unverified in each hosted runtime.
 If the runtime ignores `agentStop`, lacks required context or fails open,
 ship no enforcement claim for it. Record the limitation for owner review;
 support expansion needs a bounded amendment, not automatic retries.
