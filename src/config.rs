@@ -185,7 +185,13 @@ impl FactoryConfig {
             path: path.to_owned(),
             source,
         })?;
-        let mut config = Self::from_toml(&input)?;
+        let mut config = Self::from_toml(&input).map_err(|error| {
+            if crate::upgrades::upgrade_hint(&input) {
+                ConfigError::UpgradeAvailable(Box::new(error))
+            } else {
+                error
+            }
+        })?;
         config.source_path = Some(std::path::absolute(path).map_err(|source| ConfigError::Io {
             path: path.to_owned(),
             source,
@@ -351,6 +357,7 @@ pub struct CoordinatorConfig {
 
 #[derive(Debug)]
 pub enum ConfigError {
+    UpgradeAvailable(Box<Self>),
     Io { path: PathBuf, source: io::Error },
     Parse(toml::de::Error),
     UnsupportedSchemaVersion(u32),
@@ -506,6 +513,12 @@ fn validate_declared_variants(document: &toml::de::DeTable<'_>) -> Result<(), Co
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::UpgradeAvailable(source) => {
+                write!(
+                    f,
+                    "{source}\nRun `acme sync` to upgrade the factory config."
+                )
+            }
             Self::Io { path, source } => {
                 write!(
                     f,
@@ -537,6 +550,7 @@ impl fmt::Display for ConfigError {
 impl Error for ConfigError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
+            Self::UpgradeAvailable(source) => Some(source.as_ref()),
             Self::Io { source, .. } => Some(source),
             Self::Parse(source) => Some(source),
             Self::UnsupportedSchemaVersion(_)

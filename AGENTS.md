@@ -602,6 +602,14 @@ Do not start unrelated paid tests or enable deferred modules.
 
 ## Engineering rules
 
+Config contract changes need a TOML upgrade record under `migrations/`, as
+[spec 0038](docs/specs/0038-config-upgrades.md) defines. Add a record when a
+change removes, renames or newly requires a setting, narrows accepted values,
+or changes existing config behavior. Use `ask` only for required settings.
+Run `just check-migrations` to check the release boundary. Do not reuse removed
+or renamed settings, or replaced values, during the same release cycle.
+Change released records only to fix a defect.
+
 Use Rust 2024 and the pinned toolchain.
 Keep errors explicit; no success-shaped placeholders.
 Add focused tests for new behavior.
@@ -611,7 +619,7 @@ then apply the fix here through a separate upgrade to a released Acme version.
 Do not hotfix installed managed assets or edit ownership hashes to match
 unreleased changes. Keep installed assets on the approved version until that
 upgrade. The only exception is a trial: `just trial` opens a PR that pins a dev
-build of `main`, such as `0.18.0-dev.g328f669`, to test it here. It publishes a
+build of `main`, such as `0.18.0-dev.42.g328f669`, to test it here. It publishes a
 GitHub prerelease and deletes older dev prereleases. An agent may run it only
 when the owner asks for that run. The owner merges the PR.
 `just check` verifies the recorded ownership of installed assets through the

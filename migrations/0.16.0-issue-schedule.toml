@@ -1,0 +1,6 @@
+last_version = "0.16.0"
+summary = "Scheduled issue-management runs write repairs."
+
+[[change]]
+when = "modules.issue_management.schedule"
+notice = "Scheduled issue-management runs now write repairs. The ACME_ISSUE_* activation variables have no effect. Remove schedule to keep manual runs only."

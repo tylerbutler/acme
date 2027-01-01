@@ -16,7 +16,8 @@ import tomllib
 
 ARCHIVE = "acme-x86_64-unknown-linux-gnu"
 TOOLS = ("git", "gh", "mise", "cargo", "actionlint")
-DEV_TAG = re.compile(r"v\d+\.\d+\.\d+-dev\.g[0-9a-f]{7,40}")
+DEV_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+-dev\.(?:(?:0|[1-9][0-9]*)\.)?g[0-9a-f]{7,40}")
+STABLE_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 
 class TrialError(RuntimeError):
@@ -45,9 +46,21 @@ def check_tools(root):
         raise TrialError(f"the gh-aw extension is missing or broken: {error}") from error
 
 
-def dev_version(base, commit):
+def dev_version(base, count, commit):
     # The "g" keeps an all-digit commit with a leading zero valid as SemVer.
-    return f"{base.removeprefix('v')}-dev.g{commit}"
+    return f"{base.removeprefix('v')}-dev.{count}.g{commit}"
+
+
+def commits_since_release(work, env):
+    tags = run("git", "tag", "--merged", "origin/main", cwd=work, env=env).splitlines()
+    stable = [tag for tag in tags if STABLE_TAG.fullmatch(tag)]
+    if not stable:
+        raise TrialError("no stable release tag found on main")
+    latest = max(stable, key=lambda tag: tuple(map(int, STABLE_TAG.fullmatch(tag).groups())))
+    count = run("git", "rev-list", "--count", f"{latest}..origin/main", cwd=work, env=env)
+    if not count.isascii() or not count.isdecimal():
+        raise TrialError("git returned an invalid dev commit count")
+    return int(count)
 
 
 def set_table_version(text, table, version):
@@ -157,7 +170,7 @@ def clean_up(work, releases, keep, env):
     # A run that stops between the tag push and the release leaves only a tag.
     released = {release["tagName"] for release in releases}
     try:
-        refs = run("git", "ls-remote", "--tags", "origin", "refs/tags/v*-dev.g*",
+        refs = run("git", "ls-remote", "--tags", "origin", "refs/tags/v*-dev.*",
                    cwd=work, env=env)
         for ref in refs.splitlines():
             tag = ref.split("\t")[1].removeprefix("refs/tags/")
@@ -173,12 +186,14 @@ def trial(root):
         work = Path(temporary) / "checkout"
         # Mise rejects config files in a new directory unless the caller trusts it.
         env = os.environ | {"MISE_TRUSTED_CONFIG_PATHS": str(work)}
-        run("git", "fetch", "origin", "main", cwd=root)
+        shallow = run("git", "rev-parse", "--is-shallow-repository", cwd=root)
+        run("git", "fetch", *(["--unshallow"] if shallow == "true" else []),
+            "--tags", "origin", "main", cwd=root)
         try:
             run("git", "worktree", "add", "--detach", work, "origin/main", cwd=root)
             main_commit = run("git", "rev-parse", "HEAD", cwd=work, env=env)
             short = run("git", "rev-parse", "--short=7", "HEAD", cwd=work, env=env)
-            version = dev_version(next_version(work, env), short)
+            version = dev_version(next_version(work, env), commits_since_release(work, env), short)
             tag, branch = f"v{version}", f"chore/adopt-acme-v{version}"
             title = f"chore(factory): adopt acme v{version}"
             current = pinned_version((work / "factory/factory.toml").read_text())
