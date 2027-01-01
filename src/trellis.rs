@@ -4,10 +4,11 @@ use crate::config::{ReleaseImplementation, ReleaseIntentImplementation};
 use crate::external::{
     ExternalToolRunner, PendingRecord, RECORD, ToolDefinition, run_checks, sync_recovery,
 };
-use crate::render::{SyncError, read_regular};
+use crate::render::{ManagedRecovery, SyncError, read_regular};
 use std::collections::BTreeSet;
 use std::path::Path;
 
+mod staging;
 mod sync;
 pub use sync::Generation;
 
@@ -72,6 +73,10 @@ pub fn definitions(config: &FactoryConfig) -> Vec<ToolDefinition> {
 
 pub fn verify(root: &Path, definitions: &[ToolDefinition]) -> Result<(), SyncError> {
     sync::verify(root, definitions)
+}
+
+pub fn pending_managed(root: &Path) -> Result<Option<ManagedRecovery>, SyncError> {
+    sync::pending_managed(root)
 }
 
 pub fn prepare(

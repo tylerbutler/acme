@@ -1,7 +1,7 @@
 use super::{INTENT, RELEASE, definitions, error};
 use crate::FactoryConfig;
 use crate::external::{ExternalToolRunner, RECORD, ToolDefinition};
-use crate::render::{SyncError, SyncReport, read_regular, staged_replace};
+use crate::render::{ManagedRecovery, SyncError, SyncReport, read_regular, staged_replace};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +23,8 @@ pub(super) struct Record {
     format_version: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    managed: Option<ManagedRecovery>,
     tools: Vec<Snapshot>,
 }
 
@@ -55,7 +57,10 @@ impl Record {
         let record: Self = serde_json::from_slice(bytes).map_err(error)?;
         let mut modules = BTreeSet::new();
         let mut paths = BTreeSet::new();
-        if record.format_version != 1 || record.tools.is_empty() {
+        if record.format_version != 1
+            || record.tools.is_empty()
+            || !record.pending && record.managed.is_some()
+        {
             return Err(error("invalid Trellis record format or inventory"));
         }
         for tool in &record.tools {
@@ -105,6 +110,37 @@ impl Record {
 
 fn raw_hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
+}
+
+fn matches_legacy_history(
+    root: &Path,
+    path: &str,
+    recorded: &str,
+    normalized: &str,
+    tools: &impl ExternalToolRunner,
+) -> bool {
+    let Ok(history) = tools.run(
+        root,
+        "git",
+        &["log", "--format=%H", "--no-renames", "--", path],
+    ) else {
+        return false;
+    };
+    for revision in String::from_utf8_lossy(&history).lines() {
+        if !matches!(revision.len(), 40 | 64)
+            || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return false;
+        }
+        let object = format!("{revision}:{path}");
+        let Ok(bytes) = tools.run(root, "git", &["show", "--no-textconv", &object]) else {
+            continue;
+        };
+        if raw_hash(&bytes) == recorded {
+            return hash(&bytes).is_ok_and(|hash| hash == normalized);
+        }
+    }
+    false
 }
 
 fn hash(bytes: &[u8]) -> Result<String, SyncError> {
@@ -160,6 +196,15 @@ pub(super) fn recorded_paths(root: &Path) -> Result<BTreeSet<String>, SyncError>
         .collect())
 }
 
+pub(super) fn pending_managed(root: &Path) -> Result<Option<ManagedRecovery>, SyncError> {
+    Ok(read_regular(&root.join(RECORD))?
+        .as_deref()
+        .map(Record::previous)
+        .transpose()?
+        .flatten()
+        .and_then(|record| record.managed))
+}
+
 pub(super) fn record(
     definitions: &[ToolDefinition],
     files: &Files,
@@ -206,6 +251,7 @@ pub(super) fn record(
     Ok(Record {
         format_version: 1,
         pending,
+        managed: None,
         tools,
     })
 }
@@ -452,6 +498,11 @@ impl Generation {
             if baseline.is_some_and(|(_, old)| old == normalized || old == raw_hash(bytes)) {
                 continue;
             }
+            if baseline
+                .is_some_and(|(_, old)| matches_legacy_history(root, path, old, &normalized, tools))
+            {
+                continue;
+            }
             if baseline.is_some() && !selected.contains(path) {
                 return Err(error(format!(
                     "possible manual edit to unselected workflow: {path}"
@@ -472,7 +523,7 @@ impl Generation {
                 }
             }
             return Err(error(format!(
-                "possible manual edit to {path}; without a completed baseline, a settings change and an edit cannot always be distinguished; move the edit into [tools.trellis.ci] or run the printed generation command"
+                "possible manual edit to {path}; no matching recorded baseline or hash-matched Git history validates the changed bytes; a settings change and an edit cannot always be distinguished; move the edit into [tools.trellis.ci] or run the printed generation command"
             )));
         }
         if files != capture(root)? || before != read_regular(&root.join(RECORD))? {
@@ -499,12 +550,19 @@ impl Generation {
         self.clean
     }
 
-    pub(crate) fn save_pending(&self, root: &Path) -> Result<(), SyncError> {
+    pub(crate) fn save_pending(
+        &mut self,
+        root: &Path,
+        managed: ManagedRecovery,
+    ) -> Result<(), SyncError> {
         if self.files != capture(root)? || self.before != read_regular(&root.join(RECORD))? {
             return Err(error(
                 "Trellis files changed before saving the pending record",
             ));
         }
+        let mut record = Record::parse(&self.pending)?;
+        record.managed = Some(managed);
+        self.pending = record.bytes()?;
         staged_replace(&root.join(RECORD), &self.pending)
     }
 
@@ -517,9 +575,27 @@ impl Generation {
         let version = self.definitions[0].version;
         check_version(root, version, tools)?;
         if !run(root, version, true, tools)?.is_empty() {
-            run(root, version, false, tools)?;
-            if !run(root, version, true, tools)?.is_empty() {
+            let stage = super::staging::Stage::new(root, tools)?;
+            run(stage.root(), version, false, tools)?;
+            if !run(stage.root(), version, true, tools)?.is_empty() {
                 return Err(error("Trellis workflows still differ after generation"));
+            }
+            let generated = capture(stage.root())?;
+            record(&self.definitions, &generated, false)?;
+            if self.files != capture(root)?
+                || read_regular(&root.join(RECORD))?.as_ref() != Some(&self.pending)
+            {
+                return Err(error("Trellis files changed during staged generation"));
+            }
+            for (path, bytes) in generated {
+                if bytes == self.files[&path] {
+                    continue;
+                }
+                if let Some(bytes) = bytes {
+                    staged_replace(&root.join(path), &bytes)?;
+                } else {
+                    std::fs::remove_file(root.join(path)).map_err(error)?;
+                }
             }
         }
         let files = capture(root)?;

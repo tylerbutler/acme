@@ -482,7 +482,7 @@ keys in `dist-workspace.toml`; other packaging choices stay with the project.
 - First sync adopts existing files on exact byte match.
 - Sync verifies each owned file's recorded hash before updating or removing it, recreates missing owned files, and removes unmodified recorded outputs when you disable a module.
 - `render` and `init` require root `acme.version` (without a `v` prefix) to match the running binary. Sync upgrades supported older pins first. There is no bootstrap exemption. Root-aware render validates planned native settings without editing the checkout.
-- Sync rejects symlinks, non-regular targets, and malformed records before writing. It stages replacements in sibling files, renames them into place, and writes `factory/managed-files.json` last. It provides no rollback on I/O failure and no concurrent-writer protection; resolve partial changes by hand before retrying.
+- Sync rejects symlinks, non-regular targets, and malformed records before writing. It stages replacements in sibling files, renames them into place, and writes `factory/managed-files.json` last. It provides no rollback on I/O failure and no concurrent-writer protection; some failures need manual recovery. Trellis-specific recovery is described below.
 
 See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rules and [spec 0005](docs/specs/0005-m4-init-template-contract.md) for `acme init`.
 
@@ -494,7 +494,11 @@ With toolchain management enabled, `acme sync` updates the Trellis pin and
 runs the exact required Trellis through `mise exec` to generate workflows.
 This can download Trellis. Sync protects manual edits, preserves updated action
 pins, and records hashes without action versions or `TRELLIS_VERSION`.
-A failed update leaves a pending record; fix the cause and rerun sync.
+Generation runs in a private Git workspace, so failed generator writes leave
+checkout workflows unchanged. A failed update leaves a pending record with
+exact managed before/after bytes; fix the cause and rerun with the same config.
+Later manual edits block recovery. Legacy raw hashes can migrate through
+hash-matched Git history; unavailable history requires the printed manual handoff.
 `sync --check` and `doctor` run no tools and reject pending updates.
 Without toolchain management, sync only checks installed Trellis and records
 current workflows; the project must update the pin and generate workflows.

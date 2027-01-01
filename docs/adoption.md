@@ -1149,15 +1149,21 @@ hard-linked workflows before Trellis can modify another file.
 Move other edits into `[tools.trellis.ci]`, or run the printed generation
 command and review the diff before rerunning sync.
 
-Sync does not roll back failed updates. A pending mark in
-`factory/external-files.json` makes `sync --check` and `doctor` fail until sync
-completes. Fix the reported cause and rerun sync. If settings changed after a
-partial generation, sync may not distinguish that change from a manual edit.
-An interrupted workflow write or a failure before the managed record is updated
-can also prevent an automatic retry. Review the affected files and records before
-recovery; do not assume that rerunning sync will complete the update.
-Legacy raw-hash records can also prevent a simultaneous action-pin and settings
-change from being accepted.
+Sync runs generation in a private Git workspace and replaces checkout workflows
+only after generation and its check succeed. A failed or interrupted generator
+cannot truncate checkout workflows. Sync does not roll back failed updates.
+A pending mark in `factory/external-files.json` makes `sync --check` and `doctor`
+fail until sync completes. The pending record also stores the exact before and
+after bytes of managed changes. Fix the reported cause and rerun with the same
+factory config; sync resumes only when each managed file matches one of those
+states. Later manual edits block recovery. If settings changed after only some
+workflows were replaced, sync may not distinguish that change from a manual edit.
+
+For legacy raw-hash records, sync can accept simultaneous action-pin and settings
+changes when Git history contains workflow bytes that match the recorded hash
+and differ from the current file only in permitted pins. It never trusts an
+unmatched historical revision. If the matching history is unavailable, run the
+printed generation command, review the workflows and rerun sync.
 Check mode and doctor run no tools and write nothing. Their hashes ignore
 action versions and `TRELLIS_VERSION`; review those pins in the PR diff.
 

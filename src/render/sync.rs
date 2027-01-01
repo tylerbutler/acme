@@ -16,6 +16,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const RECORD: &str = "factory/managed-files.json";
+pub(super) mod recovery;
 #[cfg(test)]
 mod tests;
 
@@ -85,13 +86,13 @@ struct OwnershipRecord {
     settings: Option<Vec<Claim>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct OwnershipState {
     entries: Vec<OwnedFile>,
     settings: Vec<Claim>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct OwnedFile {
     module: String,
@@ -99,6 +100,8 @@ struct OwnedFile {
     sha256: String,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Change {
     before: Option<Vec<u8>>,
     after: Option<Vec<u8>>,
@@ -163,23 +166,52 @@ pub(super) fn sync_repository_with_modules(
     let inventory = OwnershipInventory::from_modules(builtin_modules(), agents)?;
     reject_existing_ci_handoff(config, &root, &inventory)?;
     reject_existing_release_dist_handoff(config, &root, &inventory)?;
-    let settings = plan_settings_with_agents(config, &root, &inventory, None, agents)?;
+    let generates =
+        config.modules.toolchain.enabled() && !crate::trellis::definitions(config).is_empty();
+    let recovery = if !check && generates {
+        crate::trellis::pending_managed(&root)?
+    } else {
+        None
+    };
+    let recovery_state = recovery
+        .as_ref()
+        .map(|journal| journal.state(config, &root, &inventory))
+        .transpose()?;
+    let settings = plan_settings_with_agents(
+        config,
+        &root,
+        &inventory,
+        None,
+        agents,
+        recovery_state.as_ref(),
+    )?;
     let plan =
         super::final_byte_plan_with_agents(config, &root, compiled_inputs, &settings.after, agents)
             .map_err(|error| SyncError(error.to_string()))?;
     let mut changes = BTreeMap::new();
-    if !check
-        && config.modules.toolchain.enabled()
-        && !crate::trellis::definitions(config).is_empty()
-    {
+    if !check && generates {
         let planned_settings = settings.after.clone();
-        let prepared = prepare_sync(&root, false, changes, plan, &inventory, settings)?;
-        let generation =
+        let prepared = prepare_sync(
+            &root,
+            false,
+            changes,
+            plan,
+            &inventory,
+            settings,
+            recovery_state.as_ref(),
+        )?;
+        let journal = if let Some(journal) = recovery {
+            journal.validate_plan(&prepared)?;
+            journal
+        } else {
+            recovery::ManagedRecovery::new(config, &prepared)?
+        };
+        let mut generation =
             crate::trellis::Generation::prepare(config, &root, &planned_settings, tools)?;
         if prepared.report.is_clean() && generation.is_clean() {
             return Ok(prepared.report);
         }
-        generation.save_pending(&root)?;
+        generation.save_pending(&root, journal)?;
         let mut report = prepared.apply_outputs(&root)?;
         generation.finish(&root, tools, &mut report)?;
         if report.verify_mismatch {
@@ -227,7 +259,7 @@ fn plan_settings(
     inventory: &OwnershipInventory,
     init_source: Option<&Path>,
 ) -> Result<settings::Plan, SyncError> {
-    plan_settings_with_agents(config, root, inventory, init_source, agent_modules())
+    plan_settings_with_agents(config, root, inventory, init_source, agent_modules(), None)
 }
 
 fn plan_settings_with_agents(
@@ -236,8 +268,12 @@ fn plan_settings_with_agents(
     inventory: &OwnershipInventory,
     init_source: Option<&Path>,
     agents: &[AgentModuleDefinition],
+    recovery: Option<&OwnershipState>,
 ) -> Result<settings::Plan, SyncError> {
-    let old = inventory.read_record(read_regular(&root.join(RECORD))?.as_deref())?;
+    let old = match recovery {
+        Some(state) => state.clone(),
+        None => inventory.read_record(read_regular(&root.join(RECORD))?.as_deref())?,
+    };
     let plan = super::build_render_plan_with_agents(config, builtin_modules(), agents)
         .map_err(|e| SyncError(e.to_string()))?;
     if old.settings.is_empty() && config.settings.is_empty() && plan.tool_versions.is_empty() {
@@ -384,7 +420,7 @@ fn synchronize_with_inventory(
     inventory: &OwnershipInventory,
     settings: settings::Plan,
 ) -> Result<SyncReport, SyncError> {
-    let prepared = prepare_sync(root, check, changes, plan, inventory, settings)?;
+    let prepared = prepare_sync(root, check, changes, plan, inventory, settings, None)?;
     if check {
         Ok(prepared.report)
     } else {
@@ -428,10 +464,14 @@ fn prepare_sync(
     plan: BytePlan,
     inventory: &OwnershipInventory,
     mut settings: settings::Plan,
+    recovery: Option<&OwnershipState>,
 ) -> Result<PreparedSync, SyncError> {
     let record_path = root.join(RECORD);
     let old_bytes = read_regular(&record_path)?;
-    let old = inventory.read_record(old_bytes.as_deref())?;
+    let old = match recovery {
+        Some(state) => state.clone(),
+        None => inventory.read_record(old_bytes.as_deref())?,
+    };
     let (mut desired, entries) = desired_outputs(plan.outputs, inventory)?;
     for entry in old.entries {
         let before = read_regular(&root.join(&entry.path))?;
