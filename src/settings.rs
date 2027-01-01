@@ -26,7 +26,7 @@ pub struct Claim {
 }
 
 impl Claim {
-    fn target(&self) -> (&str, &[String]) {
+    pub(crate) fn target(&self) -> (&str, &[String]) {
         (&self.path, &self.key)
     }
 

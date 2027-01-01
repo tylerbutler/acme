@@ -13,25 +13,37 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const RECORD: &str = "factory/external-files.json";
 
-/// Run a module's fixed tool command without installing tools.
+/// Run a module's fixed tool command.
 pub trait ExternalToolRunner {
     fn run(&self, root: &Path, executable: &str, arguments: &[&str]) -> Result<Vec<u8>, String>;
+
+    fn run_output(
+        &self,
+        root: &Path,
+        executable: &str,
+        arguments: &[&str],
+    ) -> Result<ToolOutput, String> {
+        self.run(root, executable, arguments)
+            .map(|stdout| ToolOutput {
+                code: Some(0),
+                stdout,
+                stderr: Vec::new(),
+            })
+    }
+}
+
+pub struct ToolOutput {
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
 }
 
 pub(crate) struct SystemTools;
 
 impl ExternalToolRunner for SystemTools {
     fn run(&self, root: &Path, executable: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
-        let output = Command::new(executable)
-            .args(arguments)
-            .current_dir(root)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_COMMON_DIR")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| format!("cannot run {executable}: {error}"))?;
-        if !output.status.success() {
+        let output = self.run_output(root, executable, arguments)?;
+        if output.code != Some(0) {
             return Err(format!(
                 "{executable} {} failed: {}",
                 arguments.join(" "),
@@ -39,6 +51,31 @@ impl ExternalToolRunner for SystemTools {
             ));
         }
         Ok(output.stdout)
+    }
+
+    fn run_output(
+        &self,
+        root: &Path,
+        executable: &str,
+        arguments: &[&str],
+    ) -> Result<ToolOutput, String> {
+        let output = Command::new(executable)
+            .args(arguments)
+            .current_dir(root)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("cannot run {executable}: {error}"))?;
+        Ok(ToolOutput {
+            code: output.status.code(),
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
     }
 }
 

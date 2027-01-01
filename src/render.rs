@@ -27,6 +27,7 @@ pub(crate) use init::validate_manifest as validate_native_manifest;
 pub(crate) use init::validate_package as validate_native_package;
 pub use output::{RenderError, render_to_directory, render_to_directory_with_compiled_inputs};
 pub use review::{review_ruleset, review_ruleset_bytes};
+pub(crate) use sync::recovery::ManagedRecovery;
 pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
     sync_repository_with_tools,
