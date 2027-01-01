@@ -276,6 +276,11 @@ impl FactoryConfig {
                 .validate()
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
         }
+        if let Some(module) = self.modules.spec_issues.as_ref() {
+            module
+                .validate()
+                .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        }
         self.validate_github_settings()
             .map_err(ConfigError::InvalidGitHubSettings)?;
 
@@ -919,10 +924,67 @@ pub struct IssueFormsModuleConfig {
     pub blank_issues_enabled: Option<bool>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpecIssuesModuleConfig {
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<OutsideToolName>", extend("uniqueItems" = true))]
+    pub outside_tools: Option<Vec<OutsideToolName>>,
+}
+
+impl SpecIssuesModuleConfig {
+    fn validate(&self) -> Result<(), String> {
+        let mut names = std::collections::BTreeSet::new();
+        for name in self.outside_tools.iter().flatten() {
+            if !names.insert(name.0.to_ascii_lowercase()) {
+                return Err(
+                    "acme.modules.spec_issues.outside_tools names must be unique ignoring case"
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String")]
+pub struct OutsideToolName(String);
+
+impl TryFrom<String> for OutsideToolName {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.is_empty()
+            || value.len() > 64
+            || !value.as_bytes()[0].is_ascii_alphanumeric()
+            || !value.as_bytes()[value.len() - 1].is_ascii_alphanumeric()
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b" ._-".contains(&byte))
+        {
+            return Err(
+                "outside_tools names must be 1..64 ASCII letters, digits, spaces, dots, hyphens or underscores, starting and ending with a letter or digit",
+            );
+        }
+        Ok(Self(value))
+    }
+}
+
+impl JsonSchema for OutsideToolName {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "OutsideToolName".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9 ._-]*[A-Za-z0-9])?$"
+        })
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1823,7 +1885,7 @@ impl ModuleSettings for SpecIssuesModuleConfig {
         self.enabled = enabled;
     }
     fn has_retained_settings(&self) -> bool {
-        false
+        self.outside_tools.is_some()
     }
 }
 

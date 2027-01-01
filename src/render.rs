@@ -265,6 +265,7 @@ pub enum TemplateInputs {
     },
     SpecIssues {
         repository: String,
+        outside_tools: Option<Vec<crate::config::OutsideToolName>>,
     },
     Release {
         repository: String,
@@ -980,6 +981,10 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     match path {
         ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
+            outside_tools: modules
+                .spec_issues
+                .as_ref()
+                .and_then(|module| module.outside_tools.clone()),
         },
         ".github/workflows/acme-release.yml"
         | ".github/workflows/acme-release-status.yml"
@@ -1256,6 +1261,90 @@ fn m2_inventory() -> Result<BTreeMap<&'static str, String>, RenderPlanError> {
 #[cfg(test)]
 mod tests {
     use super::{ByteOutput, validate_byte_outputs};
+
+    fn spec_issues_workflow(declaration: &str) -> String {
+        let input = include_str!("../tests/fixtures/factory-spec-issues-only.toml")
+            .replace("example/spec-only", "example/first");
+        let mut config =
+            crate::FactoryConfig::from_toml(&format!("{input}\n{declaration}")).unwrap();
+        config.version = env!("CARGO_PKG_VERSION").to_owned();
+        let plan = super::build_render_plan(&config).unwrap();
+        let output = plan
+            .outputs
+            .iter()
+            .find(|output| output.path == ".github/workflows/acme-spec-issues.yml")
+            .unwrap();
+        String::from_utf8(
+            super::output::render_output(output, crate::presets::Preset::RustCli, None).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn spec_issues_omitted_outside_tools_preserves_workflow_bytes() {
+        let (_, expected) =
+            include_str!("../tests/snapshots/module_portability__spec_issues_example_first.snap")
+                .split_once("expression: yaml\n---\n")
+                .unwrap();
+        assert_eq!(spec_issues_workflow(""), expected);
+    }
+
+    #[test]
+    fn spec_issues_outside_tools_is_safe_json_for_only_the_check_job() {
+        let omitted = spec_issues_workflow("");
+        for names in [
+            serde_json::json!([]),
+            serde_json::json!(["Trellis", "gh-aw", "GitHub Actions", "v1.2_tool"]),
+        ] {
+            let workflow = spec_issues_workflow(&format!("outside_tools = {names}"));
+            let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+            let step = &parsed["jobs"]["check"]["steps"][1];
+            let json = step["env"]["ACME_OUTSIDE_TOOLS"].as_str().unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(json).unwrap(),
+                names
+            );
+            let run = step["run"].as_str().unwrap();
+            assert_eq!(
+                run,
+                "python3 -B .github/acme/spec-issues.py check --repository \"$ACME_REPOSITORY\" --base HEAD^1 --outside-tools \"$ACME_OUTSIDE_TOOLS\""
+            );
+            let (_, link) = workflow.split_once("\n  link:\n").unwrap();
+            let (_, omitted_link) = omitted.split_once("\n  link:\n").unwrap();
+            assert_eq!(link, omitted_link);
+            assert_eq!(workflow.matches("ACME_OUTSIDE_TOOLS").count(), 2);
+            assert!(parsed["env"].get("ACME_OUTSIDE_TOOLS").is_none());
+            assert!(!workflow.contains("@@"));
+        }
+    }
+
+    #[test]
+    fn spec_authoring_form_matches_the_reviewed_fixtures() {
+        let input = format!(
+            "{}\n[acme.modules.issue_forms]\nenabled = true",
+            include_str!("../tests/fixtures/factory-spec-issues-only.toml")
+        );
+        let mut config = crate::FactoryConfig::from_toml(&input).unwrap();
+        config.version = env!("CARGO_PKG_VERSION").to_owned();
+        let plan = super::build_render_plan(&config).unwrap();
+        let output = plan
+            .outputs
+            .iter()
+            .find(|output| output.path == ".github/ISSUE_TEMPLATE/spec-request.yml")
+            .unwrap();
+        let bytes =
+            super::output::render_output(output, crate::presets::Preset::RustCli, None).unwrap();
+        assert_eq!(
+            bytes,
+            include_bytes!("../tests/fixtures/source-v2/.github/ISSUE_TEMPLATE/spec-request.yml")
+        );
+        assert_eq!(
+            bytes,
+            include_bytes!(
+                "../tests/snapshots/render__default__github__ISSUE_TEMPLATE__spec-request_yml.snap.txt"
+            )
+        );
+    }
 
     fn union_outputs(paths: &[&'static str]) -> Vec<ByteOutput> {
         paths

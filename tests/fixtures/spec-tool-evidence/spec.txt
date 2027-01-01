@@ -1,0 +1,44 @@
+# Python source normalization example
+
+This is a project-owned execution fixture, not an installed Acme workflow.
+
+## Meaning
+
+Python's AST check accepts the input. Rewriting it with ast.unparse preserves
+the program's printed result, not its exact source bytes.
+
+## Comment normalization
+
+Original rule: every edit accepted by the AST check survives rewriting.
+Corrected rule: the AST check accepts comments, but rewriting removes them.
+
+## Outside tools
+
+- Python: claim "Meaning"; pin `.python-version`; test `test_python_preservation.py`; check "Spec tool evidence"
+- Python: claim "Comment normalization"; pin `.python-version`; test `test_python_preservation.py`; check "Spec tool evidence"
+
+## Execution
+
+From this fixture directory, run the project's fixed command:
+
+    python3 test_python_preservation.py
+
+To reject the original rule with the same real Python tool:
+
+    python3 test_python_preservation.py --rule original
+
+The entry point reads the native pin and checks the selected local interpreter
+before running the two declared test groups. It reports the resolved version,
+individual tests, per-entry executed counts and a digest of current fixture
+inputs. It does not read test commands from this text or reuse saved results.
+Changes to this text, the pin, input or tests require fresh execution.
+
+workflow.yml illustrates a separate ordinary pull_request check with a fixed
+command and no job conditions, secrets or privileged event. It is not active
+and does not make any check required in this repository. The fixed command prints
+GITHUB_SHA to identify the hosted revision. It uses the runner's existing Python,
+not a Python installer. Its runner must provide the pinned Python. A runner
+update that changes Python intentionally fails the version check without fallback.
+Failure tests inject tool acquisition errors, including a failed download.
+They do not download Python or prove a hosted setup action's behavior.
+Skipped jobs and old reports remain gaps, not execution evidence.

@@ -13,6 +13,13 @@ RESPONSE_BYTES = 16 * 1024 * 1024
 LINK = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/([1-9]\d*)(?!\w)")
 DECLARATION = re.compile(r"\s*(?:[-*+]\s+)?[*_]*Implementation issues?[*_]*\s*:[*_]*\s*(.*)", re.IGNORECASE)
 EXAMPLE = "`Implementation issue: https://github.com/OWNER/REPO/issues/NUMBER`"
+TOOL_NAME = r"[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,62}[A-Za-z0-9])?"
+TOOL_ENTRY = re.compile(
+    rf"[-*+]\s+({TOOL_NAME}):\s+claim\s+\"([^\"\r\n]+)\";\s+"
+    r"(?:pin\s+`([^`\r\n]+)`;\s+test\s+"
+    r"(`[^`\r\n]+`(?:\s*,\s*`[^`\r\n]+`)*);\s+check\s+\"([^\"\r\n]+)\""
+    r"|untested,\s*live-only,\s*(.+))"
+)
 
 
 class SpecError(Exception):
@@ -96,6 +103,80 @@ def prerequisites(text):
             and (not item.endswith(":") or "https://" in item)]
 
 
+def outside_tool_names(value):
+    """Read configured names. Keep omitted settings separate from an empty list."""
+    try:
+        names = json.loads(value)
+        if (not isinstance(names, list)
+                or any(not isinstance(name, str) or not re.fullmatch(TOOL_NAME, name) for name in names)
+                or len({name.casefold() for name in names}) != len(names)):
+            raise ValueError
+        return names
+    except (ValueError, TypeError) as error:
+        raise argparse.ArgumentTypeError("Outside tools must be a JSON list of unique valid tool names") from error
+
+
+def outside_sections(text):
+    """Separate declaration sections from text used for mention warnings."""
+    sections, mentions, level = [], [], None
+    for line, visible in outline(text):
+        if not visible or line.startswith(("    ", "\t")):
+            continue
+        line = re.sub(r"<!--.*?(?:-->|$)", "", line)
+        found = heading(line)
+        if found and found[1].casefold() == "outside tools":
+            sections.append([])
+            level = found[0]
+        elif found and level and found[0] <= level:
+            level = None
+            mentions.append(line)
+        elif level:
+            if line.strip():
+                sections[-1].append(line.strip())
+        else:
+            mentions.append(line)
+    return sections, re.sub(r"https?://[^\s<>]+", "", "\n".join(mentions))
+
+
+def check_outside_tools(spec, text, required, names, report):
+    sections, mentions = outside_sections(text)
+    listed = set()
+    if len(sections) > 1:
+        raise SpecError("Keep exactly one Outside tools section")
+    if not sections:
+        report.add("error" if required else "warning",
+                   f"{spec}: Add an Outside tools section with claims, pins, tests and CI checks, or `None, REASON`")
+    elif not sections[0]:
+        raise SpecError("The Outside tools section is empty")
+    elif len(sections[0]) == 1 and re.fullmatch(r"none,\s*\S.*", sections[0][0], re.IGNORECASE):
+        if not re.search(r"\w", sections[0][0].split(",", 1)[1]):
+            raise SpecError("Give a reason for no outside tools")
+    else:
+        for position, line in enumerate(sections[0], 1):
+            match = TOOL_ENTRY.fullmatch(line)
+            if not match or not match[2].strip() or (match[5] is not None and not match[5].strip()):
+                report.add("error", f"{spec}: Outside tools entry {position} needs the specified claim, pin, test, "
+                           "check format or `untested, live-only, REASON`")
+                continue
+            listed.add(match[1].casefold())
+            if match[6] is not None:
+                if not re.search(r"\w", match[6]):
+                    report.add("error", f"{spec}: Outside tools entry {position} needs a live-only reason")
+                else:
+                    report.add("warning", f"{spec}: Outside tools entry {position} is unverified, live-only. "
+                               "The owner must review the gap; runnable local-tool claims need tests")
+                continue
+            for path in [match[3], *re.findall(r"`([^`]+)`", match[4])]:
+                if not regular_commit_file("HEAD", path):
+                    report.add("error", f"{spec}: Outside tools entry {position} needs safe regular pin and test "
+                               "files in the PR commit")
+                    break
+    for name in names:
+        if name.casefold() not in listed and re.search(
+                rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)", mentions, re.IGNORECASE):
+            report.add("warning", f"{spec}: Outside tools does not list configured tool {name}")
+
+
 # Repository and GitHub access.
 
 def git(*arguments):
@@ -103,6 +184,44 @@ def git(*arguments):
         return subprocess.run(["git", *arguments], check=True, capture_output=True).stdout.decode()
     except (OSError, subprocess.CalledProcessError, UnicodeDecodeError) as error:
         raise SpecError(f"Git {arguments[0]} failed: {type(error).__name__}") from error
+
+
+def regular_commit_file(commit, path):
+    """Check the Git tree, not checkout files. Never follow symbolic links."""
+    if (not path or "\\" in path or ":" in path or any(ord(char) < 32 or ord(char) == 127 for char in path)
+            or any(part in ("", ".", "..") for part in path.split("/"))):
+        return False
+    records = git("ls-tree", "-z", commit, "--", f":(literal){path}").split("\0")
+    for record in records:
+        if "\t" in record:
+            metadata, name = record.split("\t", 1)
+            mode, kind, _ = metadata.split()
+            if name == path and mode in ("100644", "100755") and kind == "blob":
+                return True
+    return False
+
+
+def previous_spec_numbers(repository, base, path):
+    """Read the same spec at the comparison commit, including its old name."""
+    fields = iter(git("diff", "--name-status", "-z", "-M", f"{base}...HEAD", "--", "docs/specs").split("\0"))
+    old_path = path
+    for status in fields:
+        if not status:
+            continue
+        source = next(fields)
+        if status[0] in "RC":
+            target = next(fields)
+            if target == path:
+                old_path = source
+                break
+    if not regular_commit_file(base, old_path):
+        return set()
+    numbers = set()
+    for value in declarations(git("show", f"{base}:{old_path}")):
+        if not re.match(r"none\b", value, re.IGNORECASE):
+            numbers.update(int(number) for owner, kind, number in LINK.findall(value)
+                           if owner.casefold() == repository.casefold() and kind == "issues")
+    return numbers
 
 
 def changed_specs(base):
@@ -303,7 +422,7 @@ def implementation_issues(api, text, must_be_open):
     return issues, warning
 
 
-def process(api, spec, text, new, write, report):
+def process(api, spec, text, new, write, report, outside_tools=None, previous_numbers=None):
     issues, warning = implementation_issues(api, text, new and not write)
     targets = {issue["number"] for issue in issues if issue["state"] == "open"}
     failed = set()
@@ -313,6 +432,8 @@ def process(api, spec, text, new, write, report):
         report.add("warning", f"{spec}: {warning}")
     if not issues:
         return targets, failed
+    if outside_tools is not None and not write:
+        check_outside_tools(spec, text, new or bool(targets - (previous_numbers or set())), outside_tools, report)
     items = [LINK.findall(item) for item in prerequisites(text)]
     if manual := items.count([]):
         words = "prerequisite has" if manual == 1 else "prerequisites have"
@@ -348,6 +469,8 @@ def main(argv=None):
     parser.add_argument("command", choices=("check", "link"), help="link also adds links and removes needs-spec on GitHub")
     parser.add_argument("--repository", required=True, metavar="OWNER/REPO")
     parser.add_argument("--base", required=True, help="commit to compare with HEAD")
+    parser.add_argument("--outside-tools", type=outside_tool_names, metavar="JSON",
+                        help="check outside-tool declarations; an empty list enables the requirement")
     arguments = parser.parse_args(argv)
     report = Report()
     try:
@@ -362,7 +485,10 @@ def main(argv=None):
         for path, new in specs.items():
             spec = re.sub(r"[^\w ./-]", "?", path)
             try:
-                named, errors = process(api, spec, git("show", f"HEAD:{path}"), new, write, report)
+                previous_numbers = (previous_spec_numbers(api.repository, base, path)
+                                    if arguments.outside_tools is not None and not write and not new else set())
+                named, errors = process(api, spec, git("show", f"HEAD:{path}"), new, write, report,
+                                        arguments.outside_tools, previous_numbers)
                 targets.update(named)
                 failed.update(errors)
             except SpecError as error:

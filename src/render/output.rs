@@ -636,8 +636,27 @@ fn output_substitutions(
             Ok(vec![("DIST_VERSION", tool_version(output, "cargo-dist")?)])
         }
         TemplateInputs::ReleaseBuild => release_build_substitutions(output),
-        TemplateInputs::SpecIssues { repository } => {
-            Ok(vec![("SPEC_REPOSITORY", repository.clone())])
+        TemplateInputs::SpecIssues {
+            repository,
+            outside_tools,
+        } => {
+            let (argument, environment) = match outside_tools {
+                None => (String::new(), String::new()),
+                Some(names) => {
+                    let json = serde_json::to_string(names).map_err(|error| {
+                        RenderError(format!("cannot render outside_tools: {error}"))
+                    })?;
+                    (
+                        " --outside-tools \"$ACME_OUTSIDE_TOOLS\"".to_owned(),
+                        format!("\n          ACME_OUTSIDE_TOOLS: {}", yaml_scalar(&json)),
+                    )
+                }
+            };
+            Ok(vec![
+                ("SPEC_REPOSITORY", repository.clone()),
+                ("SPEC_OUTSIDE_TOOLS_ARGUMENT", argument),
+                ("SPEC_OUTSIDE_TOOLS_ENV", environment),
+            ])
         }
         TemplateInputs::Ci {
             required_check,
