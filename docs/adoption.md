@@ -480,6 +480,19 @@ Use native `.changie.yaml` replacements for version files. When both
 `Cargo.toml` and `Cargo.lock` exist, the release workflow runs the fixed
 `cargo update --workspace` command; review its proposed dependency changes.
 
+To link each changelog entry to the PR that added it, use the `PR` custom value
+in `changeFormat` in `.changie.yaml`:
+
+```yaml
+changeFormat: '- {{.Body}}{{with .Custom.PR}} ([#{{.}}](https://github.com/OWNER/REPO/pull/{{.}})){{end}}'
+```
+
+The release workflow sets the value from the `(#123)` that GitHub appends to
+squash commit titles. Previews don't show the link. If your entries can end in a
+code block, put the link after the first line of the body instead, so that it
+does not break the closing fence. If `changeFormat` doesn't use `PR`, `doctor`
+prints the text to add as an `UNVERIFIED` item, which does not fail.
+
 For a Gleam project that uses Trellis, see [Trellis releases](#trellis-releases).
 
 When migrating from project-selected tool versions, remove the entire
@@ -495,8 +508,8 @@ comment output, or a fixed failure message, before failing for a missing entry;
 it does not comment on fork PRs. Future tool upgrades require a reviewed Acme
 manifest change, compatibility evidence and a new Acme version.
 
-The module owns the selected pin, `.github/workflows/changelog-check.yml` and
-`.github/workflows/release-intent.yml`. It leaves other tool settings, fragments,
+The module owns the selected pin, `.github/workflows/changelog-check.yml`,
+`.github/workflows/release-intent.yml` and `.github/acme/link-changelog-prs.py`. It leaves other tool settings, fragments,
 version files and release-execution workflows project-owned. Local preflight
 checks files and pins without running release tools, validating all changelog
 semantics or migrating the tool's inputs.

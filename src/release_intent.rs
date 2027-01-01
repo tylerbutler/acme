@@ -22,6 +22,8 @@ pub fn preparation_enabled(config: &FactoryConfig) -> bool {
 
 #[derive(Debug, serde::Deserialize)]
 pub struct NativeChangieConfig {
+    #[serde(default, rename = "changeFormat")]
+    change_format: serde_yaml_ng::Value,
     #[serde(default)]
     replacements: Vec<NativeChangieReplacement>,
     #[serde(default)]
@@ -36,6 +38,12 @@ struct NativeChangieReplacement {
 }
 
 impl NativeChangieConfig {
+    pub(crate) fn links_prs(&self) -> bool {
+        self.change_format
+            .as_str()
+            .is_some_and(|format| format.contains(".Custom.PR"))
+    }
+
     pub(crate) fn replaces_cargo(&self) -> bool {
         self.replacements
             .iter()

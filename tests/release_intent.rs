@@ -819,8 +819,13 @@ fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
         String::from_utf8_lossy(&result.stderr)
     );
     let workflow = fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
-    assert!(!workflow.to_ascii_lowercase().contains("python"));
     let steps = workflow_steps(&workflow, "release");
+    assert_eq!(workflow.matches("python").count(), 1);
+    assert!(
+        steps
+            .iter()
+            .any(|step| step["run"] == "python3 -B .github/acme/link-changelog-prs.py")
+    );
     let baseline = steps
         .iter()
         .position(|step| step["name"] == "Validate release preparation baseline")
@@ -920,7 +925,8 @@ fn changie_render_uses_manifest_versions_without_project_tools_and_is_determinis
             let workflow = String::from_utf8(first_bytes).unwrap();
             assert!(workflow.contains("runs-on: ubuntu-26.04"));
             assert!(workflow.contains("changie-version: v1.27.0"));
-            assert!(!workflow.to_ascii_lowercase().contains("python"));
+            assert!(!workflow.contains("python3 -c"));
+            assert!(!workflow.contains("<<"));
             assert!(!workflow.contains("mise"));
             assert!(!workflow.contains("acme prepare-release"));
             assert!(!workflow.ends_with("\n\n"));
@@ -928,6 +934,11 @@ fn changie_render_uses_manifest_versions_without_project_tools_and_is_determinis
             if path == ".github/workflows/release-intent.yml" {
                 assert!(!workflow.contains("version-files:"));
                 assert!(workflow.contains("pr-title-template:"));
+                // Shallow history would hide which PR added each fragment.
+                assert_eq!(
+                    workflow_steps(&workflow, "release")[0]["with"]["fetch-depth"],
+                    0
+                );
             }
         }
         assert!(
@@ -1101,7 +1112,13 @@ fn sync_disables_only_stable_owned_workflows() {
 
     let disabled = changie_config(false, "ubuntu-24.04");
     let report = sync(&disabled, &project.0, false).unwrap();
-    assert_eq!(report.removals.len(), 2);
+    assert_eq!(report.removals.len(), 3);
+    assert!(
+        !project
+            .0
+            .join(".github/acme/link-changelog-prs.py")
+            .exists()
+    );
     assert!(
         !project
             .0
@@ -1189,6 +1206,42 @@ fn doctor_checks_release_secret_names_and_marks_permission_errors_unverified() {
 }
 
 #[test]
+fn doctor_notes_a_changelog_format_without_pr_links() {
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    let enabled = changie_config(true, "ubuntu-24.04");
+    sync(&enabled, &project.0, false).unwrap();
+    let config = FactoryConfig::from_toml(&enabled).unwrap();
+    let github = ReleaseGitHub {
+        response: Err(GitHubError::ApiFailure),
+        calls: RefCell::new(Vec::new()),
+    };
+    let note = || {
+        let report = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
+        assert!(check_doctor(&report, "local.release-intent.prerequisites").passed);
+        report
+            .unverified
+            .into_iter()
+            .find(|item| item.id == "unverified.release-intent.changelog-links")
+            .map(|item| item.detail)
+    };
+
+    let detail = note().expect("a format without the PR value should be noted");
+    let link = format!(
+        "{{{{with .Custom.PR}}}} ([#{{{{.}}}}](https://github.com/{}/pull/{{{{.}}}})){{{{end}}}}",
+        config.repository
+    );
+    assert!(detail.contains(&link), "{detail}");
+
+    let native = fs::read_to_string(project.0.join(".changie.yaml")).unwrap();
+    project.write(
+        ".changie.yaml",
+        format!("changeFormat: '- {{{{.Body}}}}{link}'\n{native}"),
+    );
+    assert_eq!(note(), None);
+}
+
+#[test]
 fn doctor_checks_rendered_release_workflows_and_ignores_disabled_module() {
     let project = TempProject::new();
     changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
@@ -1210,6 +1263,10 @@ fn doctor_checks_rendered_release_workflows_and_ignores_disabled_module() {
     fs::write(&workflow_path, workflow.replace("3d3c42e5", "00000000")).unwrap();
     let drift = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
     assert!(!check_doctor(&drift, "local.release-intent.changelog-workflow").passed);
+    assert!(check_doctor(&drift, "local.release-intent.changelog-script").passed);
+    project.write(".github/acme/link-changelog-prs.py", "# edited\n");
+    let drift = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
+    assert!(!check_doctor(&drift, "local.release-intent.changelog-script").passed);
 
     let disabled = FactoryConfig::from_toml(&changie_config(false, "ubuntu-24.04")).unwrap();
     let report = run_doctor_with_compiled_inputs(&disabled, &project.0, &github, None);

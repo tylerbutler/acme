@@ -16,6 +16,7 @@ jobs:
       - name: Check out main
         uses: @@ACME_PIN_ACTIONS_CHECKOUT@@
         with:
+          fetch-depth: 0
           persist-credentials: false
 @@ACME_SNAPSHOT_SETUP@@      - name: Create scoped release App token
         id: app-token
@@ -27,6 +28,8 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
+      - name: Record changelog pull requests
+        run: python3 -B .github/acme/link-changelog-prs.py
       - name: Prepare release pull request
         uses: @@ACME_PIN_TYLERBUTLER_ACTIONS_CHANGIE_RELEASE@@
         with:

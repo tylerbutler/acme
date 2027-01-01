@@ -163,6 +163,10 @@ const MODULES: [BuiltinModule; 7] = [
                     "../modules/release-intent/assets/release-intent-changie.yml.tmpl"
                 ),
             },
+            ModuleAsset {
+                output_path: ".github/acme/link-changelog-prs.py",
+                contents: include_bytes!("../modules/release-intent/assets/link-changelog-prs.py"),
+            },
         ],
     },
     BuiltinModule {

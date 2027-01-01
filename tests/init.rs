@@ -1107,6 +1107,7 @@ fn changie_init_preflights_and_records_both_stable_release_intent_outputs() {
     for path in [
         ".github/workflows/changelog-check.yml",
         ".github/workflows/release-intent.yml",
+        ".github/acme/link-changelog-prs.py",
     ] {
         assert!(workspace.0.join(path).is_file(), "missing {path}");
     }
@@ -1123,7 +1124,7 @@ fn changie_init_preflights_and_records_both_stable_release_intent_outputs() {
             .iter()
             .filter(|entry| entry["module"] == "release_intent")
             .count(),
-        2
+        3
     );
     assert!(workspace.run(&["sync", "--check"]).status.success());
 }
