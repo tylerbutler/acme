@@ -640,5 +640,8 @@ Do not add release, holdout, ops or local-orchestrator automation in M0.
 
 Run `just check` and the checks required by the changed spec.
 Report missing credentials and unverified acceptance checks explicitly.
+If you stop without completing the task, follow
+[incomplete builder handoff](#incomplete-builder-handoff). Reporting must not
+delay a required stop or change build authorization.
 Do not mark M0 complete until an owner-approved live loop test passes.
 The first released CLI must be built by hand and pinned by tag, not HEAD.
