@@ -1,5 +1,9 @@
 # Managed settings in project-owned config files
 
+Implementation issues: https://github.com/tylerbutler/acme/issues/301,
+https://github.com/tylerbutler/acme/issues/394,
+https://github.com/tylerbutler/acme/issues/395
+
 ## Schema 2 amendment
 
 The owner approved [#374](https://github.com/tylerbutler/acme/issues/374)
