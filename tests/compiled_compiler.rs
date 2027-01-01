@@ -487,3 +487,96 @@ fn pinned_compiler_matches_the_reviewed_issue_management_lock() {
     }
     assert_eq!(lock, fs::read_to_string(fixture).unwrap());
 }
+
+fn review_config(triggers: &str) -> FactoryConfig {
+    let mut config = FactoryConfig::from_toml(&shared_config::with_settings(
+        include_str!("fixtures/factory-no-release.toml"),
+        &format!(
+            r#"[acme.modules.review]
+enabled = true
+triggers = [{triggers}]
+max_findings = 10
+timeout_minutes = 10
+
+[acme.modules.review.engine]
+provider = "copilot"
+inference_token_secret = "REVIEW_TOKEN"
+max_ai_credits_per_run = 2000
+"#
+        ),
+    ))
+    .unwrap();
+    env!("CARGO_PKG_VERSION").clone_into(&mut config.version);
+    config.modules.intake.disable();
+    config.modules.build_cloud.disable();
+    config
+}
+
+fn job<'a>(lock: &'a str, name: &str) -> &'a str {
+    let (_, body) = lock.split_once(&format!("\n  {name}:\n")).expect(name);
+    let end = body
+        .match_indices("\n  ")
+        .find(|(index, _)| !body[index + 3..].starts_with([' ', '#', '\n']))
+        .map_or(body.len(), |(index, _)| index);
+    &body[..end]
+}
+
+#[test]
+#[ignore = "requires installed gh-aw v1.4.8 and actionlint; run just prove-compilation"]
+fn pinned_compiler_isolates_review_publication() {
+    const LOCK: &str = ".github/workflows/acme-review.lock.yml";
+    for triggers in [
+        r#""pr_opened", "on_demand""#,
+        r#""pr_opened""#,
+        r#""on_demand""#,
+    ] {
+        let repository = Workspace::new();
+        let config = review_config(triggers);
+        let review = repository.0.join("review");
+        compile_agent_workflows(&config, &repository.0, &review).unwrap();
+        let lock = fs::read_to_string(review.join(LOCK)).unwrap();
+
+        assert!(!lock.contains("issues: write"), "{triggers}");
+        assert!(!lock.contains("contents: write"), "{triggers}");
+        assert_eq!(lock.matches("pull-requests: write").count(), 1);
+        assert!(lock.contains("cancel-in-progress: false"));
+
+        let artifact = "name: acme-review-snapshot-${{ github.run_id }}";
+        assert!(job(&lock, "snapshot").contains(artifact));
+        let agent = job(&lock, "agent");
+        let order = [
+            artifact,
+            "name: Verify the snapshot manifest",
+            "name: Recheck authorization and captured head",
+            "name: Execute GitHub Copilot CLI",
+        ]
+        .map(|step| agent.find(step).expect(step));
+        assert!(order.is_sorted(), "{order:?}");
+        assert!(agent.contains("needs.snapshot.outputs.eligible == 'true'"));
+        assert!(!agent.contains("name: Checkout repository"));
+
+        let publisher = job(&lock, "publish_review");
+        assert!(publisher.contains("pull-requests: write"));
+        assert!(publisher.contains("needs.detection.result == 'success'"));
+        assert!(publisher.contains("needs.agent.result == 'success'"));
+        // The compiler does not give this job access to snapshot outputs.
+        assert!(!publisher.contains("needs.snapshot"));
+        assert!(
+            publisher.find(artifact).expect("snapshot download")
+                < publisher.find("name: Publish validated comments").unwrap()
+        );
+
+        if triggers.contains(',') {
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/source-v2")
+                .join(LOCK);
+            if std::env::var_os("ACME_UPDATE_SOURCE_FIXTURES").is_some() {
+                fs::write(&fixture, &lock).unwrap();
+            }
+            assert!(
+                lock == fs::read_to_string(fixture).unwrap(),
+                "the stored review lock is stale; refresh the source fixtures"
+            );
+        }
+    }
+}

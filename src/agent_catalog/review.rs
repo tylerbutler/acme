@@ -41,7 +41,7 @@ pub(super) fn render(
         .iter()
         .map(|trigger| match trigger {
             ReviewTrigger::PrOpened => {
-                "  pull_request_target:\n    types: [opened, ready_for_review]\n"
+                "  pull_request_target:\n    types: [opened, ready_for_review]\n    acknowledge-risk: true\n"
             }
             ReviewTrigger::OnDemand => "  issue_comment:\n    types: [created]\n",
         })

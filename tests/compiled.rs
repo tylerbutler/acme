@@ -60,10 +60,9 @@ fn review_compilation_is_bound_to_enabled_config_and_fails_stale_inputs_before_r
         .find(|output| output.ownership.path == ".github/workflows/acme-review.lock.yml")
         .unwrap();
     assert!(
-        review_lock
-            .contents
-            .windows(25)
-            .any(|window| { window == b"Synthetic review compiler" })
+        std::str::from_utf8(&review_lock.contents)
+            .unwrap()
+            .contains("\n  publish_review:\n")
     );
 
     config.modules.review.as_mut().unwrap().max_findings = 5;
