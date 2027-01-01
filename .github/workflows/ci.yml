@@ -43,6 +43,8 @@ jobs:
         run: cargo test --locked --all-features
       - name: Compiled workflow tests
         run: mise exec -- cargo test --locked --test compiled_compiler -- --ignored
+      - name: Trellis sync rules
+        run: mise exec -- cargo test --locked --test trellis_sync_rules -- --ignored
       - name: Factory schema freshness
         run: cargo run --quiet --locked --bin generate-schema -- --check
       - name: Commit-config consistency
