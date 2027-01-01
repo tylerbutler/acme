@@ -386,7 +386,8 @@ back applies the configured value again.
    Reject duplicate, nested or unbalanced markers. The record stores the block
    ID and its last text.
 
-YAML is out of scope until a concrete need exists.
+YAML is out of scope until a concrete need exists. Log needs in
+[#490](https://github.com/tylerbutler/acme/issues/490).
 
 ### Reuse from #276
 
