@@ -195,8 +195,39 @@ Use `Fixed` or `Security` for a patch release, `Added`, `Changed` or
 `Deprecated` for a minor release. Before 1.0, `Breaking` and `Removed` also
 produce minor releases. When preparing the explicit 1.0 release, restore
 their `auto` values to `major` in `.changie.yaml`; they produce major releases
-after that change. Preview the next release with
-`mise exec -- changie batch auto --dry-run`.
+after that change.
+
+### Write the entry
+
+- Use complete sentences in the present tense. Lead with what users can do
+  or what behaves differently, not how the code works.
+- Describe one logical change per entry. If you fix a feature before its
+  first release, update its existing fragment instead of adding a `Fixed`
+  entry for behavior users never received.
+- Put commands, configuration keys and values, filenames and other code
+  identifiers in backticks.
+- For `Breaking` changes, say who is affected and what they must do to
+  upgrade. Include the exact commands or settings when possible.
+
+| Avoid | Prefer |
+| --- | --- |
+| Refactor mise pin resolution. | `acme sync` preserves later stable `actionlint` versions in `mise.toml`. |
+| Migrate issue management to gh-aw. | If `issue_management` is enabled, run `acme compile --output DIR`, review the output, then run `acme sync --compiled-inputs DIR`. |
+
+Changie adds the Markdown bullet. Do not start the body with `- `. To wrap
+a long entry in YAML, use `>-` and indent the lines equally without blank
+lines. This renders as one paragraph. For example:
+
+```yaml
+body: >-
+  With `macos_builder = "zigbuild"`, pull requests now build every
+  release target, not only macOS.
+```
+
+Preview with `mise exec -- changie batch auto --dry-run`. Check that each
+entry renders as one list item and that no paragraph falls outside it.
+
+### Check and publish entries
 
 The `Changelog` check previews new fragments on PRs to `main`. The pinned
 action looks at commit subjects, not just the PR title. It expects a fragment

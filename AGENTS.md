@@ -624,8 +624,9 @@ Recompile gh-aw sources with the pinned compiler.
 Keep conventional-commit config generated from `commit-types.json`.
 For user-facing changes, run `mise exec -- changie new` and commit the YAML
 fragment in `.changes/unreleased/`. Skip documentation-only and internal
-changes. Do not edit `CHANGELOG.md` by hand. See
-[Changelog fragments](CONTRIBUTING.md#changelog-fragments).
+changes. Do not edit `CHANGELOG.md` by hand. Follow the
+[fragment writing and formatting guidelines](CONTRIBUTING.md#write-the-entry)
+and preview the rendered entries before handoff.
 Do not add release, holdout, ops or local-orchestrator automation in M0.
 
 ## Completion
