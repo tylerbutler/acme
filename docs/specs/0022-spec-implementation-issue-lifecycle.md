@@ -8,13 +8,16 @@ Amended for [#410](https://github.com/tylerbutler/acme/issues/410) to match the
 [#335](https://github.com/tylerbutler/acme/issues/335) to replace the post-merge
 handoff with a PR check. Amended for
 [#442](https://github.com/tylerbutler/acme/issues/442) to remove a stale `needs-spec`
-label. Merging that amendment authorizes #442, as
-[Implementation tasks](#implementation-tasks) defines it. Amended for
+label. Amended for
 [#500](https://github.com/tylerbutler/acme/issues/500) to
-[open spec issues](#open-spec-issues) automatically.**
+[open spec issues](#open-spec-issues) automatically, and for
+[#507](https://github.com/tylerbutler/acme/issues/507) to add the
+[outside tools list and behavioral evidence](#the-outside-tools-list).
+Merging an amendment authorizes its task in
+[Implementation tasks](#implementation-tasks).**
 
 Implementation issues: https://github.com/tylerbutler/acme/issues/335, https://github.com/tylerbutler/acme/issues/442,
-https://github.com/tylerbutler/acme/issues/505
+https://github.com/tylerbutler/acme/issues/505, https://github.com/tylerbutler/acme/issues/508
 
 ## Goal and basis
 
@@ -60,10 +63,16 @@ comment and needed a maintainer to resolve uncertain writes.
 [acme.modules.spec_issues]
 enabled = true
 comment_on_skip = true
+outside_tools = ["Trellis", "gh-aw"]
 ```
 
 - The module is optional. If it is omitted or disabled, existing configs and rendered
   output do not change.
+- `outside_tools` is optional, and turns on the [outside tools list](#the-outside-tools-list) check. It
+  lists the tools that the check looks for in spec text. An empty list turns on the check
+  without that search. If the setting is omitted, the check works as before.
+- Each name in `outside_tools` is unique, ignoring case. It has 1 to 64 letters, digits,
+  spaces, dots, hyphens or underscores, and starts and ends with a letter or digit.
 - `comment_on_skip` is optional and defaults to `false`. It adds
   [comments on skipped issues](#comments-on-skipped-issues).
 - It owns `.github/workflows/acme-spec-issues.yml` and
@@ -82,7 +91,10 @@ comment_on_skip = true
 **Adoption turns it on.** The workflow runs after a project enables the module and
 merges the synced files. A release of Acme does not enable it anywhere, including in
 Acme's own repository. A project that wants the check to stop a merge must also make
-`Spec issues` a required check; the module does not change rulesets.
+`Spec issues` a required check; the module does not change rulesets. A project that enables
+`outside_tools` also makes its declared [behavioral evidence checks](#behavioral-evidence-before-merge)
+required. Enabling the setting without those checks adds a declaration check, not the
+complete evidence gate.
 
 ## Issue identity and completion
 
@@ -167,6 +179,137 @@ Who added the label does not matter for its removal. Another tool that also remo
 spec merges, use `blocked`.
 
 Removal says that a merged spec names the issue. It is not approval or proof of readiness.
+
+## The outside tools list
+
+A spec can rely on how another tool behaves. If that belief is wrong, the implementation
+stops or does the wrong thing. For example, spec 0032 said that sync stops on every edit
+except an action pin, and also that it continues when a Trellis check passes. That check
+accepts one more kind of edit, so both rules could not hold. Nobody found this until a
+builder stopped in [#496](https://github.com/tylerbutler/acme/pull/496).
+
+A spec therefore links each tool-dependent rule to a test that runs the real tool and to
+the project CI check that runs that test:
+
+```markdown
+## Outside tools
+
+- Trellis: claim "Acceptance 6"; pin `modules/release-intent/module.toml`; test `tests/trellis_sync_rules.rs`; check "Spec tool evidence"
+- GitHub Actions: claim "Trigger and permissions"; untested, live-only, the order of queued runs needs a live repository
+```
+
+- **Claim:** the section or acceptance scenario that states the rule being tested. Use one
+  entry for each claim; a tool can appear in more than one entry.
+- **Pin:** the file that selects the tool's version. The spec does not repeat the version,
+  and the test reads this file to select the version that it runs. A pin file need not
+  contain the tool's name; files such as `.python-version` and `.nvmrc` are valid.
+- **Test:** a file that checks the spec's claims against that version. An entry can name more
+  than one, separated by commas.
+- **Check:** the name of a dedicated project CI job that runs the listed tests. A green
+  aggregate CI result is not a substitute for this evidence.
+- **Untested:** only for a claim that requires a live service and cannot be tested before
+  the merge. Use the literal `untested, live-only, REASON`. Missing local tools, download
+  failures, CI cost and missing implementation are not reasons to use this exception.
+- **No outside tools:** write `None, REASON` instead of a list.
+
+Tested entries use the fixed field order `claim`, `pin`, `test`, `check`, separated by
+semicolons. Quote the claim and check names, and put paths in inline code. Untested entries
+use `claim`, then the untested declaration. Each entry occupies one line, and each name,
+reference and reason is nonblank. The claim reference is for the reviewer; the check does
+not interpret the rule's prose.
+
+An outside tool is a program, action or service that the project does not build. Do not list
+one that the spec only mentions.
+
+**When the section is required.** The PR must add it when the spec is new, or when the edit
+names an open implementation issue that the spec did not name before. Such an edit adds work.
+A spec whose line says `none` does not need the section.
+
+| Finding | Result |
+| --- | --- |
+| The section is required, and it is missing or empty | Fail |
+| The spec has more than one `Outside tools` section | Fail |
+| An entry has the wrong format, or `None` or `untested` has no reason | Fail |
+| A tested entry has no claim reference or CI check name | Fail |
+| A pin file or test file is not a regular file in the PR's commit | Fail |
+| An untested entry lacks the literal `live-only` marker | Fail |
+| An entry is a valid live-only exception | Warning: the claim remains unverified and needs owner review |
+| The spec has no section, and it is not required | Warning |
+| The spec mentions a tool from `outside_tools` that its section does not list | One warning for each tool |
+
+The search for mentions ignores case and matches whole names. It skips code blocks, HTML
+comments, URLs and the section itself. This is a warning because a mention is often not a
+claim, and a false failure would block a correct spec.
+
+- The check reads files from the PR's commit. It never runs a listed test or tool, because it
+  runs on PRs from forks. The project's own CI runs the tests with its fixed commands,
+  never with command text from the spec.
+- Messages give the spec and the entry's position, not the entry's text. They can give a name
+  from `outside_tools`, because that comes from the config.
+- The link job does not read the section.
+
+### Behavioral evidence before merge
+
+For each tested entry, the declared project CI check must pass for the spec PR's current
+revision before the spec merges. The declaration check and this execution check are
+separate requirements. The project owns the CI jobs and makes their check names required
+through its normal ruleset configuration. Acme does not create arbitrary test jobs, read
+their logs as proof, or change rulesets.
+
+- Run the real tool at the version selected by the listed pin. Report the resolved version
+  and which listed tests ran.
+- Fail if a required tool is missing, its download fails, the resolved version differs from
+  the pin, a listed test fails or is skipped, or a tested entry has no executed test.
+- A skipped job, an old successful run, or a successful job that did not run the listed tests
+  is not evidence. Refresh the run after changes to the spec, tests or pin.
+- Run in ordinary unprivileged PR CI, including for fork PRs. Do not use the link job,
+  repository secrets or a privileged workflow to run the tests.
+- If no tested entry needs evidence, report that explicitly. This is not a skipped required
+  test. Live-only exceptions remain visible even when all tested entries pass.
+
+The author supplies focused behavioral tests, not just a tool smoke test. For a rule that
+promises to preserve edits, test both what the tool's check accepts and what its next
+operation writes or deletes. For other rules, test the relevant failure boundary.
+
+For the failure in #496, change `TRELLIS_VERSION`, run the pinned Trellis's check, then
+generate. The original rule claimed that only action-pin edits could survive the manual
+edit check, but Trellis accepts a version edit that generation replaces. A test of that
+original rule must fail. The corrected rule and its test must agree on the version
+exception. [#504](https://github.com/tylerbutler/acme/pull/504) demonstrates this test design;
+it is an example, not a prerequisite of this amendment.
+
+When a known counterexample motivates a spec change, record the command and result that
+reject the original rule, then the command and result that accept the corrected rule.
+The reviewer checks that these results cover the named claim and the current revision.
+Neither file existence nor the test's name proves coverage.
+
+**Where the tests go.** A listed test must be in the spec's PR or already on the default
+branch. It needs no Acme implementation: it can run the tool directly, or run a small model of
+the spec's rules against the tool. [#504](https://github.com/tylerbutler/acme/pull/504) is an
+example. In Acme's own `AGENTS.md`, permit a spec-authoring task to add the tests that its
+spec lists and their ordinary PR CI integration. It still cannot change other product code,
+activate automation, or hotfix installed managed files. Follow the existing source and
+released-version upgrade rules when CI integration uses managed assets.
+
+**Live-only exceptions.** The owner reviews the reason and decides whether to accept the
+remaining gap before merging. A runnable local-tool claim needs a test, not an exception.
+The declaration check verifies the marker and reason, not whether the reason is true.
+
+**Limits.** The declaration check proves that the referenced files and fields exist.
+Project CI supplies execution evidence. The reviewer still decides whether the tests cover
+the claims, whether an exception is genuinely live-only, and whether the list is complete.
+This design can expose a contradiction such as #496; it does not prove every spec correct.
+
+| Alternative | Decision and tradeoff |
+| --- | --- |
+| List claims, pins, tests and required project CI checks | Selected: separates declarations from behavioral evidence and works with any test framework |
+| Require test-file paths without execution evidence | Rejected: an unused or skipped test would not expose the failure in #496 |
+| Ask a model to review each spec | Rejected as a gate: in five trial reviews of two specs, none found the problem that later affected the build |
+| Fail on an unlisted mention | Rejected: a mention is often not a claim |
+| Repeat the version in the spec | Rejected: it goes out of date when the pin changes |
+| Run listed commands in the declaration or link job | Rejected: the project owns its test commands and unprivileged CI environment |
+
+Older specs need no change now. An edit that adds work to one adds the section.
 
 ## Open spec issues
 
@@ -326,10 +469,46 @@ retrospective migration follows from this spec.
     the log.
 12. **Comments:** With `comment_on_skip` on, each of the two cases gets one fixed comment, and a
     rerun adds none. When the setting is off or omitted, the job writes no comment.
+13. **Outside tools, required:** A new spec without the section fails. An edit that names a new
+    open implementation issue also fails without it. Another edit gives a warning, and a spec
+    whose line says `none` passes.
+14. **Outside tools, entries:** Each failure in the table names the spec and the entry's
+    position. A path outside the repository and a symlink fail. Valid pin files without a
+    tool name pass, and multiple claims about one tool can name different tests and checks.
+15. **Outside tools, mentions:** An unlisted tool from the config gives one warning. A listed
+    tool, a code block, a URL and part of a longer word give none.
+16. **Behavioral evidence:** A project-owned required CI check runs the declared tests at the
+    listed pin for the current revision. A missing tool, failed download, wrong version,
+    failed or skipped test, or no executed test for a tested entry fails that check.
+    An old result or a skipped job does not satisfy the evidence requirement.
+17. **Failure boundary:** A focused test of a preservation claim checks accepted edits against
+    actual generated output. For the #496 counterexample, the original version-edit rule
+    fails and the corrected rule passes. The handoff gives the commands and observed results.
+18. **Live-only gap:** An untested entry without `live-only` or a reason fails the declaration
+    check. A valid entry warns and stays unverified; owner review rejects the exception for
+    a runnable local-tool claim. No test execution is reported for the live-only claim.
+19. **Outside tools, compatibility:** Without `outside_tools`, results and output do not
+    change. An empty list enables the requirement without mention search. The Rust model
+    and schema reject the same invalid names. The declaration check runs no listed test,
+    and the link and issue-opening jobs do not consume the evidence declarations.
 
 Offline evidence does not establish real event delivery or token capabilities.
 
+## Outside tools
+
+- GitHub: claim "Trigger and permissions"; untested, live-only, real event delivery needs a live repository
+
 ## Implementation tasks
+
+[#508](https://github.com/tylerbutler/acme/issues/508) adds the
+[outside tools list](#the-outside-tools-list) declaration check: the setting, schema,
+script, workflow argument and offline tests. It updates `README.md`, `docs/adoption.md`,
+`AGENTS.md` and the authoring form to require the separate project CI evidence gate,
+claim-to-test mapping, failure-boundary tests and restricted live-only exceptions.
+Its focused fixtures demonstrate the declaration check and the project-owned execution
+check, including failure, skip, missing-tool, wrong-version and zero-test cases. It adds a
+changelog entry in the same PR. It does not build a universal test runner, inspect CI policy,
+change rulesets, or turn the setting on in Acme's own repository.
 
 [#442](https://github.com/tylerbutler/acme/issues/442) adds the `needs-spec` removal, its
 offline tests and the matching `AGENTS.md` text in one PR. It changes no config.
