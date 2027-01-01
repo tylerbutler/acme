@@ -1,7 +1,6 @@
 # Managed CI and project-workflow integration contract
 
-**Status: proposed for human review. Specification only; implementation requires
-explicit owner authorization.**
+**Status: primary-toolchain amendment proposed for human review.**
 
 ## Goal and boundary
 
@@ -9,7 +8,165 @@ Extend `[acme.modules.ci]` with built-in module-scoped CI implementations for
 Rust (`rust`), single-package Gleam (`gleam`), and Trellis workspaces
 (`trellis_workspace`), plus bounded project-owned command hooks and local
 reusable-workflow calls. Follow [spec 0027](0027-module-scoped-composition.md)
-and preserve exact existing rendered bytes for all legacy configs.
+and preserve exact existing rendered bytes, except for the explicit MSRV
+check-step environment correction in the amendment below.
+
+## Primary Rust CI toolchain amendment
+
+This amendment settles [#239](https://github.com/tylerbutler/acme/issues/239),
+authored under [#418](https://github.com/tylerbutler/acme/issues/418).
+It uses the current [schema 2 layout](0035-factory-config-v1.md#schema-2-amendment):
+ordered `acme.modules.ci.steps`, implementation-local
+`acme.modules.ci.rust.msrv`, and the fixed generated `CI` context. The original
+configuration examples below retain their historical field spelling.
+Spec 0035 supersedes their omitted-implementation defaults and legacy-layout
+rules; this amendment does not restore those inputs.
+
+### Selection, default and precedence
+
+This section applies to enabled, generated CI with `implementation = "rust"`.
+Existing, disabled or omitted CI does not select a primary compiler through
+Acme. There is no new factory primary-toolchain field or Mise ownership of
+Rust pins.
+
+| Root input for generated Rust CI | Primary toolchain |
+| --- | --- |
+| Supported `rust-toolchain.toml` | Its `[toolchain].channel`, with the authored spelling preserved |
+| Neither root toolchain filename exists | Literal `stable` |
+| `rust-toolchain` exists, alone or with `rust-toolchain.toml` | Reject before writes; the legacy filename is not supported for generated Rust CI |
+
+Accept `stable` or a numeric stable channel `1.MINOR` or `1.MINOR.PATCH`.
+Numeric components use decimal digits without leading zeros. A root file
+wins over the missing-file default.
+Neither `rust.msrv`, `Cargo.toml`'s `package.rust-version`, Acme's build
+compiler, the runner default, nor a Mise Rust entry supplies or overrides the
+primary channel. Setting MSRV alone must never select the primary compiler.
+
+This is a bounded refinement of spec 0035's native-pin requirement: generated
+Rust CI can use an authored `stable` channel or run without a root toolchain
+file. This section controls where that requirement differs for generated
+Rust CI. Other consumers retain their own native-input requirements. Acme
+must not create, rewrite, adopt or record ownership of either Rust toolchain
+file to make this selection work.
+
+### Failures before writes
+
+Shared CI preflight must reject the following before creating render outputs,
+writing init config, or changing synchronized files or ownership metadata:
+
+- A legacy `rust-toolchain` file, both root filenames, symlinks, non-regular
+  files, unsafe ancestors, unreadable files, invalid UTF-8 or malformed TOML.
+  An invalid root input must not fall back to `stable`.
+- A missing or non-string root `toolchain.channel`, empty or whitespace-padded
+  channels, `beta`, `nightly`, dated channels, paths, custom toolchains,
+  host-qualified channels, version ranges, control characters or expressions.
+- Unsupported root-file structure. Keep the existing allowlist: only a
+  `[toolchain]` table with `channel`, `components` and optional `profile`;
+  distinct components must include `rustfmt` and `clippy` and may also include
+  `llvm-tools-preview`; profile may be `minimal`, `default` or `complete`.
+  Reject targets and other keys. With no root file, use `rustfmt` and `clippy`.
+- A factory primary-toolchain override or Rust options on another CI
+  implementation or on existing CI. Keep strict unknown-field and
+  implementation-option validation; do not silently ignore competing inputs.
+
+Keep existing package validation and pinned MSRV syntax. Do not add a new
+numeric ordering check between primary, package minimum and CI MSRV inputs.
+Cargo checks compiler/package compatibility during execution. `stable` is a
+moving channel, not an exact version resolved during planning; preflight must
+not install it or query rustup to infer a version. Neither a numeric comparison
+nor a valid channel proves that either job builds successfully.
+
+### Primary checks and the separate MSRV job
+
+Rendered setup must install and activate the resolved primary channel and its
+components before the primary job's formatting, Clippy and test steps.
+Unqualified Cargo and Rust commands in those steps must use that channel,
+not an ambient runner default or a later tool setup's replacement. Preserve
+the current setup-action interface and supported root component order.
+
+`rust.msrv`, when set, still adds a separate job that installs that numeric
+toolchain and runs `cargo check --locked --all-targets`. The check step must
+set `RUSTUP_TOOLCHAIN` to that MSRV explicitly, so a root toolchain file cannot
+redirect the check to the primary compiler. Merely changing rustup's default
+is insufficient. This job neither replaces the primary checks nor changes
+their compiler. Both jobs must feed the required `CI` gate, including failure
+and cancellation. Selecting `stable` does not add an MSRV job when
+`rust.msrv` is omitted.
+
+For a trellis-shaped, CI-only CLI fixture with no root toolchain file, package
+minimum `1.88` and `rust.msrv = "1.88"`, the result is:
+
+| Job | Toolchain | Checks |
+| --- | --- | --- |
+| Primary Rust | `stable`, with `rustfmt` and `clippy` | `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked --all-features` |
+| MSRV | `1.88` | `cargo check --locked --all-targets` |
+
+These example primary steps are not new mandatory commands for every
+project. Project-owned scripts, explicit compiler overrides in custom commands
+and called workflows remain project-owned behavior; toolchain selection alone
+does not certify their compiler use. Execution evidence must identify the
+actual compiler and components used by the primary checks. A rendered
+`toolchain: stable` line alone does not establish a compiler version.
+
+### Init, rendering and compatibility
+
+`init`, root-aware `render`, `sync`, `sync --check`, `compile` and read-only
+`doctor` must share the generated-Rust selection and validation rules.
+Resolve from the same captured, validated native inputs used by the plan,
+including applicable planned settings, rather than reopening the checkout or
+resolving a second default while rendering. Config-only planning must not
+read an ambient directory or interpret missing captured inputs as confirmed
+file absence; it must retain the inputs-required error. Init acceptance must
+therefore produce setup bytes that select exactly the primary channel it
+validated. This parity covers toolchain selection and validation, not command
+acceptance; init's existing command allowlist stays unchanged.
+
+For unchanged supported numeric-root inputs without MSRV, preserve
+byte-for-byte workflow and setup-action output and component order. With MSRV
+enabled, permit only the additional MSRV check-step environment needed to
+force its compiler; preserve the primary job and setup-action bytes. Only
+newly supported choices use the new default or `stable`-file behavior. Do not
+bump any compiler pin or rewrite a target's toolchain to enable adoption.
+Existing CI retains zero managed CI outputs and no new primary-channel
+validation; disabled or omitted CI gains no Rust prerequisite.
+
+Keep the existing exact-byte adoption, owned-hash verification and manual CI
+handoff rules. A successful init or render does not authorize replacing an
+authored workflow, repairing a separate checkout defect, or adopting trellis.
+
+### Bounded implementation task
+
+The one implementation task for this amendment is
+[#239: Select the primary Rust CI toolchain independently of MSRV](https://github.com/tylerbutler/acme/issues/239).
+After this amendment merges, implement the shared resolver, generated setup
+integration, directly related user documentation and focused tests together.
+Existing generated Rust CI support is the implementation prerequisite. The
+separate checkout fix noted in #239 gates target adoption, not this design or
+its fixture-based implementation.
+
+Acceptance evidence for #239 must cover:
+
+1. Numeric and `stable` root pins, absent-file `stable` selection, every
+   pre-write rejection class above, and identical selection across init and
+   root-aware consumers. Rejected write commands leave outputs and ownership
+   records unchanged.
+2. The trellis-shaped example above: validate the rendered workflow with
+   actionlint, then execute its primary and MSRV commands on a local fixture.
+   Record compiler/component identities and each result, not just YAML
+   assertions or an aggregate CI status. Include any enabled tool-preparation
+   steps in that execution. Repeat with a root channel different from MSRV to
+   prove it cannot override the MSRV check. Verify both jobs are required.
+3. Golden-byte compatibility for unchanged numeric-root CLI and library
+   inputs without MSRV, and only the stated MSRV environment delta when
+   enabled; authored workflow preservation in existing mode; and no Rust
+   prerequisites from disabled or omitted CI.
+4. Focused resolver/command tests and `just check`, with unavailable execution
+   evidence identified as unverified.
+
+This task excludes Gleam CI, inbound workflow callers, new presets,
+distribution changes, Rust version updates and target toolchain rewrites.
+Release publication, target adoption and remote operations retain their
+separate operational approvals.
 
 ## Configuration
 
