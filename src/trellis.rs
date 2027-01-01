@@ -98,10 +98,14 @@ pub fn prepare(
 /// Return the secret names that the generated workflows use.
 pub fn secrets(root: &Path, definitions: &[ToolDefinition]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    for path in definitions
-        .iter()
-        .flat_map(|definition| &definition.outputs)
-    {
+    let mut paths = sync::recorded_paths(root).unwrap_or_default();
+    paths.extend(
+        definitions
+            .iter()
+            .flat_map(|definition| &definition.outputs)
+            .cloned(),
+    );
+    for path in paths {
         let Ok(Some(bytes)) = read_regular(&root.join(path)) else {
             continue;
         };

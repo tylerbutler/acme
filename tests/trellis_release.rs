@@ -565,7 +565,11 @@ fn doctor_checks_the_record_and_the_secrets_that_the_workflows_name() {
     ] {
         assert_eq!(result(&both(), id), Some(passed), "{id}");
     }
-    assert_eq!(result(INTENT, "github.trellis.secret.HEXPM_API_KEY"), None);
+    project.sync(INTENT).unwrap();
+    assert_eq!(
+        result(INTENT, "github.trellis.secret.HEXPM_API_KEY"),
+        Some(false)
+    );
     project.write(PR, "name: edited\n");
     assert_eq!(result(&both(), "local.trellis.external-files"), Some(false));
     let report = run_doctor_with_compiled_inputs(&config(&both()), &project.0, &github, None);

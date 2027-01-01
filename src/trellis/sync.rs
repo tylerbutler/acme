@@ -151,6 +151,15 @@ pub(super) fn capture(root: &Path) -> Result<Files, SyncError> {
         .collect()
 }
 
+pub(super) fn recorded_paths(root: &Path) -> Result<BTreeSet<String>, SyncError> {
+    let bytes = read_regular(&root.join(RECORD))?.ok_or_else(|| error("missing record"))?;
+    Ok(Record::parse(&bytes)?
+        .tools
+        .into_iter()
+        .flat_map(|tool| tool.outputs.into_keys())
+        .collect())
+}
+
 pub(super) fn record(
     definitions: &[ToolDefinition],
     files: &Files,
