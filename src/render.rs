@@ -1,8 +1,8 @@
 use crate::agent_catalog::{AgentModuleDefinition, agent_modules};
 use crate::config::{
     BypassActorConfig, CiImplementation, CiManagement, CiProjectCheck, CiReusableWorkflowCall,
-    GleamCiConfig, ReleaseImplementation, ReleaseIntentModuleConfig, RequiredStatusCheckConfig,
-    RulesetTargetRef, RustCoordinatedReleaseConfig,
+    GleamCiConfig, IssueManagementConfig, ReleaseImplementation, ReleaseIntentModuleConfig,
+    RequiredStatusCheckConfig, RulesetTargetRef, RustCoordinatedReleaseConfig,
 };
 use crate::presets::{LibraryInputs, Preset};
 use crate::{BuiltinModule, ConfigBinding, FactoryConfig, ModuleManifest, builtin_modules};
@@ -164,13 +164,14 @@ fn m2_byte_plan_with_agents(
     agents: &[AgentModuleDefinition],
 ) -> Result<BytePlan, RenderPlanError> {
     validate_config(config)?;
-    let plan = build_render_plan_for_root_with_agents(config, root, agents)?;
+    let mut plan = build_render_plan_for_root_with_agents(config, root, agents)?;
     let removed_references = crate::release::ownership_handoff(config, root)
         .map_err(|error| RenderPlanError(error.to_string()))?;
     if config.modules.release.enabled() {
         crate::release::preflight_with_settings(config, root, settings)
             .map_err(|error| RenderPlanError(error.to_string()))?;
     }
+    populate_homebrew_tap(config, root, settings, &mut plan)?;
     crate::release_intent::preflight_with_settings(config, root, settings)
         .map_err(RenderPlanError)?;
     let (preset, library_inputs) =
@@ -271,12 +272,21 @@ pub enum TemplateInputs {
     SpecIssues {
         repository: String,
     },
+    IssueManagement {
+        repository: String,
+        config: IssueManagementConfig,
+    },
     Release {
         repository: String,
         label: crate::config::ReleaseLabel,
     },
     ReleaseCheck,
     ReleaseBuild,
+    HomebrewPublisher {
+        tap: Option<String>,
+        app_id_secret: String,
+        app_private_key_secret: String,
+    },
     ReleaseCoordinated {
         repository: String,
         config: RustCoordinatedReleaseConfig,
@@ -319,7 +329,29 @@ pub(crate) fn build_render_plan_for_root(
     config: &FactoryConfig,
     root: &Path,
 ) -> Result<RenderPlan, RenderPlanError> {
-    build_render_plan_for_root_with_agents(config, root, agent_modules())
+    let mut plan = build_render_plan_for_root_with_agents(config, root, agent_modules())?;
+    populate_homebrew_tap(config, root, &BTreeMap::new(), &mut plan)?;
+    Ok(plan)
+}
+
+pub(crate) fn populate_homebrew_tap(
+    config: &FactoryConfig,
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+    plan: &mut RenderPlan,
+) -> Result<(), RenderPlanError> {
+    if config.modules.release.homebrew_app().is_some() {
+        let tap = crate::release::effective_dist_with_settings(config, root, settings)
+            .map_err(|error| RenderPlanError(error.to_string()))?
+            .tap
+            .ok_or_else(|| RenderPlanError("missing Homebrew tap".into()))?;
+        for output in &mut plan.outputs {
+            if let TemplateInputs::HomebrewPublisher { tap: value, .. } = &mut output.inputs {
+                *value = Some(tap.clone());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn build_render_plan_for_root_with_agents(
@@ -787,6 +819,9 @@ fn release_asset_selected(config: &FactoryConfig, path: &str) -> bool {
                 == Some(crate::config::ReleaseDistConfig::Generated)
         }
         ".github/workflows/acme-release-build.yml" => config.modules.release.zigbuild_selected(),
+        ".github/workflows/acme-publish-homebrew.yml" => {
+            config.modules.release.homebrew_app().is_some()
+        }
         ".github/workflows/acme-release-check.yml"
         | ".github/workflows/acme-release-status.yml" => {
             config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
@@ -1004,11 +1039,21 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
         },
+        ".github/workflows/issue-management.md" => TemplateInputs::IssueManagement {
+            repository: config.repository.clone(),
+            config: config
+                .modules
+                .issue_management
+                .as_ref()
+                .expect("issue management module is enabled")
+                .clone(),
+        },
         ".github/workflows/acme-release.yml"
         | ".github/workflows/acme-release-status.yml"
         | ".github/acme/release.py" => release_template_inputs(config, path),
         ".github/workflows/acme-release-check.yml" => TemplateInputs::ReleaseCheck,
         ".github/workflows/acme-release-build.yml" => TemplateInputs::ReleaseBuild,
+        ".github/workflows/acme-publish-homebrew.yml" => homebrew_template_inputs(config),
         "dist-workspace.toml" => {
             let coordinated = modules
                 .release
@@ -1061,6 +1106,25 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 }
             }),
         _ => TemplateInputs::Static,
+    }
+}
+
+fn homebrew_template_inputs(config: &FactoryConfig) -> TemplateInputs {
+    let options = config
+        .modules
+        .release
+        .homebrew_app()
+        .expect("selected Homebrew publisher");
+    TemplateInputs::HomebrewPublisher {
+        tap: None,
+        app_id_secret: options
+            .app_id_secret
+            .clone()
+            .expect("validated App ID secret"),
+        app_private_key_secret: options
+            .app_private_key_secret
+            .clone()
+            .expect("validated App private key secret"),
     }
 }
 
@@ -1151,6 +1215,91 @@ pub(crate) fn validate_output_paths<'a>(
     Ok(())
 }
 
+struct InventoryValidationContext {
+    ci_management: CiManagement,
+    ci_implementation: CiImplementation,
+    release_dist_config: Option<crate::config::ReleaseDistConfig>,
+    release_implementation: Option<ReleaseImplementation>,
+}
+
+fn validate_inventory_entry(
+    path: &str,
+    owner: &str,
+    outputs: &[PlannedOutput],
+    selected_modules: &[ModuleManifest],
+    config: &FactoryConfig,
+    context: &InventoryValidationContext,
+) -> Result<(), RenderPlanError> {
+    if crate::trellis::selected(config, owner) {
+        return Ok(());
+    }
+    if owner == "ci" && context.ci_management == CiManagement::Existing {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "existing CI mode must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if owner == "ci"
+        && path == ".github/actions/setup-rust/action.yml"
+        && context.ci_implementation != CiImplementation::Rust
+    {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "non-Rust CI mode must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && context.release_implementation != Some(ReleaseImplementation::CargoDist)
+        && matches!(
+            path,
+            ".github/workflows/acme-release-check.yml"
+                | ".github/workflows/acme-release-status.yml"
+        )
+    {
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && path == ".github/workflows/acme-release-build.yml"
+        && !config.modules.release.zigbuild_selected()
+    {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "the cargo-dist macOS builder must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && path == ".github/workflows/acme-publish-homebrew.yml"
+        && config.modules.release.homebrew_app().is_none()
+    {
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && path == "dist-workspace.toml"
+        && context.release_dist_config != Some(crate::config::ReleaseDistConfig::Generated)
+    {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "existing release dist_config mode must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if selected_modules.iter().any(|module| module.name == owner)
+        && !outputs.iter().any(|output| output.path == path)
+    {
+        return Err(RenderPlanError(format!(
+            "missing output {path} for module {owner}"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_paths(
     outputs: &[PlannedOutput],
     selected_modules: &[ModuleManifest],
@@ -1169,6 +1318,12 @@ fn validate_paths(
         .issue_forms
         .active()
         .is_some_and(|forms| forms.blank_issues_enabled.is_some());
+    let context = InventoryValidationContext {
+        ci_management,
+        ci_implementation,
+        release_dist_config,
+        release_implementation,
+    };
     validate_output_paths(outputs.iter().map(|output| output.path))?;
     let inventory = m2_inventory()?;
     for output in outputs {
@@ -1193,67 +1348,7 @@ fn validate_paths(
             }
             continue;
         }
-        if crate::trellis::selected(config, &owner) {
-            continue;
-        }
-        if owner == "ci" && ci_management == CiManagement::Existing {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "existing CI mode must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if owner == "ci"
-            && path == ".github/actions/setup-rust/action.yml"
-            && ci_implementation != CiImplementation::Rust
-        {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "non-Rust CI mode must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if owner == "github-release-execution"
-            && release_implementation != Some(ReleaseImplementation::CargoDist)
-            && matches!(
-                path,
-                ".github/workflows/acme-release-check.yml"
-                    | ".github/workflows/acme-release-status.yml"
-            )
-        {
-            continue;
-        }
-        if owner == "github-release-execution"
-            && path == ".github/workflows/acme-release-build.yml"
-            && !config.modules.release.zigbuild_selected()
-        {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "the cargo-dist macOS builder must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if owner == "github-release-execution"
-            && path == "dist-workspace.toml"
-            && release_dist_config != Some(crate::config::ReleaseDistConfig::Generated)
-        {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "existing release dist_config mode must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if selected_modules.iter().any(|module| module.name == owner)
-            && !outputs.iter().any(|output| output.path == path)
-        {
-            return Err(RenderPlanError(format!(
-                "missing output {path} for module {owner}"
-            )));
-        }
+        validate_inventory_entry(path, &owner, outputs, selected_modules, config, &context)?;
     }
     Ok(())
 }

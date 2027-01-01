@@ -1095,6 +1095,164 @@ fn homebrew_uses_standard_settings_and_requires_a_compatible_host_phase() {
 }
 
 #[test]
+fn homebrew_app_preflight_rejects_invalid_project_settings_before_writes() {
+    let mut config = config();
+    let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
+        &mut config.modules.release.as_mut().unwrap().settings
+    else {
+        unreachable!()
+    };
+    *cargo_dist = Some(acme::config::CargoDistReleaseConfig {
+        macos_builder: None,
+        homebrew_publisher: Some(acme::config::HomebrewPublisher::GithubApp),
+        app_id_secret: Some("APP_ID".into()),
+        app_private_key_secret: Some("APP_KEY".into()),
+    });
+    for settings in [
+        "installers = [\"homebrew\"]\ntap = \"owner/tap\"",
+        "installers = [\"homebrew\"]\ntap = \"owner/tap\"\npublish-jobs = [\"./acme-publish-homebrew\", \"./acme-publish-homebrew\"]",
+        "installers = [\"homebrew\"]\ntap = \"owner/tap\"\npublish-jobs = [\"homebrew\", \"./acme-publish-homebrew\"]",
+        "installers = []\ntap = \"owner/tap\"\npublish-jobs = [\"./acme-publish-homebrew\"]",
+        "installers = [\"homebrew\"]\npublish-jobs = [\"./acme-publish-homebrew\"]",
+        "installers = [\"homebrew\"]\ntap = \"../tap\"\npublish-jobs = [\"./acme-publish-homebrew\"]",
+    ] {
+        let project = Project::new();
+        project.write(
+            "dist-workspace.toml",
+            &STARTER.replace("installers = []", settings),
+        );
+        assert!(
+            sync_repository(&config, &project.0, false).is_err(),
+            "{settings}"
+        );
+        assert!(!project.0.join("factory").exists());
+        assert!(!project.0.join(".github/acme").exists());
+        assert_eq!(
+            fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap(),
+            STARTER.replace("installers = []", settings)
+        );
+    }
+}
+
+#[test]
+fn homebrew_app_workflow_is_rendered_and_owned() {
+    let project = Project::new();
+    let mut config = config();
+    let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
+        &mut config.modules.release.as_mut().unwrap().settings
+    else {
+        unreachable!()
+    };
+    *cargo_dist = Some(acme::config::CargoDistReleaseConfig {
+        macos_builder: None,
+        homebrew_publisher: Some(acme::config::HomebrewPublisher::GithubApp),
+        app_id_secret: Some("TAP_APP_ID".into()),
+        app_private_key_secret: Some("TAP_APP_KEY".into()),
+    });
+    project.write(
+        "dist-workspace.toml",
+        &STARTER.replace("installers = []", "installers = [\"homebrew\"]\ntap = \"owner/homebrew-tap\"\npublish-jobs = [\"./acme-publish-homebrew\", \"./project-publisher\"]"),
+    );
+    sync_repository(&config, &project.0, false).unwrap();
+    let path = ".github/workflows/acme-publish-homebrew.yml";
+    let workflow = fs::read_to_string(project.0.join(path)).unwrap();
+    for expected in [
+        "tap-repo: owner/homebrew-tap",
+        "secrets.TAP_APP_ID",
+        "secrets.TAP_APP_KEY",
+        "permissions: {}",
+        "0a6a3f62c3e5e85178bc431933464a1421e00b82",
+        "publish_prereleases",
+    ] {
+        assert!(workflow.contains(expected), "{workflow}");
+    }
+    assert!(
+        project.record()["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == path)
+    );
+    assert!(
+        sync_repository(&config, &project.0, true)
+            .unwrap()
+            .is_clean()
+    );
+    let acme::config::ReleaseSettings::CargoDist { cargo_dist } =
+        &mut config.modules.release.as_mut().unwrap().settings
+    else {
+        unreachable!()
+    };
+    *cargo_dist = None;
+    assert!(sync_repository(&config, &project.0, false).is_err());
+    assert!(project.0.join(path).exists());
+    project.write("dist-workspace.toml", &marked_dist(STARTER));
+    project.write(path, &format!("{workflow}# Local change\n"));
+    assert!(sync_repository(&config, &project.0, false).is_err());
+    assert_eq!(
+        fs::read_to_string(project.0.join(path)).unwrap(),
+        format!("{workflow}# Local change\n")
+    );
+    project.write(path, &workflow);
+    sync_repository(&config, &project.0, false).unwrap();
+    assert!(!project.0.join(path).exists());
+}
+
+#[test]
+fn homebrew_app_init_uses_staged_release_settings() {
+    for zigbuild in [false, true] {
+        let project = Project::new();
+        let mut config = homebrew_app_config();
+        if zigbuild {
+            let config_types::ReleaseSettings::CargoDist {
+                cargo_dist: Some(options),
+            } = &mut config.modules.release.as_mut().unwrap().settings
+            else {
+                unreachable!()
+            };
+            options.macos_builder = Some(config_types::MacosBuilder::Zigbuild);
+        }
+        project.write(
+            "dist-workspace.toml",
+            &STARTER
+                .replace("cargo-dist-version = \"0.34.0\"\n", "")
+                .replace("dispatch-releases = true\n", "")
+                .replace(
+                    "installers = []",
+                    "installers = [\"homebrew\"]\ntap = \"owner/homebrew-tap\"\npublish-jobs = [\"./acme-publish-homebrew\"]",
+                ),
+        );
+        project.approve(&config);
+        init_repository(&project.0, Path::new("approved.toml")).unwrap();
+        let dist: toml::Value =
+            toml::from_str(&fs::read_to_string(project.0.join("dist-workspace.toml")).unwrap())
+                .unwrap();
+        assert_eq!(dist["dist"]["cargo-dist-version"].as_str(), Some("0.34.0"));
+        assert_eq!(dist["dist"]["dispatch-releases"].as_bool(), Some(true));
+        let publisher = fs::read_to_string(
+            project
+                .0
+                .join(".github/workflows/acme-publish-homebrew.yml"),
+        )
+        .unwrap();
+        assert!(publisher.contains("tap-repo: owner/homebrew-tap"));
+        if zigbuild {
+            assert_eq!(dist["dist"]["build-local-artifacts"].as_bool(), Some(false));
+            assert_eq!(
+                dist["dist"]["local-artifacts-jobs"][0].as_str(),
+                Some("./acme-release-build")
+            );
+            assert!(
+                project
+                    .0
+                    .join(".github/workflows/acme-release-build.yml")
+                    .is_file()
+            );
+        }
+    }
+}
+
+#[test]
 fn cargo_package_overrides_apply_without_overriding_workspace_integration_policy() {
     let project = Project::new();
     project.write(
@@ -1818,5 +1976,194 @@ fn doctor_reports_static_effective_policy_and_unverified_remote_homebrew_access(
                 .all(|check| check.passed),
             "{report}"
         );
+    }
+}
+
+fn homebrew_app_config() -> FactoryConfig {
+    let mut config = config();
+    let config_types::ReleaseSettings::CargoDist { cargo_dist } =
+        &mut config.modules.release.as_mut().unwrap().settings
+    else {
+        unreachable!()
+    };
+    *cargo_dist = Some(config_types::CargoDistReleaseConfig {
+        macos_builder: None,
+        homebrew_publisher: Some(config_types::HomebrewPublisher::GithubApp),
+        app_id_secret: Some("TAP_APP_ID".into()),
+        app_private_key_secret: Some("TAP_APP_KEY".into()),
+    });
+    config
+}
+
+struct HomebrewRemote {
+    secrets: Result<Vec<serde_json::Value>, acme::GitHubError>,
+}
+
+impl acme::GitHubTransport for HomebrewRemote {
+    fn get(&self, endpoint: &str) -> Result<Vec<serde_json::Value>, acme::GitHubError> {
+        if endpoint == "repos/owner/homebrew-tap" {
+            return Ok(vec![serde_json::json!({"full_name": "owner/homebrew-tap"})]);
+        }
+        if endpoint.ends_with("/actions/secrets?per_page=100") {
+            return self.secrets.clone();
+        }
+        Err(acme::GitHubError::PermissionDenied)
+    }
+}
+
+#[test]
+fn explicit_default_homebrew_publisher_preserves_outputs_and_doctor_checks() {
+    let baseline = Project::new();
+    let explicit = Project::new();
+    let baseline_config = config();
+    let mut explicit_config = config();
+    let config_types::ReleaseSettings::CargoDist { cargo_dist } =
+        &mut explicit_config.modules.release.as_mut().unwrap().settings
+    else {
+        unreachable!()
+    };
+    *cargo_dist = Some(config_types::CargoDistReleaseConfig {
+        macos_builder: None,
+        homebrew_publisher: Some(config_types::HomebrewPublisher::CargoDist),
+        app_id_secret: None,
+        app_private_key_secret: None,
+    });
+    for (project, config) in [(&baseline, &baseline_config), (&explicit, &explicit_config)] {
+        project.write(
+            "dist-workspace.toml",
+            &STARTER.replace(
+                "installers = []",
+                "installers = [\"homebrew\"]\ntap = \"owner/homebrew-tap\"\npublish-jobs = [\"homebrew\"]",
+            ),
+        );
+        sync_repository(config, &project.0, false).unwrap();
+    }
+    assert_eq!(baseline.record(), explicit.record());
+    for entry in baseline.record()["entries"].as_array().unwrap() {
+        let path = entry["path"].as_str().unwrap();
+        assert_eq!(
+            fs::read(baseline.0.join(path)).unwrap(),
+            fs::read(explicit.0.join(path)).unwrap(),
+            "{path}"
+        );
+    }
+    let remote = HomebrewRemote {
+        secrets: Ok(vec![
+            serde_json::json!({"secrets": [{"name": "HOMEBREW_TAP_TOKEN"}]}),
+        ]),
+    };
+    let baseline_report = acme::run_doctor(&baseline_config, &baseline.0, &remote);
+    let explicit_report = acme::run_doctor(&explicit_config, &explicit.0, &remote);
+    let homebrew_checks = |report: acme::DoctorReport| {
+        report
+            .checks
+            .into_iter()
+            .filter(|check| check.id.starts_with("github.release.homebrew"))
+            .collect::<Vec<_>>()
+    };
+    let baseline_checks = homebrew_checks(baseline_report);
+    assert!(
+        baseline_checks
+            .iter()
+            .any(|check| check.id == "github.release.homebrew-secret" && check.passed)
+    );
+    assert!(baseline_checks.iter().all(|check| check.passed));
+    assert_eq!(baseline_checks, homebrew_checks(explicit_report));
+}
+
+#[test]
+fn doctor_checks_configured_homebrew_app_secret_names_without_a_tap_token() {
+    let project = Project::new();
+    let config = homebrew_app_config();
+    project.write(
+        "dist-workspace.toml",
+        &STARTER.replace(
+            "installers = []",
+            "installers = [\"homebrew\"]\ntap = \"owner/homebrew-tap\"\npublish-jobs = [\"./acme-publish-homebrew\"]",
+        ),
+    );
+    sync_repository(&config, &project.0, false).unwrap();
+    for names in [
+        vec!["TAP_APP_ID", "TAP_APP_KEY"],
+        vec!["TAP_APP_ID"],
+        vec!["HOMEBREW_TAP_TOKEN"],
+    ] {
+        let remote = HomebrewRemote {
+            secrets: Ok(vec![serde_json::json!({
+                "secrets": names.iter().map(|name| serde_json::json!({"name": name})).collect::<Vec<_>>()
+            })]),
+        };
+        let report = acme::run_doctor(&config, &project.0, &remote);
+        for (id, name) in [
+            ("github.release.homebrew-app-id-secret", "TAP_APP_ID"),
+            (
+                "github.release.homebrew-app-private-key-secret",
+                "TAP_APP_KEY",
+            ),
+        ] {
+            let check = report.checks.iter().find(|check| check.id == id).unwrap();
+            assert_eq!(check.passed, names.contains(&name), "{report}");
+        }
+        assert!(
+            !report
+                .checks
+                .iter()
+                .any(|check| check.id == "github.release.homebrew-secret"),
+            "{report}"
+        );
+        for id in [
+            "github.release.homebrew-app-installation",
+            "github.release.homebrew-app-permissions",
+            "github.release.homebrew-branch-rules",
+        ] {
+            assert!(
+                report.unverified.iter().any(|check| check.id == id),
+                "{report}"
+            );
+        }
+        assert!(
+            report
+                .checks
+                .iter()
+                .filter(|check| check.id.starts_with("local.release"))
+                .all(|check| check.passed),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn doctor_marks_unavailable_homebrew_app_secret_metadata_unverified() {
+    let project = Project::new();
+    let config = homebrew_app_config();
+    project.write(
+        "dist-workspace.toml",
+        &STARTER.replace(
+            "installers = []",
+            "installers = [\"homebrew\"]\ntap = \"owner/homebrew-tap\"\npublish-jobs = [\"./acme-publish-homebrew\"]",
+        ),
+    );
+    sync_repository(&config, &project.0, false).unwrap();
+    for secrets in [
+        Err(acme::GitHubError::PermissionDenied),
+        Ok(vec![serde_json::json!({})]),
+    ] {
+        let report = acme::run_doctor(&config, &project.0, &HomebrewRemote { secrets });
+        for id in [
+            "github.release.homebrew-app-id-secret",
+            "github.release.homebrew-app-private-key-secret",
+        ] {
+            assert!(
+                report.unverified.iter().any(|check| check.id == id),
+                "{report}"
+            );
+            assert!(
+                !report
+                    .checks
+                    .iter()
+                    .any(|check| check.id == id && check.passed),
+                "{report}"
+            );
+        }
     }
 }
