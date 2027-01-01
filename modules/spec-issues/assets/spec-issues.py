@@ -122,7 +122,7 @@ def outside_sections(text):
     for line, visible in outline(text):
         if not visible or line.startswith(("    ", "\t")):
             continue
-        line = re.sub(r"<!--.*?(?:-->|$)", "", line)
+        line = re.sub(r"<!--.*?(?:-->|$)", "", line, flags=re.DOTALL)
         found = heading(line)
         if found and found[1].casefold() == "outside tools":
             sections.append([])
