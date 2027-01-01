@@ -47,7 +47,7 @@ remove = "modules.issue_management.coverage"
 
 `last_version` is the newest release that still has the old contract. It is known when the
 PR is written, so the release process does not edit records. A record applies when the
-project's pin is `last_version` or older.
+project's pin is `last_version` or older. [Dev builds](#dev-builds) have one more rule.
 
 Paths are TOML keys relative to `[acme]`. They name tables and settings, not array items.
 Each change has exactly one operation:
@@ -77,7 +77,8 @@ Each change has exactly one operation:
 | Older than 0.14.0, or `schema_version` is not 2 | Fail with a link to the manual guide. Write nothing. |
 | Newer than the binary | Fail as it does today. Write nothing. |
 
-Compare versions by SemVer precedence. To upgrade, sync:
+Compare versions by SemVer precedence. See [Dev builds](#dev-builds) for the order of dev
+versions. To upgrade, sync:
 
 1. Applies the records in memory and sets `acme.version` to the binary's version.
 2. Validates the result. If it is invalid and no `ask` is open, sync fails and writes nothing:
@@ -113,6 +114,28 @@ It does not check generated files until the config is upgraded.
 Other commands never upgrade the config. When the pin is an upgradable older version and the
 command fails because of the config or the pin, the error tells the user to run `acme sync`.
 
+## Dev builds
+
+`just trial` builds versions such as `0.18.0-dev.g5920fed`. SemVer compares the commit hash
+as text, so a later build can look older, and sync would refuse it. The owner selected a
+numbered version on 2026-12-31:
+
+```text
+0.18.0-dev.42.g5920fed
+```
+
+`42` is the number of commits on `main` since the newest stable release tag. Update
+`just trial` to use this form, and its cleanup to recognize both forms. Sync then needs no
+special version comparison.
+
+SemVer sorts numbers below text, so an old unnumbered pin looks newer than each numbered
+build of the same version. Set such a pin by hand once. `just trial` already writes the pin.
+
+A dev pin does not show whether its build had a contract change from the same release cycle.
+For a pin of `X.Y.Z-dev.*`, also apply the records with the highest `last_version` that is
+lower than `X.Y.Z`. For example, a `0.18.0-dev` pin gets the 0.17.0 records. Remove, rename
+and replace then do nothing if the change was already made, but a notice can appear again.
+
 ## Safety
 
 - Sync edits only the file that `--config` names, and only its `[acme]` table. Other root
@@ -134,6 +157,7 @@ These cover the known config changes since 0.14.0:
 | 0.14.0 | Replace release intent `runs_on` `ubuntu-22.04` with `ubuntu-24.04` |
 | 0.15.0 | Remove `modules.issue_management.coverage` |
 | 0.16.0 | Notice, when `modules.issue_management.schedule` exists: scheduled runs now write repairs, and the `ACME_ISSUE_*` activation variables have no effect |
+| 0.17.0 | Notice, when `modules.issue_management` exists: if you use issue management, it is now a `gh-aw` workflow. Run `acme compile` and pass the result to `acme sync --compiled-inputs`. Start the workflow as `issue-management.lock.yml`, not `issue-management.yml`. |
 
 Before finishing, compare the config contract at `v0.14.0` with the current one, and add any
 change that is missing here.
@@ -145,6 +169,9 @@ change that is missing here.
   `CONTRIBUTING.md`.
 - A check rejects a new record with a stale `last_version`, such as when a release ships before
   its PR merges. A record that is absent from the newest release tag must name that release.
+  Ignore dev tags in this check.
+- Within one release cycle, do not reuse a removed or renamed setting, or a replaced value, for
+  something else. A repeated record would change it.
 - Released records do not change, except to fix a defect.
 
 ## Acceptance scenarios
@@ -160,6 +187,8 @@ change that is missing here.
    each fail with no writes.
 5. For each `last_version` in the bundled records, a full example config for that release
    upgrades to a valid config.
+6. Sync upgrades a `0.18.0-dev.9` pin with a `0.18.0-dev.42` binary and applies the 0.17.0
+   records. With the versions swapped, it fails and writes nothing.
 
 ## Non-goals
 
