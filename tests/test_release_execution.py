@@ -1475,6 +1475,28 @@ class ZigbuildTests(HandoffFixture):
                 self.assertIn(f"matrix.target == '{target}' && '{version[0]}.{version[1]}'", text)
             self.assertIn("MACOSX_DEPLOYMENT_TARGET: ", text)
 
+    def test_build_workflow_selects_one_installer_for_each_plan_shell(self):
+        assets = Path(release.__file__).parent
+        for name in ("acme-release-build.yml", "acme-release-build.yml.tmpl"):
+            text = (assets / name).read_text()
+            default = re.search(r"defaults:\n  run:\n    shell: (\w+)\n", text).group(1)
+            self.assertEqual(default, "bash")
+            steps = re.findall(r"      - name: Install dist[^\n]*\n((?:        [^\n]*\n)+)", text)
+            self.assertEqual(len(steps), 2)
+            for planned, expected in (("pwsh", "pwsh"), ("sh", "bash"), ("bash", "bash")):
+                with self.subTest(name=name, planned=planned):
+                    selected = []
+                    for step in steps:
+                        condition = re.search(r"if: matrix\.install_dist\.shell (==|!=) '([^']+)'", step)
+                        self.assertIsNotNone(condition)
+                        operator, value = condition.groups()
+                        matches = planned == value if operator == "==" else planned != value
+                        shell = re.search(r"shell: (\w+)\n", step)
+                        self.assertIn("run: ${{ matrix.install_dist.run }}\n", step)
+                        if matches:
+                            selected.append(shell.group(1) if shell else default)
+                    self.assertEqual(selected, [expected])
+
     def test_workflows_install_prebuilt_release_tools(self):
         assets = Path(release.__file__).parent
         for name in ("acme-release-build.yml", "acme-release-check.yml"):

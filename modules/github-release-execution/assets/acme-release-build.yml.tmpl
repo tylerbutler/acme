@@ -85,8 +85,12 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           fi
-      - name: Install dist
-        shell: ${{ matrix.install_dist.shell }}
+      - name: Install dist on Windows
+        if: matrix.install_dist.shell == 'pwsh'
+        shell: pwsh
+        run: ${{ matrix.install_dist.run }}
+      - name: Install dist on POSIX
+        if: matrix.install_dist.shell != 'pwsh'
         run: ${{ matrix.install_dist.run }}
       - name: Fetch local artifacts
         uses: @@ACME_PIN_ACTIONS_DOWNLOAD_ARTIFACT@@
