@@ -674,6 +674,28 @@ fn issue_management_substitutions(
     ]
 }
 
+fn spec_issues_substitutions(
+    repository: &str,
+    outside_tools: Option<&[crate::config::OutsideToolName]>,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let (argument, environment) = match outside_tools {
+        None => (String::new(), String::new()),
+        Some(names) => {
+            let json = serde_json::to_string(names)
+                .map_err(|error| RenderError(format!("cannot render outside_tools: {error}")))?;
+            (
+                " --outside-tools \"$ACME_OUTSIDE_TOOLS\"".to_owned(),
+                format!("\n          ACME_OUTSIDE_TOOLS: {}", yaml_scalar(&json)),
+            )
+        }
+    };
+    Ok(vec![
+        ("SPEC_REPOSITORY", repository.to_owned()),
+        ("SPEC_OUTSIDE_TOOLS_ARGUMENT", argument),
+        ("SPEC_OUTSIDE_TOOLS_ENV", environment),
+    ])
+}
+
 fn output_substitutions(
     output: &PlannedOutput,
     preset: Preset,
@@ -713,25 +735,7 @@ fn output_substitutions(
         TemplateInputs::SpecIssues {
             repository,
             outside_tools,
-        } => {
-            let (argument, environment) = match outside_tools {
-                None => (String::new(), String::new()),
-                Some(names) => {
-                    let json = serde_json::to_string(names).map_err(|error| {
-                        RenderError(format!("cannot render outside_tools: {error}"))
-                    })?;
-                    (
-                        " --outside-tools \"$ACME_OUTSIDE_TOOLS\"".to_owned(),
-                        format!("\n          ACME_OUTSIDE_TOOLS: {}", yaml_scalar(&json)),
-                    )
-                }
-            };
-            Ok(vec![
-                ("SPEC_REPOSITORY", repository.clone()),
-                ("SPEC_OUTSIDE_TOOLS_ARGUMENT", argument),
-                ("SPEC_OUTSIDE_TOOLS_ENV", environment),
-            ])
-        }
+        } => spec_issues_substitutions(repository, outside_tools.as_deref()),
         TemplateInputs::NextBuild {
             repository,
             max_active_builds,
