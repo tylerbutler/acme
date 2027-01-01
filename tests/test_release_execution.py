@@ -71,6 +71,41 @@ class V2Settings(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(release.ReleaseError):
                 release.active_settings({"acme": config})
 
+    def test_homebrew_publisher_settings_accept_independent_macos_selection(self):
+        app = {"homebrew_publisher": "github-app", "app_id_secret": "TAP_APP_ID",
+               "app_private_key_secret": "TAP_APP_KEY"}
+        for options in ({"homebrew_publisher": "cargo-dist"}, app,
+                        {**app, "macos_builder": "zigbuild"}):
+            document = {"acme": {"schema_version": 2, "version": "0.13.0",
+                                "modules": {"release": {"enabled": True,
+                                                       "implementation": "cargo_dist",
+                                                       "cargo_dist": options}}}}
+            with self.subTest(options=options):
+                _, label, selected = release.active_settings(document)
+                self.assertEqual(label, "release")
+                self.assertEqual(selected["cargo_dist"], options)
+
+    def test_homebrew_publisher_settings_reject_invalid_combinations(self):
+        app = {"homebrew_publisher": "github-app", "app_id_secret": "TAP_APP_ID",
+               "app_private_key_secret": "TAP_APP_KEY"}
+        invalid = [{}, [], {"homebrew_publisher": "other"},
+                   {"macos_builder": "other"}, {"macos_builder": None},
+                   {"homebrew_publisher": "github-app"},
+                   {"homebrew_publisher": "cargo-dist", "app_id_secret": "TAP_APP_ID"},
+                   {"macos_builder": "zigbuild", "app_private_key_secret": "TAP_APP_KEY"},
+                   {**app, "unknown": True}]
+        for key in ("app_id_secret", "app_private_key_secret"):
+            invalid.append({name: value for name, value in app.items() if name != key})
+            invalid.extend({**app, key: value} for value in (
+                "", None, 123, "GITHUB_APP", "bad-name", "1APP"))
+        for options in invalid:
+            document = {"acme": {"schema_version": 2, "version": "0.13.0",
+                                "modules": {"release": {"enabled": True,
+                                                       "implementation": "cargo_dist",
+                                                       "cargo_dist": options}}}}
+            with self.subTest(options=options), self.assertRaises(release.ReleaseError):
+                release.active_settings(document)
+
 
 def lockfile(version):
     return ('version = 4\n\n[[package]]\nname = "package-name"\n'
@@ -269,6 +304,19 @@ class HandoffFixture(unittest.TestCase):
 
     def validate(self):
         return release.validate(self.api, self.root, REPOSITORY, 42, "factory/factory.toml", "99")
+
+    def select_homebrew_app(self):
+        (self.root / "factory/factory.toml").write_text(
+            self.config + '[acme.modules.release.cargo_dist]\n'
+            'homebrew_publisher="github-app"\napp_id_secret="TAP_APP_ID"\n'
+            'app_private_key_secret="TAP_APP_KEY"\n')
+        path = self.root / "dist-workspace.toml"
+        path.write_text(path.read_text().replace(
+            'installers=[]', 'installers=["homebrew"]\ntap="owner/homebrew-tap"\n'
+            'publish-jobs=["./acme-publish-homebrew", "./project-publisher"]'))
+        (self.root / ".github/workflows/acme-publish-homebrew.yml").write_text(
+            "name: Publish Homebrew Formula\non:\n  workflow_call:\n"
+            "    inputs:\n      plan:\n        type: string\n        required: true\n")
 
     def handoff(self, run_id="99", attempt=1, record=None):
         return release.handoff(self.api, self.root, REPOSITORY, 42, "factory/factory.toml",
@@ -830,6 +878,32 @@ class ObservationTests(HandoffFixture):
         self.assertEqual(result["tap_publication"], "failure")
         self.assertIn("do not roll back GitHub", " ".join(result["recovery"]))
 
+    def test_homebrew_app_job_reports_tap_outcome_separately(self):
+        self.select_homebrew_app()
+        self.record_external()
+        self.git("add", ".")
+        self.git("commit", "--amend", "--quiet", "--no-edit")
+        self.revision = self.git("rev-parse", "HEAD")
+        self.pr["merge_commit_sha"] = self.origin["head_sha"] = self.observed["head_sha"] = self.revision
+        self.refresh()
+        self.publication()
+        for conclusion, expected in (("success", "success"), ("failure", "failure"),
+                                     ("cancelled", "failure"), (None, "unknown")):
+            self.api.collection("/actions/runs/100/attempts/1/jobs", [
+                {"name": "custom-acme-publish-homebrew / publish-homebrew-formula",
+                 "conclusion": conclusion},
+                {"name": "custom-project-publisher / publish", "conclusion": "success"},
+                {"name": "custom-acme-publish-homebrew-extra / publish", "conclusion": "failure"},
+            ], "jobs")
+            with self.subTest(conclusion=conclusion):
+                result = self.observe()
+                self.assertEqual(result["github_publication"], "published")
+                self.assertEqual(result["tap_publication"], expected)
+                self.assertEqual(result["custom_publish_jobs"], {"project-publisher": "success"})
+                if expected == "failure":
+                    self.assertIn("do not roll back GitHub", " ".join(result["recovery"]))
+                self.assertEqual(self.api.writes, [])
+
     def test_checksum_failure_is_post_publication_not_a_gate(self):
         self.publication()
         self.api.get("/releases/assets/30", b"x" * len(self.payload))
@@ -1080,6 +1154,24 @@ class SetupTests(HandoffFixture):
         with self.assertRaisesRegex(release.ReleaseError, "Homebrew requires"):
             release.local_dist(self.root)
 
+    def test_homebrew_app_handoff_requires_matching_publisher_selection(self):
+        self.select_homebrew_app()
+        factory = self.root / "factory/factory.toml"
+        workspace = self.root / "dist-workspace.toml"
+        configured, dist = factory.read_text(), workspace.read_text()
+        for setting, job in ((False, True), (True, False)):
+            factory.write_text(configured if setting else self.config)
+            workspace.write_text(dist if job else self.dist_config())
+            self.record_external()
+            self.git("add", ".")
+            self.git("commit", "--amend", "--quiet", "--no-edit")
+            self.revision = self.git("rev-parse", "HEAD")
+            self.pr["merge_commit_sha"] = self.origin["head_sha"] = self.observed["head_sha"] = self.revision
+            self.refresh()
+            with self.subTest(setting=setting, job=job), \
+                    self.assertRaisesRegex(release.ReleaseError, "Homebrew publisher"):
+                self.validate()
+
     def test_snapshot_cli_rejects_output_before_it_can_overwrite_the_baseline(self):
         baseline = self.root / "factory/external-files.json"
         recorded = baseline.read_bytes()
@@ -1136,6 +1228,39 @@ class SetupTests(HandoffFixture):
         workflow.write_text(workflow.read_text() + "\n# Stale generated file.\n")
         with self.assertRaisesRegex(release.ReleaseError, "external-files.json"):
             release.check(self.root)
+
+    @unittest.skipUnless(shutil.which("dist"), "qualified cargo-dist executable is unavailable")
+    def test_real_pinned_homebrew_app_generator_with_optional_zigbuild(self):
+        expected = f"cargo-dist {release.DIST_VERSION}"
+        if release.run(["dist", "--version"], self.root) != expected:
+            self.skipTest(f"requires {expected} on PATH")
+        self.select_homebrew_app()
+        path = self.root / "dist-workspace.toml"
+        original = path.read_text()
+        for zigbuild in (False, True):
+            with self.subTest(zigbuild=zigbuild):
+                settings = original
+                if zigbuild:
+                    settings = settings.replace(
+                        "[dist]\n", '[dist]\nbuild-local-artifacts=false\n'
+                        'local-artifacts-jobs=["./acme-release-build"]\n')
+                    (self.root / ".github/workflows/acme-release-build.yml").write_text(
+                        "name: Build\non:\n  workflow_call:\n")
+                    factory = self.root / "factory/factory.toml"
+                    factory.write_text(factory.read_text() + 'macos_builder="zigbuild"\n')
+                path.write_text(settings)
+                release.run(["dist", "generate", "--mode", "ci"], self.root)
+                self.record_external()
+                result = release.check(self.root)
+                self.assertEqual(result["generation"], "success")
+                self.assertEqual(result["plan"], "success")
+                self.assertTrue(result["tap_selected"])
+                generated = (self.root / release.DIST_WORKFLOW).read_text()
+                self.assertIn("$/.github/workflows/acme-publish-homebrew.yml", generated)
+                self.assertIn("$/.github/workflows/project-publisher.yml", generated)
+                if zigbuild:
+                    self.assertIn("$/.github/workflows/acme-release-build.yml", generated)
+                self.assertEqual(path.read_text(), settings)
 
     def test_generation_check_is_pinned_non_publishing_and_actionable_when_stale(self):
         (self.root / release.DIST_WORKFLOW).write_text(

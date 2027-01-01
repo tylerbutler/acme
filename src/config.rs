@@ -17,7 +17,7 @@ pub use ci::{
     RustGeneratedCiConfig, TrellisCiImplementation, TrellisGeneratedCiConfig,
 };
 use constraints::{
-    agent_secret_schema, changie_title_schema, close_flattened_variants,
+    agent_secret_schema, cargo_dist_release_schema, changie_title_schema, close_flattened_variants,
     coordinated_release_schema, issue_inference_secret_schema, release_secret_schema,
     versions_schema,
 };
@@ -279,6 +279,16 @@ impl FactoryConfig {
             module
                 .validate()
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        }
+        if self
+            .modules
+            .next_build
+            .as_ref()
+            .is_some_and(|module| module.max_active_builds == 0)
+        {
+            return Err(ConfigError::Parse(serde::de::Error::custom(
+                "acme.modules.next_build.max_active_builds must be positive",
+            )));
         }
         self.validate_github_settings()
             .map_err(ConfigError::InvalidGitHubSettings)?;
@@ -889,6 +899,8 @@ pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub spec_issues: Module<SpecIssuesModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
+    pub next_build: Module<NextBuildModuleConfig>,
+    #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub intake: Module<IntakeModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub build_cloud: Module<BuildCloudModuleConfig>,
@@ -912,7 +924,7 @@ impl ModulesConfig {
 
     /// Return whether a module installs a workflow that writes to issues outside gh-aw's safe outputs.
     pub(crate) fn issue_automation_enabled(&self) -> bool {
-        self.issue_management.enabled() || self.spec_issues.enabled()
+        self.issue_management.enabled() || self.spec_issues.enabled() || self.next_build.enabled()
     }
 
     #[must_use]
@@ -934,6 +946,19 @@ pub struct IssueFormsModuleConfig {
 #[serde(deny_unknown_fields)]
 pub struct SpecIssuesModuleConfig {
     pub enabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NextBuildModuleConfig {
+    pub enabled: bool,
+    #[serde(default = "default_max_active_builds")]
+    #[schemars(range(min = 1))]
+    pub max_active_builds: u32,
+}
+
+const fn default_max_active_builds() -> u32 {
+    3
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1460,9 +1485,27 @@ pub enum ReleaseSettings {
 /// An empty table is rejected, so the table always states a choice.
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = cargo_dist_release_schema)]
 pub struct CargoDistReleaseConfig {
     /// Select the tool that builds the macOS release archives.
-    pub macos_builder: MacosBuilder,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macos_builder: Option<MacosBuilder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub homebrew_publisher: Option<HomebrewPublisher>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "release_secret_schema")]
+    pub app_id_secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "release_secret_schema")]
+    pub app_private_key_secret: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub enum HomebrewPublisher {
+    #[serde(rename = "cargo-dist")]
+    CargoDist,
+    #[serde(rename = "github-app")]
+    GithubApp,
 }
 
 /// The builder for macOS release archives.
@@ -1543,12 +1586,32 @@ impl ReleaseModuleConfig {
         }
     }
 
-    const fn validate_cargo_dist(
-        &self,
-        bypass_actors: &[BypassActorConfig],
-    ) -> Result<(), &'static str> {
+    fn validate_cargo_dist(&self, bypass_actors: &[BypassActorConfig]) -> Result<(), &'static str> {
         if self.enabled && !bypass_actors.is_empty() {
             return Err("enabled release requires empty acme.github.ruleset.bypass_actors");
+        }
+        if let ReleaseSettings::CargoDist {
+            cargo_dist: Some(options),
+        } = &self.settings
+        {
+            if options.macos_builder.is_none() && options.homebrew_publisher.is_none() {
+                return Err("cargo_dist requires macos_builder or homebrew_publisher");
+            }
+            if options.homebrew_publisher == Some(HomebrewPublisher::GithubApp) {
+                for secret in [&options.app_id_secret, &options.app_private_key_secret] {
+                    if secret.as_deref().is_none_or(|value| {
+                        validate_secret_name("Homebrew App secret", value).is_err()
+                    }) {
+                        return Err(
+                            "github-app Homebrew publisher requires valid App secret names",
+                        );
+                    }
+                }
+            } else if options.app_id_secret.is_some() || options.app_private_key_secret.is_some() {
+                return Err(
+                    "Homebrew App secret names require homebrew_publisher = \"github-app\"",
+                );
+            }
         }
         Ok(())
     }
@@ -1800,6 +1863,7 @@ module_settings!(
     IssueManagementConfig,
     IntakeModuleConfig,
     BuildCloudModuleConfig,
+    NextBuildModuleConfig,
     MergeModuleConfig,
     ReleaseModuleConfig,
     ReleaseIntentModuleConfig,
@@ -1886,7 +1950,8 @@ impl Module<ReleaseModuleConfig> {
                 ReleaseSettings::CargoDist { cargo_dist } => Some(
                     cargo_dist
                         .as_ref()
-                        .map_or_else(MacosBuilder::default, |options| options.macos_builder),
+                        .and_then(|options| options.macos_builder)
+                        .unwrap_or_default(),
                 ),
                 _ => None,
             })
@@ -1895,6 +1960,20 @@ impl Module<ReleaseModuleConfig> {
     #[must_use]
     pub fn zigbuild_selected(&self) -> bool {
         self.macos_builder() == Some(MacosBuilder::Zigbuild)
+    }
+
+    #[must_use]
+    pub fn homebrew_app(&self) -> Option<&CargoDistReleaseConfig> {
+        self.as_ref()
+            .filter(|release| release.enabled)
+            .and_then(|release| match &release.settings {
+                ReleaseSettings::CargoDist {
+                    cargo_dist: Some(options),
+                } if options.homebrew_publisher == Some(HomebrewPublisher::GithubApp) => {
+                    Some(options)
+                }
+                _ => None,
+            })
     }
 
     #[must_use]

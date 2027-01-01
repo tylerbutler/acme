@@ -178,18 +178,90 @@
       "description": "Optional settings for the `cargo_dist` release implementation.\nAn empty table is rejected, so the table always states a choice.",
       "type": "object",
       "properties": {
+        "app_id_secret": {
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "app_private_key_secret": {
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "homebrew_publisher": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HomebrewPublisher"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "macos_builder": {
           "description": "Select the tool that builds the macOS release archives.",
-          "allOf": [
+          "anyOf": [
             {
               "$ref": "#/definitions/MacosBuilder"
+            },
+            {
+              "type": "null"
             }
           ]
         }
       },
       "additionalProperties": false,
-      "required": [
-        "macos_builder"
+      "allOf": [
+        {
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "app_id_secret"
+                  ]
+                },
+                {
+                  "required": [
+                    "app_private_key_secret"
+                  ]
+                }
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "homebrew_publisher": {
+                "const": "github-app"
+              }
+            },
+            "required": [
+              "homebrew_publisher"
+            ]
+          },
+          "then": {
+            "required": [
+              "app_id_secret",
+              "app_private_key_secret"
+            ]
+          }
+        }
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "macos_builder"
+          ]
+        },
+        {
+          "required": [
+            "homebrew_publisher"
+          ]
+        }
       ]
     },
     "CiProjectCheck": {
@@ -615,6 +687,13 @@
         "steps"
       ]
     },
+    "HomebrewPublisher": {
+      "type": "string",
+      "enum": [
+        "cargo-dist",
+        "github-app"
+      ]
+    },
     "IntakeModuleConfig": {
       "type": "object",
       "properties": {
@@ -842,6 +921,25 @@
         }
       ]
     },
+    "Module_NextBuildModuleConfig": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "const": false
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ]
+        },
+        {
+          "$ref": "#/definitions/NextBuildModuleConfig"
+        }
+      ]
+    },
     "Module_ReleaseIntentModuleConfig": {
       "anyOf": [
         {
@@ -958,6 +1056,9 @@
         "merge": {
           "$ref": "#/definitions/Module_MergeModuleConfig"
         },
+        "next_build": {
+          "$ref": "#/definitions/Module_NextBuildModuleConfig"
+        },
         "release": {
           "$ref": "#/definitions/Module_ReleaseModuleConfig"
         },
@@ -975,6 +1076,24 @@
         }
       },
       "additionalProperties": false
+    },
+    "NextBuildModuleConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_active_builds": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 3,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ]
     },
     "ProjectSetting": {
       "type": "object",

@@ -80,8 +80,9 @@ An issue qualifies when all of these are true:
 3. It is not a `Task type: spec-authoring` issue.
 4. `check-build-approval.py` passes. That covers assignees, open "blocked by" issues
    and open PRs that close the issue.
-5. Each entry in the spec's `Prerequisites` section is a link to a closed issue or a
-   merged PR in this repository. If more than one spec names the issue, check them all.
+5. Each entry in the spec's `Prerequisites` section has exactly one issue or PR link, to a
+   closed issue or a merged PR in this repository. If more than one spec names the issue,
+   check them all.
 6. The issue has no [start comment](#start-an-issue) from an earlier attempt, except one
    that says `not started`.
 
@@ -94,12 +95,19 @@ Rule 5 reads the spec because the job that adds "blocked by" links runs after th
 merge and can finish later. An entry that the script cannot check, such as manual
 evidence, always fails rule 5. A person starts that issue through an existing route.
 
+The script checks only the link and ignores the other text in an entry. `None` and
+`Phase 1: none` are not prerequisites. An issue never waits for itself, so a phased spec can
+name its first issue as a prerequisite of the next phase. Each other entry applies to every
+issue that the spec names.
+
 Leave every other issue alone. Report the first rule that each named open issue fails.
 
 ### What spec authors must do
 
 - A line in an older spec also qualifies its issue. Do not add the line to a spec whose
   tasks are not authorized. Add `blocked` to an issue that must wait.
+- Put a manual condition in its own `Prerequisites` entry, without a link. The script does not
+  see a condition that shares an entry with a link.
 - When a spec orders its phases, add a "blocked by" link from each later phase's issue to
   the earlier one. `spec_issues` does not link a spec's own issues to each other.
 - Builds can run at the same time and change the same files. The script does not detect
