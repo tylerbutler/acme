@@ -219,10 +219,24 @@ class ReporterFixture(unittest.TestCase):
         self.update_source(display_title="[acme-source:issue:390] PR review")
         self.assertEqual(len(self.execute()["posts"]), 1)
 
+    def test_preserved_run_name_expression_does_not_change_attribution(self):
+        inventory = copy.deepcopy(INVENTORY)
+        inventory[0]["display_name"] = "Check {stable}"
+        for suffix in ["Check stable", "Check preview", ""]:
+            with self.subTest(suffix=suffix):
+                self.update_source(name="Check {stable}",
+                                   display_title=f"[acme-source:issue:390] {suffix}")
+                result = self.execute(inventory=inventory)
+                self.assertEqual(len(result["posts"]), 1)
+                self.assertEqual(result["posts"][0]["issue_number"], 390)
+                self.assertIn(r"**Check \{stable\}** failed", result["posts"][0]["body"])
+                if suffix:
+                    self.assertNotIn(suffix, result["posts"][0]["body"])
+
     def test_missing_and_malformed_prefix_never_search_titles(self):
         for title, reason in [
             ("Intake #390 PRIVATE title", "missing_source_prefix"),
-            ("[acme-source:issue:390] Intake extra", "malformed_source_prefix"),
+            ("[acme-source:issue:390]Intake", "malformed_source_prefix"),
             ("[acme-source:issue:0390] Intake", "malformed_source_prefix"),
             ("[acme-source:issue:0] Intake", "malformed_source_prefix"),
             ("[acme-source:issue:9007199254740992] Intake", "malformed_source_prefix"),

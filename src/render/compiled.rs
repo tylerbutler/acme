@@ -754,6 +754,7 @@ mod tests {
             gh_aw_version: "1.4.8".into(),
             actionlint_minimum: semver::Version::new(1, 7, 12),
             modules: Vec::new(),
+            failure_inventory: Vec::new(),
             outputs: Vec::new(),
             ownership: Vec::new(),
             runtime_tools: Vec::new(),

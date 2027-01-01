@@ -141,9 +141,8 @@ jobs:
               let target;
               const title = source.display_title;
               if (typeof title === 'string' && title.startsWith('[acme-source:')) {
-                const match = /^\[acme-source:(issue|pr):([1-9][0-9]*)\] (.+)$/.exec(title);
-                if (!match || match[0] !== title || match[3] !== definition.display_name ||
-                    !positive(Number(match[2]))) {
+                const match = /^\[acme-source:(issue|pr):([1-9][0-9]*)\] (.*)$/.exec(title);
+                if (!match || match[0] !== title || !positive(Number(match[2]))) {
                   return await finish('unknown', 'malformed_source_prefix');
                 }
                 target = {kind: match[1], number: Number(match[2])};

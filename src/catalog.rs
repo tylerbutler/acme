@@ -51,7 +51,7 @@ impl BuiltinModule {
     }
 }
 
-const MODULES: [BuiltinModule; 8] = [
+const MODULES: [BuiltinModule; 9] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/toolchain/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.toolchain"),
