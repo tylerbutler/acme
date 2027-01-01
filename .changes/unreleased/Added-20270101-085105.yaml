@@ -1,9 +1,0 @@
-kind: Added
-body: >-
-  The `spec_issues` module now opens spec-authoring issues and links them as
-  blockers for eligible `needs-spec` issues, including the existing backlog.
-  Adoption starts scans on label events and every six hours, but assigns no builder.
-  Provision the labels declared by the version you adopt before enabling the workflow.
-  Set `comment_on_skip = true` to add comments for outside labelers and issues
-  already named by a spec.
-time: 2027-01-01T08:51:05.048603407Z
