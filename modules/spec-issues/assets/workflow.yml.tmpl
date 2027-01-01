@@ -32,9 +32,9 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - name: Check the implementation issue of each changed spec
-        run: python3 -B .github/acme/spec-issues.py check --repository "$ACME_REPOSITORY" --base HEAD^1
+        run: python3 -B .github/acme/spec-issues.py check --repository "$ACME_REPOSITORY" --base HEAD^1@@ACME_SPEC_OUTSIDE_TOOLS_ARGUMENT@@
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}@@ACME_SPEC_OUTSIDE_TOOLS_ENV@@
 
   link:
     name: Link prerequisites and clear needs-spec

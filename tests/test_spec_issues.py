@@ -139,7 +139,7 @@ class FakeOpeningGitHub(FakeGitHub):
         return super().answer(method, endpoint, data)
 
 
-class SpecIssuesTest(unittest.TestCase):
+class RepositoryTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -165,7 +165,7 @@ class SpecIssuesTest(unittest.TestCase):
         self.git("commit", "-qm", "change")
         return self.git("rev-parse", "HEAD")
 
-    def command(self, name, github, base="HEAD^1", comments=None):
+    def command(self, name, github, base="HEAD^1", comments=None, outside_tools=None):
         output, summary = io.StringIO(), self.root / "summary.md"
         summary.unlink(missing_ok=True)
         previous = Path.cwd()
@@ -177,6 +177,8 @@ class SpecIssuesTest(unittest.TestCase):
                 args += ["--default-branch", "main"] if name == "open" else ["--base", base]
                 if comments is not None:
                     args += ["--comment-on-skip", comments]
+                if outside_tools is not None:
+                    args += ["--outside-tools", tool.json.dumps(outside_tools)]
                 code = tool.main(args)
         finally:
             os.chdir(previous)
@@ -186,6 +188,8 @@ class SpecIssuesTest(unittest.TestCase):
         self.commit({SPEC: text})
         return self.command("check", github or FakeGitHub())
 
+
+class SpecIssuesTest(RepositoryTest):
     # The PR check.
 
     def test_new_spec_with_an_open_issue_passes(self):
@@ -1067,6 +1071,209 @@ class SpecIssuesTest(unittest.TestCase):
         code, output = self.add("# Demo\n\n" + example, github)
         self.assertEqual(code, 0, output)
         self.assertIn("will be blocked by", output)
+
+
+class OutsideToolsTest(RepositoryTest):
+    ENTRY = '- Python: claim "Acceptance 1"; pin `.python-version`; test `tests/behavior.py`; check "Spec tool evidence"'
+
+    def setUp(self):
+        super().setUp()
+        self.commit({".python-version": "3.12\n", "tests/behavior.py": "raise AssertionError('must not run')\n"})
+
+    def check(self, section="", issue=f"{URL}/issues/5", github=None, names=None):
+        self.commit({SPEC: spec_text(issue) + section})
+        return self.command("check", github or FakeGitHub(), outside_tools=[] if names is None else names)
+
+    def test_new_spec_requires_section_but_none_is_exempt(self):
+        code, output = self.check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("Add an Outside tools section", output)
+        code, output = self.check(issue="none, decision only")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("Outside tools", output)
+
+    def test_decision_record_checks_present_sections(self):
+        for section in ("## Outside tools\ninvalid\n",
+                        "## Outside tools\n" + self.ENTRY.replace("`.python-version`", "`missing`") + "\n"):
+            code, output = self.check(section, issue="none, decision only")
+            self.assertEqual(code, 1, output)
+        code, output = self.check(
+            '## Outside tools\n- GitHub: claim "Events"; untested, live-only, requires live delivery\n',
+            issue="none, decision only")
+        self.assertEqual(code, 0, output)
+        self.assertIn("entry 1 is unverified, live-only", output)
+
+    def test_edits_require_section_only_for_new_open_issue_in_same_spec(self):
+        github = FakeGitHub()
+        github.issue(6)
+        github.issue(7, "closed")
+        self.commit({SPEC: spec_text(), "docs/specs/other.md": spec_text(f"{URL}/issues/6")})
+        for issue, expected in ((f"{URL}/issues/5", 0), (f"{URL}/issues/5, {URL}/issues/7", 0),
+                                (f"{URL}/issues/5, {URL}/issues/6", 1)):
+            with self.subTest(issue=issue):
+                self.commit({SPEC: spec_text(issue) + "Edit.\n"})
+                code, output = self.command("check", github, outside_tools=[])
+                self.assertEqual(code, expected, output)
+                self.assertIn("Add an Outside tools section", output)
+                self.assertEqual("::error::" in output, expected == 1)
+                self.commit({SPEC: spec_text()})
+
+    def test_renamed_spec_uses_old_declaration(self):
+        self.commit({SPEC: spec_text()})
+        renamed = "docs/specs/renamed.md"
+        self.commit({SPEC: None, renamed: spec_text() + "Correction.\n"})
+        code, output = self.command("check", FakeGitHub(), outside_tools=[])
+        self.assertEqual(code, 0, output)
+        self.assertIn("::warning::", output)
+        self.commit({renamed: spec_text(f"{URL}/issues/6")})
+        github = FakeGitHub()
+        github.issue(6)
+        self.assertEqual(self.command("check", github, outside_tools=[])[0], 1)
+
+    def test_valid_entries_and_native_pin_pass_without_execution(self):
+        self.commit({"tests/second.py": "raise RuntimeError('must not run')\n"})
+        section = ("## Outside tools\n\n" + self.ENTRY.replace(
+            "`tests/behavior.py`", "`tests/behavior.py`, `tests/second.py`") + "\n"
+            + self.ENTRY.replace("Acceptance 1", "Another claim").replace("Spec tool evidence", "Other evidence") + "\n")
+        with patch.object(tool.subprocess, "run", wraps=tool.subprocess.run) as run:
+            code, output = self.check(section, names=["Python"])
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("::warning::", output)
+        self.assertTrue(all(call.args[0][0] == "git" for call in run.call_args_list))
+        self.assertNotIn("must not run", output)
+
+    def test_invalid_sections_and_entries_fail_without_printing_text(self):
+        cases = [
+            "## Outside tools\n",
+            "## Outside tools\nNone\n",
+            "## Outside tools\nNone, ...\n",
+            "## Outside tools\nNone, reason\n## Outside tools\nNone, reason\n",
+            "## Outside tools\n```markdown\n" + self.ENTRY + "\n```\n",
+            "## Outside tools\n<!--\n" + self.ENTRY + "\n-->\n",
+            "## Outside tools\n" + self.ENTRY.replace('claim "Acceptance 1"; ', ""),
+            "## Outside tools\n" + self.ENTRY.replace('claim "Acceptance 1"', 'claim "   "'),
+            "## Outside tools\n" + self.ENTRY.replace('; check "Spec tool evidence"', ""),
+            "## Outside tools\n" + self.ENTRY.replace('check "Spec tool evidence"', 'check " "'),
+            "## Outside tools\n" + self.ENTRY.replace("; test ", "; check "),
+            "## Outside tools\n" + self.ENTRY.replace("`tests/behavior.py`", "tests/behavior.py"),
+            '## Outside tools\n- Python: claim "secret-claim"; untested, reason\n',
+            '## Outside tools\n- Python: claim "secret-claim"; untested, live-only,\n',
+            '## Outside tools\n- Python: claim "secret-claim"; untested, live-only, ...\n',
+            "## Outside tools\n::error::hostile-text\n",
+            "## Outside tools\n" + self.ENTRY + "\nwrapped hostile-text\n",
+        ]
+        for section in cases:
+            with self.subTest(section=section):
+                code, output = self.check(section)
+                self.assertEqual(code, 1, output)
+                self.assertIn(SPEC, output)
+                self.assertNotIn("hostile-text", output)
+                self.assertNotIn("secret-claim", output)
+                self.assertNotIn("Acceptance 1", output)
+
+    def test_none_and_live_only_reasons(self):
+        for section in ("## Outside tools\n\nNone, decision has no external dependency\n",
+                        "## OUTSIDE TOOLS ##\n\nNone, decision has no external dependency\n"):
+            code, output = self.check(section)
+            self.assertEqual(code, 0, output)
+            self.assertNotIn("::warning::", output)
+        code, output = self.check(
+            '## Outside tools\n- GitHub: claim "Events"; untested, live-only, requires live delivery\n')
+        self.assertEqual(code, 0, output)
+        self.assertIn("entry 1 is unverified, live-only", output)
+        self.assertIn("runnable local-tool claims need tests", output)
+        self.assertNotIn("requires live delivery", output)
+
+    def test_comment_markers_inside_code_do_not_hide_the_section(self):
+        for example in ("```html\n<!--\n```\n", "~~~html\n<!--\n~~~\n",
+                        "    <!--\n", "\t<!--\n", "An inline `<!--` example.\n",
+                        "An inline `` <!-- ` --> `` example.\n"):
+            code, output = self.check(example + "\n## Outside tools\n" + self.ENTRY + "\n")
+            self.assertEqual(code, 0, output)
+        code, output = self.check("## Outside tools <!-- example -->\n" + self.ENTRY + "\n")
+        self.assertEqual(code, 0, output)
+
+    def test_indented_entries_are_checked(self):
+        for indent in ("    ", "\t"):
+            section = ("## Outside tools\n" + self.ENTRY + "\n" + indent
+                       + self.ENTRY.replace("`.python-version`", "`missing`") + "\n")
+            code, output = self.check(section)
+            self.assertEqual(code, 1, output)
+            self.assertIn("entry 2 needs safe regular pin and test", output)
+
+    def test_missing_and_unsafe_pin_or_test_paths_fail(self):
+        self.commit({"folder/file": "regular\n"})
+        for path in ("missing", "", "/tmp/outside", "../outside", "folder/../file", "./.python-version",
+                     "folder//file", "folder/", "folder\\file", ":(glob)*", "folder", ".python-version\nbad"):
+            for field in ("`.python-version`", "`tests/behavior.py`"):
+                with self.subTest(path=path, field=field):
+                    section = "## Outside tools\n" + self.ENTRY.replace(field, f"`{path}`") + "\n"
+                    self.assertEqual(self.check(section)[0], 1)
+
+    def test_symlinks_and_untracked_files_fail_but_checkout_drift_is_not_read(self):
+        self.commit({"pin": "3.12\n"})
+        (self.root / "link").symlink_to("pin")
+        (self.root / "directory-link").symlink_to("tests", target_is_directory=True)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "links")
+        for path in ("link", "directory-link/behavior.py"):
+            section = "## Outside tools\n" + self.ENTRY.replace("`.python-version`", f"`{path}`") + "\n"
+            self.assertEqual(self.check(section)[0], 1)
+        self.commit({SPEC: spec_text() + "## Outside tools\n" + self.ENTRY + "\n"})
+        (self.root / ".python-version").unlink()
+        (self.root / ".python-version").symlink_to("/missing")
+        code, output = self.command("check", FakeGitHub(), outside_tools=[])
+        self.assertEqual(code, 0, output)
+        (self.root / SPEC).write_text(spec_text() + "## Outside tools\n"
+                                      + self.ENTRY.replace("`.python-version`", "`untracked`") + "\n")
+        self.git("add", SPEC)
+        self.git("commit", "-qm", "untracked declaration")
+        (self.root / "untracked").write_text("3.12\n")
+        code, output = self.command("check", FakeGitHub(), outside_tools=[])
+        self.assertEqual(code, 1, output)
+
+    def test_mention_search_warns_once_and_ignores_nonclaims(self):
+        for text, warning in (
+            ("Python and PYTHON.", True),
+            ("PYTHON.", True),
+            ("The tool is `Python`.", True),
+            ("Pythonic uses myPython-tool and Python.tool", False),
+            ("```\nPython\n```\n~~~\nPython\n~~~", False),
+            ("<!-- Python -->", False),
+            ("Text <!-- Python -->", False),
+            ("<!-- hidden --> Python", True),
+            ("<!-- hidden\n--> Python", True),
+            ("https://example.com/Python and <https://example.com/PYTHON>", False),
+            ("    Python\n", False),
+        ):
+            with self.subTest(text=text):
+                code, output = self.check("## Outside tools\nNone, no claims\n## Context\n" + text, names=["Python"])
+                self.assertEqual(code, 0, output)
+                self.assertEqual(output.count("does not list configured tool Python"), 2 if warning else 0)
+        code, output = self.check("## Context\nPython\n## Outside tools\n" + self.ENTRY, names=["pYtHoN"])
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("::warning::", output)
+        code, output = self.check("## Context\nPython\n## Outside tools\nNone, no claims\n")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("::warning::", output)
+
+    def test_setting_omission_and_link_ignore_declarations(self):
+        github = FakeGitHub()
+        self.commit({SPEC: spec_text() + "## Outside tools\nbad declaration\n"})
+        code, output = self.command("check", github)
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("Outside tools", output)
+        code, output = self.command("link", github, outside_tools=["Python"])
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("Outside tools", output)
+
+    def test_tool_name_argument_validation(self):
+        for names in ([], ["Python", "gh-aw", "GitHub Actions", "a"], ["a" * 64]):
+            self.assertEqual(tool.outside_tool_names(tool.json.dumps(names)), names)
+        for names in (None, {}, ["", "ok"], ["_Python"], ["Python-"], ["a" * 65],
+                      ["Pythön"], ["a/b"], ["a\nb"], ["Python", "PYTHON"], [1]):
+            with self.subTest(names=names), self.assertRaises(tool.argparse.ArgumentTypeError):
+                tool.outside_tool_names(tool.json.dumps(names))
 
 
 if __name__ == "__main__":

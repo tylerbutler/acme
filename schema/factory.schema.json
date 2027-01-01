@@ -1129,6 +1129,12 @@
         "enabled"
       ]
     },
+    "OutsideToolName": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9 ._-]*[A-Za-z0-9])?$"
+    },
     "ProjectSetting": {
       "type": "object",
       "properties": {
@@ -1644,6 +1650,13 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "outside_tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/OutsideToolName"
+          },
+          "uniqueItems": true
         }
       },
       "additionalProperties": false,

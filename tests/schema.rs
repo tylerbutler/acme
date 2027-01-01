@@ -132,7 +132,7 @@ fn release_intent_uses_module_pins_and_rejects_retired_settings() {
 }
 
 #[test]
-fn spec_issues_has_optional_skip_comments() {
+fn spec_issues_settings_are_optional_typed_and_reject_unknown_fields() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     for (fields, valid) in [
         ("enabled = true", true),
@@ -145,6 +145,24 @@ fn spec_issues_has_optional_skip_comments() {
         ("enabled = 'yes'", false),
         ("enabled = true\nlabels = []", false),
         ("enabled = false\nlabels = []", false),
+        ("enabled = true\noutside_tools = []", true),
+        ("enabled = false\noutside_tools = []", true),
+        ("enabled = true\noutside_tools = ['Trellis', 'gh-aw']", true),
+        (
+            "enabled = true\ncomment_on_skip = true\noutside_tools = ['Trellis']",
+            true,
+        ),
+        ("enabled = false\noutside_tools = ['GitHub Actions']", true),
+        ("enabled = true\noutside_tools = 'Trellis'", false),
+        ("enabled = false\noutside_tools = [1]", false),
+        (
+            "enabled = true\noutside_tools = ['Trellis', 'Trellis']",
+            false,
+        ),
+        (
+            "enabled = false\noutside_tools = ['Trellis', 'Trellis']",
+            false,
+        ),
     ] {
         let input = format!("{FACTORY}\n[acme.modules.spec_issues]\n{fields}");
         assert_schema_and_rust_agree(&schema, &input);
@@ -161,6 +179,54 @@ fn spec_issues_has_optional_skip_comments() {
             );
         }
     }
+}
+
+#[test]
+fn spec_issues_outside_tool_name_limits_match_the_schema() {
+    let validator = jsonschema::validator_for(&factory_schema().to_value()).unwrap();
+    for (name, valid) in [
+        ("A".to_owned(), true),
+        ("9".to_owned(), true),
+        ("GitHub Actions".to_owned(), true),
+        ("gh-aw".to_owned(), true),
+        ("v1.2_tool".to_owned(), true),
+        ("A".repeat(64), true),
+        ("A".repeat(65), false),
+        (String::new(), false),
+        (" Trellis".to_owned(), false),
+        ("Trellis ".to_owned(), false),
+        (".Trellis".to_owned(), false),
+        ("Trellis-".to_owned(), false),
+        ("Trellis_".to_owned(), false),
+        ("Trellís".to_owned(), false),
+        ("Tool\tname".to_owned(), false),
+        ("Tool\nname".to_owned(), false),
+        ("Tool\n".to_owned(), false),
+        ("Tool/name".to_owned(), false),
+        ("Tool:name".to_owned(), false),
+        ("${{ github.token }}".to_owned(), false),
+        ("$(command)".to_owned(), false),
+        ("Tool'quote".to_owned(), false),
+    ] {
+        for enabled in [true, false] {
+            let input = format!(
+                "{FACTORY}\n[acme.modules.spec_issues]\nenabled = {enabled}\noutside_tools = [{}]",
+                serde_json::to_string(&name).unwrap()
+            );
+            assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid, "{name:?}");
+            assert_eq!(
+                validator.is_valid(&toml::from_str::<Value>(&input).unwrap()),
+                valid,
+                "{name:?}"
+            );
+        }
+    }
+    let input = format!("{FACTORY}\n[acme.modules.spec_issues]\nenabled = true");
+    let mut raw = toml::from_str::<Value>(&input).unwrap();
+    raw["acme"]["modules"]["spec_issues"]["outside_tools"] = Value::Null;
+    assert!(!validator.is_valid(&raw));
+    raw["acme"]["modules"]["spec_issues"]["outside_tools"] = serde_json::json!([null]);
+    assert!(!validator.is_valid(&raw));
 }
 
 #[test]

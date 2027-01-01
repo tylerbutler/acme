@@ -280,6 +280,65 @@ GH_TOKEN="$(gh auth token)" python3 .github/acme/spec-issues.py check \
 
 See [spec 0022](docs/specs/0022-spec-implementation-issue-lifecycle.md).
 
+#### Outside-tool declarations and evidence
+
+Opt in to checking the outside tools that a spec relies on:
+
+```toml
+[acme.modules.spec_issues]
+enabled = true
+outside_tools = ["Trellis", "gh-aw"]
+```
+
+Omitting `outside_tools` preserves the existing check and rendered workflow bytes.
+An empty list enables declarations without searching for tool mentions. Names are
+unique ignoring case, contain 1–64 ASCII letters, digits, spaces, dots, hyphens or
+underscores, and start and end with a letter or digit.
+
+A new spec, or an edit that names a new open implementation issue in that spec,
+requires one `Outside tools` section. Other edits without a section warn. An
+implementation declaration of `none, REASON` is exempt.
+
+```markdown
+## Outside tools
+
+- Trellis: claim "Acceptance 6"; pin `modules/release-intent/module.toml`; test `tests/trellis_sync_rules.rs`; check "Spec tool evidence"
+- GitHub Actions: claim "Event delivery"; untested, live-only, needs a live repository
+```
+
+Use one single-line entry per claim, in the fixed field order above. Multiple test
+paths use inline code separated by commas. The pin selects the tested version;
+native files such as `.python-version` need not contain the tool's name. Pin and
+test paths must name safe regular files in the PR commit, not symlinks. If there
+are no tool-dependent claims, write `None, REASON` in the section. The check warns
+once for each unlisted configured tool mentioned outside code blocks, comments and URLs.
+It checks declarations only: it runs no listed tests or spec commands, prints no
+spec text, and supplies no execution evidence. The link job ignores declarations.
+For a local declaration check, add `--outside-tools '["Trellis","gh-aw"]'` to the
+command above, or `--outside-tools '[]'` without mention search.
+
+Before merge, each named, dedicated project-owned CI check must pass for the
+current revision. Make these checks required through the project's normal
+ruleset configuration. Run fixed test commands in ordinary unprivileged PR CI,
+including fork PRs, without secrets. Tests read the declared pin and run the real
+tool; report the resolved version and listed tests executed. Missing tools,
+download failures, wrong versions, failed or skipped tests, and zero executed
+tests for a tested entry must fail. Old results, skipped jobs and green aggregate
+CI are not evidence. Refresh evidence after spec, test or pin changes.
+
+Map claims to behavioral assertions, not smoke tests. Preservation claims test
+both what a tool's check accepts and what its next operation changes or deletes.
+For a known counterexample, show the command and result that reject the original
+rule, then those that accept the correction. Spec authors can add listed tests
+and their ordinary PR CI integration, without product implementation or managed
+asset hotfixes. See the focused project-owned example in
+[`tests/fixtures/spec-tool-evidence/`](tests/fixtures/spec-tool-evidence/).
+
+`untested, live-only, REASON` warns and remains an owner-reviewed, unverified gap.
+Only genuinely live-service claims qualify; runnable local-tool claims need tests.
+The helper does not judge coverage, inspect CI policy, generate test jobs or
+change rulesets. See [adoption guidance](docs/adoption.md#spec-issues-and-outside-tool-evidence).
+
 ### Next build
 
 This optional module starts hosted Copilot on the next qualifying issue after a

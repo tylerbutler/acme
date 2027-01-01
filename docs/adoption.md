@@ -18,6 +18,58 @@ The schema-2 source contract is defined in
 released binary or an explicitly reviewed source build.
 This repository's installed factory uses schema 2 and pins Acme v0.14.0.
 
+## Spec issues and outside-tool evidence
+
+With a released Acme version that supports it, enable `spec_issues` and set
+`outside_tools` to opt in. Omission preserves existing behavior and workflow
+bytes; `[]` requires declarations without tool-mention search. This source
+change does not enable the setting in Acme or update installed managed assets.
+
+Follow the [declaration format](../README.md#outside-tool-declarations-and-evidence).
+New specs and edits that name a new open implementation issue need one
+`Outside tools` section; other edits without one warn. An implementation
+declaration of `none, REASON` is exempt. List each tool-dependent claim with its
+pin file, behavioral test files and dedicated CI check, or write `None, REASON`.
+Files must be safe regular files at the PR commit; native pins do not need a
+tool name. Missing or malformed entries fail. Unlisted configured mentions warn.
+
+The declaration check establishes fields and file existence, not coverage or
+successful execution. The link job does not consume these entries. Configure
+separate project-owned evidence jobs with fixed test commands, never command
+text read from a spec. Run them in ordinary unprivileged PR CI, including forks,
+without repository secrets or the link job's write permissions. Make their
+exact check names required through the normal ruleset configuration; Acme
+neither generates these jobs nor inspects CI policy or changes rulesets.
+Without required evidence checks, the setting is only a declaration gate.
+
+Each listed test must read its declared pin and run the real tool at that
+version. Report the resolved version and tests executed for the current
+revision. Missing tools, failed downloads, version mismatches, failed or
+skipped listed tests, and no executed test for a tested entry must fail the
+evidence check. Old results, skipped jobs and green aggregate CI are insufficient.
+Refresh the run after changes to the spec, tests or pin. When no tested entry
+needs evidence, report that explicitly rather than skipping a required test.
+
+Supply the listed tests in the spec PR or use tests already on the default
+branch. Spec authoring can include those tests and ordinary PR CI integration,
+but not other product implementation, automation activation or ruleset changes.
+For managed CI assets, change bundled sources first and adopt them only through
+a separate released-version upgrade. Do not hotfix installed files.
+
+Review behavioral assertions against the named claims. Preservation claims
+must test accepted edits and subsequent generated writes or deletions. A known
+counterexample must reject the original rule before the corrected rule passes;
+record both commands and results for the current revision. The
+[focused execution fixture](../tests/fixtures/spec-tool-evidence/) demonstrates
+this separation, not a universal test runner or a copy of project CI policy.
+
+`untested, live-only, REASON` is only for genuinely live-service claims. The
+declaration check requires the literal marker and a reason, warns, and leaves
+the gap unverified for owner review. Missing local tools, download failures,
+CI cost or missing implementation are not exceptions. Runnable local-tool
+claims need tests. Reviewers still judge coverage, completeness and whether
+the live-only reason is true.
+
 ## Upgrade a schema-2 config
 
 Run the newer Acme binary against the approved config without changing its pin

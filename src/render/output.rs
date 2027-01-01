@@ -674,6 +674,30 @@ fn issue_management_substitutions(
     ]
 }
 
+fn spec_issues_substitutions(
+    repository: &str,
+    comment_on_skip: bool,
+    outside_tools: Option<&[crate::config::OutsideToolName]>,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let (argument, environment) = match outside_tools {
+        None => (String::new(), String::new()),
+        Some(names) => {
+            let json = serde_json::to_string(names)
+                .map_err(|error| RenderError(format!("cannot render outside_tools: {error}")))?;
+            (
+                " --outside-tools \"$ACME_OUTSIDE_TOOLS\"".to_owned(),
+                format!("\n          ACME_OUTSIDE_TOOLS: {}", yaml_scalar(&json)),
+            )
+        }
+    };
+    Ok(vec![
+        ("SPEC_REPOSITORY", repository.to_owned()),
+        ("SPEC_COMMENT_ON_SKIP", comment_on_skip.to_string()),
+        ("SPEC_OUTSIDE_TOOLS_ARGUMENT", argument),
+        ("SPEC_OUTSIDE_TOOLS_ENV", environment),
+    ])
+}
+
 fn output_substitutions(
     output: &PlannedOutput,
     preset: Preset,
@@ -694,7 +718,8 @@ fn output_substitutions(
         TemplateInputs::SpecIssues {
             repository,
             comment_on_skip,
-        } => Ok(spec_issues_substitutions(repository, *comment_on_skip)),
+            outside_tools,
+        } => spec_issues_substitutions(repository, *comment_on_skip, outside_tools.as_deref()),
         TemplateInputs::HomebrewPublisher {
             tap,
             app_id_secret,
@@ -801,16 +826,6 @@ fn next_build_substitutions(
             assignment_token_secret.to_owned(),
         ),
     ])
-}
-
-fn spec_issues_substitutions(
-    repository: &str,
-    comment_on_skip: bool,
-) -> Vec<(&'static str, String)> {
-    vec![
-        ("SPEC_REPOSITORY", repository.to_owned()),
-        ("SPEC_COMMENT_ON_SKIP", comment_on_skip.to_string()),
-    ]
 }
 
 fn release_build_substitutions(

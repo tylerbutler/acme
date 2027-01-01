@@ -285,7 +285,7 @@ def check_approval(repository, issue_number, default_branch, api):
             "issue": issue_number,
             "branch": default_branch,
             "task_type": "spec-authoring",
-            "scope": "documentation-only",
+            "scope": "spec-authoring",
         }
     if any(name.casefold() == "needs-spec" for name in label_names):
         raise ValueError(
@@ -384,7 +384,8 @@ def main(argv=()):
         if evidence.get("task_type") == "spec-authoring":
             summary = (
                 "## Spec-authoring eligibility checked\n\n"
-                "Task type: spec-authoring; scope: documentation-only.\n\n"
+                "Task type: spec-authoring; scope: spec-authoring.\n\n"
+                "Scope includes listed behavioral tests and their ordinary unprivileged PR CI integration.\n\n"
                 "No existing or merged spec is required for this authoring task. "
                 "This check does not authorize implementation or replace owner approval.\n\n"
                 f"{CHECK_LIMITATIONS}\n"
