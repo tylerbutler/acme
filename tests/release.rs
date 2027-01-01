@@ -1242,11 +1242,10 @@ fn homebrew_app_init_uses_staged_release_settings() {
                 dist["dist"]["local-artifacts-jobs"][0].as_str(),
                 Some("./acme-release-build")
             );
-            assert!(
-                project
-                    .0
-                    .join(".github/workflows/acme-release-build.yml")
-                    .is_file()
+            assert_eq!(
+                fs::read_to_string(project.0.join(".github/workflows/acme-release-build.yml"))
+                    .unwrap(),
+                include_str!("../modules/github-release-execution/assets/acme-release-build.yml")
             );
         }
     }

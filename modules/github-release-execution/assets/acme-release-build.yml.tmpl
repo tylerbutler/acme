@@ -86,6 +86,7 @@ jobs:
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           fi
       - name: Install dist
+        shell: ${{ matrix.install_dist.shell }}
         run: ${{ matrix.install_dist.run }}
       - name: Fetch local artifacts
         uses: @@ACME_PIN_ACTIONS_DOWNLOAD_ARTIFACT@@

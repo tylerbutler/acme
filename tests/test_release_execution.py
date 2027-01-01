@@ -1390,9 +1390,14 @@ class ZigbuildTests(HandoffFixture):
 
     def test_build_matrix_moves_macos_targets_to_zigbuild(self):
         plan = zigbuild_plan()
+        native = plan["ci"]["github"]["artifacts_matrix"]["include"][1]
+        native["install_dist"] = {"shell": "sh", "run": "curl https://example.com/dist.sh | sh"}
+        windows = {"runner": "windows-2022", "targets": ["x86_64-pc-windows-msvc"],
+                   "install_dist": {"shell": "pwsh", "run": "irm https://example.com/dist.ps1 | iex"}}
+        plan["ci"]["github"]["artifacts_matrix"]["include"].append(windows)
         split = release.build_matrix(plan)
         self.assertEqual(split["macos"], ["aarch64-apple-darwin", "x86_64-apple-darwin"])
-        self.assertEqual([e["runner"] for e in split["native"]["include"]], ["ubuntu-22.04"])
+        self.assertEqual(split["native"]["include"], [native, windows])
         self.assertEqual(split["tag"], "v1.1.0")
         for tag in (None, "", "v1 $(id)"):
             with self.subTest(tag=tag), self.assertRaisesRegex(release.ReleaseError, "announcement tag"):
