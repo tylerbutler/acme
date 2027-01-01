@@ -341,13 +341,13 @@ class ApprovalTests(unittest.TestCase):
         }
         result = self.check()
         self.assertEqual(result["task_type"], "spec-authoring")
-        self.assertEqual(result["scope"], "documentation-only")
+        self.assertEqual(result["scope"], "spec-authoring")
         self.assertNotIn("specs", result)
         self.assertNotIn("spec_pull_requests", result)
         self.responses["repos/owner/acme/issues/42"]["body"] = (
             "Task type: spec-authoring"
         )
-        self.assertEqual(self.check()["scope"], "documentation-only")
+        self.assertEqual(self.check()["scope"], "spec-authoring")
 
     def test_authoring_still_rejects_blocked_or_assigned_issue(self):
         self.responses["repos/owner/acme/issues/42"].update(
@@ -451,7 +451,7 @@ class ApprovalTests(unittest.TestCase):
             for blank in ("", "   "):
                 with self.subTest(quote=quote, blank=blank):
                     issue["body"] = quote + "\n" + blank + "\nTask type: spec-authoring"
-                    self.assertEqual(self.check()["scope"], "documentation-only")
+                    self.assertEqual(self.check()["scope"], "spec-authoring")
 
     def test_authoring_accepts_marker_after_top_level_fence_ends_quote(self):
         issue = self.responses["repos/owner/acme/issues/42"]
@@ -462,7 +462,7 @@ class ApprovalTests(unittest.TestCase):
                     f"> Example:\n{fence}text\nTask type: spec-authoring\n"
                     f"{fence}\nTask type: spec-authoring"
                 )
-                self.assertEqual(self.check()["scope"], "documentation-only")
+                self.assertEqual(self.check()["scope"], "spec-authoring")
 
     def test_authoring_cli_reports_scope_not_merged_spec_approval(self):
         self.responses["repos/owner/acme/issues/42"].update(
@@ -487,10 +487,11 @@ class ApprovalTests(unittest.TestCase):
                 ]), 0)
             values = dict(line.split("=", 1) for line in output.read_text().splitlines())
             self.assertEqual(values["approved"], "true")
-            self.assertEqual(json.loads(values["evidence"])["scope"], "documentation-only")
+            self.assertEqual(json.loads(values["evidence"])["scope"], "spec-authoring")
             for text in (summary.read_text(), stdout.getvalue()):
                 self.assertIn("spec-authoring", text)
-                self.assertIn("documentation-only", text)
+                self.assertIn("listed behavioral tests", text)
+                self.assertIn("unprivileged PR CI", text)
                 self.assertNotIn("Build approval verified", text)
                 self.assertNotIn("Verified merged spec PRs", text)
                 self.assertIn("does not authorize implementation", text)
