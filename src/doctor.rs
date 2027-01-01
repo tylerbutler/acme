@@ -917,6 +917,9 @@ fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: 
         ConfigBinding::ModuleSection("modules.spec_issues") => {
             name == "spec-issues" && config.modules.spec_issues.enabled()
         }
+        ConfigBinding::ModuleSection("modules.next_build") => {
+            name == "next_build" && config.modules.next_build.enabled()
+        }
         ConfigBinding::ModuleSection("modules.issue_forms") => {
             name == "issue-forms" && config.modules.issue_forms_enabled()
         }

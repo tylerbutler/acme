@@ -639,6 +639,21 @@ fn output_substitutions(
         TemplateInputs::SpecIssues { repository } => {
             Ok(vec![("SPEC_REPOSITORY", repository.clone())])
         }
+        TemplateInputs::NextBuild {
+            repository,
+            max_active_builds,
+            builder_model,
+            assignment_token_secret,
+        } => Ok(vec![
+            ("SPEC_REPOSITORY", repository.clone()),
+            ("NEXT_BUILD_MAX_ACTIVE_BUILDS", max_active_builds.to_string()),
+            (
+                "NEXT_BUILD_BUILDER_MODEL",
+                serde_json::to_string(builder_model)
+                    .map_err(|error| RenderError(error.to_string()))?,
+            ),
+            ("NEXT_BUILD_ASSIGNMENT_SECRET", assignment_token_secret.clone()),
+        ]),
         TemplateInputs::Ci {
             required_check,
             steps,

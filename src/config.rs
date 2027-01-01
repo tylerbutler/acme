@@ -276,6 +276,16 @@ impl FactoryConfig {
                 .validate()
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
         }
+        if self
+            .modules
+            .next_build
+            .as_ref()
+            .is_some_and(|module| module.max_active_builds == 0)
+        {
+            return Err(ConfigError::Parse(serde::de::Error::custom(
+                "acme.modules.next_build.max_active_builds must be positive",
+            )));
+        }
         self.validate_github_settings()
             .map_err(ConfigError::InvalidGitHubSettings)?;
 
@@ -880,6 +890,8 @@ pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub spec_issues: Module<SpecIssuesModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
+    pub next_build: Module<NextBuildModuleConfig>,
+    #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub intake: Module<IntakeModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub build_cloud: Module<BuildCloudModuleConfig>,
@@ -901,7 +913,7 @@ impl ModulesConfig {
 
     /// Return whether a module installs a workflow that writes to issues outside gh-aw's safe outputs.
     pub(crate) fn issue_automation_enabled(&self) -> bool {
-        self.issue_management.enabled() || self.spec_issues.enabled()
+        self.issue_management.enabled() || self.spec_issues.enabled() || self.next_build.enabled()
     }
 
     #[must_use]
@@ -923,6 +935,19 @@ pub struct IssueFormsModuleConfig {
 #[serde(deny_unknown_fields)]
 pub struct SpecIssuesModuleConfig {
     pub enabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NextBuildModuleConfig {
+    pub enabled: bool,
+    #[serde(default = "default_max_active_builds")]
+    #[schemars(range(min = 1))]
+    pub max_active_builds: u32,
+}
+
+const fn default_max_active_builds() -> u32 {
+    3
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1789,6 +1814,7 @@ module_settings!(
     IssueManagementConfig,
     IntakeModuleConfig,
     BuildCloudModuleConfig,
+    NextBuildModuleConfig,
     MergeModuleConfig,
     ReleaseModuleConfig,
     ReleaseIntentModuleConfig,

@@ -273,6 +273,9 @@ fn make_record(
         let manifest = module
             .manifest()
             .map_err(|source| error(source.to_string()))?;
+        if manifest.name == "next_build" {
+            continue;
+        }
         if manifest.name == "spec-issues" && !config.modules.spec_issues.enabled() {
             continue;
         }
