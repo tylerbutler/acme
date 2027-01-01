@@ -85,6 +85,27 @@ fn overview_groups_selected_inputs_and_outputs_without_internal_providers() {
 }
 
 #[test]
+fn review_has_an_independent_advisory_handoff() {
+    let source = format!(
+        "[acme]\nschema_version = 2\nversion = \"{}\"\nrepository = \"example/project\"\n\
+         [acme.modules.review]\nenabled = true\n\
+         [acme.modules.review.reviewers.general]\nimplementation = \"copilot_code_review\"\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    let text = map(&source, &["--module", "review"]);
+    for detail in ["Review", "Copilot", "[agent]", "Advisory review findings"] {
+        assert!(text.contains(detail), "{text}");
+    }
+    let graph = map(&source, &["--format", "mermaid"]);
+    assert!(graph.contains("pr --> review"), "{graph}");
+    assert!(graph.contains("review --> review_findings"), "{graph}");
+    assert!(!graph.contains("merge"), "{graph}");
+    let disabled = source.replace("enabled = true", "enabled = false");
+    assert!(!map(&disabled, &[]).contains("Review"));
+    assert!(map(&disabled, &["--module", "review"]).contains("[off]"));
+}
+
+#[test]
 fn spec_issues_links_a_spec_to_an_issue() {
     let config = format!("{EXISTING}\n[acme.modules.spec_issues]\nenabled = true\n");
     let text = map(&config, &[]);

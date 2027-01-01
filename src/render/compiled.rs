@@ -276,6 +276,9 @@ fn make_record(
         if manifest.name == "spec-issues" && !config.modules.spec_issues.enabled() {
             continue;
         }
+        if manifest.name == "review" && !config.modules.review.enabled() {
+            continue;
+        }
         if manifest.name == "release_intent"
             && !config
                 .modules
@@ -290,6 +293,11 @@ fn make_record(
             hash(module.manifest_toml.as_bytes()),
         );
         for asset in module.assets {
+            if manifest.name == "review"
+                && !super::module_asset_selected(config, &manifest.name, asset.output_path)
+            {
+                continue;
+            }
             assets.insert(asset.output_path.to_owned(), hash(asset.contents));
             if asset.template() != asset.contents {
                 assets.insert(
@@ -730,6 +738,55 @@ mod module_tests;
 #[cfg(test)]
 mod tests {
     use super::supported_actionlint;
+
+    #[test]
+    fn review_capture_preserves_unselected_assets_and_excludes_on_demand_ruleset() {
+        let source = format!(
+            "[acme]\nschema_version = 2\nversion = \"{}\"\nrepository = \"owner/repo\"\n[acme.modules]\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        let config = crate::FactoryConfig::from_toml(&source).unwrap();
+        let plan = super::AgentSourcePlan {
+            acme_version: env!("CARGO_PKG_VERSION"),
+            gh_aw_version: "1.4.8".into(),
+            actionlint_minimum: semver::Version::new(1, 7, 12),
+            modules: Vec::new(),
+            outputs: Vec::new(),
+            ownership: Vec::new(),
+            runtime_tools: Vec::new(),
+        };
+        let baseline = super::make_record(&config, &plan, &[], &[]).unwrap();
+        for settings in [
+            "enabled = false",
+            "enabled = false\n[acme.modules.review.reviewers.general]\nimplementation = \"copilot_code_review\"",
+        ] {
+            let config = crate::FactoryConfig::from_toml(&format!(
+                "{source}\n[acme.modules.review]\n{settings}\n"
+            ))
+            .unwrap();
+            let record = super::make_record(&config, &plan, &[], &[]).unwrap();
+            assert_eq!(record.assets, baseline.assets);
+            assert!(!record.assets.contains_key("module:review"));
+            assert!(
+                !record
+                    .assets
+                    .contains_key(".github/rulesets/acme-review.json")
+            );
+        }
+        for automatic in [false, true] {
+            let config = crate::FactoryConfig::from_toml(&format!(
+                "{source}\n[acme.modules.review]\nenabled = true\n[acme.modules.review.reviewers.general]\nimplementation = \"copilot_code_review\"\nautomatic = {automatic}\n"
+            )).unwrap();
+            let record = super::make_record(&config, &plan, &[], &[]).unwrap();
+            assert!(record.assets.contains_key("module:review"));
+            assert_eq!(
+                record
+                    .assets
+                    .contains_key(".github/rulesets/acme-review.json"),
+                automatic
+            );
+        }
+    }
 
     #[test]
     fn actionlint_requires_a_parseable_stable_minimum_version() {

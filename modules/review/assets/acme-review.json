@@ -1,0 +1,23 @@
+{
+  "bypass_actors": [],
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": [
+        "~DEFAULT_BRANCH"
+      ]
+    }
+  },
+  "enforcement": "active",
+  "name": "acme-review",
+  "rules": [
+    {
+      "parameters": {
+        "review_draft_pull_requests": false,
+        "review_on_push": false
+      },
+      "type": "copilot_code_review"
+    }
+  ],
+  "target": "branch"
+}
