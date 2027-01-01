@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod agent_failure;
 pub(crate) mod agent_sources;
 pub(crate) mod compiled;
 mod init;
@@ -277,6 +278,10 @@ pub enum TemplateInputs {
         max_active_builds: u32,
         builder_model: String,
         assignment_token_secret: String,
+    },
+    AgentFailure {
+        repository: String,
+        inventory: Vec<agent_failure::WatchedWorkflow>,
     },
     IssueManagement {
         repository: String,
@@ -717,12 +722,13 @@ fn plan_with_catalog(
     agents: &[AgentModuleDefinition],
 ) -> Result<RenderPlan, RenderPlanError> {
     crate::agent_catalog::validate(agents, catalog)?;
+    let failure_inventory = agent_failure::inventory(config, agents)?;
     let mut modules = BTreeMap::new();
     for module in catalog {
         let mut manifest = module
             .manifest()
             .map_err(|error| RenderPlanError(error.to_string()))?;
-        let enabled = module_enabled(config, module, &manifest)?;
+        let enabled = module_enabled(config, module, &manifest, agents)?;
         if enabled {
             resources::instantiate_labels(config, &mut manifest)?;
         }
@@ -768,6 +774,9 @@ fn plan_with_catalog(
                 .assets
                 .iter()
                 .filter(|asset| module_asset_selected(config, &name, asset.output_path))
+                .filter(|asset| {
+                    asset.output_path != agent_failure::WORKFLOW || !failure_inventory.is_empty()
+                })
             {
                 plan.outputs.push(PlannedOutput {
                     tool_versions: tool_versions.clone(),
@@ -782,7 +791,14 @@ fn plan_with_catalog(
     }
     plan.external_stages = external_stages;
     for output in &mut plan.outputs {
-        output.inputs = template_inputs(config, output.path);
+        output.inputs = if output.path == agent_failure::WORKFLOW {
+            TemplateInputs::AgentFailure {
+                repository: config.repository.clone(),
+                inventory: failure_inventory.clone(),
+            }
+        } else {
+            template_inputs(config, output.path)
+        };
     }
     plan.outputs.extend(resources::outputs(
         config,
@@ -840,6 +856,7 @@ fn module_enabled(
     config: &FactoryConfig,
     module: &BuiltinModule,
     manifest: &ModuleManifest,
+    agents: &[AgentModuleDefinition],
 ) -> Result<bool, RenderPlanError> {
     let (binding, gate, enabled) = match manifest.name.as_str() {
         "toolchain" => (
@@ -866,6 +883,12 @@ fn module_enabled(
             ConfigBinding::ModuleSection("modules.next_build"),
             "enabled-next-build",
             config.modules.next_build.enabled(),
+        ),
+        "agent_failure" => (
+            ConfigBinding::ModuleSection("modules.agent_failure"),
+            "human-merge",
+            config.modules.agent_failure.enabled()
+                && agents.iter().any(|module| module.enabled(config)),
         ),
         "review" => (
             ConfigBinding::ModuleSection("modules.review"),
@@ -914,7 +937,7 @@ fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanErro
     {
         module.validate().map_err(RenderPlanError)?;
     }
-    if config.modules.release.enabled() || config.modules.issue_automation_enabled() {
+    if config.modules.release.enabled() || config.issue_automation_enabled() {
         let valid_segment = |segment: &str| {
             !segment.is_empty()
                 && !matches!(segment, "." | "..")

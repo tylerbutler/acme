@@ -724,6 +724,10 @@ fn output_substitutions(
             builder_model,
             assignment_token_secret,
         ),
+        TemplateInputs::AgentFailure {
+            repository,
+            inventory,
+        } => agent_failure_substitutions(repository, inventory),
         TemplateInputs::Ci {
             required_check,
             steps,
@@ -807,6 +811,35 @@ fn release_build_substitutions(
         (
             "CARGO_ZIGBUILD_VERSION",
             tool_version(output, "cargo-zigbuild")?,
+        ),
+    ])
+}
+
+fn agent_failure_substitutions(
+    repository: &str,
+    inventory: &[super::agent_failure::WatchedWorkflow],
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let data = |value: &serde_json::Value| {
+        serde_json::to_string(value)
+            .map(|json| json.replace('$', "\\u0024"))
+            .map_err(|error| RenderError(format!("cannot render agent failure data: {error}")))
+    };
+    let names = inventory
+        .iter()
+        .map(|workflow| &workflow.display_name)
+        .collect::<Vec<_>>();
+    Ok(vec![
+        (
+            "AGENT_FAILURE_REPOSITORY",
+            data(&serde_json::json!(repository))?,
+        ),
+        (
+            "AGENT_FAILURE_WATCH_NAMES",
+            data(&serde_json::json!(names))?,
+        ),
+        (
+            "AGENT_FAILURE_INVENTORY",
+            data(&serde_json::json!(inventory))?,
         ),
     ])
 }

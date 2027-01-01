@@ -1,0 +1,9 @@
+name = "agent_failure"
+needs = []
+provides = ["agent-failure-reporting"]
+gate = "human-merge"
+
+[map]
+input = "Completed agent workflow"
+output = "Fixed source-item failure comment"
+trigger = "Watched workflow completes"

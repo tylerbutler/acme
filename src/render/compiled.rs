@@ -279,6 +279,9 @@ fn make_record(
         if manifest.name == "spec-issues" && !config.modules.spec_issues.enabled() {
             continue;
         }
+        if manifest.name == "agent_failure" && !config.modules.agent_failure.enabled() {
+            continue;
+        }
         if manifest.name == "review" && !config.modules.review.enabled() {
             continue;
         }
@@ -754,6 +757,7 @@ mod tests {
             gh_aw_version: "1.4.8".into(),
             actionlint_minimum: semver::Version::new(1, 7, 12),
             modules: Vec::new(),
+            failure_inventory: Vec::new(),
             outputs: Vec::new(),
             ownership: Vec::new(),
             runtime_tools: Vec::new(),

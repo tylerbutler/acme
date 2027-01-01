@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+mod agent_failure;
 pub(crate) mod agents;
 mod release;
 mod release_intent;
@@ -218,7 +219,7 @@ fn run_checks(
     };
     review::check(config, github, &mut report);
     if independent
-        || config.modules.issue_automation_enabled()
+        || config.issue_automation_enabled()
         || preset != Preset::RustCli
         || config.modules.ci.management() == CiManagement::Existing
         || config.modules.release.enabled()
@@ -231,7 +232,7 @@ fn run_checks(
             Ok(Preset::RustCli)
                 if config.modules.ci.management() == CiManagement::Existing
                     || config.modules.release.enabled()
-                    || config.modules.issue_automation_enabled() =>
+                    || config.issue_automation_enabled() =>
             {
                 run_existing_cli_doctor(config, root, github, compiled_inputs, &mut report);
                 return report;
@@ -922,6 +923,9 @@ fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: 
         }
         ConfigBinding::ModuleSection("modules.next_build") => {
             name == "next_build" && config.modules.next_build.enabled()
+        }
+        ConfigBinding::ModuleSection("modules.agent_failure") => {
+            name == "agent_failure" && config.modules.agent_failure.enabled()
         }
         ConfigBinding::ModuleSection("modules.review") => {
             name == "review" && config.modules.review.enabled()

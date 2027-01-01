@@ -1,0 +1,3 @@
+kind: Added
+body: Add optional source-item failure comments for enabled agent workflows, with startup-failure coverage and conservative per-attempt deduplication.
+time: 2027-01-01T08:47:56.203575813Z

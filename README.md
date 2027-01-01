@@ -149,6 +149,7 @@ independent, and Merge consumes CI's declared checks.
 | Issue management | Optional `issue_management` | `.github/workflows/issue-management.{md,lock.yml}`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. A bundled Copilot `gh-aw` workflow. See [setup](#issue-management). |
 | Spec issues | Optional `spec_issues` | `.github/workflows/acme-spec-issues.yml` and `.github/acme/spec-issues.py`. See [setup](#spec-issues). |
 | Next build | Optional `next_build` | `.github/workflows/acme-next-build.yml` and `.github/acme/next-build.py`. See [setup](#next-build). |
+| Agent failure reports | Optional `agent_failure` | `.github/workflows/acme-agent-failure.yml`, watching only enabled Acme agent workflows. See [adoption](docs/adoption.md#report-agent-workflow-failures). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Advisory review | Optional `review`: named `copilot_code_review` reviewer | `.github/rulesets/acme-review.json` for automatic reviews; no workflow or merge gate. See [adoption](docs/adoption.md#add-copilot-code-review). |
 | Merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |

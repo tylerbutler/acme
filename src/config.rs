@@ -915,6 +915,8 @@ pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub next_build: Module<NextBuildModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
+    pub agent_failure: Module<AgentFailureModuleConfig>,
+    #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub intake: Module<IntakeModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub build_cloud: Module<BuildCloudModuleConfig>,
@@ -947,6 +949,14 @@ impl ModulesConfig {
     }
 }
 
+impl FactoryConfig {
+    /// Return whether selected workflows write issues outside gh-aw safe outputs.
+    pub(crate) fn issue_automation_enabled(&self) -> bool {
+        self.modules.issue_automation_enabled()
+            || self.modules.agent_failure.enabled() && crate::agent_catalog::enabled(self)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct IssueFormsModuleConfig {
@@ -973,6 +983,12 @@ pub struct NextBuildModuleConfig {
 
 const fn default_max_active_builds() -> u32 {
     3
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentFailureModuleConfig {
+    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1905,6 +1921,18 @@ impl ModuleSettings for IssueFormsModuleConfig {
 }
 
 impl ModuleSettings for SpecIssuesModuleConfig {
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+    fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+    fn has_retained_settings(&self) -> bool {
+        false
+    }
+}
+
+impl ModuleSettings for AgentFailureModuleConfig {
     fn enabled(&self) -> bool {
         self.enabled
     }
