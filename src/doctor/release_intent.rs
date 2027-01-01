@@ -85,6 +85,18 @@ pub(super) fn check_local(config: &FactoryConfig, root: &Path, report: &mut Doct
         "Review the script, then run acme sync.",
     );
 
+    if crate::release_intent::load_native_changie(root, &BTreeMap::new())
+        .is_ok_and(|native| !native.links_prs())
+    {
+        report.unverified.push(UnverifiedCheck {
+            id: "unverified.release-intent.changelog-links".to_owned(),
+            detail: format!(
+                "Changelog entries will not link to their PRs. To link them, add this to changeFormat in .changie.yaml: {{{{with .Custom.PR}}}} ([#{{{{.}}}}](https://github.com/{}/pull/{{{{.}}}})){{{{end}}}}",
+                config.repository
+            ),
+        });
+    }
+
     report.unverified.extend([
         UnverifiedCheck {
             id: "unverified.release-intent.authored-semantics".to_owned(),

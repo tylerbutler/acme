@@ -488,7 +488,10 @@ changeFormat: '- {{.Body}}{{with .Custom.PR}} ([#{{.}}](https://github.com/OWNER
 ```
 
 The release workflow sets the value from the `(#123)` that GitHub appends to
-squash commit titles. Previews don't show the link.
+squash commit titles. Previews don't show the link. If your entries can end in a
+code block, put the link after the first line of the body instead, so that it
+does not break the closing fence. If `changeFormat` doesn't use `PR`, `doctor`
+prints the text to add as an `UNVERIFIED` item, which does not fail.
 
 For a Gleam project that uses Trellis, see [Trellis releases](#trellis-releases).
 

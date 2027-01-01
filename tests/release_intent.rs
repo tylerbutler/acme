@@ -1206,6 +1206,42 @@ fn doctor_checks_release_secret_names_and_marks_permission_errors_unverified() {
 }
 
 #[test]
+fn doctor_notes_a_changelog_format_without_pr_links() {
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    let enabled = changie_config(true, "ubuntu-24.04");
+    sync(&enabled, &project.0, false).unwrap();
+    let config = FactoryConfig::from_toml(&enabled).unwrap();
+    let github = ReleaseGitHub {
+        response: Err(GitHubError::ApiFailure),
+        calls: RefCell::new(Vec::new()),
+    };
+    let note = || {
+        let report = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
+        assert!(check_doctor(&report, "local.release-intent.prerequisites").passed);
+        report
+            .unverified
+            .into_iter()
+            .find(|item| item.id == "unverified.release-intent.changelog-links")
+            .map(|item| item.detail)
+    };
+
+    let detail = note().expect("a format without the PR value should be noted");
+    let link = format!(
+        "{{{{with .Custom.PR}}}} ([#{{{{.}}}}](https://github.com/{}/pull/{{{{.}}}})){{{{end}}}}",
+        config.repository
+    );
+    assert!(detail.contains(&link), "{detail}");
+
+    let native = fs::read_to_string(project.0.join(".changie.yaml")).unwrap();
+    project.write(
+        ".changie.yaml",
+        format!("changeFormat: '- {{{{.Body}}}}{link}'\n{native}"),
+    );
+    assert_eq!(note(), None);
+}
+
+#[test]
 fn doctor_checks_rendered_release_workflows_and_ignores_disabled_module() {
     let project = TempProject::new();
     changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
