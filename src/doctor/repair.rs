@@ -167,6 +167,11 @@ pub fn run_doctor_fix_with_compiled_inputs(
 }
 
 fn unsupported_fix_reason(config: &FactoryConfig) -> Option<&'static str> {
+    if config.modules.review.enabled() {
+        return Some(
+            "doctor --fix does not support enabled review; run read-only acme doctor and apply reviewed settings changes manually.",
+        );
+    }
     if config.modules.issue_management_enabled() {
         return Some(
             "doctor --fix does not support enabled issue_management; run read-only acme doctor.",
