@@ -588,7 +588,11 @@ If the project has a root `mise.toml` or `.mise.toml`, `init` and `sync`
 also pin `tools.cargo-dist` to `0.34.0`. Keep only one of those files.
 Cargo-dist alone does not require mise, and Acme never creates a mise file
 or installs the executable. If a local upgrade prevents sync, run
-`mise exec cargo-dist@0.34.0 -- acme sync` to restore the pin.
+`mise exec github:tylerbutler/acme@ACME_VERSION cargo-dist@0.34.0 -- acme sync`
+to restore the pin. Replace `ACME_VERSION` with the approved Acme version you
+intend to run. Name both tools in one command so mise cannot select a different
+Acme version. For an unpublished build, omit the Acme tool argument and replace
+`acme` after `--` with the quoted absolute path of that binary.
 
 If you configure cargo-dist only in `Cargo.toml`, move workspace settings
 to `[dist]` in `dist-workspace.toml` and regenerate the publisher. Keep only
@@ -605,7 +609,7 @@ Run the pinned generator locally after setup, upgrades or packaging changes:
 
 ```sh
 mise exec cargo-dist@0.34.0 -- dist generate --mode ci
-mise exec cargo-dist@0.34.0 -- acme sync
+mise exec github:tylerbutler/acme@ACME_VERSION cargo-dist@0.34.0 -- acme sync
 acme sync --check
 mise exec cargo-dist@0.34.0 -- dist plan --tag vYOUR_VERSION --output-format=json
 ```
@@ -900,7 +904,7 @@ tags, using the literal Cargo package name and version:
 
 ```sh
 mise exec cargo-dist@0.34.0 -- dist generate --mode ci --tag PACKAGE-vVERSION
-mise exec cargo-dist@0.34.0 -- acme sync
+mise exec github:tylerbutler/acme@ACME_VERSION cargo-dist@0.34.0 -- acme sync
 acme sync --check
 mise exec cargo-dist@0.34.0 -- dist plan --tag PACKAGE-vVERSION --output-format=json
 ```

@@ -56,6 +56,17 @@ fn sync_repository(
     sync_repository_with_tools(config, root, check, None, &CheckedTool)
 }
 
+fn assert_recovery(error: &str) {
+    let executable = std::env::current_exe().unwrap();
+    let executable = executable.to_str().unwrap().replace('\'', "'\\''");
+    assert!(
+        error.contains(&format!(
+            "mise exec cargo-dist@0.34.0 -- '{executable}' sync"
+        )),
+        "{error}"
+    );
+}
+
 fn config() -> FactoryConfig {
     let document = FACTORY.replace(
         "[acme.modules.release]\nenabled = false",
@@ -1553,6 +1564,7 @@ fn external_input_output_and_record_drift_fail_read_only_checks() {
             .unwrap_err()
             .to_string();
         assert!(error.contains("external-files.json"), "{path}: {error}");
+        assert_recovery(&error);
         assert_eq!(
             fs::read(project.0.join("factory/external-files.json")).unwrap(),
             baseline
@@ -1588,10 +1600,11 @@ fn failed_or_wrong_version_external_checker_does_not_accept_new_bytes() {
         &format!("{GENERATED}\n# changed\n"),
     );
     for failure in ["version", "generation"] {
-        assert!(
+        let error =
             sync_repository_with_tools(&config, &project.0, false, None, &FailedTool(failure))
-                .is_err()
-        );
+                .unwrap_err()
+                .to_string();
+        assert_recovery(&error);
         assert_eq!(
             fs::read(project.0.join("factory/external-files.json")).unwrap(),
             baseline
