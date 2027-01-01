@@ -347,6 +347,12 @@ class OpeningGitHub(GitHub):
         permission = self.request("GET", f"repos/{self.repository}/collaborators/{quote(actor, safe='')}/permission")
         return permission["permission"] in ("admin", "maintain", "write")
 
+    def blockers(self, number):
+        rows = self.rows(f"issues/{number}/dependencies/blocked_by")
+        if any(type(row.get("id")) is not int or row["id"] <= 0 for row in rows):
+            raise SpecError("GitHub returned incomplete blocker data")
+        return {row["id"] for row in rows}
+
     def named_specs(self, branch):
         named = {}
 
@@ -398,15 +404,28 @@ class OpeningGitHub(GitHub):
         endpoint = f"repos/{self.repository}/issues/{number}/comments"
         self.comments[endpoint] = {"body": body + "\n\n" + marker}
         self.comment_count += 1
-        self.request("POST", endpoint, self.comments[endpoint])
+        try:
+            self.request("POST", endpoint, self.comments[endpoint])
+        except APIError as error:
+            if error.status is not None and 400 <= error.status < 500:
+                self.comment_count -= 1
+            raise
         return True
 
 
 def open_spec_issues(api, branch, comment_on_skip, report):
     issues = [row for row in api.rows("issues", "state=all&sort=created&direction=asc&")
               if "pull_request" not in row]
-    sources = [row for row in issues if row["state"] == "open"
-               and any(label["name"] == "needs-spec" for label in row["labels"])]
+    sources = []
+    for row in issues:
+        try:
+            if row["state"] == "open" and any(label["name"] == "needs-spec" for label in row["labels"]):
+                if type(row["number"]) is not int or not isinstance(row["created_at"], str):
+                    raise SpecError("GitHub returned incomplete issue data")
+                sources.append(row)
+        except (SpecError, AttributeError, KeyError, TypeError):
+            identity = api.url(row["number"]) if type(row.get("number")) is int else "An issue"
+            report.add("error", f"{identity}: unreadable issue data")
     sources.sort(key=lambda row: (row["created_at"], row["number"]))
     if not sources:
         report.add("note", "No open issue needs a spec")

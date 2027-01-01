@@ -777,12 +777,16 @@ class SpecIssuesTest(unittest.TestCase):
                 self.assertIn("repository labels", output)
 
     def test_open_unreadable_source_is_reported_but_other_sources_continue(self):
-        for failure in ("missing-event", "permission", "blockers"):
+        for failure in ("missing-event", "permission", "blockers", "labels", "created-at"):
             with self.subTest(failure=failure):
                 github = FakeOpeningGitHub()
                 github.issue(6)
                 if failure == "missing-event":
                     github.events[5] = []
+                elif failure == "labels":
+                    github.issues[(REPO, 5)]["labels"] = None
+                elif failure == "created-at":
+                    del github.issues[(REPO, 5)]["created_at"]
                 else:
                     github.fail("GET", "collaborators" if failure == "permission" else "/5/dependencies", 403)
                 code, output = self.command("open", github)
@@ -797,13 +801,31 @@ class SpecIssuesTest(unittest.TestCase):
             github.issue(number, labels=[])
         self.spec_issue(github, 201)
         github.events[5] = [{"event": "commented"}] * 100 + github.events[5]
-        github.links[(REPO, 5)] = list(range(100)) + [1201]
+        github.links[(REPO, 5)] = list(range(1, 101)) + [1201]
         code, output = self.command("open", github)
         self.assertEqual((code, github.writes), (0, []), output)
         for path in ("issues?", "/timeline?", "/blocked_by?"):
             self.assertTrue(any(path in endpoint and "page=2" in endpoint
                                 for _, endpoint, _ in github.requests))
         self.assertFalse(any("search" in endpoint for _, endpoint, _ in github.requests))
+
+    def test_open_malformed_blockers_cannot_create_duplicate_spec_issues(self):
+        for response in ({}, "", [{"id": None}], [{"id": True}], [{"id": "1006"}]):
+            with self.subTest(response=response):
+                github = FakeOpeningGitHub()
+                self.spec_issue(github, bot=False)
+                github.links[(REPO, 5)] = [1006]
+                original = github.send
+
+                def send(method, endpoint, data):
+                    if method == "GET" and "/5/dependencies/blocked_by?" in endpoint:
+                        return response
+                    return original(method, endpoint, data)
+
+                github.send = send
+                code, output = self.command("open", github)
+                self.assertEqual((code, github.writes), (1, []), output)
+                self.assertIn(f"{URL}/issues/5: unreadable", output)
 
     def test_open_limits_creation_oldest_first_and_next_run_continues(self):
         github = FakeOpeningGitHub()
@@ -876,10 +898,21 @@ class SpecIssuesTest(unittest.TestCase):
         code, output = self.command("open", github, comments="true")
         self.assertEqual(code, 1, output)
         self.assertIn("10-comment limit", output)
-        self.assertEqual(len(github.writes), 10)
+        self.assertEqual(len(github.writes), 11)
         code, output = self.command("open", github, comments="true")
         self.assertEqual(code, 0, output)
         self.assertEqual(sum(len(rows) for rows in github.comments.values()), 12)
+
+    def test_open_rejected_comments_do_not_starve_later_issues(self):
+        github = FakeOpeningGitHub()
+        github.permissions["maintainer"] = "read"
+        for number in range(1, 13):
+            github.issue(number)
+            github.fail("POST", f"/issues/{number}/comments$", 403)
+        github.issue(13)
+        code, output = self.command("open", github, comments="true")
+        self.assertEqual(code, 1, output)
+        self.assertEqual(len(github.comments[13]), 1)
 
     def test_open_comment_lost_response_is_deduplicated_next_run(self):
         github = FakeOpeningGitHub()
