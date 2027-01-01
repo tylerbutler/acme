@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 mod ci;
 mod constraints;
+mod review;
 mod schema;
 mod selection;
 pub use ci::{
@@ -19,6 +20,9 @@ use constraints::{
     agent_secret_schema, cargo_dist_release_schema, changie_title_schema, close_flattened_variants,
     coordinated_release_schema, issue_inference_secret_schema, release_secret_schema,
     versions_schema,
+};
+pub use review::{
+    CopilotCodeReviewConfig, ReviewEffort, ReviewImplementation, ReviewModuleConfig, ReviewSeverity,
 };
 pub use selection::{Module, ModuleSettings};
 
@@ -288,6 +292,11 @@ impl FactoryConfig {
             .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
         self.validate_agent_settings()
             .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        if let Some(review) = self.modules.review.as_ref() {
+            review
+                .validate()
+                .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        }
         Ok(())
     }
 
@@ -891,6 +900,8 @@ pub struct ModulesConfig {
     pub release: Module<ReleaseModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub release_intent: Module<ReleaseIntentModuleConfig>,
+    #[serde(default, skip_serializing_if = "Module::is_absent")]
+    pub review: Module<ReviewModuleConfig>,
 }
 
 impl ModulesConfig {

@@ -147,6 +147,9 @@ fn render_specialized_output(
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Option<Vec<u8>>, RenderError> {
     match &output.inputs {
+        TemplateInputs::ReviewRuleset { reviewer } => {
+            Ok(Some(super::review_ruleset_bytes(reviewer)))
+        }
         TemplateInputs::Labels { labels } => {
             let value = serde_json::to_value(labels)
                 .map_err(|error| RenderError(format!("cannot render labels: {error}")))?;
@@ -678,6 +681,7 @@ fn output_substitutions(
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
     match &output.inputs {
         TemplateInputs::Static
+        | TemplateInputs::ReviewRuleset { .. }
         | TemplateInputs::Labels { .. }
         | TemplateInputs::IssueFormPolicy { .. }
         | TemplateInputs::Release { .. }

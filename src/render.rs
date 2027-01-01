@@ -15,6 +15,7 @@ pub(crate) mod compiled;
 mod init;
 mod output;
 pub(crate) mod resources;
+mod review;
 mod sync;
 pub use agent_sources::{AgentSourceOutput, AgentSourcePlan, build_agent_source_plan};
 pub use compiled::{
@@ -24,6 +25,7 @@ pub use compiled::{
 pub(crate) use init::validate_manifest as validate_native_manifest;
 pub(crate) use init::validate_package as validate_native_package;
 pub use output::{RenderError, render_to_directory, render_to_directory_with_compiled_inputs};
+pub use review::{review_ruleset, review_ruleset_bytes};
 pub use sync::{
     SyncError, SyncReport, init_repository, sync_repository, sync_repository_with_compiled_inputs,
     sync_repository_with_tools,
@@ -258,6 +260,9 @@ pub struct PlannedOutput {
 #[derive(Debug, Eq, PartialEq)]
 pub enum TemplateInputs {
     Static,
+    ReviewRuleset {
+        reviewer: crate::config::CopilotCodeReviewConfig,
+    },
     Labels {
         labels: Vec<crate::LabelDefinition>,
     },
@@ -794,6 +799,11 @@ fn module_asset_selected(config: &FactoryConfig, module: &str, path: &str) -> bo
                     || config.modules.ci.effective_implementation() == CiImplementation::Rust)
         }
         "github-release-execution" => release_asset_selected(config, path),
+        "review" => config
+            .modules
+            .review
+            .active()
+            .is_some_and(|review| review.reviewers.values().any(|reviewer| reviewer.automatic)),
         _ => true,
     }
 }
@@ -845,6 +855,11 @@ fn module_enabled(
             ConfigBinding::ModuleSection("modules.spec_issues"),
             "enabled-spec-issues",
             config.modules.spec_issues.enabled(),
+        ),
+        "review" => (
+            ConfigBinding::ModuleSection("modules.review"),
+            "enabled-review",
+            config.modules.review.enabled(),
         ),
         "ruleset" => (
             ConfigBinding::HumanMerge,
@@ -1013,6 +1028,14 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         .then(|| modules.release.release_label())
         .flatten();
     match path {
+        ".github/rulesets/acme-review.json" => TemplateInputs::ReviewRuleset {
+            reviewer: modules
+                .review
+                .active()
+                .and_then(|review| review.reviewers.values().next())
+                .expect("selected automatic reviewer")
+                .clone(),
+        },
         ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
         },
@@ -1301,7 +1324,9 @@ fn validate_paths(
     validate_output_paths(outputs.iter().map(|output| output.path))?;
     let inventory = m2_inventory()?;
     for output in outputs {
-        if inventory.get(output.path) != Some(&output.module) {
+        let selected =
+            output.module != "review" || module_asset_selected(config, &output.module, output.path);
+        if inventory.get(output.path) != Some(&output.module) || !selected {
             return Err(RenderPlanError(format!(
                 "output {} is outside module {}'s M2 inventory",
                 output.path, output.module
@@ -1309,6 +1334,9 @@ fn validate_paths(
         }
     }
     for (path, owner) in inventory {
+        if owner == "review" && !module_asset_selected(config, &owner, path) {
+            continue;
+        }
         if path == ".github/ISSUE_TEMPLATE/config.yml" && !chooser {
             if outputs.iter().any(|output| output.path == path) {
                 return Err(RenderPlanError(

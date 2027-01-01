@@ -122,6 +122,17 @@ fn both() -> String {
     format!("{INTENT}{RELEASE}")
 }
 
+fn assert_recovery(error: &str) {
+    let executable = std::env::current_exe().unwrap();
+    let executable = executable.to_str().unwrap().replace('\'', "'\\''");
+    assert!(
+        error.contains(&format!(
+            "mise exec github:tylerbutler/trellis@{VERSION} -- '{executable}' sync"
+        )),
+        "{error}"
+    );
+}
+
 #[test]
 fn each_module_records_only_its_own_generated_workflows() {
     for (modules, expected) in [
@@ -197,6 +208,7 @@ fn check_reports_an_edited_workflow_and_sync_reports_generator_drift() {
     project.write(PUBLISH, "name: edited\n");
     let error = project.check(&both()).unwrap_err();
     assert!(error.contains("trellis ci generate"), "{error}");
+    assert_recovery(&error);
     let before = fs::read(project.0.join(RECORD)).unwrap();
     let stale = Trellis {
         drift: true,
@@ -204,6 +216,7 @@ fn check_reports_an_edited_workflow_and_sync_reports_generator_drift() {
     };
     let error = project.sync_with(&both(), false, &stale).unwrap_err();
     assert!(error.contains("out of date"), "{error}");
+    assert_recovery(&error);
     assert!(!error.contains("cargo-dist"), "{error}");
     assert_eq!(fs::read(project.0.join(RECORD)).unwrap(), before);
     project.sync(&both()).unwrap();
@@ -219,6 +232,65 @@ fn sync_names_a_workflow_that_was_not_generated() {
     assert!(
         error.contains(PUBLISH) && error.contains("trellis ci generate"),
         "{error}"
+    );
+    assert_recovery(&error);
+}
+
+#[cfg(unix)]
+#[test]
+fn recovery_runs_the_local_binary_despite_a_different_acme_on_path() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let project = Project::new();
+    fs::remove_file(project.0.join(PUBLISH)).unwrap();
+    project.write("factory/factory.toml", &document(&both()));
+    project.write(".tools/acme", "#!/bin/sh\nexit 99\n");
+    project.write(
+        ".tools/mise",
+        &format!(
+            "#!/bin/sh\n\
+             test \"$1\" = exec || exit 91\n\
+             test \"$2\" = github:tylerbutler/trellis@{VERSION} || exit 92\n\
+             test \"$3\" = -- || exit 93\n\
+             shift 3\n\
+             exec \"$@\"\n"
+        ),
+    );
+    for tool in ["acme", "mise"] {
+        fs::set_permissions(
+            project.0.join(".tools").join(tool),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let executable = project.0.join(".tools/acme's local $build");
+    fs::copy(env!("CARGO_BIN_EXE_acme"), &executable).unwrap();
+    let output = Command::new(&executable)
+        .current_dir(&project.0)
+        .arg("sync")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    let recovery = error
+        .split('`')
+        .find_map(|command| command.strip_suffix(" sync"))
+        .unwrap();
+    let output = Command::new("/bin/sh")
+        .current_dir(&project.0)
+        .env("PATH", project.0.join(".tools"))
+        .args(["-c", &format!("{recovery} --version")])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("acme {}\n", env!("CARGO_PKG_VERSION"))
     );
 }
 
