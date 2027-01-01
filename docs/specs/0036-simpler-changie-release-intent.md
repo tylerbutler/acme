@@ -72,16 +72,18 @@ renders. This replaces the rule in spec 0026 that escapes all Markdown.
 GitHub gives a `pull_request` run from a fork a read-only token, so that run cannot comment. A
 second managed workflow posts the comment after the check finishes.
 
-**In the `Changelog` run.** The comment text is the `comment` output, or the fixed fallback
-message if `changie-check` fails. For every PR, the run writes this text to the job summary.
-For a fork PR, it also uploads the text as `comment.md` in an artifact named
-`acme-changelog-comment`, kept for one day. Both steps run before the step that fails the job.
-The workflow permissions do not change.
+**In the `Changelog` run.** The comment text is the `comment` output. If there is no such output
+for any reason, such as a failed checkout, it is the fixed fallback message. For every PR, the run
+writes this text to the job summary. For a fork PR, it also uploads the text as `comment.md` with
+`actions/upload-artifact`. The artifact is named `acme-changelog-comment-ATTEMPT`, where `ATTEMPT`
+is the run attempt, and is kept for one day. Both steps run even after an earlier step fails, and
+before the step that fails the job. A failed upload does not fail the job. The workflow
+permissions do not change.
 
 **In the commenting run.** `.github/workflows/changelog-comment.yml` runs on `workflow_run`
 when a `Changelog` run completes. Its one job runs only if the completed run is for a
-`pull_request` event, comes from a different repository and ended in `success` or `failure`.
-The job:
+`pull_request` event, comes from a different repository and ended in `success`, `failure`,
+`cancelled` or `timed_out`. The job:
 
 1. Checks out the default branch, without persisted credentials.
 2. Runs `.github/acme/post-changelog-comment.py`, a script that the module owns.
@@ -93,36 +95,72 @@ The job has `contents: read`, `actions: read` and `pull-requests: write`. It use
 artifact is therefore untrusted, including text that `changie-check` normally makes safe.
 Only the event and the GitHub API identify the PR.
 
-**Find the PR.** The script lists the open PRs for the head owner and branch of the run. It
-keeps those with the same head repository ID, head commit and managed base branch. It needs
-exactly one. Immediately before it writes, it reads the PR again. It posts nothing if the PR is
-closed or its head commit has changed. The newer commit has its own run.
+The fork also controls some event fields, such as the branch name. The workflow never puts an
+event field in a `run:` line with `${{ }}`. The script reads the fields from the event file or the
+environment, and URL-encodes each value that it puts in an API request. It does not print fork
+text to the log or the job summary, where Actions could read it as a command.
 
-**Read the text.** The script accepts one artifact with the expected name and a compressed size
-of 64 KiB or less. The archive must contain only the regular file `comment.md`, which must be
-valid UTF-8 and 1 to 60,000 bytes when extracted. The script reads that file in memory, with the
-same size limit, and extracts nothing to disk. It then neutralizes HTML, mentions and character
-references with the same rules as `changie-check`. It never passes the text to a shell or uses
-it as script source.
+**Find the PR.** The script reads every page of the open PRs for the managed base branch. It
+keeps those with the same head repository ID, head branch and head commit as the run. It does not
+use GitHub's `head` filter, which finds nothing for a fork in the same organization. A PR whose
+head repository was deleted does not match. It needs exactly one match.
 
-**Write the comment.** The comment has a hidden marker. The script updates the comment with that
-marker that `github-actions[bot]` wrote, or adds one. One run at a time works on each fork
-branch.
+Immediately before it writes, it reads the PR and the run again. It posts nothing if the PR is
+closed, its head commit has changed or the run has a newer attempt. A newer commit normally has
+its own run. GitHub starts none for a commit with `[skip ci]` or a PR with a merge conflict. The
+comment then stays as it is until the next run.
+
+**Read the text.** The script accepts one artifact with the name for the run's attempt and a
+compressed size of 64 KiB or less. GitHub redirects the download to another host. The script
+follows the redirect without the `Authorization` header. The archive must contain only the
+regular file `comment.md`, which must be valid UTF-8 and 1 to 60,000 bytes when extracted. The
+script reads that file in memory, with the same size limit, and extracts nothing to disk. It then
+neutralizes HTML, mentions and character references with the same rules as `changie-check`. The
+final comment, with the marker, must be 65,536 characters or fewer. Longer text is oversized. The
+script never passes the text to a shell or uses it as script source.
+
+**Write the comment.** The comment has a hidden marker. The script reads every page of the PR's
+comments. It updates the comment with that marker that `github-actions[bot]` wrote, or adds one.
+
+If there is no usable text, the script posts a fixed message instead: the changelog result is not
+available, and the `Changelog` check has the details. This replaces a result from an earlier
+commit, which can now be wrong.
+
+The job has a concurrency group for the fork repository ID, head branch and head commit, without
+`cancel-in-progress`. Put the group on the job, not the workflow. GitHub can drop a waiting job
+when a newer one arrives. That is safe here, because both are for the same commit. Do not use one
+group for the whole branch: a late run for an old commit could then drop the newest commit's run.
 
 | Case | Result |
 | --- | --- |
 | Valid text and one matching PR | Add or update the comment |
-| No match, more than one match, a closed PR or a changed head | Post nothing and pass, with the reason in the job summary |
-| Missing, oversized or invalid artifact | Post nothing and fail, with the reason in the job summary |
+| No match, more than one match, a closed PR, a changed head or a newer attempt | Post nothing and pass, with the reason in the job summary |
+| Cancelled or timed-out run with no artifact | Post the fixed message and pass |
+| Any other missing artifact, or an oversized or invalid one | Post the fixed message and fail, with the reason in the job summary |
 | GitHub API error | Fail. A rerun is safe |
 
-The commenting run is not a PR check, so its failure does not block the PR.
+The commenting run is not a PR check, so its failure does not block the PR. GitHub shows it on the
+latest commit of the default branch. A fork that changes its `Changelog` workflow can therefore
+put a failed check there. Do not make this check required, and do not let other automation need
+it to pass. `docs/adoption.md` must say so.
 
 **Same-repository PRs** keep the sticky comment step and do not upload an artifact. The
 commenting job skips them, so each PR gets one comment.
 
 GitHub uses the `workflow_run` workflow on the default branch. Fork comments therefore start
 only after the project merges the synced files.
+
+### Owned files
+
+For Changie, the module owns exactly these files:
+
+- `.github/workflows/changelog-check.yml`
+- `.github/workflows/changelog-comment.yml`
+- `.github/workflows/release-intent.yml`
+- `.github/acme/link-changelog-prs.py`
+- `.github/acme/post-changelog-comment.py`
+
+Doctor compares the exact bytes of each file, and checks each action pin in the three workflows.
 
 ### Release PR
 
@@ -199,14 +237,22 @@ The `comment` output is available in `tylerbutler/actions` at
 8. Config with `runs_on = "ubuntu-22.04"` fails validation.
 9. The rendered changelog check passes `feat,fix,security` as the types that need an entry.
 10. A fork PR gets the preview comment, or the missing-entry comment while `Changelog` still
-    fails. A later push updates the same comment.
+    fails. A later push or a rerun updates the same comment, even if the PR has more than 100
+    other comments. A failed upload does not fail `Changelog`.
 11. A fork cannot make the commenting run post on another PR, mention a person or run PR code.
-    Tests use fake API data for each row of the result table, a second PR from the same branch
-    to another base, and an archive with an extra, linked or oversized file.
+    Tests use fake API data for:
+    - each row of the result table, and a failure before `changie-check`;
+    - a fork in the same organization, and a second PR from the same branch to another base;
+    - a run with two attempts, and runs for different commits that finish out of order;
+    - a branch name with shell and URL characters;
+    - an archive with an extra, linked or oversized file, and text that is too long only after it
+      is neutralized;
+    - a download that redirects to another host, which must not receive the token.
 12. A same-repository PR gets exactly one changelog comment. Every PR has the result in the job
     summary.
 13. Sync adds the commenting workflow and script for Changie, and removes unedited copies when
-    the module is disabled or uses Trellis. Actionlint passes on the workflow.
+    the module is disabled or uses Trellis. Actionlint passes on the workflow. Doctor fails if
+    either file is edited or missing, or an action pin in the workflow changed.
 
 ## Delivery of fork comments
 

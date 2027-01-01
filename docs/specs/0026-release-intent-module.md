@@ -5,8 +5,9 @@ Trellis requirement below. Only the Changie requirements still apply.
 
 **Changie workflows:** [spec 0036](0036-simpler-changie-release-intent.md) replaces the
 conflicting workflow, version-check and tool-provisioning requirements below. Its
-[fork PR comments](0036-simpler-changie-release-intent.md#fork-pr-comments) section adds owned
-files, permitted actions and a separate commenting workflow.
+[fork PR comments](0036-simpler-changie-release-intent.md#fork-pr-comments) section adds a
+separate commenting workflow. Spec 0036 has the current list of
+[owned files](0036-simpler-changie-release-intent.md#owned-files).
 
 Implementation issue: https://github.com/tylerbutler/acme/issues/480
 
@@ -132,18 +133,15 @@ fragments.
 
 ## Owned outputs and workflow contract
 
-One stable ownership identity, `release_intent`, owns exactly:
-
-1. `.github/workflows/changelog-check.yml`
-2. `.github/workflows/release-intent.yml`
-
-Both implementations use the same owner and paths; the ownership record must
-not use the selected implementation as owner. No other module may own either
-path. Existing status checks and rulesets remain unchanged. The changelog
+One stable ownership identity, `release_intent`, owns exactly the
+[owned files](0036-simpler-changie-release-intent.md#owned-files)
+in spec 0036. The ownership record must not use the selected implementation as
+owner. No other module may own any of these paths. Existing status checks and
+rulesets remain unchanged. The changelog
 workflow has exactly one job with `name: Changelog`; do not rename, replace or
 remove existing jobs such as `tiny-update-check` or `shelf`.
 
-Acme owns only the two workflow files. It never owns, edits or migrates
+Acme owns only those files. It never owns, edits or migrates
 `.changie.yaml`, `.changes/`, `CHANGELOG.md`, `gleam.toml`, `.mise.toml`,
 `Cargo.toml`, `Cargo.lock`, or release-execution/bespoke workflows such as
 `release.yml`, `auto-tag.yml`, `publish.yml`, `release-plz.yml` or `metrics/`.
@@ -152,10 +150,11 @@ release files (including version files and, when configured, the lockfile) in
 the release PR. Those workflow changes do not make those files factory-owned.
 Acme does not alter them during render, init or sync.
 
-Render both workflows as deterministic UTF-8, LF, final-newline bytes with no
+Render every owned file as deterministic UTF-8, LF, final-newline bytes with no
 timestamps, environment-dependent values or network access. All `uses:`
 references in generated workflows must pin one of the permitted actions or
 reusable workflows (`actions/checkout`, `actions/create-github-app-token`,
+`actions/upload-artifact`,
 `jdx/mise-action`, `marocchino/sticky-pull-request-comment`, and
 `tylerbutler/actions/` `changie-check`, `changie-release` and
 `.github/workflows/trellis-release.yml`) to a full 40-hex commit SHA with a
@@ -163,8 +162,8 @@ matching `# ratchet:` comment. Keep current SHAs and ratchet refs in
 `action-pins.toml` as the single source of truth injected at render time, and
 update them only through reviewed manifest changes.
 
-Pass fixed tool versions explicitly; never use `latest`. Verify both rendered
-workflows with actionlint.
+Pass fixed tool versions explicitly; never use `latest`. Verify every rendered
+workflow with actionlint.
 
 ### Pull-request changelog check
 
@@ -352,16 +351,16 @@ preflight before mutation, staged replacements and record-last behavior.
 No rollback or protection against concurrent checkout writers is promised.
 
 - **Render:** validate the complete plan before writing to a new or empty
-  destination. Enabled selects exactly the two workflow outputs and runs
+  destination. Enabled selects exactly the owned files and runs
   read-only prerequisite preflight. Absent or disabled selects neither and
   adds no config binding.
 - **Init:** use the approved config and the same plan and ownership checks;
-  include the two workflow files and record when enabled. Preserve approved
+  include the owned files and record when enabled. Preserve approved
   config bytes and project files, reject configured projects as before, and do
   not install tools, contact GitHub, read secret values or activate workflows.
 - **Sync:** retain record format 1 and stable owner `release_intent`. A swap
-  verifies the recorded hash of each present owned file, updates the same two
-  paths in place and updates their hashes. A missing owned output is recreated.
+  verifies the recorded hash of each present owned file, updates the shared
+  paths in place, adds or removes the others and updates the hashes. A missing owned output is recreated.
   An edited owned output, conflicting unowned destination, invalid record,
   unsafe target or overlap blocks the entire preflight before writes. An
   unowned existing file is adopted only if it matches the desired bytes.
@@ -370,8 +369,8 @@ No rollback or protection against concurrent checkout writers is promised.
   file needs no deletion. Never delete unowned lookalikes.
   `sync --check` reports creates, updates, removals and metadata drift without
   writing; a repeat sync is clean.
-- **Doctor:** read-only doctor verifies selected authored prerequisites, both
-  owned workflow bytes, and every `uses` SHA plus its ratchet comment using
+- **Doctor:** read-only doctor verifies selected authored prerequisites, the
+  exact bytes of every owned file, and every `uses` SHA plus its ratchet comment using
   safe file reads. When enabled, use the existing read-only
   `GET /repos/{owner}/{repo}/actions/secrets?per_page=100` endpoint and follow
   pagination with repository `Secrets: read` permission to check configured
@@ -391,7 +390,7 @@ For a Release N to N+1 upgrade, a human approves the new config pin and
 explicitly installs the matching acme binary before sync. Starting with an N
 checkout that uses the spec 0019 namespace and has never enabled the module,
 N+1 must preserve every prior rendered byte;
-enabling this module adds only its two outputs and corresponding ownership
+enabling this module adds only its owned files and corresponding ownership
 entries. A later definition swap follows the same hash-checked path. Test this
 with controlled versioned fixture pins, without requiring an actual published
 binary or live stage0 adoption. Pre-0019 root-only configs remain rejected,
@@ -413,9 +412,9 @@ this contract. Its acceptance scenarios are:
    Compare omitted and disabled namespaced configs with existing golden bytes
    and compiled-input bindings.
 2. Render each definition twice and compare exact workflow bytes. Check the
-   exact owned two-path inventory, triggers, job name `Changelog`, sticky
+   exact inventory of owned files, triggers, job name `Changelog`, sticky
    comment header, permissions, configured secret-name expressions, fixed
-   action SHAs and ratchet comments. Run actionlint on both workflows.
+   action SHAs and ratchet comments. Run actionlint on every workflow.
 3. Use fake PR events to verify Changie uses `changie-check` with base/head
    SHAs and the trusted base's exact tool version, posts or updates its sticky comment before
    failing when a changelog entry is required, and posts comments from this
