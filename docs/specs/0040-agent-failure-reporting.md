@@ -7,8 +7,9 @@ Implementation issue: https://github.com/tylerbutler/acme/issues/390
 ## Goal
 
 Give maintainers one fixed comment on the source issue or PR when an enabled
-Acme agent workflow fails, including failures before the agent starts. The
-comment links to the failed run attempt; it does not diagnose the failure.
+Acme agent workflow fails, including failures before the agent starts when
+source metadata is available. The comment links to the failed run attempt;
+it does not diagnose the failure.
 
 ## Prerequisites
 
@@ -25,7 +26,7 @@ failure reports on watched workflows**, not as a second reporting channel.
 | --- | --- |
 | Native gh-aw reporting alone | Rejected: it can create a separate failure issue, but its reporting job must start. It cannot cover a startup failure with no jobs. |
 | Supplement native reporting | Rejected: it needs cross-channel deduplication and can still leave both a failure issue and a source comment. |
-| Replace native reporting while this module is enabled | Selected: one publisher, source-item comments and independent startup-failure coverage. Delivery still depends on GitHub starting the reporter. |
+| Replace native reporting while this module is enabled | Selected: one publisher, source-item comments and startup-failure coverage when source metadata was evaluated. Delivery still depends on GitHub starting the reporter. |
 
 The pinned gh-aw v1.4.8 supports
 [failure-reporting controls](https://github.com/github/gh-aw/blob/v1.4.8/docs/src/content/docs/reference/safe-outputs.md)
@@ -59,9 +60,14 @@ enabled = true
   another hard-coded list in the reporter. Record each workflow's source and
   lock path, display name and supported source-event mapping in that inventory.
 - Today the candidates are `Intake`, `Build cloud` and `Issue management`.
-  Include each exactly when its agent module is enabled. Future implemented
-  gh-aw reviewers participate through their definitions, not a branch in the
-  shared reporter. GitHub's hosted Copilot code review has no workflow to watch.
+  Include each exactly when its agent module is enabled, including workflows
+  with no source-item mapping. Intake and Build-cloud can produce source
+  comments. Issue management is watched for summary-only reporting; its manual
+  and scheduled runs use the fallback. Its source and lock need no change,
+  because native reports are already off and it needs no source prefix.
+  Future implemented gh-aw reviewers participate through their definitions,
+  not a branch in the shared reporter. GitHub's hosted Copilot code review has
+  no workflow to watch.
 - Sort watch names deterministically. Duplicate names or paths fail before
   writes. Exclude CI, release workflows, non-agent helpers, external workflows,
   the hosted Copilot builder and the reporter itself.
@@ -101,8 +107,8 @@ in custom jobs. Suppression must not turn a failed attempt into success.
 ## Identify the source before jobs start
 
 Job outputs, artifacts and logs cannot identify a startup failure reliably.
-Add a structured prefix to watched workflows' top-level `run-name` only when
-the module is enabled:
+Add a structured prefix to source-mapped workflows' top-level `run-name` only
+when the module is enabled:
 
 ```text
 [acme-source:issue:419] Intake
@@ -111,8 +117,8 @@ the module is enabled:
 
 The prefix uses only GitHub's numeric event fields and a literal kind. It
 contains no title, branch name, comment, agent output or user-supplied string.
-The suffix comes from the definition's existing run-name expression, so
-Issue management keeps its apply/preview distinction.
+The suffix comes from the definition's existing run-name expression. Keep
+run names unchanged for workflows with no source mapping.
 
 | Source event | Metadata |
 | --- | --- |
@@ -130,7 +136,8 @@ workflow ID/path against the rendered inventory, and the definition's allowed
 event before reading a target. Resolve workflow identity through the Actions
 API; event `name` alone is not enough. Parse the entire expected run-name
 format, not a loose `#NUMBER` search. Check the number and kind against the
-same repository's issue/PR API. Closed source items remain valid destinations.
+same repository's issues API, which distinguishes PRs with `pull_request`
+metadata. Closed source items remain valid destinations.
 
 For a PR-triggered run without a prefix, exactly one same-repository entry in
 the run's `pull_requests` metadata can identify the source PR. Do not use this
@@ -183,15 +190,22 @@ accept this marker only on comments authored by `github-actions[bot]`.
 User-forged markers do not suppress a report. Do not edit or delete comments.
 
 Serialize reporter jobs by the key with `cancel-in-progress: false`. Repeated
-delivery must not create another comment. Marker lookup alone is insufficient:
-GitHub can accept a POST and lose its response.
+delivery must not create another comment. Concurrency narrows visibility
+races; it is not a queue. GitHub can cancel a pending run when another arrives.
+The reservation election, not concurrency, selects the only publisher.
+Marker lookup alone is insufficient if GitHub accepts a POST, loses its
+response and does not yet expose the comment in a later listing.
 
 Therefore put the key in the reporter's own fixed `run-name`, and use
 [reporter workflow-run metadata](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow)
 as a conservative reservation:
 
-1. Completely enumerate matching reporter runs, including failed, skipped and
-   cancelled runs. The earliest run ID is the only publisher.
+1. List this reporter workflow's runs with `event=workflow_run`, bounded by the
+   verified source run's creation time and this reporter run's creation time.
+   Match the exact key in `display_title`, including failed, skipped and
+   cancelled runs. The earliest run ID is the only publisher. Paginate the
+   complete interval; a reached API result cap, pagination gap or absent
+   current run means no POST. GitHub caps filtered queries at 1,000 results.
 2. Only that reporter run's first attempt may make one comment POST. Disable
    transport retries for the POST. An existing bot marker means no POST.
 3. Later deliveries and reruns never take over that reservation, even if no
@@ -201,7 +215,9 @@ as a conservative reservation:
    no POST. No automatic retry, fallback publisher or reservation reset exists.
 
 **Delivery limit:** this at-most-once policy sacrifices recovery to avoid
-duplicates. It relies on complete, consistent Actions metadata and retained
+duplicates. Loss after a transient read error before any POST is also accepted
+deliberately; the reporter does not add a recovery protocol. It relies on
+complete, consistent Actions metadata and retained
 reporter runs or bot markers. GitHub documents no atomic comment-create key
 or snapshot guarantee for run enumeration. Deletion/retention of reservation
 evidence or inconsistent API visibility is outside that guarantee; do not
@@ -217,8 +233,8 @@ not automatic re-election. No durable external store is introduced.
 - The workflow comes from the default branch. Treat all event and API fields
   as untrusted data, never as shell commands, expressions or executable text.
   Serialize configured strings as data and escape them in Markdown.
-- Use only `GITHUB_TOKEN` with `actions: read` and `issues: write`; add
-  `pull-requests: read` for PR attribution. All other permissions are absent.
+- Use only `GITHUB_TOKEN` with `actions: read` and `issues: write`.
+  All other permissions are absent.
   PR conversation comments use the issue-comment API. No PAT or engine secret
   reaches this workflow.
 - Validate the watched workflow and same-repository destination even when a
@@ -254,7 +270,7 @@ closes #390.
 | --- | --- |
 | Select one reporting channel | Pinned compiled fixtures suppress every native failure publisher while preserving failure conclusions, detection and successful outputs. Off-state fixtures retain native bytes. |
 | Identify the source or use the fallback | Fake API/event cases cover issue, PR, PR comment, closed item, missing prefix, one/multiple PR associations, conflicting kinds, cross-repository targets and missing metadata. Unknown sources yield only the fixed summary. |
-| Failure, timeout, startup and one comment per attempt | Cases include zero jobs, custom-job failure, source attempts 1 and 2, duplicate/concurrent delivery, forged markers, paginated comments/runs, lost POST response and interrupted publisher. Only the elected first reporter attempt posts; later source attempts have distinct keys. Successful and excluded conclusions post nothing. |
+| Failure, timeout, startup and one comment per attempt | Cases include zero jobs, custom-job failure, source attempts 1 and 2, duplicate/concurrent delivery, forged markers, paginated comments/runs, API result caps, absent current run, cancelled pending reporters, lost POST response and delayed comment visibility. Only the elected first reporter attempt posts; later source attempts have distinct keys. Interrupted publishers, successful and excluded conclusions post nothing. |
 | Exact optional inventory and safety | Config/schema parity, two-repository render fixtures, empty and partial enabled-agent sets, duplicate identity rejection, sync drift/removal and fake doctor checks cover composition. Review the workflow's permissions and absence of checkout, models, scripts, artifacts/log reads and agent text publication. |
 | One bounded task | #390 implements only the contract above. Existing compiled-input and ownership checks remain in place; installed assets are unchanged. |
 
