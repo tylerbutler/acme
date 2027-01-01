@@ -10,6 +10,7 @@ pub(crate) mod agents;
 mod release;
 mod release_intent;
 mod repair;
+mod review;
 mod trellis;
 pub use repair::{
     checkout_repository, run_doctor_fix, run_doctor_fix_with_compiled_inputs, supports_doctor_fix,
@@ -216,6 +217,7 @@ fn run_checks(
             return report;
         }
     };
+    review::check(config, github, &mut report);
     if independent
         || config.issue_automation_enabled()
         || preset != Preset::RustCli
@@ -740,7 +742,7 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         );
 
         for asset in module.assets {
-            if name == "release_intent" {
+            if matches!(name, "release_intent" | "review") {
                 continue;
             }
             check_local_module_asset(config, root, asset, report);
@@ -753,6 +755,7 @@ fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
         .filter(|output| {
             output.module == crate::render::resources::OWNER
                 || output.path == crate::render::resources::CHOOSER
+                || output.module == "review"
         })
         .collect();
     check_library_assets(root, &resources, Preset::RustCli, None, report);
@@ -920,6 +923,9 @@ fn module_binding_matches(config: &FactoryConfig, binding: ConfigBinding, name: 
         }
         ConfigBinding::ModuleSection("modules.agent_failure") => {
             name == "agent_failure" && config.modules.agent_failure.enabled()
+        }
+        ConfigBinding::ModuleSection("modules.review") => {
+            name == "review" && config.modules.review.enabled()
         }
         ConfigBinding::ModuleSection("modules.issue_forms") => {
             name == "issue-forms" && config.modules.issue_forms_enabled()

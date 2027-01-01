@@ -124,7 +124,7 @@ fn v2_rejects_retired_fields_and_modules() {
             false,
         );
     }
-    for module in ["spec", "review", "holdout", "build_local", "ops"] {
+    for module in ["spec", "holdout", "build_local", "ops"] {
         assert_contract(
             &format!("{}\n[acme.modules.{module}]\nenabled = false\n", root()),
             false,
@@ -201,6 +201,7 @@ fn v2_selection_keeps_disabled_configs_local() {
         "release_intent",
         "release",
         "merge",
+        "review",
     ] {
         assert_contract(
             &format!("{}\n[acme.modules.{module}]\nenabled = false\n", root()),
