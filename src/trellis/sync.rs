@@ -415,6 +415,13 @@ impl Generation {
         tools: &impl ExternalToolRunner,
     ) -> Result<Self, SyncError> {
         let selected = validate_selection(config, root, settings)?;
+        if let Some(planned) = settings.get("gleam.toml")
+            && read_regular(&root.join("gleam.toml"))?.as_ref() != Some(planned)
+        {
+            return Err(error(
+                "cannot validate planned gleam.toml changes with Trellis; manage and review those settings separately",
+            ));
+        }
         let definitions = definitions(config);
         let before = read_regular(&root.join(RECORD))?;
         let previous = before

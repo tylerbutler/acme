@@ -1177,6 +1177,24 @@ fn planned_trellis_selection_is_checked_before_writes() {
 }
 
 #[test]
+fn planned_trellis_inputs_are_not_validated_against_old_settings() {
+    let project = Project::new();
+    let modules = format!(
+        "{}\n[[acme.settings]]\nfile = 'gleam.toml'\nkey = 'tools.trellis.ci.base'\nmode = 'managed'\nvalue = 42\n",
+        both()
+    );
+    let before = fs::read(project.0.join("gleam.toml")).unwrap();
+    let error = project.sync_with(&modules, false, &NoTools).unwrap_err();
+    assert!(
+        error.contains("cannot validate planned gleam.toml"),
+        "{error}"
+    );
+    assert_eq!(fs::read(project.0.join("gleam.toml")).unwrap(), before);
+    assert!(!project.0.join(RECORD).exists());
+    assert!(!project.0.join("factory/managed-files.json").exists());
+}
+
+#[test]
 fn verify_mismatch_does_not_prevent_trellis_generation() {
     let project = Project::new();
     for path in [PR, PREPARE, PUBLISH] {

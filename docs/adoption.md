@@ -941,6 +941,9 @@ Trellis 1.11.0.
    repository root. After changing Trellis settings,
    run sync again. Without toolchain management, run the pinned
    `trellis ci generate` yourself before sync.
+   When toolchain management is enabled, sync rejects managed changes to
+   `gleam.toml`: Trellis cannot check the planned contents before sync writes
+   them. Remove managed claims for that file and manage its settings separately.
 5. Remove any other workflow that publishes the project.
 6. Add the repository secrets `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY`.
    Projects that publish to Hex also need `HEXPM_API_KEY`. `acme doctor`
