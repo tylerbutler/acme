@@ -119,6 +119,12 @@ impl Diagram {
             self.link("build_cloud", "builder", None);
             self.link("builder", "pr", None);
         }
+        if let Some(review) = rows.get("review") {
+            self.node("pr", &review.input, "artifact");
+            self.link("pr", "review", None);
+            self.node("review_findings", &review.output, "artifact");
+            self.link("review", "review_findings", None);
+        }
         if let Some(ci) = rows.get("ci") {
             self.node("pr", "Pull request", "artifact");
             self.link("pr", "ci", None);
