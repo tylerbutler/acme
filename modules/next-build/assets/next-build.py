@@ -18,12 +18,17 @@ sys.dont_write_bytecode = True
 API = "https://api.github.com"
 API_VERSION = "2022-11-28"
 COPILOT = "copilot-swe-agent[bot]"
+# The assignment request uses COPILOT, but GitHub reports the assignee as "Copilot".
+COPILOT_LOGINS = frozenset({"Copilot", COPILOT})
 BOT = "github-actions[bot]"
 LINK = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/([1-9]\d*)(?!\w)")
 MARKER = re.compile(r"<!-- acme-next-build:(\d+) -->")
 STATE = re.compile(r"(?m)^State: (starting|started|not started|uncertain)$")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 SPEC_PATH = re.compile(r"docs/specs/[A-Za-z0-9._/-]+\.md\Z")
+NO_PREREQUISITE = re.compile(r"(?:phase\s+\d+\s*:\s*)?none\.?", re.IGNORECASE)
+# The approval checker starts these errors when it cannot read or trust GitHub data.
+UNREADABLE = ("Cannot verify", "Cannot read", "Build approval requires valid", "Blocked-by issue data")
 WAIT_SECONDS = 120
 
 
@@ -36,6 +41,10 @@ class ApiError(NextBuildError):
         super().__init__(f"GitHub request failed for {endpoint}")
         self.endpoint = endpoint
         self.status = status
+
+    @property
+    def missing(self):
+        return self.status in {404, 410}
 
 
 class GitHub:
@@ -351,16 +360,19 @@ def candidates(repository, specs):
     return found
 
 
-def check_prerequisites(api, repository, items):
+def check_prerequisites(api, repository, candidate, items):
     for item in items:
-        links = LINK.findall(item)
-        remainder = LINK.sub("", item)
-        remainder = re.sub(r"\[[^\]\r\n]*\]|[`<>()\s.,;:{}#]", "", remainder)
-        if len(links) != 1 or remainder:
+        if NO_PREREQUISITE.fullmatch(item.strip()):
+            continue
+        links = set(LINK.findall(item))
+        if len(links) != 1:
             return "manual prerequisite cannot be verified"
-        owner, kind, number = links[0]
+        owner, kind, number = links.pop()
         if owner.casefold() != repository.casefold():
             return "prerequisite is outside this repository"
+        # A phased spec can name one of its own issues as a prerequisite of a later phase.
+        if kind == "issues" and int(number) == candidate:
+            continue
         try:
             if kind == "issues":
                 record = api.get(f"repos/{repository}/issues/{number}")
@@ -383,6 +395,8 @@ def check_prerequisites(api, repository, items):
                 if record.get("state") != "closed" or not record.get("merged_at"):
                     return "prerequisite pull request is not merged"
         except ApiError as error:
+            if error.missing:
+                return f"prerequisite #{number} was not found"
             raise NextBuildError(f"Cannot read prerequisite #{number}") from error
     return None
 
@@ -411,6 +425,8 @@ def qualify(api, approval, repository, branch, number, named_specs):
     try:
         issue = api.get(f"repos/{repository}/issues/{number}")
     except ApiError as error:
+        if error.missing:
+            return None, "issue was not found"
         raise NextBuildError(f"Cannot read candidate issue #{number}") from error
     if not isinstance(issue, dict):
         raise NextBuildError(f"Cannot verify candidate issue #{number}")
@@ -437,22 +453,23 @@ def qualify(api, approval, repository, branch, number, named_specs):
         evidence = approval.check_approval(
             repository, number, branch, api.get
         )
-    except (ValueError, ApiError) as error:
+    except ApiError as error:
+        if error.missing and re.search(r"/(?:contents|pulls)/", f"/{error.endpoint}"):
+            return None, "build approval check failed: a linked spec or pull request was not found"
+        raise NextBuildError(
+            f"Cannot verify build approval for issue #{number}: {error}"
+        ) from error
+    except ValueError as error:
         reason = str(error)
-        if reason.startswith(
-            (
-                "Issue has label blocked",
-                "Issue is already assigned to ",
-                "Issue is blocked by open issue ",
-                "Open pull request ",
-            )
-        ):
-            return None, f"build approval check failed: {reason}"
-        raise NextBuildError(f"Cannot verify build approval for issue #{number}") from error
+        if reason.startswith(UNREADABLE):
+            raise NextBuildError(
+                f"Cannot verify build approval for issue #{number}: {reason}"
+            ) from error
+        return None, f"build approval check failed: {reason}"
     if evidence.get("task_type") == "spec-authoring":
         return None, "spec-authoring tasks are not build tasks"
     for spec_path, prerequisites in named_specs:
-        reason = check_prerequisites(api, repository, prerequisites)
+        reason = check_prerequisites(api, repository, number, prerequisites)
         if reason:
             return None, f"{spec_path}: {reason}"
     states = issue_start_states(api, number)
@@ -566,12 +583,12 @@ def active_builds(api, approval, repository, pending):
         if "pull_request" in issue:
             continue
         number = issue["number"]
-        states = issue_start_states(api, number)
+        states = [] if issue.get("comments") == 0 else issue_start_states(api, number)
         copilot_assigned = False
         for assignee in issue.get("assignees", []):
             if not isinstance(assignee, dict) or not isinstance(assignee.get("login"), str):
                 raise NextBuildError(f"Cannot verify assignees for issue #{number}")
-            copilot_assigned |= assignee["login"] == COPILOT
+            copilot_assigned |= assignee["login"] in COPILOT_LOGINS
         comment_state = states[-1][1] if states else None
         if copilot_assigned or comment_state in ("starting", "uncertain"):
             active[number] = {
@@ -597,29 +614,29 @@ def active_builds(api, approval, repository, pending):
 
 
 def assigned_at(api, repository, number, issue, states):
+    latest = None
     for event in api.pages(f"repos/{repository}/issues/{number}/timeline"):
         assignee = event.get("assignee") if isinstance(event, dict) else None
         if (
             isinstance(event, dict)
             and event.get("event") == "assigned"
             and isinstance(assignee, dict)
-            and assignee.get("login") == COPILOT
+            and assignee.get("login") in COPILOT_LOGINS
             and isinstance(event.get("created_at"), str)
         ):
-            return event["created_at"]
+            latest = max(latest or "", event["created_at"])
+    if latest:
+        return latest
     if states and states[-1][1] in ("starting", "started", "uncertain"):
         comment = states[-1][0]
         if isinstance(comment.get("created_at"), str):
             return comment["created_at"]
     if issue.get("assignees") and any(
-        isinstance(assignee, dict) and assignee.get("login") == COPILOT
+        isinstance(assignee, dict) and assignee.get("login") in COPILOT_LOGINS
         for assignee in issue["assignees"]
     ):
         raise NextBuildError(f"Cannot determine when Copilot was assigned to issue #{number}")
-    if issue.get("assignees") and any(
-        isinstance(assignee, dict) and assignee.get("login") == COPILOT
-        for assignee in issue["assignees"]
-    ) or states:
+    if states:
         raise NextBuildError(f"Cannot determine the start time for issue #{number}")
     return "unknown"
 
@@ -644,7 +661,10 @@ def report(api, repository, branch, limit, event, allow_writes):
             ready.append((number, authorized[number]))
 
     available = max(0, limit - len(active))
-    planned = ready[:available]
+    planned = [] if allow_writes else ready[:available]
+    if not allow_writes:
+        for number, _ in ready[available:]:
+            skipped[number] = "active-build limit reached"
     started = []
     mode = "preview"
     failure = None
@@ -741,7 +761,11 @@ def report(api, repository, branch, limit, event, allow_writes):
             update_state(api, comment, "started")
             started.append(number)
 
-    active, stalled = active_builds(api, approval, repository, pending)
+    if allow_writes:
+        for number, _ in ready:
+            if number not in started:
+                skipped.setdefault(number, "not tried because the run stopped")
+        active, stalled = active_builds(api, approval, repository, pending)
     output = format_report(
         mode, limit, active, stalled, started, planned, skipped, pending
     )
@@ -823,7 +847,7 @@ def copilot_is_assignee(api, repository, number):
         for item in assignees
     ):
         raise NextBuildError(f"Cannot verify assignees for issue #{number}")
-    return any(item["login"] == COPILOT for item in assignees)
+    return any(item["login"] in COPILOT_LOGINS for item in assignees)
 
 
 def format_report(mode, limit, active, stalled, started, planned, skipped, pending):
@@ -840,8 +864,7 @@ def format_report(mode, limit, active, stalled, started, planned, skipped, pendi
     else:
         lines.append("Active issues: none")
     if started:
-        label = "Would start" if mode == "preview" else "Started"
-        lines.append(f"{label}: " + ", ".join(f"#{number}" for number in started))
+        lines.append("Started: " + ", ".join(f"#{number}" for number in started))
     elif planned:
         lines.append("Would start: " + ", ".join(f"#{number}" for number, _ in planned))
     else:

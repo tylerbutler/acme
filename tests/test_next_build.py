@@ -22,7 +22,8 @@ REPOSITORY = "example/project"
 SPEC = "docs/specs/0001-demo.md"
 ISSUE_SPEC = f"https://github.com/{REPOSITORY}/issues/"
 BOT = tool.BOT
-COPILOT = tool.COPILOT
+# GitHub reports this login, not the login that the assignment request uses.
+COPILOT = "Copilot"
 
 
 class FakeSpecParser:
@@ -38,6 +39,7 @@ class FakeSpecParser:
 class FakeApproval:
     def __init__(self):
         self.failures = {}
+        self.errors = {}
         self.task_types = {}
 
     @staticmethod
@@ -45,6 +47,8 @@ class FakeApproval:
         return {label["name"] for label in issue["labels"]}
 
     def check_approval(self, _repository, number, _branch, _api):
+        if number in self.errors:
+            raise self.errors[number]
         if number in self.failures:
             raise ValueError(self.failures[number])
         return {"task_type": self.task_types.get(number, "implementation")}
@@ -67,6 +71,9 @@ class FakeGitHub:
         self.comment_response_mismatch = False
         self.fail_assignee_read = False
         self.fail_issue_reads = set()
+        self.missing_issues = set()
+        self.timelines = {}
+        self.comment_reads = []
 
     def issue(self, number, state="open", labels=("task",), assignees=()):
         self.issues[number] = {
@@ -94,6 +101,8 @@ class FakeGitHub:
                 number = int(remainder)
             except ValueError:
                 number = -1
+            if number in self.missing_issues:
+                raise tool.ApiError(f"issues/{number}", 404)
             if number in self.fail_issue_reads:
                 raise tool.ApiError(f"issues/{number}")
             if number in self.issues:
@@ -113,9 +122,10 @@ class FakeGitHub:
             return self.get(route)
         if route.endswith("/comments"):
             number = int(route.rsplit("/", 2)[1])
+            self.comment_reads.append(number)
             return copy.deepcopy(self.comments.get(number, []))
         if route.endswith("/timeline"):
-            return []
+            return copy.deepcopy(self.timelines.get(int(route.rsplit("/", 2)[1]), []))
         if route.endswith("/pulls"):
             return []
         return []
@@ -165,7 +175,7 @@ class FakeGitHub:
         return {}
 
 
-def report(api, numbers, *, prerequisites=None, approval=None, limit=3, event="workflow_dispatch"):
+def report(api, numbers, *, prerequisites=None, approval=None, limit=3, event="workflow_dispatch", writes=True):
     approval = approval or FakeApproval()
     entries = [
         (
@@ -195,7 +205,7 @@ def report(api, numbers, *, prerequisites=None, approval=None, limit=3, event="w
             "main",
             limit,
             {"event_name": event, "payload": {}},
-            allow_writes=True,
+            allow_writes=writes,
         )
     return result, output.getvalue()
 
@@ -260,6 +270,47 @@ class NextBuildTests(unittest.TestCase):
         self.assertIn("Started: #10", output)
         self.assertFalse(any("dependencies/blocked_by" in str(write) for write in api.writes))
 
+    def test_prerequisite_text_around_one_link_is_ignored(self):
+        link = f"https://github.com/{REPOSITORY}/issues/42"
+        for state, expected in (("closed", [10]), ("open", [])):
+            with self.subTest(state=state):
+                api = FakeGitHub()
+                api.issue(10)
+                api.issue(42, state=state)
+
+                result, output = report(
+                    api, [10], prerequisites={10: [f"{link} adds the `blocked` checks."]}
+                )
+
+                self.assertEqual(result, 0)
+                self.assertEqual(api.assignments, expected)
+                if state == "open":
+                    self.assertIn("prerequisite issue is not closed", output)
+
+    def test_prerequisite_with_two_links_is_manual(self):
+        api = FakeGitHub()
+        api.issue(10)
+        api.issue(42, state="closed")
+        api.issue(43, state="closed")
+        entry = " or ".join(f"https://github.com/{REPOSITORY}/issues/{n}" for n in (42, 43))
+
+        _result, output = report(api, [10], prerequisites={10: [entry]})
+
+        self.assertEqual(api.assignments, [])
+        self.assertIn("manual prerequisite cannot be verified", output)
+
+    def test_phase_prerequisites_do_not_make_an_issue_wait_for_itself(self):
+        api = FakeGitHub()
+        api.issue(10)
+        api.issue(11)
+        entries = ["Phase 1: none.", f"Phase 2: https://github.com/{REPOSITORY}/issues/10"]
+
+        result, output = report(api, [10, 11], prerequisites={10: entries, 11: entries})
+
+        self.assertEqual(result, 0)
+        self.assertEqual(api.assignments, [10])
+        self.assertIn("#11: docs/specs/0001-demo.md: prerequisite issue is not closed", output)
+
     def test_manual_prerequisite_is_reported_and_skipped(self):
         api = FakeGitHub()
         api.issue(10)
@@ -305,6 +356,94 @@ class NextBuildTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertEqual(api.assignments, [])
         self.assertIn("build approval check failed", output)
+
+    def test_definite_approval_failures_skip_only_that_issue(self):
+        cases = (
+            (ValueError("Missing issue body"), "Missing issue body"),
+            (ValueError("Task type must be one exact line"), "Task type must be one exact line"),
+            (ValueError("Spec PR #7 has no verified merge"), "Spec PR #7 has no verified merge"),
+            (tool.ApiError("contents/docs/specs/0009-gone.md", 404), "not found"),
+        )
+        for error, reason in cases:
+            with self.subTest(reason=reason):
+                api = FakeGitHub()
+                api.issue(10)
+                api.issue(20)
+                approval = FakeApproval()
+                approval.errors[10] = error
+
+                result, output = report(api, [10, 20], approval=approval)
+
+                self.assertEqual(result, 0)
+                self.assertEqual(api.assignments, [20])
+                self.assertIn("#10: ", output)
+                self.assertIn(reason, output)
+
+    def test_unreadable_approval_data_names_the_reason(self):
+        api = FakeGitHub()
+        api.issue(10)
+        approval = FakeApproval()
+        approval.failures[10] = "Cannot verify the blocked-by issue count"
+
+        with self.assertRaisesRegex(tool.NextBuildError, "#10: Cannot verify the blocked-by"):
+            report(api, [10], approval=approval)
+
+    def test_missing_issue_is_skipped(self):
+        api = FakeGitHub()
+        api.issue(20)
+        api.missing_issues.add(10)
+
+        result, output = report(api, [10, 20])
+
+        self.assertEqual(result, 0)
+        self.assertEqual(api.assignments, [20])
+        self.assertIn("#10: issue was not found", output)
+
+    def test_preview_reports_ready_issues_over_the_limit(self):
+        api = FakeGitHub()
+        for number in (10, 20, 30):
+            api.issue(number)
+
+        result, output = report(api, [10, 20, 30], limit=1, writes=False)
+
+        self.assertEqual(result, 0)
+        self.assertEqual(api.writes, [])
+        self.assertIn("Would start: #10\n", output)
+        self.assertIn("#20: active-build limit reached", output)
+        self.assertIn("#30: active-build limit reached", output)
+
+    def test_stopped_run_reports_the_issues_it_did_not_try(self):
+        api = FakeGitHub()
+        api.issue(10)
+        api.issue(20)
+        api.assignment_result = "rejected"
+
+        result, output = report(api, [10, 20])
+
+        self.assertEqual(result, 1)
+        self.assertNotIn("Would start", output)
+        self.assertIn("#20: not tried because the run stopped", output)
+
+    def test_reassigned_issue_reports_the_latest_assignment(self):
+        api = FakeGitHub()
+        api.issue(2, assignees=(COPILOT,))
+        api.timelines[2] = [
+            {"event": "assigned", "assignee": {"login": COPILOT}, "created_at": day}
+            for day in ("2026-12-01T00:00:00Z", "2026-12-20T00:00:00Z")
+        ]
+
+        _result, output = report(api, [])
+
+        self.assertIn("#2 (assigned; assigned 2026-12-20", output)
+
+    def test_issues_without_comments_need_no_comment_request(self):
+        api = FakeGitHub()
+        api.issue(2)
+        api.issues[2]["comments"] = 0
+
+        report(api, [])
+
+        self.assertEqual(api.comment_reads, [])
 
     def test_required_queue_read_failures_fail_before_assigning_any_issue(self):
         cases = ("candidate", "approval", "prerequisite")

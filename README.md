@@ -289,7 +289,10 @@ The queue requires an open issue with `task` and without `tracking`,
 `needs-spec` or `blocked`. The issue must pass the Build-cloud approval checks,
 must not be a spec-authoring task, and every prerequisite named by every
 authorizing spec must be a closed issue or merged pull request in this
-repository. It does not rely on "blocked by" links being present.
+repository. It does not rely on "blocked by" links being present. Each prerequisite
+entry needs exactly one issue or pull request link; the script ignores other text in
+the entry. Put a manual condition in its own entry, without a link, so that it holds
+the issue.
 
 Each assignment has a start comment. Confirmed rejections are marked `not
 started` and can be retried by a later run. A `starting` or `uncertain` comment
