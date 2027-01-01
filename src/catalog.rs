@@ -51,7 +51,7 @@ impl BuiltinModule {
     }
 }
 
-const MODULES: [BuiltinModule; 7] = [
+const MODULES: [BuiltinModule; 8] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/toolchain/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.toolchain"),
@@ -133,6 +133,12 @@ const MODULES: [BuiltinModule; 7] = [
                 ),
             },
             ModuleAsset {
+                output_path: ".github/workflows/acme-publish-homebrew.yml",
+                contents: include_bytes!(
+                    "../modules/github-release-execution/assets/acme-publish-homebrew.yml.tmpl"
+                ),
+            },
+            ModuleAsset {
                 output_path: ".github/workflows/acme-release-status.yml",
                 contents: include_bytes!(
                     "../modules/github-release-execution/assets/acme-release-status.yml"
@@ -183,6 +189,15 @@ const MODULES: [BuiltinModule; 7] = [
                 contents: include_bytes!("../modules/spec-issues/assets/spec-issues.py"),
             },
         ],
+    },
+    BuiltinModule {
+        manifest_toml: include_str!("../modules/review/module.toml"),
+        binding: ConfigBinding::ModuleSection("modules.review"),
+        retired_paths: &[],
+        assets: &[ModuleAsset {
+            output_path: ".github/rulesets/acme-review.json",
+            contents: include_bytes!("../modules/review/assets/acme-review.json"),
+        }],
     },
 ];
 

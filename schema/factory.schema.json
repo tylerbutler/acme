@@ -178,18 +178,90 @@
       "description": "Optional settings for the `cargo_dist` release implementation.\nAn empty table is rejected, so the table always states a choice.",
       "type": "object",
       "properties": {
+        "app_id_secret": {
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "app_private_key_secret": {
+          "type": "string",
+          "not": {
+            "pattern": "^GITHUB_"
+          },
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "homebrew_publisher": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HomebrewPublisher"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "macos_builder": {
           "description": "Select the tool that builds the macOS release archives.",
-          "allOf": [
+          "anyOf": [
             {
               "$ref": "#/definitions/MacosBuilder"
+            },
+            {
+              "type": "null"
             }
           ]
         }
       },
       "additionalProperties": false,
-      "required": [
-        "macos_builder"
+      "allOf": [
+        {
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "app_id_secret"
+                  ]
+                },
+                {
+                  "required": [
+                    "app_private_key_secret"
+                  ]
+                }
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "homebrew_publisher": {
+                "const": "github-app"
+              }
+            },
+            "required": [
+              "homebrew_publisher"
+            ]
+          },
+          "then": {
+            "required": [
+              "app_id_secret",
+              "app_private_key_secret"
+            ]
+          }
+        }
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "macos_builder"
+          ]
+        },
+        {
+          "required": [
+            "homebrew_publisher"
+          ]
+        }
       ]
     },
     "CiProjectCheck": {
@@ -302,6 +374,82 @@
         }
       },
       "additionalProperties": false
+    },
+    "CopilotCodeReviewConfig": {
+      "type": "object",
+      "properties": {
+        "automatic": {
+          "type": "boolean",
+          "default": true
+        },
+        "cross_repo_context_enabled": {
+          "type": "boolean",
+          "default": null
+        },
+        "custom_instructions_enabled": {
+          "type": "boolean",
+          "default": null
+        },
+        "effort": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReviewEffort"
+            }
+          ],
+          "default": null
+        },
+        "implementation": {
+          "$ref": "#/definitions/ReviewImplementation"
+        },
+        "mcp_enabled": {
+          "type": "boolean",
+          "default": null
+        },
+        "min_severity": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReviewSeverity"
+            }
+          ],
+          "default": null
+        },
+        "review_drafts": {
+          "type": "boolean",
+          "default": false
+        },
+        "review_on_push": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "automatic": {
+                "const": false
+              }
+            },
+            "required": [
+              "automatic"
+            ]
+          },
+          "then": {
+            "properties": {
+              "review_drafts": {
+                "const": false
+              },
+              "review_on_push": {
+                "const": false
+              }
+            }
+          }
+        }
+      ],
+      "required": [
+        "implementation"
+      ]
     },
     "EngineConfig": {
       "type": "object",
@@ -537,6 +685,13 @@
         "enabled",
         "implementation",
         "steps"
+      ]
+    },
+    "HomebrewPublisher": {
+      "type": "string",
+      "enum": [
+        "cargo-dist",
+        "github-app"
       ]
     },
     "IntakeModuleConfig": {
@@ -804,6 +959,25 @@
         }
       ]
     },
+    "Module_ReviewModuleConfig": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "const": false
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ]
+        },
+        {
+          "$ref": "#/definitions/ReviewModuleConfig"
+        }
+      ]
+    },
     "Module_SpecIssuesModuleConfig": {
       "anyOf": [
         {
@@ -868,6 +1042,9 @@
         },
         "release_intent": {
           "$ref": "#/definitions/Module_ReleaseIntentModuleConfig"
+        },
+        "review": {
+          "$ref": "#/definitions/Module_ReviewModuleConfig"
         },
         "spec_issues": {
           "$ref": "#/definitions/Module_SpecIssuesModuleConfig"
@@ -1142,6 +1319,78 @@
       "additionalProperties": false,
       "required": [
         "context"
+      ]
+    },
+    "ReviewEffort": {
+      "type": "string",
+      "enum": [
+        "lite",
+        "balanced",
+        "max",
+        "adaptive"
+      ]
+    },
+    "ReviewImplementation": {
+      "type": "string",
+      "enum": [
+        "copilot_code_review"
+      ]
+    },
+    "ReviewModuleConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "reviewers": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/CopilotCodeReviewConfig"
+          },
+          "default": {},
+          "maxProperties": 1,
+          "propertyNames": {
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reviewers": {
+                "minProperties": 1
+              }
+            },
+            "required": [
+              "reviewers"
+            ]
+          }
+        }
+      ],
+      "required": [
+        "enabled"
+      ]
+    },
+    "ReviewSeverity": {
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
       ]
     },
     "RulesetTargetRef": {

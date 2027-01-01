@@ -152,3 +152,48 @@ fn cargo_dist_macos_builder_is_optional_and_explicit() {
         false,
     );
 }
+
+#[test]
+fn homebrew_app_settings_match_parser_and_schema() {
+    let base =
+        "enabled = true\nimplementation = \"cargo_dist\"\n[acme.modules.release.cargo_dist]\n";
+    for (settings, valid) in [
+        ("homebrew_publisher = \"cargo-dist\"", true),
+        (
+            "homebrew_publisher = \"github-app\"\napp_id_secret = \"APP_ID\"\napp_private_key_secret = \"APP_KEY\"",
+            true,
+        ),
+        (
+            "macos_builder = \"zigbuild\"\nhomebrew_publisher = \"github-app\"\napp_id_secret = \"APP_ID\"\napp_private_key_secret = \"APP_KEY\"",
+            true,
+        ),
+        ("homebrew_publisher = \"other\"", false),
+        ("homebrew_publisher = \"github-app\"", false),
+        (
+            "homebrew_publisher = \"github-app\"\napp_id_secret = \"APP_ID\"",
+            false,
+        ),
+        (
+            "homebrew_publisher = \"github-app\"\napp_private_key_secret = \"APP_KEY\"",
+            false,
+        ),
+        (
+            "homebrew_publisher = \"github-app\"\napp_id_secret = \"GITHUB_ID\"\napp_private_key_secret = \"APP_KEY\"",
+            false,
+        ),
+        (
+            "homebrew_publisher = \"github-app\"\napp_id_secret = \"APP_ID\"\napp_private_key_secret = \"bad-name\"",
+            false,
+        ),
+        (
+            "homebrew_publisher = \"cargo-dist\"\napp_id_secret = \"APP_ID\"",
+            false,
+        ),
+        (
+            "macos_builder = \"zigbuild\"\napp_private_key_secret = \"APP_KEY\"",
+            false,
+        ),
+    ] {
+        assert_parser_and_schema(&release_document(&format!("{base}{settings}")), valid);
+    }
+}

@@ -1,0 +1,9 @@
+name = "review"
+needs = []
+provides = ["advisory-pr-review"]
+gate = "enabled-review"
+
+[map]
+input = "Pull request"
+output = "Advisory review findings"
+trigger = "GitHub requests Copilot code review"
