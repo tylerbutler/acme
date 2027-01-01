@@ -6,6 +6,11 @@ action = "actions/checkout"
 sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 ref = "v7"
 
+[pins.actions_github_script]
+action = "actions/github-script"
+sha = "ed597411d8f924073f98dfc5c65a23a2325f34cd"
+ref = "v8"
+
 [pins.actions_upload_artifact]
 action = "actions/upload-artifact"
 sha = "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
@@ -49,4 +54,9 @@ ref = "main"
 [pins.tylerbutler_actions_changie_release]
 action = "tylerbutler/actions/changie-release"
 sha = "cd0fefbe5263113bd48d29d830fc57248ad02cf4"
+ref = "main"
+
+[pins.tylerbutler_actions_publish_homebrew_formula]
+action = "tylerbutler/actions/publish-homebrew-formula"
+sha = "0a6a3f62c3e5e85178bc431933464a1421e00b82"
 ref = "main"

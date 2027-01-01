@@ -17,7 +17,9 @@ const LAYOUT: &[(usize, &str, &str, &str)] = &[
     (0, "Tools", "toolchain", "Toolchain"),
     (10, "Issues", "issue-forms", "Issue forms"),
     (35, "Issues", "spec-issues", "Spec issues"),
+    (45, "Issues", "agent_failure", "Agent failure"),
     (50, "Development", "ci", "CI"),
+    (55, "Development", "review", "Review"),
     (60, "Development", "merge", "Merge"),
     (70, "Release", "release_intent", "Release intent"),
     (80, "Release", "github-release-execution", "Release"),
@@ -194,6 +196,7 @@ impl Row {
         }
         match manifest.name.as_str() {
             "toolchain" => row.actor = Actor::Automation("Mise"),
+            "review" => row.actor = Actor::Copilot,
             "merge" => row.actor = Actor::Human,
             "ci" if modules.ci.management() == CiManagement::Existing => {
                 row.actor = Actor::Automation("Existing CI");

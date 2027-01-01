@@ -18,6 +18,52 @@ The schema-2 source contract is defined in
 released binary or an explicitly reviewed source build.
 This repository's installed factory uses schema 2 and pins Acme v0.14.0.
 
+## Upgrade a schema-2 config
+
+Run the newer Acme binary against the approved config without changing its pin
+first:
+
+```sh
+acme sync --check --config factory/factory.toml
+acme sync --config factory/factory.toml
+git diff
+```
+
+Schema 2 with an `acme.version` pin of 0.14.0 or later supports automatic config
+upgrades. Sync applies all bundled records needed for that pin, updates the
+version and validates the result before writing. It edits only the named
+config's `[acme]` namespace and preserves unrelated bytes. Invalid conversions,
+rename conflicts, unsupported pins, downgrades and unsafe paths fail without
+writes. Older schemas and pins need the manual migration below.
+
+Review the changes and copy each behavior notice into the PR description:
+the config diff cannot show those effects. If sync lists a missing required
+setting, it writes only the converted config and fails. Choose its value, add
+the setting and rerun sync. It does not suggest values or ask interactive
+questions. A second sync uses the new pin and does not repeat the conversion.
+
+After conversion, normal sync can still fail, for example on locally edited
+owned files or missing compiled agent inputs. The upgraded config stays in
+place. For agent workflows, compile and review fresh inputs, then resume:
+
+```sh
+acme compile --output /tmp/acme-upgraded-review
+acme sync --compiled-inputs /tmp/acme-upgraded-review
+acme sync --check --compiled-inputs /tmp/acme-upgraded-review
+```
+
+`sync --check` prints the same config upgrade report but writes nothing and
+fails while an upgrade is pending. It does not inspect generated files until
+the config is upgraded. Other commands never upgrade the config; use sync
+when their error directs you to it.
+
+Versions use SemVer precedence. Numbered trial versions such as
+`0.18.0-dev.42.g5920fed` sort after `0.18.0-dev.9.gabcdef0`. A dev pin also gets
+the records from the preceding stable release boundary, so an idempotent
+change does not run twice but a notice can repeat on a later dev upgrade.
+Legacy unnumbered pins such as `0.18.0-dev.g5920fed` sort above numbered builds
+of the same release. Set that pin by hand once; `just trial` already writes it.
+
 ## Manual migration from schema 1 to 2
 
 Schema 2 is a breaking input contract, not an automatic migration.
@@ -332,6 +378,83 @@ rulesets with `name`, `target_ref = "~DEFAULT_BRANCH"`,
 `bypass_actors`. Read [doctor's limits](../README.md#development); this guide
 does not invoke `doctor --fix`.
 
+## Add Copilot code review
+
+The optional `review` module adds advisory review without a workflow or merge
+gate. It works with `merge` enabled or disabled and never changes `main.json`.
+Use a supporting released Acme version or an explicitly reviewed source build.
+Add this to your complete, approved config:
+
+```toml
+[acme.modules.review]
+enabled = true
+
+[acme.modules.review.reviewers.general]
+implementation = "copilot_code_review"
+automatic = true
+review_drafts = false
+review_on_push = false
+effort = "balanced"
+min_severity = "medium"
+custom_instructions_enabled = true
+mcp_enabled = false
+cross_repo_context_enabled = false
+```
+
+Reviewer names contain 1 to 32 lowercase letters, digits or hyphens and start
+and end with a letter or digit. An enabled module requires a reviewer. This
+phase supports only one `copilot_code_review` reviewer, because its settings
+apply to the whole repository. There is no reviewer-level `enabled` setting
+or model choice; use `effort` (`lite`, `balanced`, `max` or `adaptive`) instead.
+
+Run local `sync` and `sync --check`, then review the change set. With
+`automatic = true` (the default), sync writes
+`.github/rulesets/acme-review.json`: an active `acme-review` branch ruleset
+for `~DEFAULT_BRANCH`, with no bypass actors and only the Copilot review rule.
+It does not apply that ruleset to GitHub.
+
+With separate owner approval and repository-administration access:
+
+1. Import the JSON file on **Settings → Rules → Rulesets**, or create the
+   ruleset through GitHub's repository rulesets API. Update the existing
+   `acme-review` ruleset instead of creating a duplicate.
+2. On **Settings → Copilot → Code review**, set the configured review effort,
+   severity filter, custom instructions, MCP and cross-repository context to
+   the values in your config. You can also use
+   `PATCH /repos/{owner}/{repo}/copilot/code-review/settings`. The API keys are
+   `review_effort`, `severity_filter` and the three `*_enabled` names above.
+   `min_severity = "low"`, `"medium"` and `"high"` map to filters
+   `"no_filter"`, `"low"` and `"low_and_medium"`, respectively.
+3. Turn off both **Allow Copilot to approve pull requests** and
+   **Allow Copilot approvals to count toward merge requirements** on that page.
+4. Run read-only `doctor` with authenticated `gh`. It checks the unique live
+   ruleset and each configured setting, including the configured effort rather
+   than an inherited effective value.
+
+`effort`, `min_severity` and the three `*_enabled` settings are optional.
+Omitting one leaves it outside Acme's checks; doctor reports it as
+`UNVERIFIED`. It also reports approvals, Copilot access, remaining credits,
+and other rulesets or personal settings that can request reviews as
+`UNVERIFIED`. These checks do not prove a live review ran.
+See GitHub's [settings API](https://docs.github.com/en/rest/copilot/copilot-code-review)
+and [configuration guide](https://docs.github.com/copilot/how-tos/copilot-on-github/set-up-copilot/configure-code-review).
+
+For on-demand review only, set `automatic = false` and keep `review_drafts`
+and `review_on_push` false. Sync then owns no review ruleset file, and doctor
+fails if a live `acme-review` ruleset remains. People can still request reviews
+in GitHub. Delete the reviewer table to remove it, and omit or disable the
+module when removing its last reviewer. Sync removes only its recorded,
+unmodified local file.
+A repository administrator must separately delete the live ruleset after
+removal or when switching to on-demand review.
+
+Instructions and skills remain project-owned, including `AGENTS.md` and
+`.github/instructions/`. Acme does not write them. GitHub's reviewer reads
+instructions and skills from the PR branch, so a PR can change its own review
+guidance. Reviews do not add an Acme approval or merge requirement; existing
+conversation-resolution rules can still require a person to resolve findings.
+`doctor --fix` rejects an enabled `review` module before contacting GitHub.
+
 ## Add an issue-to-PR loop
 
 Start after the disabled-agent baseline passes local sync checks. Keep your
@@ -553,6 +676,68 @@ include push/manual triggers and have no Acme staging flag: agree on activation
 The owner must approve live runs and check coexistence with the publisher.
 See the [release-intent contract](specs/0026-release-intent-module.md)
 for configuration and workflow permission details.
+
+## Report agent workflow failures
+
+The optional schema-2 module reports failed, timed-out and startup-failed
+attempts of enabled Acme agent workflows:
+
+```toml
+[acme.modules.agent_failure]
+enabled = true
+```
+
+It owns only `.github/workflows/acme-agent-failure.yml`. With no enabled
+agents, it emits no workflow. Otherwise its sorted watch list comes from the
+selected agent definitions, not from checkout files. It excludes CI, releases,
+external workflows and GitHub's hosted Copilot builder.
+
+Compile fresh agent inputs with the pinned gh-aw compiler, review the sources
+and locks, then use `acme sync --compiled-inputs DIR` and repeat
+`acme sync --check --compiled-inputs DIR`. Enabling reporting changes watched
+sources' native failure-report controls and adds numeric source prefixes to
+source-mapped run names. The sources and locks still belong to their agent
+modules. Do not edit compiled locks or copy changes into installed assets.
+Use a supporting released Acme version for adoption.
+Compiler-version notification issues are also disabled, including for Issue
+management. The compiler-version check and its failure signal remain active.
+
+**Agree on activation before merging to the default branch.** The reporter
+must exist there to receive `workflow_run: completed` events. It replaces
+native gh-aw failure issues, rather than adding a second channel. Disabling
+the module and recompiling restores native reporting and removes only the
+reporter's unchanged owned file.
+
+An attributable attempt produces a fixed comment on its source issue or PR,
+including closed items, with an attempt-specific Actions link. Issue management
+has no single source item; its failures produce only a fixed reporter summary.
+Legacy, ambiguous or missing source metadata also produces no comment and
+opens no issue. Attribution does not search titles, branches, logs or agent
+text.
+
+The reporter uses only `GITHUB_TOKEN`, with Actions read and Issues write.
+It runs no model, checkout, repository code or downloaded artifact, and
+publishes no source text, agent text or logs. It does not diagnose, retry or
+repair failures.
+
+Delivery is **at most once**, not guaranteed exactly once. The earliest
+reporter run reserves an attempt; only its first attempt can post once.
+Repeated deliveries and reruns cannot take over after an interrupted
+publisher, failed read or uncertain POST. Missing or inconsistent reservation
+evidence requires human inspection. Retain reporter runs for the normal Actions
+retention period; deleted evidence is outside the deduplication guarantee.
+Old source runs or busy repositories can reach GitHub's 1,000-run query cap;
+incomplete enumeration produces no comment.
+
+Read-only `acme doctor --compiled-inputs DIR` checks the owned bytes and
+reporter enablement. Event delivery, effective token access and publication
+remain `UNVERIFIED`. Offline tests do not prove GitHub's startup metadata or
+Actions-list consistency. At first approved adoption, record live failure,
+timeout and startup-failure evidence where GitHub exposes those conclusions,
+and verify comment delivery and repeated-delivery behavior. Failures without
+a run/completion event, or a reporter that cannot start, remain visible only
+in Actions. See [spec 0040](specs/0040-agent-failure-reporting.md) for the
+fallback and reservation limits.
 
 ## Manage individual TOML settings
 

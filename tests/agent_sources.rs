@@ -147,7 +147,8 @@ fn omitted_models_produce_deterministic_sources_and_only_declare_compiler_owners
         assert!(!plan.outputs.iter().any(|output| output.path == path));
     }
     assert_eq!(plan.runtime_tools, ["gh", "python3"]);
-    assert_eq!(acme::builtin_modules().len(), 7);
+    assert_eq!(acme::builtin_modules().len(), 10);
+    assert!(plan.modules.iter().all(|module| module.name != "review"));
     assert_eq!(build_render_plan(&config).unwrap().outputs.len(), 9);
     assert_eq!(agent_modules().len(), 3);
 }

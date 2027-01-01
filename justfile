@@ -40,6 +40,9 @@ check-release-snapshot:
 check-installed-factory:
     python3 scripts/check-installed-factory.py
 
+check-migrations:
+    python3 scripts/check-migrations.py
+
 # Publishes a dev prerelease of origin/main and opens its adoption PR. Owner request only.
 trial:
     python3 scripts/trial-acme.py
@@ -58,7 +61,7 @@ check-schema:
 check-build-approval repository issue default_branch:
     python3 scripts/check-build-approval.py --repository {{quote(repository)}} --issue {{quote(issue)}} --default-branch {{quote(default_branch)}}
 
-check: check-release-snapshot check-installed-factory fmt-check lint check-configs check-schema test
+check: check-release-snapshot check-installed-factory check-migrations fmt-check lint check-configs check-schema test
 
 ci: check
 

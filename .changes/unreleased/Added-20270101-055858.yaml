@@ -1,0 +1,3 @@
+kind: Added
+body: Add the optional next_build module to assign hosted Copilot to the next issue authorized by a merged spec, subject to a configurable active-build limit.
+time: 2027-01-01T05:58:58.74428093Z

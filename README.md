@@ -148,12 +148,15 @@ independent, and Merge consumes CI's declared checks.
 | Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`; optional module-local chooser policy. Declares its static labels. |
 | Issue management | Optional `issue_management` | `.github/workflows/issue-management.{md,lock.yml}`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. A bundled Copilot `gh-aw` workflow. See [setup](#issue-management). |
 | Spec issues | Optional `spec_issues` | `.github/workflows/acme-spec-issues.yml` and `.github/acme/spec-issues.py`. See [setup](#spec-issues). |
+| Next build | Optional `next_build` | `.github/workflows/acme-next-build.yml` and `.github/acme/next-build.py`. See [setup](#next-build). |
+| Agent failure reports | Optional `agent_failure` | `.github/workflows/acme-agent-failure.yml`, watching only enabled Acme agent workflows. See [adoption](docs/adoption.md#report-agent-workflow-failures). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
-| Review and merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
+| Advisory review | Optional `review`: named `copilot_code_review` reviewer | `.github/rulesets/acme-review.json` for automatic reviews; no workflow or merge gate. See [adoption](docs/adoption.md#add-copilot-code-review). |
+| Merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
 | Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml` and `.github/acme/link-changelog-prs.py`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). Trellis generates its own workflows; Acme owns none ([spec 0032](docs/specs/0032-trellis-release-execution.md)). |
 | Release execution | Optional `release`: `"cargo_dist"`, `"rust_coordinated"` or `"trellis"` | Acme handoff/check/status workflows and `.github/acme/release.py`. Native publishers own their outputs. Cargo-dist uses the fixed `release` label and validated human-merged handoff; other variants retain their options and qualification boundaries. |
 
-Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. Unsupported module stubs are absent; automatic dispatch under specs 0010/0011 is retired. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
+Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. The optional `next_build` module starts only issues that already qualify through the merged-spec route; the automatic-dispatch designs in specs 0010/0011 remain retired. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
 
 Identical label definitions coalesce; conflicts fail before writes. There is no
 selectable labels module. Omitted forms are disabled. Set
@@ -277,6 +280,55 @@ GH_TOKEN="$(gh auth token)" python3 .github/acme/spec-issues.py check \
 
 See [spec 0022](docs/specs/0022-spec-implementation-issue-lifecycle.md).
 
+### Next build
+
+This optional module starts hosted Copilot on the next qualifying issue after a
+default-branch merge. It also runs when an issue closes, when `blocked` or
+`needs-spec` is removed, after the Spec issues workflow completes, or through a
+manual workflow run. Every run scans the full queue in ascending issue-number
+order; the event issue does not get priority.
+
+Enable `build_cloud` and `spec_issues`, then configure:
+
+```toml
+[acme.modules.next_build]
+enabled = true
+max_active_builds = 3
+```
+
+The limit must be positive and defaults to `3`. The module uses Build-cloud's
+`builder_model` and `assignment_token_secret`. Add the named assignment secret
+before enabling the workflow. That secret is available only to the assignment
+step. This module assigns hosted Copilot directly, so Build-cloud's AI-credit
+limit does not apply; `max_active_builds` is its only spending control.
+
+The queue requires an open issue with `task` and without `tracking`,
+`needs-spec` or `blocked`. The issue must pass the Build-cloud approval checks,
+must not be a spec-authoring task, and every prerequisite named by every
+authorizing spec must be a closed issue or merged pull request in this
+repository. It does not rely on "blocked by" links being present. Each prerequisite
+entry needs exactly one issue or pull request link; the script ignores other text in
+the entry. Put a manual condition in its own entry, without a link, so that it holds
+the issue.
+
+Each assignment has a start comment. Confirmed rejections are marked `not
+started` and can be retried by a later run. A `starting` or `uncertain` comment
+is never retried automatically. If an active issue has no open pull request
+that closes it, the report flags it and keeps its slot. A person must confirm
+that no build is running, then remove the Copilot assignment and start comment
+before trying again.
+
+Run a read-only preview from the repository root with a `GH_TOKEN` that can
+read the repository:
+
+```sh
+GH_TOKEN="$(gh auth token)" python3 .github/acme/next-build.py preview
+```
+
+Preview writes nothing. It reports the active queue and the issues that would
+start. Read-only `acme doctor` checks rendered-file drift; it does not contact
+GitHub on behalf of this module.
+
 ## Shared factory configuration
 
 Acme reads the case-sensitive `[acme]` table in `factory/factory.toml` (or `--config PATH`) and validates the document against [`schema/factory.schema.json`](schema/factory.schema.json). Other root keys belong to other tools; Acme preserves them and does not rewrite or migrate the file.
@@ -347,6 +399,14 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 
 `acme sync` records owned files in `factory/managed-files.json` (format 1 for whole files, format 2 when managed settings exist). Run `acme sync --check` to preview file and setting changes without writing; it exits nonzero on output or metadata drift.
 
+With a newer binary, sync first upgrades a schema-2 config pinned to Acme
+0.14.0 or later. It preserves unrelated bytes, reports changes and notices,
+and moves `acme.version` with the converted settings. Copy behavior notices
+into the PR description. If a required setting needs a decision, sync writes
+only the config and fails; fill it in and rerun. Check mode reports the same
+upgrade without writing or checking generated outputs. See
+[config upgrades](docs/adoption.md#upgrade-a-schema-2-config) for the full flow.
+
 `init` and `sync` restore managed TOML keys without owning the whole file.
 Module manifests require Changie 1.27.0, Trellis 1.11.0 and cargo-dist 0.34.0.
 Optional `modules.toolchain` with `implementation = "mise"` manages selected
@@ -362,7 +422,7 @@ keys in `dist-workspace.toml`; other packaging choices stay with the project.
 
 - First sync adopts existing files on exact byte match.
 - Sync verifies each owned file's recorded hash before updating or removing it, recreates missing owned files, and removes unmodified recorded outputs when you disable a module.
-- `render`, `init` and `sync` require root `acme.version` (without a `v` prefix) to match the running binary. There is no bootstrap exemption. Root-aware render validates planned native settings without editing the checkout.
+- `render` and `init` require root `acme.version` (without a `v` prefix) to match the running binary. Sync upgrades supported older pins first. There is no bootstrap exemption. Root-aware render validates planned native settings without editing the checkout.
 - Sync rejects symlinks, non-regular targets, and malformed records before writing. It stages replacements in sibling files, renames them into place, and writes `factory/managed-files.json` last. It provides no rollback on I/O failure and no concurrent-writer protection; resolve partial changes by hand before retrying.
 
 See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rules and [spec 0005](docs/specs/0005-m4-init-template-contract.md) for `acme init`.
@@ -438,9 +498,9 @@ It does not read secret values, verify token scopes, run CI, enforce path-author
 policy or model separation, or prove authored CI execution. Uncheckable areas
 report as `UNVERIFIED`.
 
-With CI and merge disabled, read-only `doctor` checks the labels required by selected modules and independently selected issue forms without requiring project manifests, CI files, or a ruleset. It skips the label API when no labels are required and still checks repository settings and Actions defaults.
+With CI and merge disabled, read-only `doctor` checks the labels required by selected modules and independently selected issue forms without requiring project manifests, CI files, or a merge ruleset. It skips the label API when no labels are required and still checks repository settings and Actions defaults. An enabled `review` module independently checks its review ruleset and settings.
 
-With explicit owner approval and repository-administration `gh` access, `acme doctor --fix` repairs required labels, the `main` ruleset, repository merge settings, and Actions defaults, then re-verifies fresh state. It never deletes live labels. It stops on the first failed write without rollback and does not provision secrets or change workflow activation. `--fix` retains its generated-CI Rust CLI boundary; it rejects native library projects, unsupported project kinds, existing CI, configurable repository/ruleset settings, `release_intent`, and `release` before contacting GitHub. Module-local chooser policy does not expand repair scope.
+With explicit owner approval and repository-administration `gh` access, `acme doctor --fix` repairs required labels, the `main` ruleset, repository merge settings, and Actions defaults, then re-verifies fresh state. It never deletes live labels. It stops on the first failed write without rollback and does not provision secrets or change workflow activation. `--fix` retains its generated-CI Rust CLI boundary; it rejects native library projects, unsupported project kinds, existing CI, configurable repository/ruleset settings, `review`, `release_intent`, and `release` before contacting GitHub. Module-local chooser policy does not expand repair scope.
 
 ## Documentation
 

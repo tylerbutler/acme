@@ -147,6 +147,9 @@ fn render_specialized_output(
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Option<Vec<u8>>, RenderError> {
     match &output.inputs {
+        TemplateInputs::ReviewRuleset { reviewer } => {
+            Ok(Some(super::review_ruleset_bytes(reviewer)))
+        }
         TemplateInputs::Labels { labels } => {
             let value = serde_json::to_value(labels)
                 .map_err(|error| RenderError(format!("cannot render labels: {error}")))?;
@@ -620,6 +623,57 @@ fn render_release_dist(
     Ok(rendered.into_bytes())
 }
 
+fn release_intent_output_substitutions(
+    output: &PlannedOutput,
+    config: &crate::config::ReleaseIntentModuleConfig,
+    release_label: Option<&crate::config::ReleaseLabel>,
+    prepare_snapshot: bool,
+    preparation_config_path: &str,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let config_argument = if preparation_config_path == "factory/factory.toml" {
+        String::new()
+    } else {
+        format!(" --config {}", shell_argument(preparation_config_path))
+    };
+    let mut values = release_intent_substitutions(config, prepare_snapshot, &config_argument)?;
+    values.push(("TOOL_VERSION", tool_version(output, "changie")?));
+    values.push((
+        "SNAPSHOT_SETUP",
+        preparation_setup(prepare_snapshot, &config_argument)?,
+    ));
+    values.push((
+        "RELEASE_LABEL",
+        yaml_scalar(release_label.map_or("", crate::config::ReleaseLabel::as_str)),
+    ));
+    Ok(values)
+}
+
+fn issue_management_substitutions(
+    repository: &str,
+    config: &crate::config::IssueManagementConfig,
+) -> Vec<(&'static str, String)> {
+    let schedule = config
+        .schedule
+        .as_ref()
+        .map_or_else(String::new, |schedule| {
+            format!(
+                "  schedule:\n    - cron: '{} {} * * {}'",
+                schedule.minute, schedule.hour, schedule.day
+            )
+        });
+    let settings = serde_json::json!({
+        "repository": repository,
+        "report_issue": config.report_issue,
+        "schedule": config.schedule,
+        "instructions": ["AGENTS.md"],
+    });
+    vec![
+        ("ISSUE_SETTINGS", settings.to_string()),
+        ("ISSUE_REPOSITORY", repository.to_owned()),
+        ("ISSUE_SCHEDULE", schedule),
+    ]
+}
+
 fn output_substitutions(
     output: &PlannedOutput,
     preset: Preset,
@@ -627,6 +681,7 @@ fn output_substitutions(
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
     match &output.inputs {
         TemplateInputs::Static
+        | TemplateInputs::ReviewRuleset { .. }
         | TemplateInputs::Labels { .. }
         | TemplateInputs::IssueFormPolicy { .. }
         | TemplateInputs::Release { .. }
@@ -639,10 +694,41 @@ fn output_substitutions(
         TemplateInputs::SpecIssues {
             repository,
             comment_on_skip,
+        } => Ok(spec_issues_substitutions(repository, *comment_on_skip)),
+        TemplateInputs::HomebrewPublisher {
+            tap,
+            app_id_secret,
+            app_private_key_secret,
         } => Ok(vec![
-            ("SPEC_REPOSITORY", repository.clone()),
-            ("SPEC_COMMENT_ON_SKIP", comment_on_skip.to_string()),
+            (
+                "HOMEBREW_TAP",
+                tap.clone()
+                    .ok_or_else(|| RenderError("missing validated Homebrew tap".into()))?,
+            ),
+            ("HOMEBREW_APP_ID_SECRET", app_id_secret.clone()),
+            (
+                "HOMEBREW_APP_PRIVATE_KEY_SECRET",
+                app_private_key_secret.clone(),
+            ),
         ]),
+        TemplateInputs::IssueManagement { repository, config } => {
+            Ok(issue_management_substitutions(repository, config))
+        }
+        TemplateInputs::NextBuild {
+            repository,
+            max_active_builds,
+            builder_model,
+            assignment_token_secret,
+        } => next_build_substitutions(
+            repository,
+            *max_active_builds,
+            builder_model,
+            assignment_token_secret,
+        ),
+        TemplateInputs::AgentFailure {
+            repository,
+            inventory,
+        } => agent_failure_substitutions(repository, inventory),
         TemplateInputs::Ci {
             required_check,
             steps,
@@ -684,32 +770,47 @@ fn output_substitutions(
             release_label,
             preparation_acme_version,
             preparation_config_path,
-        } => {
-            let config_argument = if preparation_config_path == "factory/factory.toml" {
-                String::new()
-            } else {
-                format!(" --config {}", shell_argument(preparation_config_path))
-            };
-            let mut values = release_intent_substitutions(
-                config,
-                preparation_acme_version.is_some(),
-                &config_argument,
-            )?;
-            values.push(("TOOL_VERSION", tool_version(output, "changie")?));
-            let snapshot_setup =
-                preparation_setup(preparation_acme_version.is_some(), &config_argument)?;
-            values.push(("SNAPSHOT_SETUP", snapshot_setup));
-            values.push((
-                "RELEASE_LABEL",
-                yaml_scalar(
-                    release_label
-                        .as_ref()
-                        .map_or("", crate::config::ReleaseLabel::as_str),
-                ),
-            ));
-            Ok(values)
-        }
+        } => release_intent_output_substitutions(
+            output,
+            config,
+            release_label.as_ref(),
+            preparation_acme_version.is_some(),
+            preparation_config_path,
+        ),
     }
+}
+
+fn next_build_substitutions(
+    repository: &str,
+    max_active_builds: u32,
+    builder_model: &str,
+    assignment_token_secret: &str,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    Ok(vec![
+        ("SPEC_REPOSITORY", repository.to_owned()),
+        (
+            "NEXT_BUILD_MAX_ACTIVE_BUILDS",
+            max_active_builds.to_string(),
+        ),
+        (
+            "NEXT_BUILD_BUILDER_MODEL",
+            serde_json::to_string(builder_model).map_err(|error| RenderError(error.to_string()))?,
+        ),
+        (
+            "NEXT_BUILD_ASSIGNMENT_SECRET",
+            assignment_token_secret.to_owned(),
+        ),
+    ])
+}
+
+fn spec_issues_substitutions(
+    repository: &str,
+    comment_on_skip: bool,
+) -> Vec<(&'static str, String)> {
+    vec![
+        ("SPEC_REPOSITORY", repository.to_owned()),
+        ("SPEC_COMMENT_ON_SKIP", comment_on_skip.to_string()),
+    ]
 }
 
 fn release_build_substitutions(
@@ -721,6 +822,35 @@ fn release_build_substitutions(
         (
             "CARGO_ZIGBUILD_VERSION",
             tool_version(output, "cargo-zigbuild")?,
+        ),
+    ])
+}
+
+fn agent_failure_substitutions(
+    repository: &str,
+    inventory: &[super::agent_failure::WatchedWorkflow],
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let data = |value: &serde_json::Value| {
+        serde_json::to_string(value)
+            .map(|json| json.replace('$', "\\u0024"))
+            .map_err(|error| RenderError(format!("cannot render agent failure data: {error}")))
+    };
+    let names = inventory
+        .iter()
+        .map(|workflow| &workflow.display_name)
+        .collect::<Vec<_>>();
+    Ok(vec![
+        (
+            "AGENT_FAILURE_REPOSITORY",
+            data(&serde_json::json!(repository))?,
+        ),
+        (
+            "AGENT_FAILURE_WATCH_NAMES",
+            data(&serde_json::json!(names))?,
+        ),
+        (
+            "AGENT_FAILURE_INVENTORY",
+            data(&serde_json::json!(inventory))?,
         ),
     ])
 }

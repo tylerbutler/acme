@@ -70,6 +70,44 @@ fn v2_checks_version_before_owned_fields() {
 }
 
 #[test]
+fn agent_failure_is_optional_and_accepts_only_a_required_boolean() {
+    let absent = assert_contract(&root(), true).unwrap();
+    assert!(absent.modules.agent_failure.is_absent());
+    assert!(
+        serde_json::to_value(absent).unwrap()["modules"]
+            .get("agent_failure")
+            .is_none()
+    );
+    for (fields, valid) in [
+        ("enabled = true", true),
+        ("enabled = false", true),
+        ("", false),
+        ("enabled = 'false'", false),
+        ("enabled = 1", false),
+        ("enabled = true\nengine = {}", false),
+        ("enabled = false\nsecret = 'TOKEN'", false),
+        ("enabled = true\nworkflow_name = 'custom'", false),
+        ("enabled = true\ntarget = 'other/project'", false),
+    ] {
+        let config = assert_contract(
+            &format!("{}\n[acme.modules.agent_failure]\n{fields}\n", root()),
+            valid,
+        );
+        if let Some(mut config) = config {
+            assert_eq!(
+                config.modules.agent_failure.enabled(),
+                fields == "enabled = true"
+            );
+            config.modules.agent_failure.disable();
+            assert_eq!(
+                serde_json::to_value(config).unwrap()["modules"]["agent_failure"],
+                serde_json::json!({"enabled": false})
+            );
+        }
+    }
+}
+
+#[test]
 fn v2_rejects_retired_fields_and_modules() {
     for field in [
         "profile = \"cli\"",
@@ -86,7 +124,7 @@ fn v2_rejects_retired_fields_and_modules() {
             false,
         );
     }
-    for module in ["spec", "review", "holdout", "build_local", "ops"] {
+    for module in ["spec", "holdout", "build_local", "ops"] {
         assert_contract(
             &format!("{}\n[acme.modules.{module}]\nenabled = false\n", root()),
             false,
@@ -163,6 +201,7 @@ fn v2_selection_keeps_disabled_configs_local() {
         "release_intent",
         "release",
         "merge",
+        "review",
     ] {
         assert_contract(
             &format!("{}\n[acme.modules.{module}]\nenabled = false\n", root()),

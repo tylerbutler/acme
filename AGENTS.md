@@ -142,6 +142,38 @@ sources on `main` contradict each other. An outdated description is not an open
 owner decision. These rules do not authorize a merge, a new activation or a
 change to other guardrails.
 
+### Incomplete builder handoff
+
+If you stop before completing your assigned task, leave a handoff in the issue
+or PR. Include a ready-to-post incident note for the
+[stalled-builder tracker](https://github.com/tylerbutler/acme/issues/513),
+using its incident format:
+
+- **Attempt:** source issue, PR, public run or session and revision. Mark
+  unavailable links explicitly.
+- **Delivery:** expected outcome, observed result and retained work. Name the
+  commits or artifacts that preserve partial work, or state that none remains.
+- **Blocker and evidence:** stated reason for stopping, supporting links or
+  commands and observed results. Mark the cause confirmed, hypothesis or
+  unknown; separate the original blocker from any later recovery gap.
+- **Recovery:** actions attempted, their results, remaining gaps and the
+  concrete condition for a retry, such as a resolved decision, prerequisite
+  or successful check. A requested retry is not a verified recovery.
+- **Cost:** owner interventions and known active effort, separately from elapsed
+  waits. Mark unavailable measurements explicitly.
+
+Keep unknown causes explicit. An empty draft or a justified stop does not
+prove builder error. Prepare the note even if you cannot publish it, and include
+it in your final handoff. Do not publish automatically. Before an authorized
+manual post, check for an existing incident and update it instead of duplicating
+it. Use the [existing factory-value record](docs/bootstrap.md#factory-value-evidence);
+do not create a separate metrics system.
+
+This handoff changes no build authorization, assignment or workflow enablement.
+It does not authorize a retry; follow the
+[unfinished-build procedure](docs/bootstrap.md#retry-an-unfinished-build).
+Leave installed managed assets unchanged.
+
 ### Manual PR review pilot
 
 For pilot issues only, follow [spec 0017](docs/specs/0017-pr-review-handoff.md).
@@ -382,6 +414,12 @@ and only for the bounded tasks that the spec defines.
 Agents must not apply the owner-only `ready-for-agent` label, impersonate the
 owner or bypass workflow checks to dispatch. Report an unavailable assignment
 route instead.
+Projects may opt into `next_build` to start qualifying merged-spec issues after
+a merge and related queue events. The module rechecks the existing eligibility
+rules; it adds no approval route and does not authorize code merge. It is not
+enabled in this repository. A `starting` or `uncertain` assignment is never
+retried automatically, and the configured active-build limit is its only
+spending control.
 Specs 0010/0011 are retired. The merged-spec route
 does not use that machinery. Intake keeps its
 existing triage-only authority and cannot assign work.
@@ -574,6 +612,14 @@ Do not start unrelated paid tests or enable deferred modules.
 
 ## Engineering rules
 
+Config contract changes need a TOML upgrade record under `migrations/`, as
+[spec 0038](docs/specs/0038-config-upgrades.md) defines. Add a record when a
+change removes, renames or newly requires a setting, narrows accepted values,
+or changes existing config behavior. Use `ask` only for required settings.
+Run `just check-migrations` to check the release boundary. Do not reuse removed
+or renamed settings, or replaced values, during the same release cycle.
+Change released records only to fix a defect.
+
 Use Rust 2024 and the pinned toolchain.
 Keep errors explicit; no success-shaped placeholders.
 Add focused tests for new behavior.
@@ -583,7 +629,7 @@ then apply the fix here through a separate upgrade to a released Acme version.
 Do not hotfix installed managed assets or edit ownership hashes to match
 unreleased changes. Keep installed assets on the approved version until that
 upgrade. The only exception is a trial: `just trial` opens a PR that pins a dev
-build of `main`, such as `0.18.0-dev.g328f669`, to test it here. It publishes a
+build of `main`, such as `0.18.0-dev.42.g328f669`, to test it here. It publishes a
 GitHub prerelease and deletes older dev prereleases. An agent may run it only
 when the owner asks for that run. The owner merges the PR.
 `just check` verifies the recorded ownership of installed assets through the
@@ -604,5 +650,8 @@ Do not add release, holdout, ops or local-orchestrator automation in M0.
 
 Run `just check` and the checks required by the changed spec.
 Report missing credentials and unverified acceptance checks explicitly.
+If you stop without completing the task, follow
+[incomplete builder handoff](#incomplete-builder-handoff). Reporting must not
+delay a required stop or change build authorization.
 Do not mark M0 complete until an owner-approved live loop test passes.
 The first released CLI must be built by hand and pinned by tag, not HEAD.

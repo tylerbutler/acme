@@ -113,11 +113,20 @@ impl Diagram {
             self.link("spec_pr", "spec_issues", None);
             self.link("spec_issues", "issue", None);
         }
+        if let Some(row) = rows.get("agent_failure") {
+            self.single("agent_failure", row);
+        }
         if let Some(build) = rows.get("build_cloud") {
             self.link("issue", "build_cloud", Some(&build.input));
             self.node("builder", "Copilot builder", "agent");
             self.link("build_cloud", "builder", None);
             self.link("builder", "pr", None);
+        }
+        if let Some(review) = rows.get("review") {
+            self.node("pr", &review.input, "artifact");
+            self.link("pr", "review", None);
+            self.node("review_findings", &review.output, "artifact");
+            self.link("review", "review_findings", None);
         }
         if let Some(ci) = rows.get("ci") {
             self.node("pr", "Pull request", "artifact");
