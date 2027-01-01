@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -120,8 +121,8 @@ class FakeOpeningGitHub(FakeGitHub):
             return rows(self.labels)
         if match := re.fullmatch(r"issues/(\d+)/timeline", path):
             return rows(self.events[int(match[1])])
-        if match := re.fullmatch(r"collaborators/([\w.-]+)/permission", path):
-            return {"permission": self.permissions.get(match[1], "write")}
+        if match := re.fullmatch(r"collaborators/((?:[\w.-]|%5B|%5D)+)/permission", path):
+            return {"permission": self.permissions.get(unquote(match[1]), "write")}
         if match := re.fullmatch(r"issues/(\d+)/comments", path):
             comments = self.comments.setdefault(int(match[1]), [])
             if method == "POST":
@@ -704,6 +705,96 @@ class SpecIssuesTest(unittest.TestCase):
                 self.assertEqual((code, github.writes), (0, []), output)
                 self.assertIn("without write access", output)
 
+    def test_open_checks_non_actions_bot_permission(self):
+        for permission in ("write", "read"):
+            with self.subTest(permission=permission):
+                github = FakeOpeningGitHub()
+                github.events[5][-1]["actor"]["login"] = "dependabot[bot]"
+                github.permissions["dependabot[bot]"] = permission
+                code, output = self.command("open", github)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(len(self.creates(github)), int(permission == "write"))
+                self.assertTrue(any("dependabot%5Bbot%5D/permission" in endpoint
+                                    for _, endpoint, _ in github.requests))
+
+    def test_authoring_ignores_lazy_quotes_and_accepts_unquoted_markers(self):
+        for text, expected in (
+            ("> Example marker:\nTask type: spec-authoring", False),
+            ("> Example marker:\n\nTask type: spec-authoring", True),
+            ("```\nTask type: spec-authoring\n```", False),
+            ("> Example\n```\nignored\n```\nTask type: spec-authoring", True),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(tool.authoring(text), expected)
+
+    def test_open_refreshes_source_and_labeler_before_creation(self):
+        for change in ("closed", "removed", "tracking", "authoring", "outside"):
+            with self.subTest(change=change):
+                github = FakeOpeningGitHub()
+                original = github.send
+
+                def send(method, endpoint, data):
+                    if method == "GET" and endpoint == f"repos/{REPO}/issues/5":
+                        issue = github.issues[(REPO, 5)]
+                        if change == "closed":
+                            issue["state"] = "closed"
+                        elif change == "removed":
+                            issue["labels"] = []
+                        elif change == "tracking":
+                            issue["labels"].append({"name": "tracking"})
+                        elif change == "authoring":
+                            issue["body"] = "Task type: spec-authoring"
+                        else:
+                            github.events[5].append({"event": "labeled", "label": {"name": "needs-spec"},
+                                                     "actor": {"login": "outside"}})
+                            github.permissions["outside"] = "read"
+                    return original(method, endpoint, data)
+
+                github.send = send
+                code, output = self.command("open", github, comments="true")
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.creates(github), [])
+                if change == "outside":
+                    self.assertIn("without write access", output)
+                    self.assertEqual(len(github.comments[5]), 1)
+
+    def test_open_unreadable_fresh_source_or_labeler_prevents_creation(self):
+        for failure in ("source", "labeler"):
+            with self.subTest(failure=failure):
+                github = FakeOpeningGitHub()
+                original = github.send
+                timeline_reads = 0
+
+                def send(method, endpoint, data):
+                    nonlocal timeline_reads
+                    if method == "GET" and endpoint == f"repos/{REPO}/issues/5" and failure == "source":
+                        raise tool.APIError("injected failure", 403)
+                    if method == "GET" and "/5/timeline?" in endpoint:
+                        timeline_reads += 1
+                        if timeline_reads == 2 and failure == "labeler":
+                            raise tool.APIError("injected failure", 403)
+                    return original(method, endpoint, data)
+
+                github.send = send
+                code, output = self.command("open", github)
+                self.assertEqual(code, 1, output)
+                self.assertEqual(self.creates(github), [])
+                self.assertIn("unreadable", output)
+
+    def test_open_paginates_beyond_ten_thousand_records(self):
+        api = tool.OpeningGitHub(REPO)
+        with patch.object(api, "request") as request:
+            request.side_effect = [[{"number": n}] * 100 for n in range(100)] + [[]]
+            self.assertEqual(len(api.rows("issues")), 10000)
+            self.assertIn("page=101", request.call_args.args[1])
+
+    def test_heading_handles_long_whitespace_and_closing_hashes(self):
+        whitespace = " " * 100000
+        self.assertEqual(tool.heading("## Prerequisites" + whitespace + "###"),
+                         (2, "Prerequisites"))
+        self.assertEqual(tool.heading("## Prerequisites" + whitespace + "x"),
+                         (2, "Prerequisites" + whitespace + "x"))
+
     def test_open_reuses_open_issue_before_closed_issue_or_existing_spec(self):
         github = FakeOpeningGitHub()
         self.spec_issue(github, 6, "closed")
@@ -864,6 +955,17 @@ class SpecIssuesTest(unittest.TestCase):
         self.assertIn(f"{URL}/pull/9", output)
         self.assertIn(f"{URL}/pull/9", github.comments[5][0]["body"])
         self.assertNotIn("Deliver it.", github.comments[5][0]["body"])
+        self.assertFalse(any(endpoint == f"repos/{REPO}/pulls/9"
+                             for _, endpoint, _ in github.requests))
+
+    def test_open_scans_many_prs_without_per_pr_detail_requests(self):
+        github = FakeOpeningGitHub()
+        for number in range(1, 501):
+            github.prs[number] = {"number": number, "head": {"sha": "a" * 40}, "files": []}
+        code, output = self.command("open", github)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(len(self.creates(github)), 1)
+        self.assertLess(len(github.requests), 550)
 
     def test_open_unreadable_spec_scan_blocks_creation(self):
         github = FakeOpeningGitHub()

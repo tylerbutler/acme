@@ -85,8 +85,14 @@ def outline(text):
 
 
 def heading(line):
-    match = re.fullmatch(r" {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*", line)
-    return (len(match[1]), match[2]) if match else None
+    match = re.match(r" {0,3}(#{1,6})\s+", line)
+    if not match:
+        return None
+    text = line[match.end():].rstrip()
+    without_hashes = text.rstrip("#")
+    if without_hashes and without_hashes[-1].isspace():
+        text = without_hashes.rstrip()
+    return len(match[1]), text
 
 
 def declarations(text):
@@ -291,7 +297,15 @@ class GitHub:
 # Spec-authoring issues.
 
 def authoring(text):
-    return any(visible and line == "Task type: spec-authoring" for line, visible in outline(text))
+    quoted = False
+    for line, visible in outline(text):
+        if not line.strip() or re.match(r"^ {0,3}(`{3,}|~{3,})", line):
+            quoted = False
+        if re.match(r"^ {0,3}>", line):
+            quoted = True
+        if visible and not quoted and line == "Task type: spec-authoring":
+            return True
+    return False
 
 
 def spec_payload(api, source):
@@ -312,7 +326,7 @@ class OpeningGitHub(GitHub):
     def request(self, method, endpoint, data=None):
         root = f"repos/{self.repository}"
         paths = (r"issues(?:/[1-9]\d*(?:/timeline|/comments|/dependencies/blocked_by)?)?",
-                 r"labels", r"collaborators/[\w.-]+/permission",
+                 r"labels", r"collaborators/(?:[\w.-]|%5B|%5D)+/permission",
                  r"pulls(?:/[1-9]\d*(?:/files)?)?", r"contents/docs/specs/[^?]+")
         read = method == "GET" and data is None and re.fullmatch(
             re.escape(root) + "/(?:" + "|".join(paths) + r")(?:\?[\w=%&.-]+)?", endpoint)
@@ -327,14 +341,15 @@ class OpeningGitHub(GitHub):
 
     def rows(self, path, query=""):
         found = []
-        for page in range(1, 101):
+        page = 1
+        while True:
             rows = self.request("GET", f"repos/{self.repository}/{path}?{query}per_page=100&page={page}")
             if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
                 raise SpecError("GitHub returned incomplete data")
             found.extend(rows)
             if len(rows) < 100:
                 return found
-        raise SpecError("GitHub returned too many records")
+            page += 1
 
     def labeler_can_write(self, number):
         events = self.rows(f"issues/{number}/timeline")
@@ -370,16 +385,16 @@ class OpeningGitHub(GitHub):
                         f"https://github.com/{self.repository}/blob/{quote(branch, safe='')}/{quote(path)}")
         for pr in self.rows("pulls", "state=open&"):
             number = pr["number"]
-            detail = self.request("GET", f"repos/{self.repository}/pulls/{number}")
-            if detail["changed_files"] >= 3000:
+            files = self.rows(f"pulls/{number}/files")
+            if len(files) >= 3000:
                 raise SpecError("Cannot read every file in an open PR")
-            for file in self.rows(f"pulls/{number}/files"):
+            for file in files:
                 path = file["filename"]
                 if (not path.startswith("docs/specs/") or not path.casefold().endswith(".md")
                         or path.rsplit("/", 1)[-1].casefold() == "readme.md" or file["status"] == "removed"):
                     continue
                 content = self.request("GET", f"repos/{self.repository}/contents/{quote(path)}"
-                                             f"?ref={detail['head']['sha']}")
+                                             f"?ref={pr['head']['sha']}")
                 if content["encoding"] != "base64":
                     raise SpecError("Cannot read a spec in an open PR")
                 text = base64.b64decode("".join(content["content"].split()), validate=True).decode("utf-8")
@@ -474,6 +489,22 @@ def open_spec_issues(api, branch, comment_on_skip, report):
                         labels = {row["name"] for row in api.rows("labels")}
                     if not {"needs-spec", "task"} <= labels:
                         raise SpecError("Create the needs-spec and task repository labels before running this job")
+                    source = api.request("GET", f"repos/{api.repository}/issues/{number}")
+                    if (source["state"] != "open" or "pull_request" in source
+                            or not any(label["name"] == "needs-spec" for label in source["labels"])
+                            or any(label["name"] == "tracking" for label in source["labels"])
+                            or authoring(source["body"] or "")):
+                        report.add("note", f"{url}: skipped because the source is no longer eligible")
+                        continue
+                    if not api.labeler_can_write(number):
+                        report.add("note", f"{url}: skipped because someone without write access added needs-spec")
+                        if comment_on_skip:
+                            commented = api.comment(number, "outside-label", [])
+                            if commented is None:
+                                report.add("note", f"{url}: skipped comment because this run reached the 10-comment limit")
+                            elif commented:
+                                report.add("note", f"{url}: added fixed outside-label comment")
+                        continue
                     payload = spec_payload(api, source)
                     api.creates[number] = payload
                     created += 1
