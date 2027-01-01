@@ -5,6 +5,14 @@ conflicting Changie requirements in [spec 0026](0026-release-intent-module.md),
 [spec 0034](0034-exact-tool-dependencies.md) and the tool-provisioning rules in
 [spec 0020](0020-github-release-execution.md). Trellis does not change.
 
+**Amendment (2026-12-30):** the owner approved [#450](https://github.com/tylerbutler/acme/issues/450),
+which stops requiring a changelog entry for refactors, together with its implementation.
+
+**Amendment (2026-12-31):** the owner approved recording PR numbers in changelog entries
+with a small script owned by the module, together with its implementation.
+
+Implementation issue: https://github.com/tylerbutler/acme/issues/450
+
 ## Goal
 
 Generate Changie workflows that a person can read and review. Remove the inline
@@ -43,6 +51,11 @@ Each version has one source. `acme sync` writes it where it is needed.
    a failure too, with a fixed fallback message. Skip it for fork PRs.
 4. Fail if `needs-entry` is true.
 
+A PR needs an entry if it has a `feat`, `fix` or `security` commit, or a breaking change of
+any type, such as `refactor!`. Other types, including `refactor`, do not need one, because
+they do not change what a user sees. A PR can still add an entry. The module sets this list
+and does not use the action's default. It is not configurable.
+
 The workflow does not install mise or load project tools. This removes the need
 to read a trusted copy of the mise config from the PR base.
 
@@ -53,11 +66,14 @@ renders. This replaces the rule in spec 0026 that escapes all Markdown.
 
 `.github/workflows/release-intent.yml` has these steps:
 
-1. Check out `main` with no persisted credentials.
+1. Check out `main` with full history and no persisted credentials. The
+   history shows which PR added each fragment.
 2. With cargo-dist enabled, run mise setup once for the project's pinned tools,
    then run `acme prepare-release --check`.
 3. Create the App token.
-4. Run `changie-release`. Its post-batch command refreshes `Cargo.lock` as it
+4. Run `.github/acme/link-changelog-prs.py`. It records the PR that added each fragment as
+   the `PR` custom value, which the project can use in its `changeFormat`.
+5. Run `changie-release`. Its post-batch command refreshes `Cargo.lock` as it
    does today. With cargo-dist enabled, it then runs `acme prepare-release`.
 
 ### Runners
@@ -106,7 +122,7 @@ The `comment` output is available in `tylerbutler/actions` at
 
 ## Acceptance
 
-1. Neither rendered workflow contains Python. Both pass actionlint.
+1. Neither rendered workflow contains inline Python. Both pass actionlint.
 2. A change to the Changie version in the module manifest changes the mise pin
    and both workflows, with no other version edit.
 3. Sync adds, updates and releases the Acme mise pin, and keeps unrelated bytes.
@@ -119,6 +135,7 @@ The `comment` output is available in `tylerbutler/actions` at
 6. Sync removes an unedited `prepare-release.py` and stops on an edited one.
 7. Trellis outputs and disabled-module outputs do not change.
 8. Config with `runs_on = "ubuntu-22.04"` fails validation.
+9. The rendered changelog check passes `feat,fix,security` as the types that need an entry.
 
 ## Non-goals
 

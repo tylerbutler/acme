@@ -117,8 +117,8 @@ implementation = "mise"
 ```
 
 Otherwise native pins stay project-owned but must satisfy selected consumers.
-Disabling management verifies recorded pins, relinquishes only metadata and
-leaves native file bytes unchanged. Modified/missing owned pins require
+Disabling management verifies recorded pins, then removes their records and
+"Managed by Acme" comments. The pins and all other content stay unchanged. Modified/missing owned pins require
 handoff. Enabled management may create a missing `mise.toml`.
 
 Move chooser policy under issue forms, or omit it for no chooser output.
@@ -365,7 +365,7 @@ Intake supplies `triaged-issue` and declares its required labels; forms are
 optional and independent. Human Spec supplies
 `approved-spec`. Build-cloud needs `approved-spec` and `ci` to hand one issue
 to Copilot for one draft PR. Intake cannot authorize or assign builds.
-Automatic dispatch remains paused.
+Automatic dispatch under specs 0010/0011 is retired.
 
 ### Migrate label and form packaging
 
@@ -402,7 +402,8 @@ normal separate approval.
 
 Author nonempty `AGENTS.md` and valid `commit-types.json` before planning.
 Selected agent manifests require `gh-aw = "=1.4.8"`; do not put a compiler
-version in project config or native mise claims. Each enabled agent needs its
+version in project config. With toolchain management, sync manages the
+`"github:github/gh-aw"` mise pin with `bin = "gh-aw"`. Each enabled agent needs its
 complete module-local `.engine`, `provider = "copilot"` and an
 `inference_token_secret` name. Build-cloud additionally requires
 `assignment_token_secret` and `engine.builder_model`; the two credential names
@@ -410,8 +411,10 @@ may differ. Keep L3 autonomy, review off and the explicit approved AI-credit
 budget, even when workflow flags are off. See the complete
 [Intake and Build-cloud examples](specs/0035-factory-config-v1.md#agent-inputs).
 
-Install gh-aw `v1.4.8`, native actionlint `1.7.12` or later and Git `2.28` or
-later before compilation. Compile into a fresh directory, review the source,
+Before compilation, install gh-aw `v1.4.8`, native actionlint `1.7.12` or later,
+and Git `2.28` or later. After sync adds the gh-aw and actionlint pins,
+`mise install` installs both. Sync keeps a later stable actionlint pin.
+Compile into a fresh directory, review the source,
 locks, helper and record, then preview and check:
 
 ```sh
@@ -477,6 +480,19 @@ Use native `.changie.yaml` replacements for version files. When both
 `Cargo.toml` and `Cargo.lock` exist, the release workflow runs the fixed
 `cargo update --workspace` command; review its proposed dependency changes.
 
+To link each changelog entry to the PR that added it, use the `PR` custom value
+in `changeFormat` in `.changie.yaml`:
+
+```yaml
+changeFormat: '- {{.Body}}{{with .Custom.PR}} ([#{{.}}](https://github.com/OWNER/REPO/pull/{{.}})){{end}}'
+```
+
+The release workflow sets the value from the `(#123)` that GitHub appends to
+squash commit titles. Previews don't show the link. If your entries can end in a
+code block, put the link after the first line of the body instead, so that it
+does not break the closing fence. If `changeFormat` doesn't use `PR`, `doctor`
+prints the text to add as an `UNVERIFIED` item, which does not fail.
+
 For a Gleam project that uses Trellis, see [Trellis releases](#trellis-releases).
 
 When migrating from project-selected tool versions, remove the entire
@@ -492,8 +508,8 @@ comment output, or a fixed failure message, before failing for a missing entry;
 it does not comment on fork PRs. Future tool upgrades require a reviewed Acme
 manifest change, compatibility evidence and a new Acme version.
 
-The module owns the selected pin, `.github/workflows/changelog-check.yml` and
-`.github/workflows/release-intent.yml`. It leaves other tool settings, fragments,
+The module owns the selected pin, `.github/workflows/changelog-check.yml`,
+`.github/workflows/release-intent.yml` and `.github/acme/link-changelog-prs.py`. It leaves other tool settings, fragments,
 version files and release-execution workflows project-owned. Local preflight
 checks files and pins without running release tools, validating all changelog
 semantics or migrating the tool's inputs.
@@ -682,9 +698,31 @@ With `macos_builder = "zigbuild"` in `[acme.modules.release.cargo_dist]`, Acme
 also owns `.github/workflows/acme-release-build.yml` and manages
 `build-local-artifacts` and `local-artifacts-jobs` in `dist-workspace.toml`.
 That job cross-builds the macOS targets on Linux with cargo-zigbuild and runs
-`dist build` for the other targets. Run `acme sync`, then regenerate
-`release.yml` with the pinned `dist generate --mode ci`. Cargo-dist still
-uploads every asset.
+`dist build` for the other targets. The binaries support macOS 11.0 (Apple
+silicon) and 10.12 (Intel) or later, and packaging fails if a binary needs a
+newer version. Cargo-dist still uploads every asset.
+
+The release workflows install prebuilt cargo-dist, cargo-zigbuild and Zig with a
+pinned mise setup step. With `[acme.modules.toolchain]` enabled, sync also manages
+`tools.cargo-zigbuild` and `tools.zig` in the root mise config. If the project commits a
+`mise.lock`, run `mise lock` after sync, because the setup step then installs only
+locked tools.
+
+To turn on zigbuild in a project that already has `release.yml`:
+
+1. Set `macos_builder = "zigbuild"` in the factory config.
+2. Add these settings to the `[dist]` table of `dist-workspace.toml`:
+
+   ```toml
+   build-local-artifacts = false
+   local-artifacts-jobs = ["./acme-release-build"]
+   ```
+
+3. Regenerate `release.yml` with the pinned `dist generate --mode ci`.
+4. Run `acme sync`. It takes over the two settings and adds the build workflow.
+
+If you run `sync` before step 2, it writes no files and its error names the settings.
+
 Render and sync do not generate or reconcile cargo-dist's publisher. Disabling Acme
 does not disable cargo-dist's publisher. Use the same render/check/review/sync
 flow as above for Acme integration assets.

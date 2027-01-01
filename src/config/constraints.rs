@@ -11,6 +11,22 @@ pub(super) fn agent_secret_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+pub(super) fn issue_inference_secret_schema(generator: &mut SchemaGenerator) -> Schema {
+    let mut schema = agent_secret_schema(generator);
+    let signing_key: String = "ACME_ISSUE_JOURNAL_KEY"
+        .chars()
+        .map(|character| match character {
+            '_' => "_".to_owned(),
+            letter => format!("[{letter}{}]", letter.to_ascii_lowercase()),
+        })
+        .collect();
+    schema.insert(
+        "not".into(),
+        json!({"pattern": format!("^([Gg][Ii][Tt][Hh][Uu][Bb]_|{signing_key}$)")}),
+    );
+    schema
+}
+
 pub(super) fn release_secret_schema(_: &mut SchemaGenerator) -> Schema {
     schemars::json_schema!({
         "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$",
@@ -45,18 +61,6 @@ pub(super) fn close_flattened_variants(schema: &mut Schema) {
         }
         variant["additionalProperties"] = json!(false);
     }
-}
-
-pub(super) fn coverage_schema(generator: &mut SchemaGenerator) -> Schema {
-    let mut schema =
-        std::collections::BTreeMap::<String, std::num::NonZeroU32>::json_schema(generator);
-    schema.insert(
-        "propertyNames".into(),
-        json!({
-            "pattern": "^docs/specs/[A-Za-z0-9][A-Za-z0-9_.-]*\\.md$", "maxLength": 300
-        }),
-    );
-    schema
 }
 
 pub(super) fn changie_title_schema(generator: &mut SchemaGenerator) -> Schema {

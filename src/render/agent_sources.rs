@@ -14,6 +14,7 @@ const COMPILER_VERSION: &str = "v1.4.8";
 pub struct AgentSourcePlan {
     pub acme_version: &'static str,
     pub gh_aw_version: String,
+    pub actionlint_minimum: semver::Version,
     /// Includes M2 capability providers and human stages in dependency order.
     pub modules: Vec<ModuleManifest>,
     pub outputs: Vec<AgentSourceOutput>,
@@ -54,9 +55,12 @@ pub fn build_agent_source_plan_with_modules(
         .chain(m2.external_stages)
         .map(|manifest| (manifest.name.clone(), manifest))
         .collect();
+    let (gh_aw_version, actionlint_minimum) =
+        compiler_versions(config, manifests.values(), agents)?;
     let mut plan = AgentSourcePlan {
         acme_version: m2.acme_version,
-        gh_aw_version: compiler_version(config, manifests.values(), agents)?,
+        gh_aw_version,
+        actionlint_minimum,
         modules: Vec::new(),
         outputs: Vec::new(),
         ownership: Vec::new(),
@@ -102,7 +106,7 @@ pub fn build_agent_source_plan_with_modules(
                 let contents = if workflow {
                     (module.render_workflow)(config, repository, asset.contents)?
                 } else {
-                    asset.contents.to_vec()
+                    (module.render_helper)(config, asset.output_path, asset.contents)
                 };
                 plan.outputs.push(AgentSourceOutput {
                     module: module.module,
@@ -119,19 +123,26 @@ pub fn build_agent_source_plan_with_modules(
     Ok(plan)
 }
 
-fn compiler_version<'a>(
+fn compiler_versions<'a>(
     config: &FactoryConfig,
     manifests: impl IntoIterator<Item = &'a ModuleManifest>,
     agents: &[AgentModuleDefinition],
-) -> Result<String, RenderPlanError> {
+) -> Result<(String, semver::Version), RenderPlanError> {
     let mut pins =
         crate::manifest::resolve_dependencies(config, manifests).map_err(RenderPlanError)?;
-    if !pins.contains_key("gh-aw") {
+    if !pins.contains_key("gh-aw") || !pins.contains_key("actionlint") {
         let bundled = agents
             .iter()
             .map(|module| module.manifest().map_err(|e| error(e.to_string())))
             .collect::<Result<Vec<_>, _>>()?;
-        pins = crate::manifest::resolve_dependencies(config, &bundled).map_err(RenderPlanError)?;
+        let bundled =
+            crate::manifest::resolve_dependencies(config, &bundled).map_err(RenderPlanError)?;
+        for tool in ["gh-aw", "actionlint"] {
+            if let Some(version) = bundled.get(tool) {
+                pins.entry(tool.to_owned())
+                    .or_insert_with(|| version.clone());
+            }
+        }
     }
     let tag = format!(
         "v{}",
@@ -143,7 +154,11 @@ fn compiler_version<'a>(
             "unqualified gh-aw compiler {tag}; use the bundled reviewed {COMPILER_VERSION} requirement"
         )));
     }
-    Ok(tag)
+    let actionlint_minimum = pins
+        .get("actionlint")
+        .cloned()
+        .ok_or_else(|| error("missing actionlint dependency"))?;
+    Ok((tag, actionlint_minimum))
 }
 
 fn preflight_agent_ci(config: &FactoryConfig, repository: &Path) -> Result<(), RenderPlanError> {

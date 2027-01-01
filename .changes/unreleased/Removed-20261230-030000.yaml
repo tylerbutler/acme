@@ -1,3 +1,0 @@
-kind: Removed
-body: Remove `ubuntu-22.04` from the release-intent `runs_on` values. The Changie actions need Python 3.11 or later. Use `ubuntu-24.04` or `ubuntu-26.04` instead.
-time: 2026-12-30T03:00:00.000000000Z

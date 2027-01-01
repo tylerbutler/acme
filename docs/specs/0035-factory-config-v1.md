@@ -1,6 +1,11 @@
 # Factory configuration: module-local settings
 
+**Status: schema 2 is implemented in [#376](https://github.com/tylerbutler/acme/pull/376)
+and replaces schema 1.**
+
 ## Schema 2 amendment
+
+Implementation issue: https://github.com/tylerbutler/acme/issues/374
 
 The owner approved this concrete amendment and its bounded implementation for
 [#374](https://github.com/tylerbutler/acme/issues/374) in a direct CLI
@@ -30,7 +35,8 @@ Remove `spec`, `review`, `holdout`, `build_local` and `ops` from the public
 module model and schema. Preserve omission/minimal-disabled selection and
 local validation of complete retained configurations. Disabled modules have
 no active providers, external prerequisites or new outputs.
-The optional coordinator configuration and paused dispatch code are unchanged.
+The optional coordinator configuration is unchanged. Dispatch under specs
+0010/0011 is retired.
 
 ### Native prerequisites and tool management
 
@@ -56,12 +62,16 @@ comments, table-form tool options and an existing qualified Trellis alias.
 Reject unsafe/ambiguous files, duplicate aliases and conflicting claims
 before writes.
 
-When management is omitted or disabled, do not edit native pin files.
-Enabled consumers still validate their requirements. Verify formerly owned
-pins against their records, then relinquish only ownership metadata, leaving
-native bytes and comments unchanged. Changed or missing owned pins block
-automatic relinquishment. Transfer valid legacy release-module Mise claims
-to toolchain ownership without deleting or reinserting their assignments.
+When management is omitted or disabled, do not edit native pin files, except
+to remove the guidance comments of pins that Acme no longer manages.
+Validate a requirement only if a generated workflow or command reads that pin
+from the project's mise config ([#463](https://github.com/tylerbutler/acme/issues/463)).
+Verify formerly owned pins against their records, then remove only
+their records and guidance comments. Leave the pins, authored comments and all
+other bytes unchanged. Changed or
+missing owned pins block automatic relinquishment. Transfer valid legacy
+release-module Mise claims to toolchain ownership without deleting or
+reinserting their assignments.
 Release retains native publication-setting ownership. Ordinary obsolete-key
 handling for enabled management remains bounded to verified owned keys.
 
@@ -146,10 +156,9 @@ arbitrary hooks/tool installation, dispatch, paid/live tests and target rollout.
 
 ## Historical schema 1 proposal
 
-**Proposed contract for [#257](https://github.com/tylerbutler/acme/issues/257).
-Documentation only. This spec does not authorize implementation.** Use
-separately approved tasks after human review and merge. The installed factory
-and current reader still use schema version 0.
+**Historical contract for [#257](https://github.com/tylerbutler/acme/issues/257),
+implemented in [#354](https://github.com/tylerbutler/acme/pull/354).** Schema 2 replaced it.
+The current reader rejects schema versions 0 and 1.
 
 ## Goal
 
@@ -209,7 +218,7 @@ comments or foreign data.
 | `[acme.toolchain.acme]` | All projects. Require `bootstrap` and `version`. Outside bootstrap, the concrete binary version must match before writes. `init` still forbids bootstrap. `[acme.bootstrap]` is unrelated history. |
 | `[acme.risk]` | All projects, including non-agent changes to managed files. Preserve all five fields and human-merge and never-agent boundaries. This does not implement path-author enforcement. |
 | `[acme.budget]` | Required if Intake or Build-cloud is enabled, including staged workflows. Otherwise optional. A present table must be complete. For active consumers require `enforce_monthly = false`, `enforce_ai_credits = true`, a positive `max_ai_credits_per_run` and `reason`. Preserve each project's approved limit. No implicit allowance or new spending authority. |
-| `gh-aw` | Each consuming agent manifest declares `gh-aw = "=1.4.8"` under `[dependencies]`. No factory field or native mise claim. Neither release intent nor issue management consumes this compiler or an AI budget. |
+| `gh-aw` | Each consuming agent manifest declares `gh-aw = "=1.4.8"` under `[dependencies]`. No factory field. With Mise toolchain management enabled, Acme manages the pin `tools."github:github/gh-aw"` with `bin = "gh-aw"`. Issue management declares this compiler, but has fixed credit limits and no `[acme.budget]` requirement ([spec 0023](0023-scheduled-issue-management.md#amendment-run-the-assessment-with-gh-aw)). Release intent consumes neither. |
 | Release tools and App credentials | Selected release integrations retain their manifest pins, trusted-base and native-file checks, and credential-name requirements even with no agents. No inference token substitutes for an App credential. |
 
 ### Example A: no agents
@@ -273,7 +282,7 @@ table. Require `provider = "copilot"` and `inference_token_secret` for
 each configured engine. Only Build-cloud has an assigned builder; it also
 requires `engine.builder_model` and the module's `assignment_token_secret`.
 The two secret names can be equal or different. Do not infer either one
-from the other. Preserve any stricter checks in paused dispatch code.
+from the other.
 
 `controller_model` and `detection_model` are independent optional engine
 fields. Omission leaves the corresponding compiler default untouched.
@@ -464,7 +473,7 @@ handoff. Disabling a local module does not turn off remote automation.
 | [0004](0004-m3-render-sync-contract.md), [0005](0005-m4-init-template-contract.md), [0006](0006-m5-agent-modules-contract.md) | Rename the binary pin, move engine fields and compiler requirements, and rebind review inputs. Preserve ownership, init restrictions and offline compilation. |
 | [0023](0023-scheduled-issue-management.md), [0025](0025-configurable-repo-and-ruleset-settings.md), [0027](0027-module-scoped-composition.md), [0028](0028-managed-ci-implementations.md) | Apply uniform selection, manifest-only edges, one status list and implementation-local CI options. Keep independent resource selection. |
 | [0020](0020-github-release-execution.md), [0026](0026-release-intent-module.md), [0029](0029-multi-target-release-execution.md), [0032](0032-trellis-release-execution.md) | Nest release fields and update bundled readers. No change to publisher ownership or activation. |
-| [0033](0033-managed-config-settings.md), [0034](0034-exact-tool-dependencies.md) | Preserve project claims and exact release pins. Add a compiler requirement, not a command to install or manage gh-aw. |
+| [0033](0033-managed-config-settings.md), [0034](0034-exact-tool-dependencies.md) | Preserve project claims and exact release pins. Add a compiler requirement and its managed mise pin, not a command to install gh-aw. |
 
 ### Delivery boundaries
 

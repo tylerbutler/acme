@@ -17,7 +17,8 @@ pub use ci::{
 };
 use constraints::{
     agent_secret_schema, cargo_dist_release_schema, changie_title_schema, close_flattened_variants,
-    coordinated_release_schema, coverage_schema, release_secret_schema, versions_schema,
+    coordinated_release_schema, issue_inference_secret_schema, release_secret_schema,
+    versions_schema,
 };
 pub use selection::{Module, ModuleSettings};
 
@@ -237,6 +238,7 @@ impl FactoryConfig {
         reject_retired_release_settings(document.get_ref())?;
         validate_declared_variants(document.get_ref())?;
         reject_retired_label_module(document.get_ref())?;
+        reject_retired_issue_coverage(document.get_ref())?;
         let parsed = FactoryDocument::deserialize(toml::de::Deserializer::from(document))
             .map_err(ConfigError::Parse)?;
         let parsed = parsed.acme;
@@ -350,6 +352,22 @@ fn reject_retired_label_module(document: &toml::de::DeTable<'_>) -> Result<(), C
     }) {
         return Err(ConfigError::Parse(serde::de::Error::custom(
             "acme.modules.labels is retired; remove the table; enabled modules declare their own labels; select acme.modules.issue_forms explicitly to keep forms",
+        )));
+    }
+    Ok(())
+}
+
+fn reject_retired_issue_coverage(document: &toml::de::DeTable<'_>) -> Result<(), ConfigError> {
+    let module = document
+        .get("acme")
+        .and_then(|value| value.get_ref().as_table())
+        .and_then(|table| table.get("modules"))
+        .and_then(|value| value.get_ref().as_table())
+        .and_then(|table| table.get("issue_management"))
+        .and_then(|value| value.get_ref().as_table());
+    if module.is_some_and(|table| table.contains_key("coverage")) {
+        return Err(ConfigError::Parse(serde::de::Error::custom(
+            "[acme.modules.issue_management.coverage] is retired; delete that table; issue management assesses open issues only and does not create issues for specs",
         )));
     }
     Ok(())
@@ -860,6 +878,8 @@ pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub issue_management: Module<IssueManagementConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
+    pub spec_issues: Module<SpecIssuesModuleConfig>,
+    #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub intake: Module<IntakeModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub build_cloud: Module<BuildCloudModuleConfig>,
@@ -879,6 +899,11 @@ impl ModulesConfig {
         self.issue_management.enabled()
     }
 
+    /// Return whether a module installs a workflow that writes to issues outside gh-aw's safe outputs.
+    pub(crate) fn issue_automation_enabled(&self) -> bool {
+        self.issue_management.enabled() || self.spec_issues.enabled()
+    }
+
     #[must_use]
     pub fn issue_forms_enabled(&self) -> bool {
         self.issue_forms.enabled()
@@ -894,17 +919,23 @@ pub struct IssueFormsModuleConfig {
     pub blank_issues_enabled: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpecIssuesModuleConfig {
+    pub enabled: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct IssueManagementConfig {
     pub enabled: bool,
     pub report_issue: std::num::NonZeroU32,
-    #[serde(default)]
-    #[schemars(schema_with = "coverage_schema")]
-    pub coverage: std::collections::BTreeMap<String, std::num::NonZeroU32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "WeeklySchedule")]
     pub schedule: Option<WeeklySchedule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "issue_inference_secret_schema")]
+    pub inference_token_secret: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -919,30 +950,30 @@ pub struct WeeklySchedule {
 }
 
 impl IssueManagementConfig {
+    /// Return the name of the repository secret that the assessment step uses.
+    #[must_use]
+    pub fn inference_token_secret(&self) -> &str {
+        self.inference_token_secret
+            .as_deref()
+            .unwrap_or("ACME_ISSUE_COPILOT_TOKEN")
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
+        const SECRET_FIELD: &str = "acme.modules.issue_management.inference_token_secret";
+        let secret = self.inference_token_secret();
+        validate_agent_secret(SECRET_FIELD, secret)?;
+        // GitHub ignores case in secret names.
+        if secret.eq_ignore_ascii_case("ACME_ISSUE_JOURNAL_KEY") {
+            return Err(format!(
+                "{SECRET_FIELD} must not name ACME_ISSUE_JOURNAL_KEY; the signing key must never reach the model step"
+            ));
+        }
         if self
             .schedule
             .as_ref()
             .is_some_and(|s| s.day > 6 || s.hour > 23 || s.minute > 59)
         {
             return Err("issue_management.schedule requires a UTC weekday (0-6), hour (0-23) and minute (0-59)".into());
-        }
-        for path in self.coverage.keys() {
-            let name = path
-                .strip_prefix("docs/specs/")
-                .and_then(|p| p.strip_suffix(".md"));
-            if path.len() > 300
-                || !name.is_some_and(|name| {
-                    name.starts_with(|c: char| c.is_ascii_alphanumeric())
-                        && name
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-                })
-            {
-                return Err(format!(
-                    "invalid issue_management.coverage spec path: {path}"
-                ));
-            }
         }
         Ok(())
     }
@@ -1819,6 +1850,18 @@ impl ModuleSettings for IssueFormsModuleConfig {
     }
     fn has_retained_settings(&self) -> bool {
         self.blank_issues_enabled.is_some()
+    }
+}
+
+impl ModuleSettings for SpecIssuesModuleConfig {
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+    fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+    fn has_retained_settings(&self) -> bool {
+        false
     }
 }
 

@@ -72,6 +72,14 @@ needed only to recompile agent workflows with `just workflows`, not for
 `just check`. See [Recompile workflow fixtures](docs/bootstrap.md#recompile-workflow-fixtures)
 for the existing setup commands.
 
+CI also runs `just prove-compilation`, which needs both tools. If you change
+`modules/issue-management/assets/issue-management.md`, refresh the stored lock and
+review its diff:
+
+```sh
+ACME_UPDATE_SOURCE_FIXTURES=1 just prove-compilation
+```
+
 ## Reviewing render snapshots
 
 `cargo test --locked --test render` checks the sorted inventory and the exact
@@ -125,6 +133,50 @@ Keep issues short: a brief goal, three to five acceptance scenarios and
 issue-specific non-goals. Do not repeat the standing rules in `AGENTS.md`.
 See [Writing issues](AGENTS.md#writing-issues).
 
+## Action pins
+
+`action-pins.toml` defines the GitHub Actions pins for the bundled modules.
+Run `just update-action-pins` to resolve new SHAs with ratchet and sync the
+module assets. The command needs `ratchet` on `PATH`.
+
+- `--check` lists the available updates and writes nothing. It exits with 1 when
+  updates are available.
+- `--upgrade-releases` also moves to newer release tags, including new major
+  versions. It needs an authenticated `gh` CLI.
+
+The command does not change this repository's installed workflows. They change
+through a separate Acme upgrade. It reports gh-aw pins that differ but does not
+change them; those pins move with the gh-aw compiler version. After an update,
+review the test files that it lists and any changed render snapshots.
+
+## Trial unreleased changes
+
+The owner can test merged but unreleased Acme changes in this repository:
+
+```sh
+just trial
+```
+
+The command needs Linux x86_64, Rust with `cargo`, `gh`, `mise`, gh-aw v1.4.8
+and actionlint. It builds `origin/main` in a temporary worktree as a version
+such as `0.18.0-dev.g328f669`. It publishes that build as a GitHub prerelease
+and opens a draft PR that upgrades the factory to it. Nothing is published if
+the build, compile, sync or release preparation check fails.
+
+To try a new module, check out the PR branch, enable the module in
+`factory/factory.toml`, then compile and sync with the dev build:
+
+```sh
+mise install
+review=$(mktemp -d)
+mise exec -- acme compile --output "$review"
+mise exec -- acme sync --compiled-inputs "$review"
+```
+
+To end a trial, revert its PR or adopt the next release. Each trial deletes
+older dev prereleases and unused dev tags, except the one that `main` pins.
+After that, CI fails on old commits and on open PRs that pin a deleted build.
+
 ## Changelog fragments
 
 For a user-facing change, use [mise](https://mise.jdx.dev/) to run the
@@ -137,7 +189,7 @@ mise exec -- changie new
 
 Describe the change from the user's perspective and commit the new YAML file
 in `.changes/unreleased/`. Skip fragments for documentation-only changes,
-tests and internal tooling. Do not edit `CHANGELOG.md` by hand.
+tests, refactors and internal tooling. Do not edit `CHANGELOG.md` by hand.
 
 Use `Fixed` or `Security` for a patch release, `Added`, `Changed` or
 `Deprecated` for a minor release. Before 1.0, `Breaking` and `Removed` also
@@ -148,8 +200,9 @@ after that change. Preview the next release with
 
 The `Changelog` check previews new fragments on PRs to `main`. The pinned
 action looks at commit subjects, not just the PR title. It expects a fragment
-for `feat`, `fix`, `refactor`, `security` and breaking changes. Use `chore`
-for internal maintenance. The required ruleset check remains `CI`.
+for `feat`, `fix`, `security` and breaking changes, including `refactor!`. The
+installed check also expects one for `refactor` until this repository adopts an
+Acme release that contains the change. The required ruleset check remains `CI`.
 
 Leave batching to `Release intent`. On `main`, it runs `changie batch auto`
 and `changie merge` for pending changes and updates the `release/next` PR.

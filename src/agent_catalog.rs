@@ -9,6 +9,7 @@ use std::path::Path;
 
 mod build_cloud;
 mod intake;
+mod issue_management;
 pub(crate) mod workflow;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,6 +20,8 @@ impl AgentModule {
     pub const Intake: Self = Self("intake");
     #[allow(non_upper_case_globals)]
     pub const BuildCloud: Self = Self("build_cloud");
+    #[allow(non_upper_case_globals)]
+    pub const IssueManagement: Self = Self("issue-management");
 
     #[must_use]
     pub const fn new(name: &'static str) -> Self {
@@ -59,9 +62,18 @@ pub struct AgentModuleDefinition {
     pub map: AgentMap,
     pub settings: fn(&FactoryConfig) -> Option<AgentSettings<'_>>,
     pub render_workflow: WorkflowRenderer,
+    pub render_helper: HelperRenderer,
 }
 
 pub type WorkflowRenderer = fn(&FactoryConfig, &Path, &[u8]) -> Result<Vec<u8>, RenderPlanError>;
+
+/// Render the runtime helper at this path from its bundled bytes.
+pub type HelperRenderer = fn(&FactoryConfig, &str, &[u8]) -> Vec<u8>;
+
+#[must_use]
+pub fn unchanged_helper(_: &FactoryConfig, _: &str, contents: &[u8]) -> Vec<u8> {
+    contents.to_vec()
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct AgentMap {
@@ -72,9 +84,24 @@ pub struct AgentMap {
 }
 
 pub struct AgentSettings<'a> {
-    pub engine: &'a EngineConfig,
+    pub controller_model: Option<&'a str>,
+    pub detection_model: Option<&'a str>,
+    pub inference_secret: &'a str,
     pub extra_secrets: Vec<(&'static str, &'a str)>,
     pub extra_models: Vec<AgentModel<'a>>,
+}
+
+impl<'a> AgentSettings<'a> {
+    #[must_use]
+    pub fn from_engine(engine: &'a EngineConfig) -> Self {
+        Self {
+            controller_model: engine.controller_model.as_ref().map(ModelId::as_str),
+            detection_model: engine.detection_model.as_ref().map(ModelId::as_str),
+            inference_secret: &engine.inference_token_secret,
+            extra_secrets: Vec::new(),
+            extra_models: Vec::new(),
+        }
+    }
 }
 
 pub struct AgentModel<'a> {
@@ -94,7 +121,26 @@ impl AgentModuleDefinition {
     }
 }
 
-const MODULES: [AgentModuleDefinition; 2] = [
+macro_rules! issue_tool {
+    ($file:literal) => {
+        ModuleAsset {
+            output_path: concat!(".github/acme/", $file),
+            contents: include_bytes!(concat!("../scripts/", $file)),
+        }
+    };
+}
+
+macro_rules! issue_tool_owner {
+    ($file:literal) => {
+        AgentOwnedPath {
+            module: AgentModule::IssueManagement,
+            path: concat!(".github/acme/", $file),
+            kind: AgentPathKind::RuntimeHelper,
+        }
+    };
+}
+
+const MODULES: [AgentModuleDefinition; 3] = [
     AgentModuleDefinition {
         module: AgentModule::Intake,
         retired_paths: &[],
@@ -126,6 +172,7 @@ const MODULES: [AgentModuleDefinition; 2] = [
         },
         settings: intake::settings,
         render_workflow: intake::render,
+        render_helper: unchanged_helper,
     },
     AgentModuleDefinition {
         module: AgentModule::BuildCloud,
@@ -169,6 +216,70 @@ const MODULES: [AgentModuleDefinition; 2] = [
         },
         settings: build_cloud::settings,
         render_workflow: build_cloud::render,
+        render_helper: unchanged_helper,
+    },
+    AgentModuleDefinition {
+        module: AgentModule::IssueManagement,
+        retired_paths: &[
+            ".github/workflows/issue-management.yml",
+            ".github/acme/issue_management/task.txt",
+        ],
+        manifest_toml: include_str!("../modules/issue-management/module.toml"),
+        assets: &[
+            ModuleAsset {
+                output_path: ".github/workflows/issue-management.md",
+                contents: include_bytes!("../modules/issue-management/assets/issue-management.md"),
+            },
+            ModuleAsset {
+                output_path: issue_management::SETTINGS,
+                contents: b"",
+            },
+            issue_tool!("issue-management.py"),
+            issue_tool!("issue_management/inventory.py"),
+            issue_tool!("issue_management/evidence.py"),
+            issue_tool!("issue_management/reasoning.py"),
+            issue_tool!("issue_management/executor.py"),
+            issue_tool!("issue_management/reconcile.py"),
+            issue_tool!("issue_management/runtime.py"),
+            issue_tool!("issue_management/github.py"),
+        ],
+        ownership: &[
+            AgentOwnedPath {
+                module: AgentModule::IssueManagement,
+                path: ".github/workflows/issue-management.md",
+                kind: AgentPathKind::WorkflowSource,
+            },
+            AgentOwnedPath {
+                module: AgentModule::IssueManagement,
+                path: ".github/workflows/issue-management.lock.yml",
+                kind: AgentPathKind::CompilerOutput,
+            },
+            AgentOwnedPath {
+                module: AgentModule::IssueManagement,
+                path: issue_management::SETTINGS,
+                kind: AgentPathKind::RuntimeHelper,
+            },
+            issue_tool_owner!("issue-management.py"),
+            issue_tool_owner!("issue_management/inventory.py"),
+            issue_tool_owner!("issue_management/evidence.py"),
+            issue_tool_owner!("issue_management/reasoning.py"),
+            issue_tool_owner!("issue_management/executor.py"),
+            issue_tool_owner!("issue_management/reconcile.py"),
+            issue_tool_owner!("issue_management/runtime.py"),
+            issue_tool_owner!("issue_management/github.py"),
+        ],
+        authored_prerequisites: &["AGENTS.md"],
+        runtime_tools: &["python3"],
+        workflow_name: "issue-management",
+        map: AgentMap {
+            group: "Issues",
+            label: "Issue management",
+            order: 30,
+            configure: issue_management::configure_map,
+        },
+        settings: issue_management::settings,
+        render_workflow: issue_management::render,
+        render_helper: issue_management::render_helper,
     },
 ];
 

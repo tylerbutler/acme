@@ -1,7 +1,7 @@
 # Approved acme settings in the shared factory document.
 [acme]
 schema_version = 2
-version = "0.14.0"
+version = "0.18.0-dev.g5920fed"
 repository = "tylerbutler/acme"
 
 [acme.modules.toolchain]
@@ -11,6 +11,9 @@ implementation = "mise"
 [acme.modules.issue_forms]
 enabled = true
 blank_issues_enabled = false
+
+[acme.modules.spec_issues]
+enabled = true
 
 [acme.modules.intake]
 enabled = true
@@ -34,6 +37,13 @@ inference_token_secret = "GH_PAT"
 # The owner approved 5000 AI credits for each main agent run.
 max_ai_credits_per_run = 5000
 
+[acme.modules.issue_management]
+enabled = true
+# Manual runs only. Add a schedule after the first reviewed runs.
+report_issue = 412
+# The owner chose the token that the other inference workflows use.
+inference_token_secret = "GH_PAT"
+
 [acme.modules.ci]
 enabled = true
 implementation = "rust"
@@ -41,6 +51,7 @@ steps = [
   { name = "Check formatting", command = "cargo fmt --all -- --check" },
   { name = "Clippy", command = "cargo clippy --locked --all-targets --all-features -- -D warnings" },
   { name = "Rust tests", command = "cargo test --locked --all-features" },
+  { name = "Compiled workflow tests", command = "mise exec -- cargo test --locked --test compiled_compiler -- --ignored" },
   { name = "Factory schema freshness", command = "cargo run --quiet --locked --bin generate-schema -- --check" },
   { name = "Commit-config consistency", command = "python3 scripts/check-configs-sync.py" },
   { name = "Bootstrap tool tests", command = "python3 -m unittest discover -s tests -p 'test_*.py'" },
@@ -59,3 +70,7 @@ pr_title_template = "chore: release acme {version}"
 [acme.modules.release]
 enabled = true
 implementation = "cargo_dist"
+
+[acme.modules.release.cargo_dist]
+# Build the macOS archives on Linux.
+macos_builder = "zigbuild"

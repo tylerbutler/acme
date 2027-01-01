@@ -5,7 +5,7 @@ changelogPath: CHANGELOG.md
 versionExt: md
 versionFormat: '## [{{.VersionNoPrefix}}] - {{.Time.Format "2006-01-02"}}'
 kindFormat: '### {{.Kind}}'
-changeFormat: '- {{.Body}}'
+changeFormat: '- {{.Body}}{{with .Custom.PR}} ([#{{.}}](https://github.com/tylerbutler/acme/pull/{{.}})){{end}}'
 # Restore major for Breaking and Removed when adopting 1.0.
 kinds:
   - label: Breaking

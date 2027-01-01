@@ -22,6 +22,8 @@ pub fn preparation_enabled(config: &FactoryConfig) -> bool {
 
 #[derive(Debug, serde::Deserialize)]
 pub struct NativeChangieConfig {
+    #[serde(default, rename = "changeFormat")]
+    change_format: serde_yaml_ng::Value,
     #[serde(default)]
     replacements: Vec<NativeChangieReplacement>,
     #[serde(default)]
@@ -36,6 +38,12 @@ struct NativeChangieReplacement {
 }
 
 impl NativeChangieConfig {
+    pub(crate) fn links_prs(&self) -> bool {
+        self.change_format
+            .as_str()
+            .is_some_and(|format| format.contains(".Custom.PR"))
+    }
+
     pub(crate) fn replaces_cargo(&self) -> bool {
         self.replacements
             .iter()
@@ -129,19 +137,13 @@ pub fn preflight_with_settings(
     };
 
     match module.implementation() {
-        ReleaseIntentImplementation::Changie => preflight_changie(module, root, settings),
+        ReleaseIntentImplementation::Changie => preflight_changie(root, settings),
         ReleaseIntentImplementation::Trellis => preflight_trellis(root, settings),
     }
 }
 
-fn preflight_changie(
-    _module: &crate::config::ReleaseIntentModuleConfig,
-    root: &Path,
-    settings: &BTreeMap<String, Vec<u8>>,
-) -> Result<(), String> {
+fn preflight_changie(root: &Path, settings: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
     load_native_changie(root, settings)?;
-    let (_, mise) = read_mise(root, settings)?;
-    exact_tool_version(&mise, "changie")?;
     if read_with_settings(root, "Cargo.toml", settings)
         .map_err(|error| error.to_string())?
         .is_some()
@@ -244,14 +246,6 @@ fn read_toml(
         .ok_or_else(|| format!("missing required regular file {path}"))?;
     let text = std::str::from_utf8(&bytes).map_err(|_| format!("{path} must be valid UTF-8"))?;
     toml::from_str(text).map_err(|_| format!("{path} must be valid UTF-8 TOML"))
-}
-
-fn exact_tool_version(document: &toml::Value, name: &str) -> Result<(), String> {
-    let tools = document
-        .get("tools")
-        .and_then(toml::Value::as_table)
-        .ok_or_else(|| "mise config must contain a [tools] table".to_owned())?;
-    exact_tool_version_from(tools.get(name), name)
 }
 
 fn exact_tool_version_from(value: Option<&toml::Value>, name: &str) -> Result<(), String> {

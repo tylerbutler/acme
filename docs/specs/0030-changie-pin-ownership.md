@@ -1,10 +1,9 @@
 # Setting-level TOML ownership: the Changie pin
 
-**Status: proposed for owner review.** [Issue #256](https://github.com/tylerbutler/acme/issues/256)
-targets 0.9.0 for planning, independent of [#254](https://github.com/tylerbutler/acme/pull/254).
-This document does not authorize implementation. After spec merge, use separate
-bounded tasks with owner authorization. Target adoption, workflow activation
-and publication need separate approval.
+**Status: superseded by [spec 0033](0033-managed-config-settings.md), merged in
+[#278](https://github.com/tylerbutler/acme/pull/278). Do not implement this
+document.** It remains as the design history for
+[#256](https://github.com/tylerbutler/acme/issues/256).
 
 ## Goal and contract changes
 

@@ -1,3 +1,0 @@
-kind: Added
-body: Use your own cargo-dist custom jobs in a binary release, such as a Homebrew publisher that authenticates with a GitHub App. Acme accepts each workflow that a cargo-dist job setting names, and release status reports custom publish jobs.
-time: 2026-12-29T16:00:00.000000000-08:00

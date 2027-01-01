@@ -311,10 +311,12 @@ fn full_reviewed_golden_render_adoption_and_check_never_invoke_compiler() {
     assert_eq!(snapshot(&workspace.0), unchanged);
     let adoption = handoff_cli(&workspace, &arguments);
     succeeds(&adoption);
-    assert_eq!(
-        String::from_utf8(adoption.stdout).unwrap(),
-        "update factory/managed-files.json\n"
+    let report = String::from_utf8(adoption.stdout).unwrap();
+    assert!(
+        report.starts_with("create mise.toml\nupdate factory/managed-files.json\n"),
+        "{report}"
     );
+    assert!(report.contains("new claim: toolchain mise.toml:[\"tools\", \"actionlint\"] mode=managed recorded=<absent> current=<absent> configured=\"1.7.12\" marker_changed=true record_changed=true\n"), "{report}");
     let record = fs::read(workspace.0.join(OWNERSHIP)).unwrap();
     let entries: Value = serde_json::from_slice(&record).unwrap();
     assert_eq!(entries["entries"].as_array().unwrap().len(), 14);
@@ -1051,7 +1053,7 @@ fn validator_rejects_all_stale_edited_and_extra_inputs() {
 
 #[cfg(unix)]
 #[test]
-fn paused_coordinator_metadata_requires_new_review_but_has_no_managed_drift() {
+fn coordinator_metadata_requires_new_review_but_has_no_managed_drift() {
     let workspace = Workspace::new();
     let review = reviewed_inputs(&workspace);
     let mut config = workspace.config();

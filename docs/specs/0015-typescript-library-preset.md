@@ -321,5 +321,5 @@ evidence or grant build approval.
 No monorepos, additional package managers, CommonJS or dual builds, bundlers,
 browser/TSX support, package scaffolding, package publication, registry-secret
 management, dependency lifecycle execution, public plugins, new remote
-samples, workflow activation or changes to paused dispatch. No claim that
+samples, workflow activation or replacement of retired dispatch. No claim that
 these two presets generalize to Gleam or Astro without their own contracts.

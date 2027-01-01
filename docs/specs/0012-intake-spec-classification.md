@@ -1,6 +1,7 @@
 # Intake: classify specification gaps from evidence
 
-**Status: proposed; not implementation or rollout approval.**
+**Status: implemented in [#121](https://github.com/tylerbutler/acme/pull/121). [#196](https://github.com/tylerbutler/acme/pull/196) added the evidence
+recovery rules.**
 
 ## Goal and basis
 

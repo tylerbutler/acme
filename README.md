@@ -146,13 +146,14 @@ independent, and Merge consumes CI's declared checks.
 | Tool pins | Optional `toolchain`: `implementation = "mise"` | Supported selected-tool keys in root `mise.toml` or `.mise.toml`; never Rust's primary toolchain or the whole file. |
 | Issue intake | `intake`: bundled Copilot `gh-aw` workflow | `.github/workflows/intake.{md,lock.yml}`. Declares its labels; does not require forms. |
 | Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`; optional module-local chooser policy. Declares its static labels. |
-| Issue management | Optional `issue_management` | `.github/workflows/issue-management.yml`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. See [setup](#issue-management). |
+| Issue management | Optional `issue_management` | `.github/workflows/issue-management.{md,lock.yml}`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. A bundled Copilot `gh-aw` workflow. See [setup](#issue-management). |
+| Spec issues | Optional `spec_issues` | `.github/workflows/acme-spec-issues.yml` and `.github/acme/spec-issues.py`. See [setup](#spec-issues). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Review and merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
-| Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). Trellis generates its own workflows; Acme owns none ([spec 0032](docs/specs/0032-trellis-release-execution.md)). |
+| Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml` and `.github/acme/link-changelog-prs.py`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). Trellis generates its own workflows; Acme owns none ([spec 0032](docs/specs/0032-trellis-release-execution.md)). |
 | Release execution | Optional `release`: `"cargo_dist"`, `"rust_coordinated"` or `"trellis"` | Acme handoff/check/status workflows and `.github/acme/release.py`. Native publishers own their outputs. Cargo-dist uses the fixed `release` label and validated human-merged handoff; other variants retain their options and qualification boundaries. |
 
-Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. Unsupported module stubs are absent; automatic dispatch remains paused. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
+Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. Unsupported module stubs are absent; automatic dispatch under specs 0010/0011 is retired. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
 
 Identical label definitions coalesce; conflicts fail before writes. There is no
 selectable labels module. Omitted forms are disabled. Set
@@ -173,21 +174,93 @@ For example, in the approved factory config:
 enabled = true
 report_issue = 42
 schedule = { day = 2, hour = 6, minute = 15 }
-
-[acme.modules.issue_management.coverage]
-"docs/specs/demo.md" = 43
 ```
 
-Use your own issue numbers. Omit `coverage` if you have no known mappings.
+Use your own issue number. If your config has an
+`[acme.modules.issue_management.coverage]` table, delete it. The module assesses open
+issues only and does not create issues for specs.
 The example schedules Tuesday at 06:15 UTC (Sunday is 0). Omit `schedule`
-for manual runs only. Review the `acme render` output before adoption.
+for manual runs only. This module is a `gh-aw` workflow: run `acme compile` and review its
+output before `acme sync --compiled-inputs DIR`, even if it is your only agent module.
+Start it by its file name, `issue-management.lock.yml`. An upgrade from version 0.17 or
+earlier removes an unmodified `issue-management.yml`.
 `acme sync --check` and read-only `acme doctor` detect local drift. Disabling
 the module removes its unchanged managed files on the next sync.
 
+The agent reads its Copilot token from the `ACME_ISSUE_COPILOT_TOKEN`
+repository secret. To use another secret, name it (never its value):
+
+```toml
+inference_token_secret = "GH_PAT"
+```
+
+Use a dedicated token that has only Copilot access if you can. `gh-aw` keeps the token
+outside the agent's container, and the agent has only file lookup tools and one submit
+tool. A dedicated token limits the damage if those limits fail while the agent reads
+untrusted issue text. A shared
+token can have wider access, such as permission to assign builders. The setting cannot
+name `ACME_ISSUE_JOURNAL_KEY`. Read-only `acme doctor` checks that the selected
+repository secret exists, but not what the token can do. It reports `UNVERIFIED` if it
+cannot read the secret names.
+
 The installed workflow reads `AGENTS.md` and `docs/specs/` from the default
-branch. Manual runs default to preview. Preview makes no issue writes but
-uses paid inference. The owner must approve each [operational gate](docs/specs/0023-scheduled-issue-management.md#workflow-installation-and-qualification-193)
-before use. The Rust CLI never runs Copilot.
+branch. Manual runs default to preview, and can select a label to assess only the open
+issues that have it. If the open issues do not fit the evidence limit, the report lists the
+issues that the run did not assess and the run is `incomplete`. A result with a wrong
+quote or an invalid field is rejected for its issue only. The report gives the reason, and
+the run is `incomplete`, but valid repairs for other issues still apply. The `check`
+artifact keeps the agent's raw submission. Preview makes no issue writes but
+uses paid inference.
+
+Adoption activates the module; no repository variables are required. Manual runs write
+repairs only if you select `apply`. **If you set `schedule`, each scheduled run writes
+repairs.** To review results first, omit `schedule` and start manual previews. Runs that
+write need an `ACME_ISSUE_JOURNAL_KEY` secret: a unique random value of at least 32 bytes.
+To stop the module, disable its workflow in GitHub, or set `enabled = false` and sync.
+The Rust CLI never runs Copilot.
+
+### Spec issues
+
+This optional module makes sure that no spec merges without an issue that tracks its
+work. It uses no model and no stored secret.
+
+```toml
+[acme.modules.spec_issues]
+enabled = true
+```
+
+Open the implementation issue when you write the spec. Then name it in the spec:
+
+```markdown
+Implementation issue: https://github.com/OWNER/REPO/issues/5
+
+## Prerequisites
+
+- https://github.com/OWNER/REPO/issues/12
+- The owner approves the sample output.
+```
+
+The `Spec issues` check runs on each PR. For each spec under `docs/specs/` that the PR adds
+or edits, it fails if the line is missing or the link is not an issue in the repository. A new
+spec needs an open issue. If an edited spec names only closed issues, the check gives a
+warning. For a spec that needs no implementation, write `Implementation issue: none, REASON`.
+A spec can name more than one issue. To stop a merge, make `Spec issues` a required check in
+your ruleset; Acme does not do that.
+
+The `Prerequisites` section is optional. After the spec change merges, the workflow adds a
+"blocked by" link from the implementation issue to each open issue that the section links.
+The check shows those links before the merge. The workflow never removes a link, and never
+creates, edits or closes an issue. It does not link PRs, issues in other repositories or
+entries without a link. If the workflow fails, correct the cause and run the job again.
+
+To run the check on your committed changes before you open the PR:
+
+```sh
+GH_TOKEN="$(gh auth token)" python3 .github/acme/spec-issues.py check \
+  --repository OWNER/REPO --base origin/main
+```
+
+See [spec 0022](docs/specs/0022-spec-implementation-issue-lifecycle.md).
 
 ## Shared factory configuration
 
@@ -263,9 +336,11 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 Module manifests require Changie 1.27.0, Trellis 1.11.0 and cargo-dist 0.34.0.
 Optional `modules.toolchain` with `implementation = "mise"` manages selected
 supported pins and may create a missing `mise.toml`; no required pins means
-no empty file. Omission/disable leaves native pins project-owned but validates
-active consumers. Disabling verifies owned pin values, removes only their
-ownership metadata and preserves native bytes and comments; modified or
+no empty file. For agent modules, it also manages the
+`"github:github/gh-aw"` pin with `bin = "gh-aw"`. Omission/disable leaves native
+pins project-owned and validates active consumers, but does not require the
+gh-aw pin. Disabling verifies owned pin values, removes only their
+ownership records and "Managed by Acme" comments and preserves everything else; modified or
 missing pins require a manual handoff. Existing release-owned Mise claims
 transfer only after path/value/record validation. Release keeps its publishing
 keys in `dist-workspace.toml`; other packaging choices stay with the project.
@@ -334,6 +409,7 @@ cargo run -- doctor --config /path/to/approved-v2.toml --compiled-inputs /tmp/ac
 
 `just check` runs release/installed-factory checks, `rustfmt`, Clippy, config and schema sync checks, and Rust and Python tests. Two optional proof targets run additional local verification:
 
+- `just prove-agent-limits /path/to/copilot`: runs the pinned Copilot CLI with the compiled issue-management arguments against a local fake model, and checks that the agent can only look up files and submit. It uses no token.
 - `just prove-compilation`: verifies actual `gh-aw` repeatability, model-role separation, and compile→render→sync→toolchain-disable lifecycle (requires local `gh-aw` `v1.4.8` and `actionlint`).
 - `ACME_GH_AW_ACTIONS=/path/to/gh-aw-actions just prove-event-gates`: runs source-v2 compiled guard scripts against fake GitHub state using `github/gh-aw-actions` at `77d9990c6365a3aec005be071518ac236abafce5` and Node.js. `test_missing_issue_scope_blocks_assignment` remains an expected failure: scope is owner/builder guidance, not a deterministic assignment gate. It is a qualification gap, not a proved restriction.
 

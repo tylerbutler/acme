@@ -34,9 +34,9 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             ConfigBinding::ModuleSection("modules.release_intent"),
         ),
         (
-            "issue-management",
-            "enabled-issue-management",
-            ConfigBinding::ModuleSection("modules.issue_management"),
+            "spec-issues",
+            "enabled-spec-issues",
+            ConfigBinding::ModuleSection("modules.spec_issues"),
         ),
     ];
 
@@ -53,7 +53,7 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
                 "modules.ci" => assert!(config.modules.ci.enabled()),
                 "modules.toolchain" => assert!(config.modules.toolchain.enabled()),
                 "modules.issue_forms" => assert!(config.modules.issue_forms_enabled()),
-                "modules.issue_management" => assert!(!config.modules.issue_management_enabled()),
+                "modules.spec_issues" => assert!(!config.modules.spec_issues.enabled()),
                 "modules.release" => assert!(config.modules.release.enabled()),
                 "modules.release_intent" => {
                     assert!(config.modules.release_intent.as_ref().unwrap().enabled);
@@ -87,27 +87,27 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         ),
         (
             ".github/actions/setup-rust/action.yml",
-            include_bytes!("../.github/actions/setup-rust/action.yml").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/actions/setup-rust/action.yml").as_slice(),
         ),
         (
             ".github/rulesets/main.json",
-            include_bytes!("../.github/rulesets/main.json").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/rulesets/main.json").as_slice(),
         ),
         (
             ".github/ISSUE_TEMPLATE/idea.yml",
-            include_bytes!("../.github/ISSUE_TEMPLATE/idea.yml").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/ISSUE_TEMPLATE/idea.yml").as_slice(),
         ),
         (
             ".github/ISSUE_TEMPLATE/bug.yml",
-            include_bytes!("../.github/ISSUE_TEMPLATE/bug.yml").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/ISSUE_TEMPLATE/bug.yml").as_slice(),
         ),
         (
             ".github/ISSUE_TEMPLATE/spec-request.yml",
-            include_bytes!("../.github/ISSUE_TEMPLATE/spec-request.yml").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/ISSUE_TEMPLATE/spec-request.yml").as_slice(),
         ),
         (
             ".github/ISSUE_TEMPLATE/tracking.yml",
-            include_bytes!("../.github/ISSUE_TEMPLATE/tracking.yml").as_slice(),
+            include_bytes!("fixtures/source-v2/.github/ISSUE_TEMPLATE/tracking.yml").as_slice(),
         ),
         (
             ".github/workflows/acme-release.yml",
@@ -127,6 +127,13 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
             ".github/workflows/acme-release-build.yml",
             include_bytes!("../modules/github-release-execution/assets/acme-release-build.yml")
                 .as_slice(),
+        ),
+        (
+            ".github/workflows/acme-publish-homebrew.yml",
+            include_bytes!(
+                "../modules/github-release-execution/assets/acme-publish-homebrew.yml.tmpl"
+            )
+            .as_slice(),
         ),
         (
             ".github/workflows/acme-release-status.yml",
@@ -150,13 +157,21 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
             include_bytes!("../modules/release-intent/assets/release-intent-changie.yml.tmpl")
                 .as_slice(),
         ),
+        (
+            ".github/acme/link-changelog-prs.py",
+            include_bytes!("../modules/release-intent/assets/link-changelog-prs.py").as_slice(),
+        ),
+        (
+            ".github/workflows/acme-spec-issues.yml",
+            include_bytes!("../modules/spec-issues/assets/workflow.yml.tmpl").as_slice(),
+        ),
+        (
+            ".github/acme/spec-issues.py",
+            include_bytes!("../modules/spec-issues/assets/spec-issues.py").as_slice(),
+        ),
     ];
     let modules = builtin_modules();
-    let assets: Vec<_> = modules
-        .iter()
-        .filter(|module| module.binding != ConfigBinding::ModuleSection("modules.issue_management"))
-        .flat_map(|module| module.assets)
-        .collect();
+    let assets: Vec<_> = modules.iter().flat_map(|module| module.assets).collect();
 
     assert_eq!(assets.len(), expected.len());
     for (asset, (path, contents)) in assets.iter().zip(expected) {

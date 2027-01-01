@@ -525,16 +525,18 @@ fn unmanaged_acme_pin_must_match_before_render_or_sync_writes() {
             fs::read(project.0.join("dist-workspace.toml")).unwrap(),
             dist
         );
-        project.write("mise.toml", format!(
-            "[tools]\nchangie = '1.27.0'\n\"github:tylerbutler/acme\" = {{ version = 'v{}', asset_pattern = 'keep' }}\n",
-            env!("CARGO_PKG_VERSION")
-        ));
-        for check in [true, false] {
-            assert!(
-                sync(&document, &project.0, check)
-                    .unwrap_err()
-                    .contains("cargo-dist")
-            );
+        for dist_pin in ["", "cargo-dist = '0.1.0'\n"] {
+            project.write("mise.toml", format!(
+                "[tools]\n{dist_pin}\"github:tylerbutler/acme\" = {{ version = 'v{}', asset_pattern = 'keep' }}\n",
+                env!("CARGO_PKG_VERSION")
+            ));
+            for check in [true, false] {
+                assert!(
+                    sync(&document, &project.0, check)
+                        .unwrap_err()
+                        .contains("cargo-dist")
+                );
+            }
         }
         assert!(
             render(&document, &project.0, &out)
@@ -548,6 +550,32 @@ fn unmanaged_acme_pin_must_match_before_render_or_sync_writes() {
             env!("CARGO_PKG_VERSION")
         ));
         render(&document, &project.0, &out).unwrap();
+    }
+}
+
+#[test]
+fn unmanaged_trellis_sync_requires_its_mise_pin_before_writes() {
+    for contents in [
+        None,
+        Some("[tools]\n"),
+        Some("[tools]\ntrellis = '0.1.0'\n"),
+    ] {
+        let project = TempProject::new();
+        project.write("gleam.toml", "[tools.trellis]\nversion = '1.8.2'\n");
+        if let Some(contents) = contents {
+            project.write("mise.toml", contents);
+        }
+        let config = unmanaged(&trellis_config());
+        for check in [true, false] {
+            assert!(sync(&config, &project.0, check).is_err());
+        }
+        assert!(!project.0.join("factory").exists());
+        assert_eq!(
+            fs::read_to_string(project.0.join("mise.toml"))
+                .ok()
+                .as_deref(),
+            contents
+        );
     }
 }
 
@@ -630,6 +658,36 @@ fn managed_mise_can_render_before_native_pin_creation() {
     );
     assert!(!project.0.join("mise.toml").exists());
     assert!(!project.0.join("factory/managed-files.json").exists());
+}
+
+#[test]
+fn unmanaged_changie_sync_ignores_unused_mise_pin() {
+    for contents in [
+        None,
+        Some("[tools]\njust = '1.0.0'\n"),
+        Some("[tools]\nchangie = '0.1.0'\n"),
+    ] {
+        let project = TempProject::new();
+        changie_project(&project, "mise.toml", contents.unwrap_or(""));
+        if contents.is_none() {
+            fs::remove_file(project.0.join("mise.toml")).unwrap();
+        }
+        let config = unmanaged(&changie_config(true, "ubuntu-24.04"));
+        sync(&config, &project.0, false).unwrap();
+        assert!(sync(&config, &project.0, true).unwrap().is_clean());
+        assert_eq!(
+            fs::read_to_string(project.0.join("mise.toml"))
+                .ok()
+                .as_deref(),
+            contents
+        );
+        assert!(
+            project
+                .0
+                .join(".github/workflows/release-intent.yml")
+                .is_file()
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -761,8 +819,13 @@ fn cargo_dist_preparation_uses_the_selected_checkout_relative_config_path() {
         String::from_utf8_lossy(&result.stderr)
     );
     let workflow = fs::read_to_string(out.join(".github/workflows/release-intent.yml")).unwrap();
-    assert!(!workflow.to_ascii_lowercase().contains("python"));
     let steps = workflow_steps(&workflow, "release");
+    assert_eq!(workflow.matches("python").count(), 1);
+    assert!(
+        steps
+            .iter()
+            .any(|step| step["run"] == "python3 -B .github/acme/link-changelog-prs.py")
+    );
     let baseline = steps
         .iter()
         .position(|step| step["name"] == "Validate release preparation baseline")
@@ -862,7 +925,8 @@ fn changie_render_uses_manifest_versions_without_project_tools_and_is_determinis
             let workflow = String::from_utf8(first_bytes).unwrap();
             assert!(workflow.contains("runs-on: ubuntu-26.04"));
             assert!(workflow.contains("changie-version: v1.27.0"));
-            assert!(!workflow.to_ascii_lowercase().contains("python"));
+            assert!(!workflow.contains("python3 -c"));
+            assert!(!workflow.contains("<<"));
             assert!(!workflow.contains("mise"));
             assert!(!workflow.contains("acme prepare-release"));
             assert!(!workflow.ends_with("\n\n"));
@@ -870,6 +934,11 @@ fn changie_render_uses_manifest_versions_without_project_tools_and_is_determinis
             if path == ".github/workflows/release-intent.yml" {
                 assert!(!workflow.contains("version-files:"));
                 assert!(workflow.contains("pr-title-template:"));
+                // Shallow history would hide which PR added each fragment.
+                assert_eq!(
+                    workflow_steps(&workflow, "release")[0]["with"]["fetch-depth"],
+                    0
+                );
             }
         }
         assert!(
@@ -911,19 +980,11 @@ fn changie_preflight_does_not_suggest_init_for_existing_config_or_missing_versio
 
 #[test]
 fn preflight_rejects_hostile_or_ambiguous_mise_files_before_render_writes() {
-    for mise_state in [
-        "missing",
-        "ambiguous",
-        "symlink",
-        "invalid-utf8",
-        "invalid-toml",
-        "moving",
-    ] {
+    for mise_state in ["ambiguous", "symlink", "invalid-utf8", "invalid-toml"] {
         let project = TempProject::new();
         project.write(".changie.yaml", "changesDir: .changes\n");
         project.write("Cargo.toml", "version = \"1.0.0\"\n");
         match mise_state {
-            "missing" => {}
             "ambiguous" => {
                 project.write("mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
                 project.write(".mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
@@ -939,7 +1000,6 @@ fn preflight_rejects_hostile_or_ambiguous_mise_files_before_render_writes() {
             }
             "invalid-utf8" => project.write(".mise.toml", [0xff]),
             "invalid-toml" => project.write(".mise.toml", "[tools\nchangie = \"1.27.0\"\n"),
-            "moving" => project.write(".mise.toml", "[tools]\nchangie = \"latest\"\n"),
             _ => unreachable!(),
         }
         let output = project.0.join("output");
@@ -954,11 +1014,9 @@ fn preflight_rejects_hostile_or_ambiguous_mise_files_before_render_writes() {
             "wrote output for {mise_state} mise config"
         );
         let expected = match mise_state {
-            "missing" => "one regular root mise.toml or .mise.toml",
             "ambiguous" => "both root mise.toml and .mise.toml",
             "symlink" => "symlink",
             "invalid-utf8" | "invalid-toml" => "valid UTF-8 TOML",
-            "moving" => "selected module requirement",
             _ => unreachable!(),
         };
         assert!(
@@ -1017,30 +1075,6 @@ fn preflight_accepts_only_the_selected_manifest_version() {
         ("1.27.0-01", false),
         ("1.9.0-01", false),
     ]) {
-        let changie = TempProject::new();
-        changie_project(
-            &changie,
-            "mise.toml",
-            &format!("[tools]\nchangie = \"{version}\"\n"),
-        );
-        let changie_output = changie.0.join("changie-output");
-        let changie_result = render(
-            &unmanaged(&changie_config(true, "ubuntu-24.04")),
-            &changie.0,
-            &changie_output,
-        );
-        let expected_changie = matches!(version, "1.27.0" | "v1.27.0");
-        assert_eq!(
-            changie_result.is_ok(),
-            expected_changie,
-            "Changie pin: {version}"
-        );
-        assert_eq!(
-            changie_output.exists(),
-            expected_changie,
-            "Changie pin: {version}"
-        );
-
         let trellis = TempProject::new();
         trellis.write("gleam.toml", "[tools.trellis]\nversion = \"1.8.2\"\n");
         trellis.write("mise.toml", format!("[tools]\ntrellis = \"{version}\"\n"));
@@ -1078,7 +1112,13 @@ fn sync_disables_only_stable_owned_workflows() {
 
     let disabled = changie_config(false, "ubuntu-24.04");
     let report = sync(&disabled, &project.0, false).unwrap();
-    assert_eq!(report.removals.len(), 2);
+    assert_eq!(report.removals.len(), 3);
+    assert!(
+        !project
+            .0
+            .join(".github/acme/link-changelog-prs.py")
+            .exists()
+    );
     assert!(
         !project
             .0
@@ -1166,6 +1206,42 @@ fn doctor_checks_release_secret_names_and_marks_permission_errors_unverified() {
 }
 
 #[test]
+fn doctor_notes_a_changelog_format_without_pr_links() {
+    let project = TempProject::new();
+    changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
+    let enabled = changie_config(true, "ubuntu-24.04");
+    sync(&enabled, &project.0, false).unwrap();
+    let config = FactoryConfig::from_toml(&enabled).unwrap();
+    let github = ReleaseGitHub {
+        response: Err(GitHubError::ApiFailure),
+        calls: RefCell::new(Vec::new()),
+    };
+    let note = || {
+        let report = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
+        assert!(check_doctor(&report, "local.release-intent.prerequisites").passed);
+        report
+            .unverified
+            .into_iter()
+            .find(|item| item.id == "unverified.release-intent.changelog-links")
+            .map(|item| item.detail)
+    };
+
+    let detail = note().expect("a format without the PR value should be noted");
+    let link = format!(
+        "{{{{with .Custom.PR}}}} ([#{{{{.}}}}](https://github.com/{}/pull/{{{{.}}}})){{{{end}}}}",
+        config.repository
+    );
+    assert!(detail.contains(&link), "{detail}");
+
+    let native = fs::read_to_string(project.0.join(".changie.yaml")).unwrap();
+    project.write(
+        ".changie.yaml",
+        format!("changeFormat: '- {{{{.Body}}}}{link}'\n{native}"),
+    );
+    assert_eq!(note(), None);
+}
+
+#[test]
 fn doctor_checks_rendered_release_workflows_and_ignores_disabled_module() {
     let project = TempProject::new();
     changie_project(&project, "mise.toml", "[tools]\nchangie = \"1.27.0\"\n");
@@ -1187,6 +1263,10 @@ fn doctor_checks_rendered_release_workflows_and_ignores_disabled_module() {
     fs::write(&workflow_path, workflow.replace("3d3c42e5", "00000000")).unwrap();
     let drift = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
     assert!(!check_doctor(&drift, "local.release-intent.changelog-workflow").passed);
+    assert!(check_doctor(&drift, "local.release-intent.changelog-script").passed);
+    project.write(".github/acme/link-changelog-prs.py", "# edited\n");
+    let drift = run_doctor_with_compiled_inputs(&config, &project.0, &github, None);
+    assert!(!check_doctor(&drift, "local.release-intent.changelog-script").passed);
 
     let disabled = FactoryConfig::from_toml(&changie_config(false, "ubuntu-24.04")).unwrap();
     let report = run_doctor_with_compiled_inputs(&disabled, &project.0, &github, None);
@@ -1342,8 +1422,11 @@ fn changelog_comment_uses_action_output_with_failure_fallback_before_failing() {
         steps[1]["uses"]
             .as_str()
             .unwrap()
-            .ends_with("@a083de136dd121b00464e64e0ae745ed87ae9289")
+            .starts_with("tylerbutler/actions/changie-check@")
     );
+    assert_workflow_pins(&workflow);
+    // The action also requires an entry for each breaking change, such as `refactor!`.
+    assert_eq!(steps[1]["with"]["require-for-types"], "feat,fix,security");
     assert_eq!(
         steps[2]["if"],
         "always() && github.event.pull_request.head.repo.full_name == github.repository"

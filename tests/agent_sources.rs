@@ -98,13 +98,14 @@ fn omitted_models_produce_deterministic_sources_and_only_declare_compiler_owners
     let config = config();
     let plan = workspace.plan(&config).unwrap();
     assert_eq!(plan, workspace.plan(&config).unwrap());
+    assert_eq!(plan.actionlint_minimum, semver::Version::new(1, 7, 12));
     assert_eq!(plan.outputs.len(), 3);
     for (path, expected, owner) in [
         (INTAKE, None, AgentModule::Intake),
         (BUILD, None, AgentModule::BuildCloud),
         (
             HELPER,
-            Some(include_bytes!("../scripts/check-build-approval.py").as_slice()),
+            Some(include_bytes!("fixtures/source-v2/scripts/check-build-approval.py").as_slice()),
             AgentModule::BuildCloud,
         ),
     ] {
@@ -148,7 +149,7 @@ fn omitted_models_produce_deterministic_sources_and_only_declare_compiler_owners
     assert_eq!(plan.runtime_tools, ["gh", "python3"]);
     assert_eq!(acme::builtin_modules().len(), 7);
     assert_eq!(build_render_plan(&config).unwrap().outputs.len(), 9);
-    assert_eq!(agent_modules().len(), 2);
+    assert_eq!(agent_modules().len(), 3);
 }
 
 #[test]

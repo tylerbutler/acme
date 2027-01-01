@@ -620,6 +620,57 @@ fn render_release_dist(
     Ok(rendered.into_bytes())
 }
 
+fn release_intent_output_substitutions(
+    output: &PlannedOutput,
+    config: &crate::config::ReleaseIntentModuleConfig,
+    release_label: Option<&crate::config::ReleaseLabel>,
+    prepare_snapshot: bool,
+    preparation_config_path: &str,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let config_argument = if preparation_config_path == "factory/factory.toml" {
+        String::new()
+    } else {
+        format!(" --config {}", shell_argument(preparation_config_path))
+    };
+    let mut values = release_intent_substitutions(config, prepare_snapshot, &config_argument)?;
+    values.push(("TOOL_VERSION", tool_version(output, "changie")?));
+    values.push((
+        "SNAPSHOT_SETUP",
+        preparation_setup(prepare_snapshot, &config_argument)?,
+    ));
+    values.push((
+        "RELEASE_LABEL",
+        yaml_scalar(release_label.map_or("", crate::config::ReleaseLabel::as_str)),
+    ));
+    Ok(values)
+}
+
+fn issue_management_substitutions(
+    repository: &str,
+    config: &crate::config::IssueManagementConfig,
+) -> Vec<(&'static str, String)> {
+    let schedule = config
+        .schedule
+        .as_ref()
+        .map_or_else(String::new, |schedule| {
+            format!(
+                "  schedule:\n    - cron: '{} {} * * {}'",
+                schedule.minute, schedule.hour, schedule.day
+            )
+        });
+    let settings = serde_json::json!({
+        "repository": repository,
+        "report_issue": config.report_issue,
+        "schedule": config.schedule,
+        "instructions": ["AGENTS.md"],
+    });
+    vec![
+        ("ISSUE_SETTINGS", settings.to_string()),
+        ("ISSUE_REPOSITORY", repository.to_owned()),
+        ("ISSUE_SCHEDULE", schedule),
+    ]
+}
+
 fn output_substitutions(
     output: &PlannedOutput,
     preset: Preset,
@@ -653,24 +704,10 @@ fn output_substitutions(
             ),
         ]),
         TemplateInputs::IssueManagement { repository, config } => {
-            let schedule = config.schedule.as_ref().map_or_else(String::new, |s| {
-                format!(
-                    "  schedule:\n    - cron: '{} {} * * {}'",
-                    s.minute, s.hour, s.day
-                )
-            });
-            let settings = serde_json::json!({
-                "repository": repository,
-                "report_issue": config.report_issue,
-                "coverage": config.coverage,
-                "schedule": config.schedule,
-                "instructions": ["AGENTS.md"],
-            });
-            Ok(vec![
-                ("ISSUE_SETTINGS", settings.to_string()),
-                ("ISSUE_REPOSITORY", repository.clone()),
-                ("ISSUE_SCHEDULE", schedule),
-            ])
+            Ok(issue_management_substitutions(repository, config))
+        }
+        TemplateInputs::SpecIssues { repository } => {
+            Ok(vec![("SPEC_REPOSITORY", repository.clone())])
         }
         TemplateInputs::Ci {
             required_check,
@@ -713,54 +750,22 @@ fn output_substitutions(
             release_label,
             preparation_acme_version,
             preparation_config_path,
-        } => {
-            let config_argument = if preparation_config_path == "factory/factory.toml" {
-                String::new()
-            } else {
-                format!(" --config {}", shell_argument(preparation_config_path))
-            };
-            let mut values = release_intent_substitutions(
-                config,
-                preparation_acme_version.is_some(),
-                &config_argument,
-            )?;
-            values.push(("TOOL_VERSION", tool_version(output, "changie")?));
-            let snapshot_setup =
-                preparation_setup(preparation_acme_version.is_some(), &config_argument)?;
-            values.push(("SNAPSHOT_SETUP", snapshot_setup));
-            values.push((
-                "RELEASE_LABEL",
-                yaml_scalar(
-                    release_label
-                        .as_ref()
-                        .map_or("", crate::config::ReleaseLabel::as_str),
-                ),
-            ));
-            Ok(values)
-        }
+        } => release_intent_output_substitutions(
+            output,
+            config,
+            release_label.as_ref(),
+            preparation_acme_version.is_some(),
+            preparation_config_path,
+        ),
     }
 }
-
-/// Hold the reviewed `PyPI` `ziglang` wheel hash for `manylinux` `x86_64` and the pinned `zig` version.
-/// Change this pair together with the `zig` dependency in the release module manifest.
-const ZIG_WHEEL: (&str, &str) = (
-    "0.17.1",
-    "ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54",
-);
 
 fn release_build_substitutions(
     output: &PlannedOutput,
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
-    let zig = tool_version(output, "zig")?;
-    if zig != ZIG_WHEEL.0 {
-        return Err(RenderError(format!(
-            "zig {zig} has no reviewed ziglang wheel hash; update ZIG_WHEEL"
-        )));
-    }
     Ok(vec![
         ("DIST_VERSION", tool_version(output, "cargo-dist")?),
-        ("ZIG_VERSION", zig),
-        ("ZIG_WHEEL_SHA256", ZIG_WHEEL.1.to_owned()),
+        ("ZIG_VERSION", tool_version(output, "zig")?),
         (
             "CARGO_ZIGBUILD_VERSION",
             tool_version(output, "cargo-zigbuild")?,

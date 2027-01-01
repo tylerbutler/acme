@@ -1,28 +1,22 @@
 #!/usr/bin/env python3
 """Sync and validate GitHub Actions pins from action-pins.toml."""
 
-import hashlib
-import json
 import re
 import sys
 import tomllib
 from pathlib import Path
 
-SYNCED_FILES = (
-    ".github/workflows/ci.yml",
-    "modules/ci/assets/ci.yml",
-    ".github/actions/setup-rust/action.yml",
-    "modules/ci/assets/setup-rust-action.yml",
-)
-
-MANAGED_RECORD_PATHS = (
-    ".github/workflows/ci.yml",
-    ".github/actions/setup-rust/action.yml",
-)
+ASSET_SUFFIXES = {".yml", ".yaml", ".toml"}
+DIST_PINS_HEADER = "[dist.github-action-commits]"
 
 KEY_RE = re.compile(r"^[a-z0-9_]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 USES_LINE_RE = re.compile(r"^(\s*(?:-\s+)?uses:\s+)(\S+)(.*)$")
+DIST_PIN_RE = re.compile(
+    r'^("([^"]+)"\s*=\s*)"[0-9a-f]{40} # ratchet:[^@\s"]+@[^\s"]+"\s*$'
+)
+RATCHET_REF_RE = re.compile(r"#\s*ratchet:[^@\s]+@(\S+)")
+MAJOR_RE = re.compile(r"^v(\d+)")
 PIN_PLACEHOLDER_RE = re.compile(r"@@ACME_(PIN_[A-Z0-9_]+)@@")
 
 
@@ -127,48 +121,96 @@ def rewrite_workflow_pins(
     return rendered, errors
 
 
-def sync_managed_record(
-    record_path: Path, expected_bytes: dict[str, bytes], check_only: bool
-) -> list[str]:
-    """Keep factory/managed-files.json hashes aligned with synced repository files."""
-    if not record_path.exists():
-        return []
-    raw = record_path.read_text(encoding="utf-8")
-    record = json.loads(raw)
-    changed = False
-    for entry in record.get("entries", []):
-        path = entry.get("path")
-        if path in expected_bytes:
-            digest = hashlib.sha256(expected_bytes[path]).hexdigest()
-            if entry.get("sha256") != digest:
-                entry["sha256"] = digest
-                changed = True
-    if not changed:
-        return []
-    if check_only:
-        return [
-            "factory/managed-files.json hashes out of sync with action-pins.toml. Run: python3 scripts/sync-action-pins.py"
-        ]
-    record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    return []
+def rewrite_dist_pins(
+    text: str, rel: str, by_action: dict[str, dict[str, str]]
+) -> tuple[str, list[str]]:
+    """Replace cargo-dist action commits with canonical pins from action-pins.toml."""
+    errors: list[str] = []
+    out_lines: list[str] = []
+    in_pins = False
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        out_lines.append(line)
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_pins = stripped.split("#", 1)[0].strip() == DIST_PINS_HEADER
+            continue
+        if not in_pins or not stripped or stripped.startswith("#"):
+            continue
+        match = DIST_PIN_RE.match(line)
+        if match is None:
+            errors.append(f"{rel}:{line_no}: invalid action commit {stripped!r}")
+            continue
+        prefix, action = match.groups()
+        pin = by_action.get(action)
+        if pin is None:
+            errors.append(
+                f"{rel}:{line_no}: external action {action!r} is missing from action-pins.toml"
+            )
+            continue
+        out_lines[-1] = f'{prefix}"{pin["sha"]} # ratchet:{action}@{pin["ref"]}"'
+    rendered = "\n".join(out_lines) + ("\n" if text.endswith("\n") else "")
+    return rendered, errors
+
+
+def pinned_assets(root: Path) -> list[Path]:
+    """List the module assets that can contain literal action pins."""
+    return sorted(
+        path
+        for path in (root / "modules").glob("*/assets/**/*")
+        if path.is_file() and path.suffix in ASSET_SUFFIXES
+    )
+
+
+def gh_aw_notices(root: Path, by_action: dict[str, dict[str, str]]) -> list[str]:
+    """Report gh-aw pins that differ from action-pins.toml.
+
+    These pins change only with the gh-aw compiler version.
+    """
+    notices: list[str] = []
+    for path in sorted((root / "modules").glob("*/assets/*.md")):
+        rel = path.relative_to(root).as_posix()
+        for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            match = USES_LINE_RE.match(line)
+            if not match:
+                continue
+            action, _, sha = match.group(2).partition("@")
+            pin = by_action.get(action)
+            if pin is None:
+                continue
+            ref_match = RATCHET_REF_RE.search(match.group(3))
+            ref = ref_match.group(1) if ref_match else ""
+            major = MAJOR_RE.match(ref)
+            pin_major = MAJOR_RE.match(pin["ref"])
+            majors_differ = major and pin_major and major.group(1) != pin_major.group(1)
+            if sha != pin["sha"] or majors_differ:
+                notices.append(
+                    f"{rel}:{line_no}: {action} {sha[:12]} ({ref or 'no ref'}); "
+                    f"action-pins.toml has {pin['sha'][:12]} ({pin['ref']})"
+                )
+    return notices
+
+
+def print_gh_aw_notices(root: Path) -> None:
+    """Print each gh-aw pin that differs from action-pins.toml."""
+    _, by_action = load_pins(root / "action-pins.toml")
+    for notice in gh_aw_notices(root, by_action):
+        print(f"gh-aw (not updated): {notice}")
 
 
 def sync_repository(root: Path, check_only: bool = False) -> list[str]:
-    """Validate templates and sync or check all pinned fixture and workflow files."""
+    """Validate templates and sync or check the pins in all module assets.
+
+    Installed files change only through an Acme upgrade.
+    """
     by_placeholder, by_action = load_pins(root / "action-pins.toml")
     errors = check_templates(root, by_placeholder)
-    expected_managed_bytes: dict[str, bytes] = {}
 
-    for rel in SYNCED_FILES:
-        path = root / rel
-        if not path.exists():
-            errors.append(f"{rel} does not exist")
-            continue
+    for path in pinned_assets(root):
+        rel = path.relative_to(root).as_posix()
         actual = path.read_text(encoding="utf-8")
-        expected, file_errors = rewrite_workflow_pins(actual, rel, by_action)
+        rewrite = rewrite_dist_pins if path.suffix == ".toml" else rewrite_workflow_pins
+        expected, file_errors = rewrite(actual, rel, by_action)
         errors.extend(file_errors)
-        if rel in MANAGED_RECORD_PATHS:
-            expected_managed_bytes[rel] = expected.encode("utf-8")
         if actual != expected:
             if check_only:
                 errors.append(
@@ -177,13 +219,6 @@ def sync_repository(root: Path, check_only: bool = False) -> list[str]:
             else:
                 path.write_text(expected, encoding="utf-8")
 
-    errors.extend(
-        sync_managed_record(
-            root / "factory" / "managed-files.json",
-            expected_managed_bytes,
-            check_only=check_only,
-        )
-    )
     return errors
 
 
@@ -197,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Action pin validation failed: {error}", file=sys.stderr)
         return 1
 
+    print_gh_aw_notices(root)
     if errors:
         print("Action pin sync check failed:\n")
         for error in errors:

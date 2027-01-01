@@ -411,6 +411,35 @@ pub(crate) fn run_checks(
     Ok(())
 }
 
+/// Name the planned cargo-dist settings that the checkout does not have.
+/// The generator needs them, but sync writes them only after its check passes.
+fn missing_settings(root: &Path, settings: &BTreeMap<String, Vec<u8>>) -> String {
+    let path = "dist-workspace.toml";
+    let table = |bytes: &[u8]| -> Option<toml::Table> {
+        let document: toml::Table = toml::from_str(std::str::from_utf8(bytes).ok()?).ok()?;
+        document.get("dist")?.as_table().cloned()
+    };
+    let current = read_regular(&root.join(path)).ok().flatten();
+    let (Some(planned), Some(current)) = (
+        settings.get(path).and_then(|bytes| table(bytes)),
+        current.and_then(|bytes| table(&bytes)),
+    ) else {
+        return String::new();
+    };
+    let missing: String = planned
+        .iter()
+        .filter(|(key, value)| current.get(*key) != Some(value))
+        .fold(String::new(), |lines, (key, value)| {
+            lines + key + " = " + &value.to_string() + "\n"
+        });
+    if missing.is_empty() {
+        return missing;
+    }
+    format!(
+        "\nSync wrote no files. Before you run the generator, set these values in the [dist] table of {path}:\n{missing}"
+    )
+}
+
 pub(crate) fn prepare(
     config: &FactoryConfig,
     root: &Path,
@@ -473,7 +502,8 @@ pub(crate) fn prepare(
     } else {
         (root, &original)
     };
-    run_checks(tool_root, &definition, tools).map_err(error)?;
+    run_checks(tool_root, &definition, tools)
+        .map_err(|failure| SyncError(error(failure).0 + &missing_settings(root, settings)))?;
     if *captured != snapshot(tool_root, &definition)?
         || (scratch.is_some() && original != snapshot(root, &definition)?)
     {

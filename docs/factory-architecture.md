@@ -170,7 +170,8 @@ modules when that project needs them.
 
 This proposal does not authorize implementation. Humans retain code and
 release-PR merge. Activation, credentials, publication, rollout, live adoption
-and repairs need separate approval. Automatic dispatch stays paused.
+and repairs need separate approval. Automatic dispatch under specs 0010/0011
+is retired.
 
 [baseline]: https://github.com/tylerbutler/acme/tree/0895bb3df60537d7663af5940489ecedc1912c40
 [adr]: https://github.com/tylerbutler/acme/blob/0895bb3df60537d7663af5940489ecedc1912c40/docs/adr/0002-modular-factory-composition.md#L41-L178

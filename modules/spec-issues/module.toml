@@ -1,0 +1,9 @@
+name = "spec-issues"
+needs = []
+provides = ["spec-issues"]
+gate = "enabled-spec-issues"
+
+[map]
+input = "Spec PR"
+output = "Implementation issue links"
+trigger = "PR changes a spec, or a spec change merges"

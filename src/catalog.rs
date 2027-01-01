@@ -51,15 +51,6 @@ impl BuiltinModule {
     }
 }
 
-macro_rules! issue_tool {
-    ($file:literal) => {
-        ModuleAsset {
-            output_path: concat!(".github/acme/", $file),
-            contents: include_bytes!(concat!("../scripts/", $file)),
-        }
-    };
-}
-
 const MODULES: [BuiltinModule; 7] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/toolchain/module.toml"),
@@ -178,29 +169,25 @@ const MODULES: [BuiltinModule; 7] = [
                     "../modules/release-intent/assets/release-intent-changie.yml.tmpl"
                 ),
             },
+            ModuleAsset {
+                output_path: ".github/acme/link-changelog-prs.py",
+                contents: include_bytes!("../modules/release-intent/assets/link-changelog-prs.py"),
+            },
         ],
     },
     BuiltinModule {
-        manifest_toml: include_str!("../modules/issue-management/module.toml"),
-        binding: ConfigBinding::ModuleSection("modules.issue_management"),
+        manifest_toml: include_str!("../modules/spec-issues/module.toml"),
+        binding: ConfigBinding::ModuleSection("modules.spec_issues"),
         retired_paths: &[],
         assets: &[
             ModuleAsset {
-                output_path: ".github/workflows/issue-management.yml",
-                contents: include_bytes!("../modules/issue-management/assets/workflow.yml.tmpl"),
+                output_path: ".github/workflows/acme-spec-issues.yml",
+                contents: include_bytes!("../modules/spec-issues/assets/workflow.yml.tmpl"),
             },
             ModuleAsset {
-                output_path: ".github/acme/issue_management/settings.json",
-                contents: b"@@ACME_ISSUE_SETTINGS@@\n",
+                output_path: ".github/acme/spec-issues.py",
+                contents: include_bytes!("../modules/spec-issues/assets/spec-issues.py"),
             },
-            issue_tool!("issue-management.py"),
-            issue_tool!("issue_management/inventory.py"),
-            issue_tool!("issue_management/reasoning.py"),
-            issue_tool!("issue_management/executor.py"),
-            issue_tool!("issue_management/reconcile.py"),
-            issue_tool!("issue_management/runtime.py"),
-            issue_tool!("issue_management/github.py"),
-            issue_tool!("issue_management/task.txt"),
         ],
     },
 ];

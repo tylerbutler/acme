@@ -4,9 +4,13 @@ provides = ["issue-management"]
 gate = "enabled-issue-management"
 
 [map]
-input = "Open issues and specs"
+input = "Open issues"
 output = "Triage report"
 trigger = "Manual run"
+
+[dependencies]
+gh-aw = "=1.4.8"
+actionlint = "=1.7.12"
 
 [[labels]]
 name = "tracking"

@@ -27,7 +27,7 @@ These items lock the factory to one maintainer or record that assumption:
 | ADR 0001, `AGENTS.md`, `factory/brief.md`, `docs/bootstrap.md`, Intake prompt, `ready-for-agent` label description | Only the owner approves a build | The text assumes one person |
 | `solo` config field | Required and parsed; no code reads it | Records a team size that no behavior uses |
 | `gate = "owner-ready-for-agent"` | The gate value names the owner | The value assumes one person |
-| `src/coordinator_event.rs`, `src/github_state.rs`, `src/claim_store.rs`, [spec 0011](0011-github-claim-store.md) | Owner-only actor checks and a `"User"` owner type | Paused dispatch code; not used |
+| Retired dispatch implementation, [spec 0011](0011-github-claim-store.md) | Previously used owner-only actor checks and a `"User"` owner type | Removed; spec retired |
 
 The ruleset is not a lock. The merge module's `required_approvals` field is
 already configurable. Render supports values above zero, and doctor compares
@@ -146,12 +146,9 @@ decide who gives those approvals.
 The new label description must fit GitHub's 100-character limit. A change to
 the live label needs separate owner approval.
 
-### Paused dispatch
+### Retired dispatch
 
-Do not change the paused dispatch code. Before dispatch resumes, replace the
-owner-only actor checks in `src/coordinator_event.rs` and the `"User"` owner
-type checks in `src/github_state.rs` and `src/claim_store.rs` with approver
-checks, or record why they stay. Specs 0010 and 0011 keep their status.
+Specs 0010 and 0011 are retired and their dispatch implementation is removed.
 
 ### Organization-owned repositories
 
@@ -220,6 +217,6 @@ not approve implementation or rollout.
 - Qualification of an organization-owned repository.
 - Changes to who gives config, activation, paid-run, target-operation or
   release approval.
-- Changes to the paused dispatch code or to specs 0010 and 0011.
+- Replacement of the retired dispatch implementation.
 - Live workflow, label or ruleset changes. Each needs separate owner approval
   after merge.

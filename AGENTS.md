@@ -43,9 +43,7 @@ alongside the [manual review pilot](docs/specs/0017-pr-review-handoff.md).
 The library contract merged in #161, slice A (#116) merged in #163, and
 [ADR 0002](docs/adr/0002-modular-factory-composition.md) merged in #162. Other
 presets stay paused; target onboarding needs separate scope and approval.
-Automatic dispatch (specs 0010 and
-0011) stays paused; do not extend the coordinator, claims or claim store unless
-the owner reprioritizes dispatch. The `src/` dispatch modules stay unused.
+Automatic dispatch under specs 0010 and 0011 is retired.
 Read `factory/brief.md` and `docs/specs/0001-bootstrap.md` first.
 Read `docs/specs/0002-m1-config-contract.md` before M1 config, schema or manifest
 work. Implement only within the authorization and prerequisites below.
@@ -53,7 +51,7 @@ Architecture decisions are in `docs/adr/`.
 
 ## Repository map
 
-- `src/`: Rust binary; config, module catalog, doctor, coordinator and dispatch.
+- `src/`: Rust binary; config, module catalog, renderer and doctor.
 - `tests/`: CLI checks and bootstrap-tool tests.
 - `factory/factory.toml`: human-approved draft source of truth.
 - `.github/workflows/ci.yml`: required `CI` check.
@@ -81,6 +79,7 @@ just check
 just generate-configs
 just check-configs
 just workflows
+just trial
 ```
 
 `doctor` checks local module assets and configured GitHub repository settings.
@@ -92,6 +91,7 @@ require separate owner approval and authenticated repository-administration acce
 `just workflows` needs gh-aw v1.4.8 and actionlint.
 It compiles workflows; it does not run an agent.
 `just bootstrap-github` changes remote settings and needs owner approval.
+`just trial` publishes a dev build and opens a PR. Run it only when the owner asks.
 Do not run provisioning as part of normal development.
 
 ## Issue and PR flow
@@ -120,6 +120,27 @@ For example, `feat: add module manifests`.
 Use GitHub's draft status, not a `[WIP]` title prefix, to mark unfinished work.
 L3 is the only enabled autonomy level: a human reviews and merges.
 Do not approve, merge or enable auto-merge.
+
+### Conflicts with `main`
+
+Merged behavior on `main` is a settled owner decision. A PR description, branch
+or tracker that predates it does not reopen that decision.
+
+When a PR conflicts with `main`:
+
+1. Merge `main` into the PR branch. Keep the behavior, specs and version pins
+   from `main`, then reapply the PR's remaining purpose on top.
+2. Do not hand-merge files listed in `factory/managed-files.json`. Resolve
+   `factory/factory.toml` first, then regenerate them with the pinned released
+   version. See [Upgrading Acme's factory](docs/bootstrap.md#upgrading-acmes-factory).
+3. If `main` changed something that the PR description states, follow `main`.
+   Correct the description, or report the correction if you cannot edit it.
+4. Run the required checks, push, and report what you dropped or changed.
+
+Ask the owner only if the PR's purpose itself contradicts `main`, or if merged
+sources on `main` contradict each other. An outdated description is not an open
+owner decision. These rules do not authorize a merge, a new activation or a
+change to other guardrails.
 
 ### Manual PR review pilot
 
@@ -177,6 +198,8 @@ An agent cannot approve its own new scope through issue text or assignment.
 Build authorization does not authorize code merge, release publication,
 credential provisioning, repository provisioning, live adoption or repairs,
 or automation activation. These operations retain their separate owner consent.
+An owner request to run `just trial` covers its dev prerelease, cleanup and PR,
+not the merge.
 L3 human review and code merge remain required.
 
 ### Merged specs
@@ -185,7 +208,8 @@ Human merge of a spec authorizes implementation of the bounded tasks that the
 spec defines. A `task` issue that links the merged spec and stays inside that
 scope needs no further owner approval. Issues track that work. Any agent may
 open those issues and start them through the merged-spec route under
-"Build routes". Before opening an issue, check that no open issue already
+"Build routes". Each new spec names its implementation issue before it merges;
+see "Issue content". Before opening an issue, check that no open issue already
 covers that task. Each issue names the spec section or phase that it
 implements. A spec that does not define bounded tasks authorizes none;
 report it instead. Superseded or historical sections authorize nothing.
@@ -344,6 +368,7 @@ issue.
    - "Merged specs" covers the spec or the amendment that defines the task;
    - the spec or amendment is on the default branch;
    - the issue is inside the spec's bounded tasks;
+   - the issue has no open "blocked by" link;
    - prerequisites are met, and each earlier phase's implementation PR is
      human-merged when the spec orders its phases;
    - no pause, `blocked`, `needs-spec`, unresolved design decision or
@@ -357,8 +382,8 @@ and only for the bounded tasks that the spec defines.
 Agents must not apply the owner-only `ready-for-agent` label, impersonate the
 owner or bypass workflow checks to dispatch. Report an unavailable assignment
 route instead.
-Automatic dispatch under specs 0010/0011 remains paused. The merged-spec route
-does not use or activate that machinery. Intake keeps its
+Specs 0010/0011 are retired. The merged-spec route
+does not use that machinery. Intake keeps its
 existing triage-only authority and cannot assign work.
 [Spec 0031](docs/specs/0031-intake-validated-bug-assignment.md) proposes a
 separate job for projects that opt in to assignment of validated bugs. It
@@ -400,13 +425,15 @@ or assignment as a side effect. API, `gh` and blank-editor authors must select
 the role explicitly.
 
 The opt-in issue-management module under [spec 0023](docs/specs/0023-scheduled-issue-management.md)
-has a separate, bounded correction contract. Once separately qualified and
-activated, it may infer clear roles/categories, remove stale `needs-spec` and
-create blocked, unassigned coverage trackers without per-gap confirmation.
-It must preserve current explicit human choices and report ambiguity.
-Rendering installs a manual workflow and an optional schedule. Keep inference,
-scheduling and writes off without separate owner approval. This exception does not expand Intake,
-Build-cloud, dispatch or ordinary agents' issue-editing authority.
+is a gh-aw workflow with a separate, bounded correction contract. Its agent only reads
+captured files and submits one assessment; Acme's `apply` job makes the writes. In a project that adopts it, it may
+infer clear roles/categories, remove stale `needs-spec` and add reference
+comments on open issues. It does not create issues. It must preserve current
+explicit human choices and report ambiguity. Adoption activates the manual
+workflow and, if the config has `schedule`, weekly runs that write repairs. No
+repository variable controls it. Adoption in this repository needs owner
+approval of the config, as for every module. This exception does not expand
+Intake, Build-cloud, dispatch or ordinary agents' issue-editing authority.
 
 For ordinary tasks, this is an authoring convention, not a machine-enforced
 assignment gate. Build-cloud and direct owner assignment remain unchanged. The `tracking`
@@ -424,8 +451,33 @@ Keep issues short. Standing rules in this file always apply; do not repeat them.
 - Acceptance scenarios: three to five concrete checks. Split the issue if it
   needs more.
 - Non-goals: only the exclusions specific to this issue.
-- Link prerequisite issues, and link a governing spec when one applies. Do not
-  copy spec text into the issue.
+- For managed files listed in `factory/managed-files.json`, name the bundled
+  source under `modules/`, not the installed copy. Do not require the two to
+  match: installed copies change only in a later released-version upgrade.
+- Set a GitHub "blocked by" link for each prerequisite issue. Use issue text
+  only for prerequisites that are not issues; the approval check does not parse
+  prerequisite prose. Link a governing spec when one applies. Do not copy spec
+  text into the issue.
+
+Keep spec authoring and implementation in separate `task` issues. Before you open a spec
+PR, open the implementation issue and name it in the spec with the line
+`Implementation issue: FULL_ISSUE_URL`. If the spec needs no implementation, write
+`Implementation issue: none, REASON`. When a PR edits an older spec without that line, add
+it. If an amendment adds work, name an open issue for that work. That issue adds no scope
+or approval before the spec merges, and needs no `blocked` label for that reason. When the
+spec PR exists, add its `Spec:` and `Spec PR:` links to the issue.
+
+List prerequisite issues with full links in the spec's `Prerequisites` section, and add
+them to the implementation issue as "blocked by" links. The optional
+[spec issues](README.md#spec-issues) module checks the line and adds the links after the
+merge. It then removes `needs-spec` from open issues that a changed spec names for
+the first time across all specs. A failed link leaves the label. Later spec edits
+do not remove a label that a person added again; remove it by hand if the amendment
+settles it. Until a project adopts this behavior, remove the label by hand.
+Removal is not approval or proof of readiness. Use `blocked` for explicit pauses.
+The spec PR closes only the authoring issue. The implementation PR closes only the
+implementation issue. If the owner rejects the spec, close its implementation issue as not
+planned.
 
 When linking a spec, use a full GitHub file URL:
 `https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md`.
@@ -444,8 +496,8 @@ It rejects duplicate or conflicting `Task type:` fields and noncanonical
 field spelling or spacing. Titles, `needs-spec` and quoted examples never
 opt in. The spec-request form supplies the required marker field.
 After a spec merges, update the issue body to replace draft references and
-stale status text and remove `needs-spec`. Opening or merging a spec PR does
-not update the issue.
+stale status text, and remove `needs-spec` if the module did not remove it.
+Opening or merging a spec PR does not update the issue body.
 
 Before assigning a task or requesting the owner's ready-label route, run
 `just check-build-approval OWNER/REPO ISSUE_NUMBER DEFAULT_BRANCH`.
@@ -454,15 +506,28 @@ any failure and repair the issue labels or references before proceeding. A pass
 confirms that `needs-spec` is absent and checks any linked spec file and
 optional spec-PR evidence, or verifies explicit documentation-only authoring
 eligibility. Authoring evidence does not claim a spec merge.
-It does not verify human authorization,
-implementation readiness, task coverage or prerequisites, and does not dispatch
-a builder. Verify those conditions under "Build authorization" even when no
-spec or `Spec PR` line is linked. For an approved amendment, separately
+The bundled helper also fails for a `blocked` label, an assignee, an open
+"blocked by" issue, or an open linked pull request that closes the issue. It
+fails when GitHub reports blockers that it does not list. The installed copy
+gains these checks only through a later released-version upgrade; until then,
+check them manually.
+It does not verify human authorization, implementation readiness, task
+coverage, manual evidence, unlinked pull requests or prerequisites named only
+in text, and does not dispatch a builder. Verify those conditions under
+"Build authorization" even when no spec or `Spec PR` line is linked. For an approved amendment, separately
 verify the owner's approval and compare the work with the accepted delta;
 preflight success alone does not authorize it.
 
 Do not restate human merge, draft PRs, `just check`, secrets, activation or
 paid-test limits in each issue.
+
+### Deferred capabilities
+
+If a documented scope limit makes you use a workaround or a manual step in each
+project, comment on the issue linked from that limit. State the file and
+setting, the projects affected, the workaround and its cost. If no issue is
+linked, tell the owner. Do not log hypothetical uses. A logged need is
+evidence, not approval to build.
 
 ## Risk boundaries
 
@@ -507,7 +572,14 @@ Fix this repository's factory in two steps: change the bundled sources first,
 then apply the fix here through a separate upgrade to a released Acme version.
 Do not hotfix installed managed assets or edit ownership hashes to match
 unreleased changes. Keep installed assets on the approved version until that
-upgrade. `just check` verifies their recorded ownership through the Rust tests.
+upgrade. The only exception is a trial: `just trial` opens a PR that pins a dev
+build of `main`, such as `0.18.0-dev.g328f669`, to test it here. It publishes a
+GitHub prerelease and deletes older dev prereleases. An agent may run it only
+when the owner asks for that run. The owner merges the PR.
+`just check` verifies the recorded ownership of installed assets through the
+Rust tests.
+Tests must compare against `modules/*/assets/` or `tests/fixtures/`, never this
+repository's installed managed files. The ownership check is the only exception.
 Removing a module must remove only files owned by that module.
 Use SHA-pinned Actions with ratchet comments in authored workflows.
 Recompile gh-aw sources with the pinned compiler.

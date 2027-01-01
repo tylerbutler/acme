@@ -121,6 +121,14 @@ fn fails(output: &Output, message: &str) {
     );
 }
 
+/// Remove the notes for clean settings from the command output.
+fn file_changes(stdout: &[u8]) -> String {
+    String::from_utf8_lossy(stdout)
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("current: "))
+        .collect()
+}
+
 fn disable_intake(config: &mut toml::Value) {
     for module in ["intake", "build_cloud"] {
         config["modules"][module]["enabled"] = false.into();
@@ -281,8 +289,17 @@ fn sync_creates_sorted_hashed_inventory_and_second_sync_is_a_noop() {
     let workspace = Workspace::new();
     workspace.sync();
     let record = workspace.record();
-    assert_eq!(record["format_version"], 1);
+    assert_eq!(record["format_version"], 2);
     assert_eq!(record["acme_version"], env!("CARGO_PKG_VERSION"));
+    let settings = record["settings"].as_array().unwrap();
+    assert_eq!(settings.len(), 2);
+    assert_eq!(settings[0]["owner"], "toolchain");
+    assert_eq!(settings[0]["setting"], "actionlint");
+    assert_eq!(settings[0]["key"], json!(["tools", "actionlint"]));
+    assert_eq!(settings[0]["last_value"], "1.7.12");
+    assert_eq!(settings[1]["setting"], "gh-aw");
+    assert_eq!(settings[1]["key"], json!(["tools", "github:github/gh-aw"]));
+    assert_eq!(settings[1]["last_value"], "1.4.8");
     let all_entries = record["entries"].as_array().unwrap();
     assert_eq!(all_entries.len(), 14);
     let entries: Vec<_> = all_entries
@@ -413,7 +430,8 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
             writeln!(expected, "update {CI}").unwrap();
         }
         writeln!(expected, "update {RECORD}").unwrap();
-        assert_eq!(String::from_utf8(check.stdout).unwrap(), expected);
+        assert_eq!(file_changes(&check.stdout), expected);
+        assert!(String::from_utf8_lossy(&check.stdout).contains("current: toolchain mise.toml:[\"tools\", \"actionlint\"] mode=managed recorded=\"1.7.12\" current=\"1.7.12\" configured=\"1.7.12\" marker_changed=false record_changed=false"));
         assert_eq!(tree(&workspace.0), before);
 
         workspace.sync();
@@ -441,7 +459,7 @@ fn controlled_version_upgrade_syncs_then_repeats_without_changes() {
 
 #[test]
 fn tracking_adoption_requires_exact_bytes_before_any_writes() {
-    let expected = include_bytes!("../.github/ISSUE_TEMPLATE/tracking.yml");
+    let expected = include_bytes!("fixtures/source-v2/.github/ISSUE_TEMPLATE/tracking.yml");
     for matches in [true, false] {
         let workspace = Workspace::new();
         let path = workspace.0.join(TRACKING);
@@ -478,19 +496,19 @@ fn previous_owned_forms_update_only_when_recorded_bytes_are_unchanged() {
     let forms = [
         (
             ".github/ISSUE_TEMPLATE/bug.yml",
-            include_str!("../.github/ISSUE_TEMPLATE/bug.yml"),
+            include_str!("fixtures/source-v2/.github/ISSUE_TEMPLATE/bug.yml"),
             "Report one bug with a reproducible case. Use Tracking issue to coordinate multiple tasks.",
             "Report incorrect behavior with a reproducible case.",
         ),
         (
             ".github/ISSUE_TEMPLATE/idea.yml",
-            include_str!("../.github/ISSUE_TEMPLATE/idea.yml"),
+            include_str!("fixtures/source-v2/.github/ISSUE_TEMPLATE/idea.yml"),
             "Propose one change before writing a spec. Use Tracking issue to coordinate multiple tasks.",
             "Propose a change before writing a spec.",
         ),
         (
             ".github/ISSUE_TEMPLATE/spec-request.yml",
-            include_str!("../.github/ISSUE_TEMPLATE/spec-request.yml"),
+            include_str!("fixtures/source-v2/.github/ISSUE_TEMPLATE/spec-request.yml"),
             "Define one task for a human-approved spec. Use Tracking issue to coordinate multiple tasks.",
             "Define a bounded task for a human-approved spec.",
         ),
@@ -739,12 +757,8 @@ fn record_only_drift_including_generator_version_requires_sync() {
         let before = tree(&workspace.0);
         let output = workspace.run(&["sync", "--check"]);
         fails(&output, "drift");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .collect::<Vec<_>>(),
-            vec![format!("update {RECORD}")]
-        );
+        assert_eq!(file_changes(&output.stdout), format!("update {RECORD}\n"));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("current: toolchain mise.toml:[\"tools\", \"actionlint\"] mode=managed recorded=\"1.7.12\" current=\"1.7.12\" configured=\"1.7.12\" marker_changed=false record_changed=false"));
         assert_eq!(tree(&workspace.0), before);
         workspace.sync();
         assert_eq!(fs::read(workspace.0.join(RECORD)).unwrap(), canonical);
@@ -1459,4 +1473,186 @@ fn macos_sync_accepts_tmp_alias_and_rejects_user_symlinks_under_tmp() {
     symlink(&repo, &user_link).unwrap();
     let err = acme::render::sync_repository(&config, &user_link, true).unwrap_err();
     assert!(err.to_string().contains("symlink"), "{err}");
+}
+
+#[test]
+fn agent_modules_share_one_managed_compiler_pin() {
+    let workspace = Workspace::new();
+    let native = workspace.0.join("mise.toml");
+    let marker = "# Managed by Acme. The agent modules require this gh-aw version.";
+    let lint_pin = "# Managed by Acme. The enabled agent modules require this version.\nactionlint = \"1.7.12\"";
+    let claims = || {
+        workspace.record()["settings"]
+            .as_array()
+            .map_or(0, |settings| {
+                settings
+                    .iter()
+                    .filter(|claim| claim["setting"] == "gh-aw")
+                    .count()
+            })
+    };
+    workspace.sync();
+    assert_eq!(
+        fs::read_to_string(&native).unwrap(),
+        format!(
+            "[tools]\n{marker}\n\"github:github/gh-aw\" = {{ version = \"1.4.8\", bin = \"gh-aw\" }}\n{lint_pin}"
+        )
+    );
+    assert_eq!(claims(), 1);
+    succeeds(&workspace.run(&["sync", "--check"]));
+
+    for (authored, expected) in [
+        (
+            "\"github:github/gh-aw\" = \"1.4.8\" # keep\n",
+            "\"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"gh-aw\" } # keep\n",
+        ),
+        (
+            "\"github:github/gh-aw\" = { version = \"1.4.8\", extra = true } # keep\n",
+            "\"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"gh-aw\", extra = true } # keep\n",
+        ),
+        (
+            "\"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"other\" }\n",
+            "\"github:github/gh-aw\" = { version = \"1.4.8\", bin = \"other\" }\n",
+        ),
+    ] {
+        fs::write(
+            &native,
+            format!("[tools]\n# Authored\n{authored}{lint_pin}\n"),
+        )
+        .unwrap();
+        workspace.sync();
+        assert_eq!(
+            fs::read_to_string(&native).unwrap(),
+            format!("[tools]\n# Authored\n{marker}\n{expected}{lint_pin}\n")
+        );
+        succeeds(&workspace.run(&["sync", "--check"]));
+    }
+
+    fs::write(
+        &native,
+        format!(
+            "[tools]\n{lint_pin}\n[tools.\"github:github/gh-aw\"]\nversion = \"1.4.8\" # keep\n"
+        ),
+    )
+    .unwrap();
+    workspace.sync();
+    let expected = format!(
+        "[tools]\n{lint_pin}\n[tools.\"github:github/gh-aw\"]\nbin = \"gh-aw\"\n{marker}\nversion = \"1.4.8\" # keep\n"
+    );
+    assert_eq!(fs::read_to_string(&native).unwrap(), expected);
+    let without_bin = expected.replace("bin = \"gh-aw\"\n", "");
+    fs::write(&native, &without_bin).unwrap();
+    let output = workspace.run(&["sync", "--check"]);
+    fails(&output, "drift");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("local drift: toolchain"));
+    assert_eq!(fs::read_to_string(&native).unwrap(), without_bin);
+    workspace.sync();
+    assert_eq!(fs::read_to_string(&native).unwrap(), expected);
+
+    workspace.change(|config| config["modules"]["intake"]["enabled"] = false.into());
+    workspace.sync();
+    assert_eq!(claims(), 1);
+    workspace.change(|config| config["modules"]["build_cloud"]["enabled"] = false.into());
+    workspace.sync();
+    assert_eq!(claims(), 0);
+    assert_eq!(
+        fs::read_to_string(&native).unwrap(),
+        expected.replace(&format!("{marker}\n"), "").replace(
+            "# Managed by Acme. The enabled agent modules require this version.\n",
+            ""
+        )
+    );
+}
+
+#[test]
+fn sync_keeps_a_newer_or_qualified_actionlint_pin() {
+    let marker = "# Managed by Acme. The enabled agent modules require this version.";
+    for (authored, expected) in [
+        ("actionlint = \"1.7.13\"", "actionlint = \"1.7.13\""),
+        (
+            "actionlint = { version = \"1.8.0\", os = [\"linux\"] }",
+            "actionlint = { version = \"1.8.0\", os = [\"linux\"] }",
+        ),
+        (
+            "\"aqua:rhysd/actionlint\" = \"1.7.12\"",
+            "\"aqua:rhysd/actionlint\" = \"1.7.12\"",
+        ),
+        (
+            "\"aqua:rhysd/actionlint\" = \"1.7.13\"",
+            "\"aqua:rhysd/actionlint\" = \"1.7.13\"",
+        ),
+        ("actionlint = \"1.7.11\"", "actionlint = \"1.7.12\""),
+        ("actionlint = \"1.8.0-rc.1\"", "actionlint = \"1.7.12\""),
+        ("actionlint = \"latest\"", "actionlint = \"1.7.12\""),
+    ] {
+        let workspace = Workspace::new();
+        let native = workspace.0.join("mise.toml");
+        fs::write(&native, format!("[tools]\n{authored}\n")).unwrap();
+        workspace.sync();
+        let synced = fs::read_to_string(&native).unwrap();
+        assert!(
+            synced.contains(&format!("{marker}\n{expected}\n")),
+            "{authored}: {synced}"
+        );
+        assert_eq!(synced.matches("actionlint").count(), 1, "{synced}");
+        succeeds(&workspace.run(&["sync", "--check"]));
+    }
+
+    let workspace = Workspace::new();
+    let native = workspace.0.join("mise.toml");
+    workspace.sync();
+    let raised = fs::read_to_string(&native)
+        .unwrap()
+        .replace("actionlint = \"1.7.12\"", "actionlint = \"1.7.13\"");
+    fs::write(&native, &raised).unwrap();
+    fails(&workspace.run(&["sync", "--check"]), "drift");
+    workspace.sync();
+    assert_eq!(fs::read_to_string(&native).unwrap(), raised);
+    succeeds(&workspace.run(&["sync", "--check"]));
+
+    let both = "[tools]\nactionlint = \"1.7.12\"\n\"aqua:rhysd/actionlint\" = \"1.7.12\"\n";
+    fs::write(&native, both).unwrap();
+    fails(
+        &workspace.run(&["sync"]),
+        "must not define both actionlint tool identifiers",
+    );
+    assert_eq!(fs::read_to_string(&native).unwrap(), both);
+}
+
+#[test]
+fn disabled_toolchain_neither_writes_nor_requires_the_compiler_pin() {
+    let workspace = Workspace::new();
+    let disable =
+        |config: &mut toml::Value| config["modules"]["toolchain"]["enabled"] = false.into();
+    workspace.sync();
+    let path = workspace.0.join("mise.toml");
+    let managed = format!(
+        "# Authored tools\n{}\n# Keep this version\njust = \"1.0.0\" # keep\n",
+        fs::read_to_string(&path).unwrap()
+    );
+    fs::write(&path, &managed).unwrap();
+    workspace.sync();
+    assert_eq!(fs::read_to_string(&path).unwrap(), managed);
+    workspace.change(disable);
+    let check = workspace.run(&["sync", "--check"]);
+    fails(&check, "drift");
+    assert!(String::from_utf8_lossy(&check.stdout).contains("relinquishment: toolchain mise.toml"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), managed);
+    workspace.sync();
+    let expected: String = managed
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("# Managed by Acme."))
+        .collect();
+    assert_ne!(expected, managed);
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    succeeds(&workspace.run(&["sync", "--check"]));
+    assert!(
+        workspace.record()["settings"]
+            .as_array()
+            .is_none_or(|settings| settings.iter().all(|claim| claim["setting"] != "gh-aw"))
+    );
+    fs::remove_file(workspace.0.join("mise.toml")).unwrap();
+    workspace.sync();
+    succeeds(&workspace.run(&["sync", "--check"]));
+    assert!(!workspace.0.join("mise.toml").exists());
 }

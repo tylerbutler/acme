@@ -13,15 +13,18 @@ from .executor import (
     Comment, Context, Incomplete, Issue, MutationRecord, OperationRecord, Page, Review,
     RunIdentity, Spec, digest,
 )
-from .inventory import Inventory, REPOSITORY, RUN_LIMITS, SETTINGS, pull_revision
-from .reasoning import evidence_sources
+from .inventory import (
+    JOURNAL, Inventory, REPOSITORY, RUN_LIMITS, SETTINGS, keep_listed_pull, pull_text,
+)
+from .reasoning import contradicts_operation, evidence_sources
 
 
-WORKFLOW = ".github/workflows/issue-management.yml"
+WORKFLOW = ".github/workflows/issue-management.lock.yml"
+# Acme 0.17 and earlier used this file. Its signed records stay valid history.
+PREVIOUS_WORKFLOW = ".github/workflows/issue-management.yml"
 ROOT = f"repos/{REPOSITORY}"
 URL = f"https://github.com/{REPOSITORY}/"
 REPORT = SETTINGS["report_issue"]
-JOURNAL = "<!-- acme-issue-record:v1:"
 
 
 def issue(item):
@@ -29,7 +32,6 @@ def issue(item):
         item["number"], item["updated_at"], item["title"], item["body"] or "",
         frozenset(label["name"] for label in item["labels"]), item["state"],
         tuple(user["login"] for user in item["assignees"]), "pull_request" in item,
-        comment_count=item.get("comments") if type(item.get("comments")) is int else None,
     )
 
 
@@ -67,11 +69,14 @@ class Backend:
             raise Incomplete("Report destination must be an open tracking issue")
         self.authorized = True
 
-    def valid_run(self, observed, run):
+    def valid_run(self, observed, run, previous=False):
+        current = run.workflow_id == self.run.workflow_id
         return (
             str(observed["id"]) == run.run_id
-            and str(observed["workflow_id"]) == run.workflow_id == self.run.workflow_id
-            and observed["path"] == run.workflow_path == WORKFLOW
+            and str(observed["workflow_id"]) == run.workflow_id
+            and observed["path"] == run.workflow_path
+            and (current and run.workflow_path == WORKFLOW
+                 or previous and not current and run.workflow_path == PREVIOUS_WORKFLOW)
             and observed["head_sha"] == run.trusted_revision
             and observed["head_branch"] == self.identity["branch"]
             and observed["event"] == run.event and run.event in ("schedule", "workflow_dispatch")
@@ -80,7 +85,7 @@ class Backend:
 
     def verify_run(self, run):
         observed = self.get(f"/actions/runs/{int(run.run_id)}")
-        return run if self.valid_run(observed, run) else None
+        return run if self.valid_run(observed, run, previous=True) else None
 
     def read_context(self):
         repo = self.get("")
@@ -92,7 +97,7 @@ class Backend:
         return Context(REPOSITORY, branch, revision, datetime.now(timezone.utc).isoformat(), self.run)
 
     def repository_lock(self):
-        # Actions holds the workflow concurrency group across both jobs.
+        # Actions holds the workflow concurrency group across all jobs.
         return nullcontext(self.authorized)
 
     def set_deadline(self, deadline):
@@ -111,16 +116,10 @@ class Backend:
         self.sources = evidence_sources(inventory)
         self.ops = {op["decision_id"]: op for op in assessment["proposal"]["operations"]}
         self.rows = {item["number"]: item for item in assessment["issues"]}
-        self.coverage = {(row["path"], row["revision"]): row for row in assessment["coverage"]}
         self.issues = {item["number"]: item for item in inventory["issues"]}
         self.specs = {item["path"]: item for item in inventory["specs"]}
-        self.proposals = {}
-        for proposal in inventory["proposals"]:
-            for item in proposal["specs"]:
-                self.proposals[item["url"]] = proposal["pull"]
-                self.specs.setdefault(item["path"], item)
+        self.linked = {item["pull"]["number"] for item in inventory["linked_pulls"]}
         self.reader = Inventory(self.api, RUN_LIMITS)
-        self.origins = {}
         if self.api.write:
             self.key = os.environ["ACME_ISSUE_JOURNAL_KEY"].encode()
             if len(self.key) < 32:
@@ -159,30 +158,18 @@ class Backend:
             target = self.read_issue(int(number))
             return target.revision, digest(target.body)
         if match := re.fullmatch(r"pull/([1-9]\d*)", path):
-            pull, files = self.reader.pull_files(int(match[1]))
-            return pull["updated_at"], digest(json.dumps({"pull": pull, "files": files}, sort_keys=True))
+            number = int(match[1])
+            if number in self.linked:
+                item = self.reader.pull_files(number)
+            else:
+                item = {"pull": keep_listed_pull(self.get(f"/issues/{number}"))}
+            return item["pull"]["updated_at"], digest(pull_text(item))
         if match := re.fullmatch(r"blob/([a-f0-9]{40})/(AGENTS\.md|docs/specs/[A-Za-z0-9_.-]+\.md)", path):
-            if url in self.proposals:
-                original = self.proposals[url]
-                current = self.get(f"/pulls/{original['number']}")
-                if current["state"] != "open" or pull_revision(current) != pull_revision(original):
-                    raise Incomplete("Proposed spec revision changed")
-            elif match[1] != self.identity["revision"]:
+            if match[1] != self.identity["revision"]:
                 raise Incomplete("Untrusted content revision")
             item = self.reader.content(match[2], match[1])
             return item["revision"], digest(item["text"])
         raise Incomplete("Unsupported source URL")
-
-    def spec_origin(self, path, revision):
-        # Check the first commit at this path before creating a new identity.
-        history = list(self.reader.paginate(f"{ROOT}/commits?sha={revision}&path={quote(path)}"))
-        if not history or not re.fullmatch("[a-f0-9]{40}", history[-1]["sha"]):
-            raise Incomplete(f"{path}: missing spec history; check for a rename")
-        first = self.reader.read(f"{ROOT}/commits/{history[-1]['sha']}")
-        entry = next((item for item in first["files"] if item["filename"] == path), None)
-        if first["sha"] != history[-1]["sha"] or not entry or entry["status"] not in ("added", "renamed"):
-            raise Incomplete(f"{path}: cannot verify the original spec path")
-        return entry["previous_filename"] if entry["status"] == "renamed" else None
 
     def read_spec(self, path):
         item = self.specs[path]
@@ -190,63 +177,38 @@ class Backend:
             raise Incomplete("Spec evidence changed")
         if re.search(r"(?im)^#+\s+implementation handoff\b|<!-- acme-spec-implementation:", item["text"]):
             raise Incomplete(f"{path}: lifecycle 0022 coordination unavailable; reconcile the handoff")
-        row = self.coverage[path, item["revision"]]
-        proposed = item["url"] in self.proposals
-        if row["next_action"] == "create" and path not in self.origins:
-            self.origins[path] = self.spec_origin(path, item["revision"])
-        return Spec(path, item["revision"], item["text"], status=row["acceptance"],
-                    renamed_from=self.origins.get(path),
-                    proposed_url=item["url"] if proposed else None,
-                    proposed_revision=item["revision"] if proposed else None)
+        return Spec(path, item["revision"], item["text"])
 
     def read_decision(self, decision_id):
         op = self.ops[decision_id]
-        candidates = []
-        if "issue" in op:
-            number = op["issue"]
-            item = self.issues[number]
-            body = item["body"] or ""
-            row = self.rows[number]
-            if ("<!-- acme-spec-implementation:" in body or "Task type: spec-authoring" in body
-                    or any("acme-spec-implementation:" in c["body"] for c in item["comments_evidence"])):
-                raise Incomplete(f"#{number}: lifecycle 0022 coordination unavailable")
-            if op["kind"] == "labels":
-                labels = set(op["add"] + op["remove"])
-                discussion = [body] + [
-                    c["body"] for c in item["comments_evidence"]
-                    if c.get("user", {}).get("type") != "Bot"
-                ]
-                if any(re.search(r"(?i)\b(?:label|role|categor(?:y|ize)|classif(?:y|ication)|needs-spec)\b", text)
-                       for text in discussion):
-                    raise Incomplete(f"#{number}: review explicit classification discussion")
-                for event in self.reader.paginate(f"{ROOT}/issues/{number}/events"):
-                    if (event["event"] in ("labeled", "unlabeled") and event["label"]["name"] in labels
-                            and (event.get("actor") or {}).get("type") != "Bot"):
-                        raise Incomplete(f"#{number}: preserve human label decisions")
-                if row["human_decision"] != "none":
-                    raise Incomplete(f"#{number}: explicit human decision requires review")
-                if "needs-spec" in op["remove"] and row["specification"] == "covered" and not any(
-                    e["kind"] == "fact" and e["url"].startswith(f"{URL}blob/{self.identity['revision']}/docs/specs/")
-                    for e in row["evidence"]
-                ):
-                    raise Incomplete(f"#{number}: missing default-branch specification evidence")
-            if op["kind"] == "reference" and op["incorrect_reference"] and op["incorrect_reference"] not in body:
-                raise Incomplete("Incorrect reference was not in the issue")
-        else:
-            path = op["spec_path"]
-            row = self.coverage[path, self.specs[path]["revision"]]
-            for number, item in self.issues.items():
-                texts = [item["body"] or ""] + [c["body"] for c in item["comments_evidence"]]
-                if number != REPORT and any(path in text for text in texts):
-                    if any("acme-spec-implementation:" in text for text in texts):
-                        raise Incomplete("Lifecycle mapping requires reconciliation")
-                    if "tracking" in {label["name"] for label in item["labels"]}:
-                        candidates.append(number)
+        number = op["issue"]
+        item = self.issues[number]
+        body = item["body"] or ""
+        row = self.rows[number]
+        if ("<!-- acme-spec-implementation:" in body or "Task type: spec-authoring" in body
+                or any("acme-spec-implementation:" in c["body"] for c in item["comments_evidence"])):
+            raise Incomplete(f"#{number}: lifecycle 0022 coordination unavailable")
+        if op["kind"] == "labels":
+            labels = set(op["add"] + op["remove"])
+            discussion = [body] + [
+                c["body"] for c in item["comments_evidence"] if c["user"]["type"] != "Bot"
+            ]
+            if any(re.search(r"(?i)\b(?:label|role|categor(?:y|ize)|classif(?:y|ication)|needs-spec)\b", text)
+                   for text in discussion):
+                raise Incomplete(f"#{number}: review explicit classification discussion")
+            for event in self.reader.paginate(f"{ROOT}/issues/{number}/events"):
+                if (event["event"] in ("labeled", "unlabeled") and event["label"]["name"] in labels
+                        and (event.get("actor") or {}).get("type") != "Bot"):
+                    raise Incomplete(f"#{number}: preserve human label decisions")
+            if row["human_decision"] != "none":
+                raise Incomplete(f"#{number}: explicit human decision requires review")
+        if op["kind"] == "reference" and op["incorrect_reference"] and op["incorrect_reference"] not in body:
+            raise Incomplete("Incorrect reference was not in the issue")
         facts = tuple(e["url"] for e in row["evidence"] if e["kind"] == "fact")
-        # The executor compares each source, discussion and candidate snapshot before any write.
+        # The executor compares each source and discussion snapshot before any write.
         return Review(decision_id, self.identity["revision"], digest(op), bool(facts),
-                      not row["counterevidence"], row.get("human_decision") == "conflicting",
-                      tuple(candidates), facts)
+                      not contradicts_operation(row["counterevidence"], op),
+                      row["human_decision"] == "conflicting", facts)
 
     def signature(self, data):
         binding = (self.identity["repository_id"], REPOSITORY, REPORT, data)
@@ -272,7 +234,8 @@ class Backend:
         self.pending = comment
         return comment
 
-    def pending_coverage(self):
+    def pending_creations(self):
+        """Find tracker creations from earlier versions that have no confirmed result."""
         for record in self.records.values():
             if isinstance(record, OperationRecord) and record.state in ("pending", "links pending"):
                 yield (f"{record.key}: {record.state}; reconcile receipt #{record.receipt_id} "
@@ -287,8 +250,8 @@ class Backend:
             self.pending = None
         return self.records.get(key)
 
-    retain_operation = retain_mutation = retain
-    read_operation = read_mutation = read_record
+    retain_mutation = retain
+    read_mutation = read_record
 
     def add_labels(self, number, labels):
         self.api(f"{ROOT}/issues/{number}/labels", "POST", {"labels": list(labels)})
@@ -299,8 +262,3 @@ class Backend:
     def add_comment(self, number, body):
         item = self.api(f"{ROOT}/issues/{number}/comments", "POST", {"body": body})
         return Comment(item["id"], item["body"])
-
-    def create_tracker(self, title, body):
-        return issue(self.api(f"{ROOT}/issues", "POST", {
-            "title": title, "body": body, "labels": ["tracking", "blocked"],
-        }))

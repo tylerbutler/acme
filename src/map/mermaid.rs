@@ -87,7 +87,7 @@ impl Diagram {
 
     // A required capability does not imply a workflow trigger.
     fn handoffs(&mut self, rows: &BTreeMap<&str, &Row>) {
-        if ["issue_forms", "intake", "build_cloud"]
+        if ["issue_forms", "intake", "build_cloud", "spec_issues"]
             .iter()
             .any(|key| rows.contains_key(key))
         {
@@ -107,6 +107,11 @@ impl Diagram {
         }
         if let Some(row) = rows.get("issue_management") {
             self.single("issue_management", row);
+        }
+        if let Some(row) = rows.get("spec_issues") {
+            self.node("spec_pr", &row.input, "artifact");
+            self.link("spec_pr", "spec_issues", None);
+            self.link("spec_issues", "issue", None);
         }
         if let Some(build) = rows.get("build_cloud") {
             self.link("issue", "build_cloud", Some(&build.input));

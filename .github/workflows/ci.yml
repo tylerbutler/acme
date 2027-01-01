@@ -29,8 +29,10 @@ jobs:
         with:
           toolchain: "1.88"
           components: rustfmt,clippy,llvm-tools-preview
+      - name: Set up project tools
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # ratchet:jdx/mise-action@v5
       - name: Installed release compatibility
-        run: python3 .github/acme/prepare-release.py --config 'factory/factory.toml'
+        run: acme prepare-release --check --config 'factory/factory.toml'
       - name: Release snapshot freshness
         run: python3 .github/acme/release.py check-snapshot
       - name: Check formatting
@@ -39,6 +41,8 @@ jobs:
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: Rust tests
         run: cargo test --locked --all-features
+      - name: Compiled workflow tests
+        run: mise exec -- cargo test --locked --test compiled_compiler -- --ignored
       - name: Factory schema freshness
         run: cargo run --quiet --locked --bin generate-schema -- --check
       - name: Commit-config consistency

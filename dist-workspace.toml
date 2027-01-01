@@ -7,6 +7,10 @@ cargo-dist-version = "0.34.0"
 ci = "github"
 # Managed by Acme. The cargo-dist integration requires dispatch-releases.
 dispatch-releases = true
+# Managed by Acme. The cargo-dist integration requires build-local-artifacts.
+build-local-artifacts = false
+# Managed by Acme. The cargo-dist integration requires local-artifacts-jobs.
+local-artifacts-jobs = ["./acme-release-build"]
 github-release = "host"
 dist = true
 targets = [

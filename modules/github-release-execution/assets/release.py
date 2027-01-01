@@ -11,6 +11,7 @@ import lzma
 import os
 import re
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -29,7 +30,9 @@ INTEGRATION_JOBS = ("release", "acme-release", "acme-release-check", "acme-relea
                     "acme-release-status")
 CUSTOM_JOB_SETTINGS = ("plan-jobs", "global-artifacts-jobs", "host-jobs", "publish-jobs",
                        "post-announce-jobs")
-MACOS_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
+# These are the Rust defaults, which native cargo-dist builds also use.
+MACOS_MINIMUM = {"aarch64-apple-darwin": (11, 0), "x86_64-apple-darwin": (10, 12)}
+MACOS_TARGETS = tuple(MACOS_MINIMUM)
 TARGETS = (
     "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
     "x86_64-apple-darwin", "aarch64-apple-darwin", "x86_64-pc-windows-msvc",
@@ -1246,9 +1249,8 @@ def plan_artifact(plan, target):
     return artifact
 
 
-def build_matrix(plan, mode):
+def build_matrix(plan):
     """Split the cargo-dist build matrix into native jobs and macOS zigbuild targets."""
-    require(mode in ("release", "check"), "mode must be release or check")
     include = plan.get("ci", {}).get("github", {}).get("artifacts_matrix", {}).get("include", [])
     require(isinstance(include, list), "plan artifacts_matrix.include must be a list")
     native, macos = [], []
@@ -1260,12 +1262,35 @@ def build_matrix(plan, mode):
             require(len(targets) == 1, "a macOS build entry must hold exactly one target")
             plan_artifact(plan, targets[0])
             macos.append(targets[0])
-        elif mode == "release":
+        else:
             native.append(entry)
     tag = plan.get("announcement_tag")
-    require(mode == "check" or isinstance(tag, str) and re.fullmatch(r"[A-Za-z0-9_./-]+", tag),
-            "release plan must name a safe announcement tag")
-    return {"native": {"include": native}, "macos": sorted(macos), "tag": tag or ""}
+    require(isinstance(tag, str) and re.fullmatch(r"[A-Za-z0-9_./-]+", tag),
+            "plan must name a safe announcement tag")
+    return {"native": {"include": native}, "macos": sorted(macos), "tag": tag}
+
+
+def minimum_macos(data):
+    """Return the oldest macOS version that a 64-bit Mach-O executable supports."""
+    versions = []
+    try:
+        count, offset = struct.unpack_from("<I", data, 16)[0], 32
+        for _ in range(count):
+            kind, size = struct.unpack_from("<2I", data, offset)
+            require(size >= 8 and offset + size <= len(data), "invalid Mach-O load commands")
+            if kind == 0x32:  # LC_BUILD_VERSION. Platform 1 is macOS.
+                require(size >= 16, "invalid Mach-O load commands")
+                platform, version = struct.unpack_from("<2I", data, offset + 8)
+                if platform == 1:
+                    versions.append(version)
+            elif kind == 0x24:  # LC_VERSION_MIN_MACOSX.
+                require(size >= 12, "invalid Mach-O load commands")
+                versions.append(struct.unpack_from("<I", data, offset + 8)[0])
+            offset += size
+    except struct.error as error:
+        raise ReleaseError("invalid Mach-O load commands") from error
+    require(versions, "the executable has no minimum macOS version")
+    return max(versions) >> 16, max(versions) >> 8 & 0xFF
 
 
 def package_zigbuild(plan, target, binaries, output, root="."):
@@ -1290,6 +1315,9 @@ def package_zigbuild(plan, target, binaries, output, root="."):
                 data = regular(binaries, asset.get("path")).read_bytes()
                 # Mach-O 64-bit executables start with the little-endian magic 0xfeedfacf.
                 require(data[:4] == b"\xcf\xfa\xed\xfe", f"{entry} is not a 64-bit Mach-O executable")
+                actual, allowed = minimum_macos(data), MACOS_MINIMUM[target]
+                require(actual <= allowed, f"{entry} needs macOS {actual[0]}.{actual[1]}, but {target} "
+                                           f"allows {allowed[0]}.{allowed[1]} at most")
                 mode, executables = 0o755, executables + 1
             else:
                 data, mode = regular(root, asset.get("path")).read_bytes(), 0o644
@@ -1318,7 +1346,6 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     matrix = commands.add_parser("build-matrix")
     matrix.add_argument("--plan", required=True)
-    matrix.add_argument("--mode", required=True, choices=("release", "check"))
     package = commands.add_parser("package-zigbuild")
     for option in ("--plan", "--target", "--binaries", "--output"):
         package.add_argument(option, required=True)
@@ -1345,7 +1372,7 @@ def main(argv=None):
                 path.write_bytes(json_bytes(value))
 
         if args.command == "build-matrix":
-            split = build_matrix(json.loads(Path(args.plan).read_text()), args.mode)
+            split = build_matrix(json.loads(Path(args.plan).read_text()))
             for key, value in split.items():
                 print(f"{key}={value if isinstance(value, str) else json.dumps(value)}")
             return 0

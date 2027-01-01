@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts/check-build-approval.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "modules/build-cloud/assets/check-build-approval.py"
 SPEC = importlib.util.spec_from_file_location("build_approval", SCRIPT)
 approval = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(approval)
@@ -22,6 +22,38 @@ BODY = (
     "- [Contract](https://github.com/owner/acme/blob/main/"
     "docs/specs/0010-coordinator.md).\n"
 )
+def closing_pulls(*nodes, next_cursor=None):
+    return {
+        "data": {
+            "repository": {
+                "issue": {
+                    "closedByPullRequestsReferences": {
+                        "nodes": list(nodes),
+                        "pageInfo": {
+                            "hasNextPage": next_cursor is not None,
+                            "endCursor": next_cursor,
+                        },
+                    }
+                }
+            }
+        }
+    }
+
+
+def linked_pull(number, state):
+    return {
+        "number": number,
+        "state": state,
+        "repository": {"nameWithOwner": REPOSITORY},
+    }
+
+
+def blocked_issue(number, state):
+    return {
+        "number": number,
+        "state": state,
+        "repository": {"full_name": REPOSITORY},
+    }
 
 
 class ApprovalTests(unittest.TestCase):
@@ -32,6 +64,8 @@ class ApprovalTests(unittest.TestCase):
                 "state": "open",
                 "body": BODY,
                 "labels": [{"name": "task"}],
+                "assignees": [],
+                "issue_dependencies_summary": {"total_blocked_by": 0},
             },
             "repos/owner/acme/contents/docs/specs/0010-coordinator.md?ref=main": {
                 "type": "file",
@@ -48,12 +82,32 @@ class ApprovalTests(unittest.TestCase):
                 {"filename": SPEC_PATH, "status": "added"}
             ],
         }
+        self.graphql_responses = [closing_pulls()]
+        self.api_calls = []
 
     def api(self, endpoint):
-        result = self.responses[endpoint]
+        self.api_calls.append(endpoint)
+        if endpoint.startswith("graphql:"):
+            result = (
+                self.graphql_responses.pop(0)
+                if self.graphql_responses
+                else closing_pulls()
+            )
+        elif endpoint in self.responses:
+            result = self.responses[endpoint]
+        elif "dependencies/blocked_by?" in endpoint:
+            result = self.responses.get("blocked_by", [])
+        else:
+            raise KeyError(endpoint)
         if isinstance(result, Exception):
             raise result
         return copy.deepcopy(result)
+
+    def set_blockers(self, blockers, total):
+        self.responses["blocked_by"] = blockers
+        self.responses["repos/owner/acme/issues/42"]["issue_dependencies_summary"] = {
+            "total_blocked_by": total
+        }
 
     def check(self):
         return approval.check_approval(REPOSITORY, 42, "main", self.api)
@@ -64,6 +118,156 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(result["specs"], [SPEC_PATH])
         self.assertEqual(result["spec_pull_requests"], [44])
 
+    def test_rejects_blocked_label_and_assigned_issue(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        issue["labels"] = [{"name": "Blocked"}]
+        with self.assertRaisesRegex(ValueError, "label blocked"):
+            self.check()
+
+        issue["labels"] = [{"name": "task"}]
+        issue["assignees"] = [{"login": "builder"}]
+        with self.assertRaisesRegex(ValueError, "assigned to @builder"):
+            self.check()
+
+    def test_rejects_open_blocked_by_issue_and_accepts_closed_blocker(self):
+        self.set_blockers([blocked_issue(17, "open")], 1)
+        with self.assertRaisesRegex(ValueError, "blocked by open issue owner/acme#17"):
+            self.check()
+
+        self.set_blockers([blocked_issue(17, "closed")], 1)
+        self.assertEqual(self.check()["task_type"], "implementation")
+
+    def test_rejects_open_linked_pull_request_but_accepts_closed_ones(self):
+        self.graphql_responses = [closing_pulls(linked_pull(48, "OPEN"))]
+        with self.assertRaisesRegex(ValueError, "owner/acme#48 closes this issue"):
+            self.check()
+
+        self.graphql_responses = [
+            closing_pulls(linked_pull(48, "CLOSED"), linked_pull(49, "MERGED"))
+        ]
+        self.assertEqual(self.check()["task_type"], "implementation")
+
+    def test_reads_manual_and_keyword_pull_request_links(self):
+        self.check()
+        query = next(call for call in self.api_calls if call.startswith("graphql:"))
+        self.assertIn("closedByPullRequestsReferences(", query)
+        # These arguments, when true, omit one type of link.
+        self.assertNotIn("userLinkedOnly", query)
+        self.assertNotIn("excludeUserLinked", query)
+
+    def test_rejects_blockers_that_github_does_not_list(self):
+        for listed, total in (
+            ([], 1),
+            ([blocked_issue(17, "closed")], 2),
+            ([blocked_issue(17, "closed")], 0),
+        ):
+            with self.subTest(listed=len(listed), total=total):
+                self.set_blockers(listed, total)
+                with self.assertRaisesRegex(ValueError, "blocked-by"):
+                    self.check()
+
+    def test_names_a_visible_open_blocker_when_another_is_hidden(self):
+        self.set_blockers([blocked_issue(17, "open")], 2)
+        with self.assertRaisesRegex(ValueError, "blocked by open issue owner/acme#17"):
+            self.check()
+
+    def test_rejects_missing_or_malformed_dependency_summary(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        for summary in (
+            None,
+            [],
+            {},
+            {"total_blocked_by": None},
+            {"total_blocked_by": "0"},
+            {"total_blocked_by": False},
+            {"total_blocked_by": -1},
+        ):
+            with self.subTest(summary=summary):
+                issue["issue_dependencies_summary"] = summary
+                with self.assertRaisesRegex(ValueError, "blocked-by"):
+                    self.check()
+        issue.pop("issue_dependencies_summary")
+        with self.assertRaisesRegex(ValueError, "blocked-by"):
+            self.check()
+
+    def test_closed_blockers_and_unlinked_pull_requests_do_not_fail(self):
+        self.set_blockers([blocked_issue(17, "closed")], 1)
+        self.assertEqual(self.check()["task_type"], "implementation")
+        self.assertIn("unlinked pull requests", approval.CHECK_LIMITATIONS)
+
+    def test_rejects_missing_or_malformed_work_evidence(self):
+        issue = self.responses["repos/owner/acme/issues/42"]
+        issue.pop("assignees")
+        with self.assertRaisesRegex(ValueError, "assignee metadata"):
+            self.check()
+        issue["assignees"] = None
+        with self.assertRaisesRegex(ValueError, "assignee metadata"):
+            self.check()
+        issue["assignees"] = [{"login": ""}]
+        with self.assertRaisesRegex(ValueError, "assignee metadata"):
+            self.check()
+        issue["assignees"] = []
+
+        for blockers in (
+            None,
+            {"number": 17, "state": "open"},
+            [blocked_issue(17, "open") | {"state": None}],
+            [blocked_issue(17, "unknown")],
+            [{"number": 17, "state": "open"}],
+        ):
+            with self.subTest(blockers=blockers):
+                self.responses["blocked_by"] = blockers
+                with self.assertRaisesRegex(ValueError, "blocked-by"):
+                    self.check()
+        self.responses["blocked_by"] = []
+
+        self.graphql_responses = [
+            {"errors": [{"message": "denied"}], "data": closing_pulls()["data"]}
+        ]
+        with self.assertRaisesRegex(ValueError, "linked pull request"):
+            self.check()
+        self.graphql_responses = [{"data": {}}]
+        with self.assertRaisesRegex(ValueError, "linked pull request"):
+            self.check()
+        for node in (
+            None,
+            {},
+            linked_pull(0, "OPEN"),
+            linked_pull(48, "UNKNOWN"),
+            linked_pull(48, "OPEN") | {"repository": None},
+        ):
+            with self.subTest(node=node):
+                self.graphql_responses = [closing_pulls(node)]
+                with self.assertRaisesRegex(ValueError, "linked pull request"):
+                    self.check()
+        self.graphql_responses = [closing_pulls(next_cursor="same")] * 2
+        with self.assertRaisesRegex(ValueError, "linked pull request"):
+            self.check()
+
+    def test_paginates_blocked_by_issues_and_closing_references(self):
+        self.responses["repos/owner/acme/issues/42/dependencies/blocked_by?per_page=100&page=1"] = [
+            blocked_issue(number, "closed") for number in range(1, 101)
+        ]
+        self.responses["repos/owner/acme/issues/42/dependencies/blocked_by?per_page=100&page=2"] = [
+            blocked_issue(101, "closed")
+        ]
+        self.responses["repos/owner/acme/issues/42"]["issue_dependencies_summary"] = {
+            "total_blocked_by": 101
+        }
+        self.graphql_responses = [
+            closing_pulls(linked_pull(48, "CLOSED"), next_cursor="next-page"),
+            closing_pulls(linked_pull(49, "OPEN")),
+        ]
+        with self.assertRaisesRegex(ValueError, "owner/acme#49 closes this issue"):
+            self.check()
+        self.assertIn(
+            "repos/owner/acme/issues/42/dependencies/blocked_by?per_page=100&page=2",
+            self.api_calls,
+        )
+        self.assertEqual(
+            sum(endpoint.startswith("graphql:") for endpoint in self.api_calls), 2
+        )
+
     def test_accepts_spec_free_task_without_needs_spec(self):
         self.responses = {
             "repos/owner/acme/issues/42": {
@@ -71,6 +275,8 @@ class ApprovalTests(unittest.TestCase):
                 "state": "open",
                 "body": "## Goal\nFix parser crash.\n## Acceptance scenarios\nAdd regression test.\n## Non-goals\nNo schema changes.\n",
                 "labels": [{"name": "bug"}, {"name": "task"}],
+                "assignees": [],
+                "issue_dependencies_summary": {"total_blocked_by": 0},
             }
         }
         result = self.check()
@@ -129,6 +335,8 @@ class ApprovalTests(unittest.TestCase):
                     "docs/specs/not-written.md"
                 ),
                 "labels": [{"name": "task"}, {"name": "needs-spec"}],
+                "assignees": [],
+                "issue_dependencies_summary": {"total_blocked_by": 0},
             }
         }
         result = self.check()
@@ -140,6 +348,24 @@ class ApprovalTests(unittest.TestCase):
             "Task type: spec-authoring"
         )
         self.assertEqual(self.check()["scope"], "documentation-only")
+
+    def test_authoring_still_rejects_blocked_or_assigned_issue(self):
+        self.responses["repos/owner/acme/issues/42"].update(
+            body="Task type: spec-authoring", labels=[{"name": "task"}]
+        )
+        self.responses["repos/owner/acme/issues/42"]["assignees"] = [
+            {"login": "builder"}
+        ]
+        with self.assertRaisesRegex(ValueError, "assigned to @builder"):
+            self.check()
+
+        self.responses["repos/owner/acme/issues/42"]["assignees"] = []
+        self.responses["repos/owner/acme/issues/42"]["labels"] = [
+            {"name": "task"},
+            {"name": "blocked"},
+        ]
+        with self.assertRaisesRegex(ValueError, "label blocked"):
+            self.check()
 
     def test_authoring_requires_valid_task_role_metadata(self):
         issue = self.responses["repos/owner/acme/issues/42"]
@@ -425,7 +651,16 @@ class ApprovalTests(unittest.TestCase):
             values = dict(line.split("=", 1) for line in output.read_text().splitlines())
             self.assertEqual(values["approved"], "true")
             self.assertEqual(json.loads(values["evidence"])["spec_pull_requests"], [44])
-            self.assertIn("#44", summary.read_text())
+            text = summary.read_text()
+            self.assertIn("#44", text)
+            self.assertIn("no blocked label, assignee", text)
+            for limitation in (
+                "spec coverage",
+                "manual evidence",
+                "unlinked pull requests",
+                "blockers named only in text",
+            ):
+                self.assertIn(limitation, text)
 
     def test_cli_fails_without_emitting_approval_on_api_error(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -468,6 +703,8 @@ class ApprovalTests(unittest.TestCase):
             self.assertEqual(result, 0)
             self.assertIn(SPEC_PATH, stdout.getvalue())
             self.assertIn("#44", stdout.getvalue())
+            self.assertIn("unlinked pull requests", stdout.getvalue())
+            self.assertIn("blockers named only in text", stdout.getvalue())
             self.assertFalse(output.exists())
             self.assertFalse(summary.exists())
 
@@ -478,6 +715,8 @@ class ApprovalTests(unittest.TestCase):
                 "state": "open",
                 "body": "## Goal\nFix bug.\n",
                 "labels": [{"name": "bug"}, {"name": "task"}],
+                "assignees": [],
+                "issue_dependencies_summary": {"total_blocked_by": 0},
             }
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -554,6 +793,29 @@ class ApprovalTests(unittest.TestCase):
             self.check()
         self.assertIn("https://github.com/owner/acme/blob/", str(error.exception))
         self.assertIn("bare path", str(error.exception).lower())
+
+    @patch.object(subprocess, "run")
+    def test_graphql_api_posts_the_query(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            args=["gh"], returncode=0, stdout='{"data": {}}', stderr=""
+        )
+        self.assertEqual(
+            approval.github_api("graphql:query { repository { name } }"),
+            {"data": {}},
+        )
+        run.assert_called_once_with(
+            [
+                "gh",
+                "api",
+                "graphql",
+                "-f",
+                "query=query { repository { name } }",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
 
     @patch.object(subprocess, "run")
     def test_api_errors_are_reported_without_subprocess_stderr(self, run):

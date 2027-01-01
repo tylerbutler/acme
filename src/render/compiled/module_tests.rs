@@ -19,9 +19,8 @@ const LOCK_BYTES: &[u8] =
 fn third_settings(config: &FactoryConfig) -> Option<AgentSettings<'_>> {
     // Reuse retained typed settings without adding fields to the config schema.
     config.modules.intake.as_ref().map(|intake| AgentSettings {
-        engine: &intake.engine,
         extra_secrets: vec![("audit", "THIRD_AUDIT")],
-        extra_models: Vec::new(),
+        ..AgentSettings::from_engine(&intake.engine)
     })
 }
 
@@ -74,6 +73,7 @@ fn third() -> AgentModuleDefinition {
             assert_eq!(template, b"third workflow template");
             Ok(format!("third workflow for {}\n", config.repository).into_bytes())
         },
+        render_helper: crate::agent_catalog::unchanged_helper,
     }
 }
 

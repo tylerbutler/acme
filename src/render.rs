@@ -1,8 +1,8 @@
 use crate::agent_catalog::{AgentModuleDefinition, agent_modules};
 use crate::config::{
     BypassActorConfig, CiImplementation, CiManagement, CiProjectCheck, CiReusableWorkflowCall,
-    GleamCiConfig, ReleaseImplementation, ReleaseIntentModuleConfig, RequiredStatusCheckConfig,
-    RulesetTargetRef, RustCoordinatedReleaseConfig,
+    GleamCiConfig, IssueManagementConfig, ReleaseImplementation, ReleaseIntentModuleConfig,
+    RequiredStatusCheckConfig, RulesetTargetRef, RustCoordinatedReleaseConfig,
 };
 use crate::presets::{LibraryInputs, Preset};
 use crate::{BuiltinModule, ConfigBinding, FactoryConfig, ModuleManifest, builtin_modules};
@@ -264,9 +264,12 @@ pub enum TemplateInputs {
     IssueFormPolicy {
         blank_issues_enabled: bool,
     },
+    SpecIssues {
+        repository: String,
+    },
     IssueManagement {
         repository: String,
-        config: crate::config::IssueManagementConfig,
+        config: IssueManagementConfig,
     },
     Release {
         repository: String,
@@ -408,6 +411,8 @@ mod tool_dependency_tests {
                 .unwrap();
         config.version = env!("CARGO_PKG_VERSION").into();
         config.modules.release.disable();
+        config.modules.intake.disable();
+        config.modules.build_cloud.disable();
         let mut catalog = builtin_modules().to_vec();
         let ci = catalog
             .iter_mut()
@@ -502,13 +507,10 @@ mod tool_dependency_tests {
             .iter()
             .find(|output| output.path == ".github/workflows/acme-release-check.yml")
             .unwrap();
-        assert!(
-            std::str::from_utf8(&release_check.contents)
-                .unwrap()
-                .contains(
-                    "cargo +stable install cargo-dist --version 0.33.1-rc.2+reviewed --locked"
-                )
-        );
+        let text = std::str::from_utf8(&release_check.contents).unwrap();
+        assert!(text.contains("install_args: cargo-dist@0.33.1-rc.2+reviewed\n"));
+        assert!(text.contains("mise exec cargo-dist@0.33.1-rc.2+reviewed -- python3"));
+        assert!(!text.contains("cargo +stable install"));
         let check = bytes
             .outputs
             .iter()
@@ -629,6 +631,14 @@ mod tool_dependency_tests {
                 .unwrap()
         };
         let plan = settings(&zigbuild_versions);
+        let mise = std::str::from_utf8(&plan.after["mise.toml"]).unwrap();
+        assert!(mise.contains(
+            "# Managed by Acme. The cargo-dist integration requires cargo-zigbuild.\n\
+             cargo-zigbuild = \"0.25.1\"\n"
+        ));
+        assert!(mise.contains(
+            "# Managed by Acme. The cargo-dist integration requires zig.\nzig = \"0.17.1\"\n"
+        ));
         let dist: toml::Value =
             toml::from_str(std::str::from_utf8(&plan.after["dist-workspace.toml"]).unwrap())
                 .unwrap();
@@ -638,6 +648,8 @@ mod tool_dependency_tests {
             toml::Value::Array(vec![crate::release::ZIGBUILD_JOB.into()])
         );
         let unhooked = settings(&default_versions);
+        let mise = std::str::from_utf8(&unhooked.after["mise.toml"]).unwrap();
+        assert!(!mise.contains("zig"));
         let dist: toml::Value =
             toml::from_str(std::str::from_utf8(&unhooked.after["dist-workspace.toml"]).unwrap())
                 .unwrap();
@@ -715,11 +727,6 @@ fn plan_with_catalog(
         if !modules.contains_key(name) {
             return Err(RenderPlanError(format!("missing catalog module {name}")));
         }
-    }
-    if config.modules.issue_management_enabled() && !modules.contains_key("issue-management") {
-        return Err(RenderPlanError(
-            "missing catalog module issue-management".into(),
-        ));
     }
 
     let mut external_stages = external_stages(config, agents)?;
@@ -834,10 +841,10 @@ fn module_enabled(
             "enabled-issue-forms",
             config.modules.issue_forms_enabled(),
         ),
-        "issue-management" => (
-            ConfigBinding::ModuleSection("modules.issue_management"),
-            "enabled-issue-management",
-            config.modules.issue_management_enabled(),
+        "spec-issues" => (
+            ConfigBinding::ModuleSection("modules.spec_issues"),
+            "enabled-spec-issues",
+            config.modules.spec_issues.enabled(),
         ),
         "ruleset" => (
             ConfigBinding::HumanMerge,
@@ -881,7 +888,7 @@ fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanErro
     {
         module.validate().map_err(RenderPlanError)?;
     }
-    if config.modules.release.enabled() || config.modules.issue_management_enabled() {
+    if config.modules.release.enabled() || config.modules.issue_automation_enabled() {
         let valid_segment = |segment: &str| {
             !segment.is_empty()
                 && !matches!(segment, "." | "..")
@@ -1006,13 +1013,16 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         .then(|| modules.release.release_label())
         .flatten();
     match path {
-        ".github/workflows/issue-management.yml"
-        | ".github/acme/issue_management/settings.json" => TemplateInputs::IssueManagement {
+        ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
-            config: modules
+        },
+        ".github/workflows/issue-management.md" => TemplateInputs::IssueManagement {
+            repository: config.repository.clone(),
+            config: config
+                .modules
                 .issue_management
                 .as_ref()
-                .expect("selected module")
+                .expect("issue management module is enabled")
                 .clone(),
         },
         ".github/workflows/acme-release.yml"
@@ -1179,6 +1189,91 @@ pub(crate) fn validate_output_paths<'a>(
     Ok(())
 }
 
+struct InventoryValidationContext {
+    ci_management: CiManagement,
+    ci_implementation: CiImplementation,
+    release_dist_config: Option<crate::config::ReleaseDistConfig>,
+    release_implementation: Option<ReleaseImplementation>,
+}
+
+fn validate_inventory_entry(
+    path: &str,
+    owner: &str,
+    outputs: &[PlannedOutput],
+    selected_modules: &[ModuleManifest],
+    config: &FactoryConfig,
+    context: &InventoryValidationContext,
+) -> Result<(), RenderPlanError> {
+    if crate::trellis::selected(config, owner) {
+        return Ok(());
+    }
+    if owner == "ci" && context.ci_management == CiManagement::Existing {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "existing CI mode must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if owner == "ci"
+        && path == ".github/actions/setup-rust/action.yml"
+        && context.ci_implementation != CiImplementation::Rust
+    {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "non-Rust CI mode must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && context.release_implementation != Some(ReleaseImplementation::CargoDist)
+        && matches!(
+            path,
+            ".github/workflows/acme-release-check.yml"
+                | ".github/workflows/acme-release-status.yml"
+        )
+    {
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && path == ".github/workflows/acme-release-build.yml"
+        && !config.modules.release.zigbuild_selected()
+    {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "the cargo-dist macOS builder must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && path == ".github/workflows/acme-publish-homebrew.yml"
+        && config.modules.release.homebrew_app().is_none()
+    {
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && path == "dist-workspace.toml"
+        && context.release_dist_config != Some(crate::config::ReleaseDistConfig::Generated)
+    {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "existing release dist_config mode must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if selected_modules.iter().any(|module| module.name == owner)
+        && !outputs.iter().any(|output| output.path == path)
+    {
+        return Err(RenderPlanError(format!(
+            "missing output {path} for module {owner}"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_paths(
     outputs: &[PlannedOutput],
     selected_modules: &[ModuleManifest],
@@ -1197,6 +1292,12 @@ fn validate_paths(
         .issue_forms
         .active()
         .is_some_and(|forms| forms.blank_issues_enabled.is_some());
+    let context = InventoryValidationContext {
+        ci_management,
+        ci_implementation,
+        release_dist_config,
+        release_implementation,
+    };
     validate_output_paths(outputs.iter().map(|output| output.path))?;
     let inventory = m2_inventory()?;
     for output in outputs {
@@ -1216,73 +1317,7 @@ fn validate_paths(
             }
             continue;
         }
-        if crate::trellis::selected(config, &owner) {
-            continue;
-        }
-        if owner == "ci" && ci_management == CiManagement::Existing {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "existing CI mode must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if owner == "ci"
-            && path == ".github/actions/setup-rust/action.yml"
-            && ci_implementation != CiImplementation::Rust
-        {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "non-Rust CI mode must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if owner == "github-release-execution"
-            && release_implementation != Some(ReleaseImplementation::CargoDist)
-            && matches!(
-                path,
-                ".github/workflows/acme-release-check.yml"
-                    | ".github/workflows/acme-release-status.yml"
-            )
-        {
-            continue;
-        }
-        if owner == "github-release-execution"
-            && path == ".github/workflows/acme-release-build.yml"
-            && !config.modules.release.zigbuild_selected()
-        {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "the cargo-dist macOS builder must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if owner == "github-release-execution"
-            && path == ".github/workflows/acme-publish-homebrew.yml"
-            && config.modules.release.homebrew_app().is_none()
-        {
-            continue;
-        }
-        if owner == "github-release-execution"
-            && path == "dist-workspace.toml"
-            && release_dist_config != Some(crate::config::ReleaseDistConfig::Generated)
-        {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "existing release dist_config mode must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if selected_modules.iter().any(|module| module.name == owner)
-            && !outputs.iter().any(|output| output.path == path)
-        {
-            return Err(RenderPlanError(format!(
-                "missing output {path} for module {owner}"
-            )));
-        }
+        validate_inventory_entry(path, &owner, outputs, selected_modules, config, &context)?;
     }
     Ok(())
 }

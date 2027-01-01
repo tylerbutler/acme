@@ -313,7 +313,7 @@ pub fn effective_dist(config: &FactoryConfig, root: &Path) -> Result<DistIntegra
     effective_dist_with_settings(config, root, &BTreeMap::new())
 }
 
-pub(crate) fn effective_dist_with_settings(
+pub fn effective_dist_with_settings(
     config: &FactoryConfig,
     root: &Path,
     settings: &BTreeMap<String, Vec<u8>>,
@@ -455,15 +455,25 @@ pub fn preflight_with_settings(
             "{source}: Cargo.toml publish=false requires cargo-dist dist = true; keep crate publication disabled"
         )));
     }
+    finish_cargo_dist_preflight(&inputs, &root, &effective, library, homebrew_app)
+}
+
+fn finish_cargo_dist_preflight(
+    inputs: &Inputs,
+    root: &Path,
+    effective: &toml::Table,
+    library: bool,
+    homebrew_app: bool,
+) -> Result<(), SyncError> {
     if inputs.required("CHANGELOG.md")?.is_empty() {
         return Err(error("changelog must be nonempty"));
     }
     let custom_jobs = if library {
         Vec::new()
     } else {
-        custom_job_paths(&effective, homebrew_app)?
+        custom_job_paths(effective, homebrew_app)?
     };
-    overlapping_publishers(&root, &custom_jobs)?;
+    overlapping_publishers(root, &custom_jobs)?;
     Ok(())
 }
 

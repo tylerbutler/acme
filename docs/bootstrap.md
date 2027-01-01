@@ -39,11 +39,13 @@ access to Contents and Pull requests. Provide `RELEASE_APP_ID` and
 names, not the installation or permissions. Keep `release/next` reserved for
 this App.
 
-The factory pins Acme v0.14.0 and delegates
+The factory pins Acme v0.17.0 and delegates
 packaging and publication to project-owned `dist-workspace.toml` and
 cargo-dist-generated `.github/workflows/release.yml`. The approved ownership
 handoff removes only `dist-workspace.toml` from Acme's managed inventory;
 `factory/external-files.json` records cargo-dist inputs and generated output.
+The factory sets `macos_builder = "zigbuild"`, so Linux runners cross-build the macOS
+archives. A PR runs only those builds and publishes nothing.
 Selecting the `cargo_dist` release module enables Acme dispatch. It does not
 control direct manual cargo-dist releases. Publication targets GitHub only:
 `Cargo.toml` retains `publish = false`, and no crates.io or tap publisher is
@@ -246,7 +248,7 @@ tasks still require their own dispatch-time verification and authorization.
 
 Keep human code merge and separate owner consent for release publication,
 credential provisioning, live target operations and automation activation.
-Automatic dispatch remains paused. [Spec 0031](specs/0031-intake-validated-bug-assignment.md)
+Automatic dispatch under specs 0010/0011 is retired. [Spec 0031](specs/0031-intake-validated-bug-assignment.md)
 proposes a separate opt-in job for new bugs from verified repository admins.
 Projects would enable that job with a separate switch.
 
@@ -377,14 +379,12 @@ The dispatch/builder split and exceptions above do not expand installed enforcem
 | Asset | Current limit and follow-up |
 | --- | --- |
 | `.github/workflows/build-cloud.md`, its compiled lock and `modules/build-cloud/assets/build-cloud.md` | Owner actor/rerun checks and a required ready label still gate assignment. Spec-merge dispatch or amendment validation would need a separate scoped workflow change and publication/activation approval; the amendment exception uses the direct route only. Do not remove or bypass the installed checks. |
-| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked documentation-only authoring eligibility. It does not check owner approval, the human merger, implementation readiness, linked task coverage, prerequisites or duplicate work. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
+| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked documentation-only authoring eligibility. The bundled copy also rejects a `blocked` label, an assignee, open "blocked by" issues, blockers that GitHub reports but does not list, and open linked pull requests that close the issue. The installed copy gains these checks only through a later released-version upgrade. Neither copy checks owner approval, the human merger, implementation readiness, linked task coverage, manual evidence, unlinked pull requests or prerequisites named only in text. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
 | `src/render/agent_sources.rs` | Agent-source validation requires the `owner-ready-for-agent` spec gate. The renderer has no switch for automatic bug assignment. |
 | `.github/workflows/intake.md` and `modules/intake/assets/intake.md` | The prompt still describes owner-only build approval. Intake remains triage-only; aligning authored and rendered prompts requires a separate workflow change and recompilation, not new assignment authority for Intake. |
 
-The declaration/receipt machinery in paused specs 0010/0011 is not a
+The retired declaration/receipt machinery in specs 0010/0011 is not a
 prerequisite for assignment at the owner's explicit direction.
-It remains an unactivated automatic-dispatch design; do not enroll tasks or
-resume its implementation as a side effect of this policy.
 
 [Proposed spec 0022](specs/0022-spec-implementation-issue-lifecycle.md) separates
 spec-authoring issues from implementation issues and defines a duplicate-safe
@@ -435,23 +435,12 @@ state afterward.
 no YAML dependency. Use explicit doctor repairs for supported setting drift.
 Do not run the bootstrap tool as a repair: it disables live workflows and gates.
 
-## Owner-only M2 acceptance
+## Doctor repairs
 
-The M2 live exit check is not yet recorded. Implementation tests use fake remote
-state only. They do not authorize a live check, deliberate drift or a repair.
-After merge, the owner must approve each live step separately:
-
-1. Approve a read-only `cargo run -- doctor` on `tylerbutler/acme`.
-2. Record the command, revision, configured repository, exit status and report.
-   Resolve local drift through reviewed edits, not through remote repairs.
-3. Approve one controlled change to a managed label. Save its original fields,
-   change only that label, and run read-only doctor to record the named failure.
-4. Review all reported drift and approve `cargo run -- doctor --fix` explicitly.
-   The command repairs all supported drift, not only the test label. It requires
-   an authenticated repository administrator and matching repository identity.
-5. Record the repair report and final read-only report. Verify that unrelated
-   resources remain intact. Record a second fix with no writes if approved.
-6. Link the evidence before claiming that the M2 live exit check passed.
+On 2026-12-29 the owner dropped the live M2 exit check. No live `doctor --fix` repair
+was recorded for this repository, and `--fix` does not support its release modules.
+Tests cover repairs with fake remote state only. A live repair in any repository needs
+the owner's explicit approval.
 
 Doctor validates a complete plan before any writes. It blocks conflicting
 checkout identity, missing admin access, unreadable state and duplicate managed
@@ -466,8 +455,8 @@ fresh report before approving a retry; remaining drift or unreadable state
 still exits unsuccessfully.
 
 Do not change secrets, workflow enablement, variable gates, staging, budgets,
-assignments or issue state for this test. Never invoke `just bootstrap-github`
-from doctor or as an acceptance repair.
+assignments or issue state as part of a repair. Never invoke
+`just bootstrap-github` from doctor or as a repair.
 
 ## Credentials and explicit owner actions
 
@@ -632,8 +621,8 @@ Limits of this evidence:
   `AGENTS.md` conflict (#150, fixed in #151). This is factory friction, not
   review time.
 
-Next: record owner minutes for the next comparable direct-assignment PR without
-the handoff, to give a baseline. The CLI stays unchanged.
+On 2026-12-29 the owner dropped the planned baseline measurement. Savings stay
+unproven, and the decision to keep the practice stands. The CLI stays unchanged.
 
 ### Verified M0 loop
 

@@ -40,6 +40,11 @@ check-release-snapshot:
 check-installed-factory:
     python3 scripts/check-installed-factory.py
 
+# Publishes a dev prerelease of origin/main and opens its adoption PR. Owner request only.
+trial:
+    python3 scripts/trial-acme.py
+
+# Updates module action pins with ratchet. Use --check to preview or --upgrade-releases for new release tags.
 update-action-pins *args:
     python3 scripts/update-action-pins.py {{args}}
 
@@ -75,10 +80,6 @@ workflows:
     GH_AW_TRUST_LOCAL_SCANNERS=true gh aw compile --no-check-update --strict --action-mode action --action-tag v1.4.8 --actionlint
     cp .github/workflows/*.lock.yml "$root/.github/workflows/"
 
-# Requires local pinned compiler and runtime paths; does not run a workflow.
-prove-assignment:
-    ACME_ASSIGNMENT_PROOF=1 python3 -m unittest discover -s tests -p test_assignment_handoff.py -v
-
 # Requires the reviewed pinned action runtime; does not run inference or remote writes.
 prove-event-gates:
     ACME_EVENT_GATE_PROOF=1 python3 -m unittest discover -s tests -p test_workflow_events.py -v
@@ -86,6 +87,10 @@ prove-event-gates:
 # Requires installed gh-aw v1.4.8 and actionlint; does not run workflow jobs.
 prove-compilation:
     cargo test --locked --test compiled_compiler -- --ignored
+
+# Requires the Copilot CLI version that the compiled workflow installs. Uses a local fake model and no token.
+prove-agent-limits copilot:
+    ACME_COPILOT_CLI={{quote(absolute_path(copilot))}} python3 -m unittest discover -s tests -p test_issue_management_agent_limits.py -v
 
 # Applies the hand-built GitHub settings; never enables an agent.
 bootstrap-github:
