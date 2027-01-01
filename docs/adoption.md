@@ -909,10 +909,13 @@ permissions, activation handoff and assurance limits.
 ### Trellis releases
 
 Trellis generates the workflows; Acme checks and records them
-([spec 0032](specs/0032-trellis-release-execution.md)). You need Trellis 1.11.0
-or later.
+([spec 0032](specs/0032-trellis-release-execution.md)). This Acme version requires
+Trellis 1.11.0.
 
-1. Pin `"github:tylerbutler/trellis"` in the root mise config.
+1. Enable `[acme.modules.toolchain]` with `implementation = "mise"` and install
+   mise. Sync adds or updates the Trellis pin. Without this module, pin
+   `"github:tylerbutler/trellis"` at the required version in the root mise config
+   and install that version yourself.
 2. Select the workflows in `gleam.toml`:
 
    ```toml
@@ -932,8 +935,12 @@ or later.
    implementation = "trellis"
    ```
 
-4. Run `trellis ci generate`, review the workflows, then run `acme sync`.
-   After you change the Trellis settings, do this step again.
+4. Run `acme sync` and review the pin, workflows and external record.
+   Sync uses `mise exec github:tylerbutler/trellis@1.11.0` regardless of other
+   mise selections and can download Trellis. The sync root must be the Git
+   repository root. After changing Trellis settings,
+   run sync again. Without toolchain management, run the pinned
+   `trellis ci generate` yourself before sync.
 5. Remove any other workflow that publishes the project.
 6. Add the repository secrets `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY`.
    Projects that publish to Hex also need `HEXPM_API_KEY`. `acme doctor`
@@ -942,6 +949,22 @@ or later.
 A project whose packages are all `git_only` needs no Hex key. To use one module,
 list only its workflows: `pr` and `prepare` for `release_intent`, or `publish`
 for `release`. The required check for pull requests is `Trellis`.
+
+Sync checks all workflows Trellis can write or delete, including those of
+disabled modules and the retired `trellis-release.yml`. It stops before writes
+for manual edits, except updated action pins and `TRELLIS_VERSION`.
+Trellis preserves action pins and can replace or remove `TRELLIS_VERSION`;
+a value newer than the required Trellis prevents generation.
+Move other edits into `[tools.trellis.ci]`, or run the printed generation
+command and review the diff before rerunning sync.
+
+Sync does not roll back failed updates. A pending mark in
+`factory/external-files.json` makes `sync --check` and `doctor` fail until sync
+completes. Fix the reported cause and rerun sync. If settings changed after a
+partial generation, sync may not distinguish that change from a manual edit;
+use its printed generation command, review the diff, and rerun.
+Check mode and doctor run no tools and write nothing. Their hashes ignore
+action versions and `TRELLIS_VERSION`; review those pins in the PR diff.
 
 To move from `trellis_hex` or `[acme.modules.release_intent.trellis]`, remove
 those tables and follow the steps above. Sync deletes the old Acme workflows if

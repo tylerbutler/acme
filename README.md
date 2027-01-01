@@ -357,6 +357,15 @@ See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rule
 
 Modules can declare external tools and their input/output paths without taking ownership of those files. The cargo-dist and [Trellis](docs/adoption.md#trellis-releases) release integrations use this. For cargo-dist, ordinary `acme sync` requires cargo-dist `0.34.0` on `PATH`, runs `dist --version` and `dist generate --mode ci --check`, and records the validated input/output SHA-256 hashes in `factory/external-files.json`. It does not install tools or regenerate their files. After changing external inputs, run the pinned generator, then sync and review both the external changes and the updated record.
 
+With toolchain management enabled, `acme sync` updates the Trellis pin and
+runs the exact required Trellis through `mise exec` to generate workflows.
+This can download Trellis. Sync protects manual edits, preserves updated action
+pins, and records hashes without action versions or `TRELLIS_VERSION`.
+A failed update leaves a pending record; fix the cause and rerun sync.
+`sync --check` and `doctor` run no tools and reject pending updates.
+Without toolchain management, sync only checks installed Trellis and records
+current workflows; the project must update the pin and generate workflows.
+
 Changie uses project-owned `.changie.yaml` replacements through native batch
 and merge, not Acme version-file lists or arbitrary preparation hooks. Its
 optional `pr_title_template` belongs directly to `modules.release_intent`.

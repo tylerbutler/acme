@@ -165,6 +165,23 @@ pub(super) fn sync_repository_with_modules(
         super::final_byte_plan_with_agents(config, &root, compiled_inputs, &settings.after, agents)
             .map_err(|error| SyncError(error.to_string()))?;
     let mut changes = BTreeMap::new();
+    if !check
+        && config.modules.toolchain.enabled()
+        && !crate::trellis::definitions(config).is_empty()
+    {
+        let prepared = prepare_sync(&root, false, changes, plan, &inventory, settings)?;
+        if prepared.report.verify_mismatch {
+            return Err(SyncError(prepared.report.to_string()));
+        }
+        let generation = crate::trellis::Generation::prepare(config, &root, tools)?;
+        if prepared.report.is_clean() && generation.is_clean() {
+            return Ok(prepared.report);
+        }
+        generation.save_pending(&root)?;
+        let mut report = prepared.apply(&root)?;
+        generation.finish(&root, tools, &mut report)?;
+        return Ok(report);
+    }
     if let Some(record) = crate::external::prepare(config, &root, check, tools, &settings.after)
         .map_err(|error| settings_error(error, &settings))?
     {
@@ -355,11 +372,51 @@ fn add_settings(
 fn synchronize_with_inventory(
     root: &Path,
     check: bool,
+    changes: BTreeMap<String, Change>,
+    plan: BytePlan,
+    inventory: &OwnershipInventory,
+    settings: settings::Plan,
+) -> Result<SyncReport, SyncError> {
+    let prepared = prepare_sync(root, check, changes, plan, inventory, settings)?;
+    if check {
+        Ok(prepared.report)
+    } else {
+        prepared.apply(root)
+    }
+}
+
+struct PreparedSync {
+    report: SyncReport,
+    changes: BTreeMap<String, Change>,
+    old_bytes: Option<Vec<u8>>,
+    new_bytes: Vec<u8>,
+}
+
+impl PreparedSync {
+    fn apply(self, root: &Path) -> Result<SyncReport, SyncError> {
+        apply_changes(
+            root,
+            &self.changes,
+            self.old_bytes.as_deref(),
+            self.report
+                .metadata_changed
+                .then_some(self.new_bytes.as_slice()),
+        )?;
+        if self.report.verify_mismatch {
+            return Err(SyncError(self.report.to_string()));
+        }
+        Ok(self.report)
+    }
+}
+
+fn prepare_sync(
+    root: &Path,
+    check: bool,
     mut changes: BTreeMap<String, Change>,
     plan: BytePlan,
     inventory: &OwnershipInventory,
     mut settings: settings::Plan,
-) -> Result<SyncReport, SyncError> {
+) -> Result<PreparedSync, SyncError> {
     let record_path = root.join(RECORD);
     let old_bytes = read_regular(&record_path)?;
     let old = inventory.read_record(old_bytes.as_deref())?;
@@ -435,19 +492,12 @@ fn synchronize_with_inventory(
             (None, None) => unreachable!("unchanged paths have no change"),
         }
     }
-    if check {
-        return Ok(report);
-    }
-    apply_changes(
-        root,
-        &changes,
-        old_bytes.as_deref(),
-        report.metadata_changed.then_some(new_bytes.as_slice()),
-    )?;
-    if report.verify_mismatch {
-        return Err(SyncError(report.to_string()));
-    }
-    Ok(report)
+    Ok(PreparedSync {
+        report,
+        changes,
+        old_bytes,
+        new_bytes,
+    })
 }
 
 type DesiredOutputs = (BTreeMap<String, Vec<u8>>, Vec<OwnedFile>);

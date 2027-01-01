@@ -1,4 +1,4 @@
-use acme::external::ExternalToolRunner;
+use acme::external::{ExternalToolRunner, ToolOutput};
 use acme::render::{SyncReport, sync_repository_with_tools};
 use acme::{FactoryConfig, GitHubError, GitHubTransport, run_doctor_with_compiled_inputs};
 use serde_json::{Value, json};
@@ -22,7 +22,11 @@ struct Trellis {
 }
 
 impl ExternalToolRunner for Trellis {
-    fn run(&self, _: &Path, executable: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
+    fn run(&self, root: &Path, executable: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
+        if executable == "git" {
+            assert_eq!(arguments, ["rev-parse", "--show-toplevel"]);
+            return Ok(root.to_str().unwrap().as_bytes().to_vec());
+        }
         assert_eq!(executable, "trellis");
         self.calls.borrow_mut().push(arguments.join(" "));
         match arguments {
@@ -31,6 +35,54 @@ impl ExternalToolRunner for Trellis {
             ["ci", "generate", "--check"] => Ok(Vec::new()),
             _ => panic!("unexpected external command: {arguments:?}"),
         }
+    }
+
+    fn run_output(
+        &self,
+        _: &Path,
+        executable: &str,
+        arguments: &[&str],
+    ) -> Result<ToolOutput, String> {
+        assert_eq!(executable, "mise");
+        if arguments.last() == Some(&"--version") {
+            assert_eq!(
+                arguments,
+                [
+                    "exec",
+                    &format!("github:tylerbutler/trellis@{VERSION}"),
+                    "--",
+                    "trellis",
+                    "--version"
+                ]
+            );
+            return Ok(ToolOutput {
+                code: Some(0),
+                stdout: format!("trellis {VERSION}\n").into_bytes(),
+                stderr: Vec::new(),
+            });
+        }
+        assert_eq!(
+            arguments,
+            [
+                "exec",
+                &format!("github:tylerbutler/trellis@{VERSION}"),
+                "--",
+                "trellis",
+                "ci",
+                "generate",
+                "--check"
+            ]
+        );
+        self.calls.borrow_mut().push(arguments.join(" "));
+        Ok(ToolOutput {
+            code: Some(i32::from(self.drift)),
+            stdout: if self.drift {
+                format!("{PUBLISH}: out of date\n").into_bytes()
+            } else {
+                Vec::new()
+            },
+            stderr: Vec::new(),
+        })
     }
 }
 
@@ -138,11 +190,14 @@ fn each_module_records_only_its_own_generated_workflows() {
     for (modules, expected) in [
         (
             INTENT.to_owned(),
-            json!([["release_intent", [PR, PREPARE]]]),
+            json!([["release_intent", [PR, PREPARE]], ["trellis", [PUBLISH]]]),
         ),
         (
             RELEASE.to_owned(),
-            json!([["github-release-execution", [PUBLISH]]]),
+            json!([
+                ["github-release-execution", [PUBLISH]],
+                ["trellis", [PR, PREPARE]]
+            ]),
         ),
         (
             both(),
@@ -215,7 +270,10 @@ fn check_reports_an_edited_workflow_and_sync_reports_generator_drift() {
         ..Trellis::default()
     };
     let error = project.sync_with(&both(), false, &stale).unwrap_err();
-    assert!(error.contains("out of date"), "{error}");
+    assert!(
+        error.contains("possible manual edit") && error.contains(PUBLISH),
+        "{error}"
+    );
     assert_recovery(&error);
     assert!(!error.contains("cargo-dist"), "{error}");
     assert_eq!(fs::read(project.0.join(RECORD)).unwrap(), before);
@@ -296,38 +354,32 @@ fn recovery_runs_the_local_binary_despite_a_different_acme_on_path() {
 
 #[test]
 fn sync_runs_only_the_pinned_trellis() {
-    struct Old;
-    impl ExternalToolRunner for Old {
-        fn run(&self, _: &Path, _: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
-            assert_eq!(arguments, ["--version"]);
-            Ok(b"trellis 1.11.01\n".to_vec())
-        }
-    }
     let project = Project::new();
-    let error = project.sync_with(&both(), false, &Old).unwrap_err();
-    assert!(
-        error.contains(&format!("requires trellis {VERSION}")),
-        "{error}"
+    project.write(
+        "mise.toml",
+        "[tools]\n\"github:tylerbutler/trellis\" = '1.9.0'\n",
     );
     let trellis = Trellis::default();
     project.sync_with(&both(), false, &trellis).unwrap();
     assert_eq!(
         *trellis.calls.borrow(),
-        ["--version", "ci generate --check"]
+        [
+            format!("exec github:tylerbutler/trellis@{VERSION} -- trellis ci generate --check"),
+            format!("exec github:tylerbutler/trellis@{VERSION} -- trellis ci generate --check")
+        ]
     );
 }
 
 #[test]
-fn sync_requires_a_trellis_pin_before_generation() {
-    // Trellis adds an install step when mise does not pin it.
-    // Acme must not add the first pin after the generator check.
+fn sync_adds_a_trellis_pin_before_generation() {
     let project = Project::new();
     project.write("mise.toml", "[tools]\ngleam = \"1.16.0\"\n");
-    let error = project
-        .sync_with(&both(), false, &Trellis::default())
-        .unwrap_err();
-    assert!(error.contains("pin") && error.contains(VERSION), "{error}");
-    assert!(!project.0.join(RECORD).exists());
+    project.sync(&both()).unwrap();
+    assert!(
+        fs::read_to_string(project.0.join("mise.toml"))
+            .unwrap()
+            .contains(VERSION)
+    );
     project.write(
         "mise.toml",
         "[tools]\n\"github:tylerbutler/trellis\" = \"1.10.0\"\n",
@@ -341,22 +393,16 @@ fn sync_requires_a_trellis_pin_before_generation() {
 }
 
 #[test]
-fn missing_trellis_pin_previews_the_installable_name_without_writes() {
+fn missing_trellis_pin_adds_the_installable_name() {
     let project = Project::new();
     fs::remove_file(project.0.join("mise.toml")).unwrap();
-    let error = project.sync(&both()).unwrap_err();
+    project.sync(&both()).unwrap();
     assert!(
-        error
-            .contains("new claim: toolchain mise.toml:[\"tools\", \"github:tylerbutler/trellis\"]"),
-        "{error}"
+        fs::read_to_string(project.0.join("mise.toml"))
+            .unwrap()
+            .contains(&format!("\"github:tylerbutler/trellis\" = \"{VERSION}\""))
     );
-    assert!(
-        error.contains(&format!("pin github:tylerbutler/trellis {VERSION}")),
-        "{error}"
-    );
-    assert!(!project.0.join("mise.toml").exists());
-    assert!(!project.0.join(RECORD).exists());
-    assert!(!project.0.join("factory/managed-files.json").exists());
+    assert!(project.check(&both()).unwrap().is_clean());
 }
 
 #[test]
@@ -529,4 +575,705 @@ fn doctor_checks_the_record_and_the_secrets_that_the_workflows_name() {
             .iter()
             .any(|check| check.id.contains("cargo-dist") || check.id.starts_with("local.release")),
     );
+}
+
+#[derive(Default)]
+struct Generator {
+    calls: RefCell<Vec<String>>,
+    failure: Option<&'static str>,
+    partial: bool,
+}
+
+impl Generator {
+    fn expected(
+        root: &Path,
+        version: &str,
+        generate: bool,
+    ) -> std::collections::BTreeMap<String, String> {
+        let gleam: toml::Value =
+            toml::from_str(&fs::read_to_string(root.join("gleam.toml")).unwrap()).unwrap();
+        let selected = gleam["tools"]["trellis"]["ci"]["workflows"]
+            .as_array()
+            .unwrap();
+        let has = |name| selected.iter().any(|value| value.as_str() == Some(name));
+        let name = gleam["name"].as_str().unwrap();
+        let pin = fs::read_to_string(root.join("mise.toml"))
+            .unwrap_or_default()
+            .contains("trellis");
+        [("pr", PR), ("prepare", PREPARE), ("publish", PUBLISH)]
+            .into_iter()
+            .filter(|(kind, _)| has(kind) || *kind != "pr" && has("release"))
+            .map(|(_, path)| {
+                let existing = fs::read_to_string(root.join(path)).unwrap_or_default();
+                let action = existing
+                    .lines()
+                    .find(|line| line.contains("- uses: "))
+                    .unwrap_or("  - uses: actions/checkout@original # v1");
+                let env = if pin {
+                    String::new()
+                } else if !generate {
+                    existing
+                        .lines()
+                        .find(|line| line.contains("TRELLIS_VERSION:"))
+                        .map_or_else(
+                            || format!("  TRELLIS_VERSION: \"{version}\"\n"),
+                            |line| format!("{line}\n"),
+                        )
+                } else {
+                    format!("  TRELLIS_VERSION: \"{version}\"\n")
+                };
+                (
+                    path.into(),
+                    format!(
+                        "# Generated by Trellis {version}\nname: {name}\n{env}steps:\n{action}\n"
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    fn seed(project: &Project, version: &str) {
+        for (path, contents) in Self::expected(&project.0, version, true) {
+            project.write(&path, &contents);
+        }
+    }
+}
+
+impl ExternalToolRunner for Generator {
+    fn run(&self, root: &Path, executable: &str, arguments: &[&str]) -> Result<Vec<u8>, String> {
+        assert_eq!(executable, "git");
+        assert_eq!(arguments, ["rev-parse", "--show-toplevel"]);
+        Ok(root.to_str().unwrap().as_bytes().to_vec())
+    }
+
+    fn run_output(
+        &self,
+        root: &Path,
+        executable: &str,
+        arguments: &[&str],
+    ) -> Result<ToolOutput, String> {
+        assert_eq!(executable, "mise");
+        assert_eq!(&arguments[..1], ["exec"]);
+        let version = arguments[1]
+            .strip_prefix("github:tylerbutler/trellis@")
+            .unwrap();
+        if arguments.last() == Some(&"--version") {
+            assert_eq!(&arguments[2..], ["--", "trellis", "--version"]);
+            return Ok(ToolOutput {
+                code: Some(0),
+                stdout: format!("trellis {version}\n").into_bytes(),
+                stderr: Vec::new(),
+            });
+        }
+        assert_eq!(&arguments[2..6], ["--", "trellis", "ci", "generate"]);
+        assert!(!arguments.contains(&"--force"));
+        self.calls.borrow_mut().push(arguments.join(" "));
+        let check = arguments.last() == Some(&"--check");
+        let fail = self.failure == Some("preflight")
+            || self.failure == Some("generate") && !check
+            || self.failure == Some("postflight") && self.calls.borrow().len() > 1;
+        if fail && !self.partial {
+            return Ok(ToolOutput {
+                code: Some(if self.failure == Some("preflight") {
+                    1
+                } else {
+                    3
+                }),
+                stdout: Vec::new(),
+                stderr: b"mise ERROR download or generator failure".to_vec(),
+            });
+        }
+        let expected = Self::expected(root, version, !check);
+        let mut drift = Vec::new();
+        for path in [
+            PR,
+            PREPARE,
+            PUBLISH,
+            ".github/workflows/trellis-release.yml",
+        ] {
+            let current = fs::read_to_string(root.join(path)).ok();
+            let wanted = expected.get(path);
+            if current.as_ref() == wanted {
+                continue;
+            }
+            let problem = match (&current, wanted) {
+                (None, Some(_)) => "missing",
+                (Some(_), None) => "no longer configured",
+                _ => "out of date",
+            };
+            drift.push(format!("{path}: {problem}\n"));
+            if !check {
+                assert!(
+                    fs::read_to_string(root.join("mise.toml"))
+                        .unwrap()
+                        .contains(VERSION)
+                );
+                if current
+                    .as_ref()
+                    .is_some_and(|text| text.contains("TRELLIS_VERSION: \"9.0.0\""))
+                {
+                    return Err(
+                        "workflow uses trellis 9.0.0; upgrade trellis before regenerating".into(),
+                    );
+                }
+                match wanted {
+                    Some(text) => fs::write(root.join(path), text).unwrap(),
+                    None => fs::remove_file(root.join(path)).unwrap(),
+                }
+                if fail {
+                    return Err("interrupted after one workflow".into());
+                }
+            }
+        }
+        Ok(ToolOutput {
+            code: Some(i32::from(check && !drift.is_empty())),
+            stdout: drift.concat().into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn one_sync_generates_missing_workflows_and_the_next_is_clean() {
+    for pin in [None, Some("1.9.0"), Some("9.0.0")] {
+        let project = Project::new();
+        for path in [PR, PREPARE, PUBLISH] {
+            fs::remove_file(project.0.join(path)).unwrap();
+        }
+        if let Some(pin) = pin {
+            project.write(
+                "mise.toml",
+                &format!("[tools]\n\"github:tylerbutler/trellis\" = '{pin}'\n"),
+            );
+        } else {
+            fs::remove_file(project.0.join("mise.toml")).unwrap();
+        }
+        let generator = Generator::default();
+        let report = project.sync_with(&both(), false, &generator).unwrap();
+        for path in [PR, PREPARE, PUBLISH] {
+            assert!(report.creates.contains(&path.into()));
+        }
+        assert_eq!(generator.calls.borrow().len(), 4);
+        assert!(
+            generator
+                .calls
+                .borrow()
+                .iter()
+                .all(|call| call.contains(&format!("trellis@{VERSION}")))
+        );
+        assert!(project.json(RECORD).get("pending").is_none());
+        assert!(project.check(&both()).unwrap().is_clean());
+        generator.calls.borrow_mut().clear();
+        assert!(
+            project
+                .sync_with(&both(), false, &generator)
+                .unwrap()
+                .is_clean()
+        );
+        assert_eq!(generator.calls.borrow().len(), 1);
+    }
+}
+
+#[test]
+fn recorded_version_check_allows_an_upgrade_but_not_an_edit() {
+    for edited in [false, true] {
+        let project = Project::new();
+        Generator::seed(&project, "1.9.0");
+        project.sync(&both()).unwrap();
+        let mut record = project.json(RECORD);
+        for tool in record["tools"].as_array_mut().unwrap() {
+            tool["version"] = json!("1.9.0");
+        }
+        project.write(RECORD, &record.to_string());
+        if edited {
+            let text = fs::read_to_string(project.0.join(PR)).unwrap();
+            project.write(PR, &(text + "# manual edit\n"));
+        }
+        project.write(
+            "mise.toml",
+            "[tools]\n\"github:tylerbutler/trellis\" = '1.9.0'\n",
+        );
+        let generator = Generator::default();
+        let result = project.sync_with(&both(), false, &generator);
+        if edited {
+            assert!(result.unwrap_err().contains(PR));
+            assert!(
+                generator
+                    .calls
+                    .borrow()
+                    .iter()
+                    .any(|call| call.contains("trellis@1.9.0"))
+            );
+            assert_eq!(project.json(RECORD), record);
+            assert!(
+                fs::read_to_string(project.0.join("mise.toml"))
+                    .unwrap()
+                    .contains("1.9.0")
+            );
+        } else {
+            result.unwrap();
+            assert!(project.check(&both()).unwrap().is_clean());
+        }
+    }
+}
+
+#[test]
+fn action_pins_and_tool_pins_survive_settings_changes_without_conflicts() {
+    let project = Project::new();
+    Generator::seed(&project, VERSION);
+    project
+        .sync_with(&both(), false, &Generator::default())
+        .unwrap();
+    for path in [PR, PREPARE, PUBLISH] {
+        let text = fs::read_to_string(project.0.join(path))
+            .unwrap()
+            .replace("@original # v1", "@updated # v2");
+        project.write(path, &text);
+    }
+    assert!(project.check(&both()).unwrap().is_clean());
+    project.write(
+        "gleam.toml",
+        "name = 'changed'\nversion = '1.0.0'\n[tools.trellis.ci]\nworkflows = ['pr', 'release']\n",
+    );
+    project
+        .sync_with(&both(), false, &Generator::default())
+        .unwrap();
+    for path in [PR, PREPARE, PUBLISH] {
+        let text = fs::read_to_string(project.0.join(path)).unwrap();
+        assert!(text.contains("@updated # v2") && text.contains("name: changed"));
+    }
+    for version in ["1.9.0", VERSION] {
+        let project = Project::new();
+        fs::remove_file(project.0.join("mise.toml")).unwrap();
+        Generator::seed(&project, VERSION);
+        project.sync(&both()).unwrap();
+        let text = fs::read_to_string(project.0.join(PR)).unwrap();
+        project.write(
+            PR,
+            &text
+                .replace(VERSION, version)
+                .replace(&format!("Trellis {version}"), &format!("Trellis {VERSION}")),
+        );
+        project
+            .sync_with(&both(), false, &Generator::default())
+            .unwrap();
+        assert!(
+            !fs::read_to_string(project.0.join(PR))
+                .unwrap()
+                .contains("TRELLIS_VERSION")
+        );
+    }
+}
+
+#[test]
+fn every_trellis_target_is_protected_before_any_sync_write() {
+    for path in [
+        PR,
+        PREPARE,
+        PUBLISH,
+        ".github/workflows/trellis-release.yml",
+    ] {
+        let project = Project::new();
+        Generator::seed(&project, VERSION);
+        project.write(".github/workflows/trellis-release.yml", "# retired\n");
+        project.sync(&both()).unwrap();
+        project.write(path, "# manual edit\n");
+        let before = project.json(RECORD);
+        let managed = fs::read(project.0.join("factory/managed-files.json")).unwrap();
+        project.write(
+            "mise.toml",
+            "[tools]\n\"github:tylerbutler/trellis\" = '1.9.0'\n",
+        );
+        let error = project
+            .sync_with(INTENT, false, &Generator::default())
+            .unwrap_err();
+        assert!(error.contains(path), "{error}");
+        assert_eq!(project.json(RECORD), before);
+        assert_eq!(
+            fs::read(project.0.join("factory/managed-files.json")).unwrap(),
+            managed
+        );
+        assert!(
+            fs::read_to_string(project.0.join("mise.toml"))
+                .unwrap()
+                .contains("1.9.0")
+        );
+    }
+}
+
+#[test]
+fn unedited_workflows_no_longer_selected_are_deleted_and_listed() {
+    let project = Project::new();
+    Generator::seed(&project, VERSION);
+    project
+        .sync_with(&both(), false, &Generator::default())
+        .unwrap();
+    project.write(
+        "gleam.toml",
+        "name = 'demo'\nversion = '1.0.0'\n[tools.trellis.ci]\nworkflows = ['pr', 'prepare']\n",
+    );
+    let report = project
+        .sync_with(INTENT, false, &Generator::default())
+        .unwrap();
+    assert!(report.removals.contains(&PUBLISH.into()));
+    assert!(!project.0.join(PUBLISH).exists());
+    assert!(project.check(INTENT).unwrap().is_clean());
+}
+
+#[test]
+fn failed_generation_and_partial_generation_leave_a_recoverable_pending_record() {
+    for first in [false, true] {
+        for failure in ["postflight", "generate"] {
+            for partial in [false, true] {
+                let project = Project::new();
+                if first {
+                    for path in [PR, PREPARE, PUBLISH] {
+                        fs::remove_file(project.0.join(path)).unwrap();
+                    }
+                } else {
+                    Generator::seed(&project, VERSION);
+                    project
+                        .sync_with(&both(), false, &Generator::default())
+                        .unwrap();
+                    project.write("gleam.toml", "name = 'changed'\nversion = '1.0.0'\n[tools.trellis.ci]\nworkflows = ['pr', 'release']\n");
+                }
+                let generator = Generator {
+                    failure: Some(failure),
+                    partial,
+                    ..Generator::default()
+                };
+                assert!(project.sync_with(&both(), false, &generator).is_err());
+                assert_eq!(project.json(RECORD)["pending"], true);
+                let before = fs::read(project.0.join(RECORD)).unwrap();
+                assert!(project.check(&both()).unwrap_err().contains("pending"));
+                assert_eq!(fs::read(project.0.join(RECORD)).unwrap(), before);
+                project
+                    .sync_with(&both(), false, &Generator::default())
+                    .unwrap();
+                assert!(project.check(&both()).unwrap().is_clean());
+            }
+        }
+    }
+}
+
+#[test]
+fn tool_errors_and_managed_conflicts_stop_before_the_pending_record() {
+    let modules = format!("{}[acme.modules.issue_forms]\nenabled = true\n", both());
+    for conflict in [false, true] {
+        let project = Project::new();
+        Generator::seed(&project, VERSION);
+        project
+            .sync_with(&modules, false, &Generator::default())
+            .unwrap();
+        let before = fs::read(project.0.join(RECORD)).unwrap();
+        if conflict {
+            let record = project.json("factory/managed-files.json");
+            let path = record["entries"][0]["path"].as_str().unwrap();
+            project.write(path, "modified owned file\n");
+        }
+        let generator = Generator {
+            failure: Some("preflight"),
+            ..Generator::default()
+        };
+        let error = project.sync_with(&modules, false, &generator).unwrap_err();
+        assert!(!error.contains("possible manual edit"), "{error}");
+        assert_eq!(fs::read(project.0.join(RECORD)).unwrap(), before);
+        if conflict {
+            assert!(generator.calls.borrow().is_empty());
+        } else {
+            assert!(error.contains("download"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn clean_trellis_does_not_skip_other_managed_repairs() {
+    let modules = format!("{}[acme.modules.issue_forms]\nenabled = true\n", both());
+    let project = Project::new();
+    Generator::seed(&project, VERSION);
+    project
+        .sync_with(&modules, false, &Generator::default())
+        .unwrap();
+    let record = project.json("factory/managed-files.json");
+    let path = record["entries"][0]["path"].as_str().unwrap();
+    fs::remove_file(project.0.join(path)).unwrap();
+    let generator = Generator::default();
+    project.sync_with(&modules, false, &generator).unwrap();
+    assert!(project.0.join(path).is_file());
+    assert_eq!(generator.calls.borrow().len(), 2);
+    assert!(
+        project
+            .sync_with(&modules, false, &generator)
+            .unwrap()
+            .is_clean()
+    );
+}
+
+#[test]
+fn toolchain_disabled_checks_installed_trellis_without_generation() {
+    let project = Project::new();
+    let mut config = config(&both());
+    config.modules.toolchain = acme::config::Module::default();
+    let pin = fs::read(project.0.join("mise.toml")).unwrap();
+    let trellis = Trellis::default();
+    sync_repository_with_tools(&config, &project.0, false, None, &trellis).unwrap();
+    assert_eq!(
+        *trellis.calls.borrow(),
+        ["--version", "ci generate --check"]
+    );
+    assert_eq!(fs::read(project.0.join("mise.toml")).unwrap(), pin);
+    assert!(
+        sync_repository_with_tools(&config, &project.0, true, None, &NoTools)
+            .unwrap()
+            .is_clean()
+    );
+    let trellis = Trellis {
+        drift: true,
+        ..Trellis::default()
+    };
+    assert!(sync_repository_with_tools(&config, &project.0, false, None, &trellis).is_err());
+    assert_eq!(fs::read(project.0.join("mise.toml")).unwrap(), pin);
+}
+
+#[test]
+fn legacy_raw_hashes_remain_valid_until_sync_normalizes_them() {
+    let project = Project::new();
+    project.sync(&both()).unwrap();
+    let mut record = project.json(RECORD);
+    for tool in record["tools"].as_array_mut().unwrap() {
+        for (path, value) in tool["outputs"].as_object_mut().unwrap() {
+            *value = json!(hex::encode(Sha256::digest(
+                fs::read(project.0.join(path)).unwrap()
+            )));
+        }
+    }
+    project.write(RECORD, &record.to_string());
+    assert!(project.check(&both()).unwrap().is_clean());
+    project.sync(&both()).unwrap();
+    assert!(project.check(&both()).unwrap().is_clean());
+}
+
+#[cfg(unix)]
+#[test]
+fn unsafe_trellis_targets_fail_without_running_tools_or_writing_records() {
+    use std::os::unix::fs::symlink;
+    for path in [
+        PR,
+        PREPARE,
+        PUBLISH,
+        ".github/workflows/trellis-release.yml",
+    ] {
+        let project = Project::new();
+        let _ = fs::remove_file(project.0.join(path));
+        symlink(project.0.join("gleam.toml"), project.0.join(path)).unwrap();
+        let error = project.sync_with(&both(), false, &NoTools).unwrap_err();
+        assert!(error.contains("symlink"), "{error}");
+        assert!(!project.0.join(RECORD).exists());
+        assert!(!project.0.join("factory/managed-files.json").exists());
+    }
+}
+
+#[test]
+fn switching_from_cargo_dist_uses_no_trellis_baseline() {
+    let project = Project::new();
+    Generator::seed(&project, VERSION);
+    project.write(
+        RECORD,
+        &json!({
+            "format_version": 1,
+            "tools": [{
+                "module": "github-release-execution",
+                "tool": "cargo-dist",
+                "version": "0.34.0",
+                "generation_options": ["generate", "--mode", "ci"],
+                "inputs": {"Cargo.toml": "a".repeat(64)},
+                "outputs": {".github/workflows/release.yml": "b".repeat(64)}
+            }]
+        })
+        .to_string(),
+    );
+    project
+        .sync_with(&both(), false, &Generator::default())
+        .unwrap();
+    assert!(project.check(&both()).unwrap().is_clean());
+}
+
+#[test]
+fn wrong_trellis_on_path_is_not_used_when_mise_cannot_select_the_version() {
+    struct WrongVersion;
+    impl ExternalToolRunner for WrongVersion {
+        fn run(
+            &self,
+            root: &Path,
+            executable: &str,
+            arguments: &[&str],
+        ) -> Result<Vec<u8>, String> {
+            assert_eq!(executable, "git");
+            assert_eq!(arguments, ["rev-parse", "--show-toplevel"]);
+            Ok(root.to_str().unwrap().as_bytes().to_vec())
+        }
+        fn run_output(
+            &self,
+            _: &Path,
+            executable: &str,
+            arguments: &[&str],
+        ) -> Result<ToolOutput, String> {
+            assert_eq!(executable, "mise");
+            assert_eq!(arguments.last(), Some(&"--version"));
+            Ok(ToolOutput {
+                code: Some(0),
+                stdout: b"trellis 1.9.0\n".to_vec(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+    let project = Project::new();
+    let error = project
+        .sync_with(&both(), false, &WrongVersion)
+        .unwrap_err();
+    assert!(
+        error.contains(&format!("requires trellis {VERSION}")),
+        "{error}"
+    );
+    assert!(!project.0.join(RECORD).exists());
+    assert!(!project.0.join("factory/managed-files.json").exists());
+}
+
+#[test]
+fn workflows_with_newer_tool_pins_leave_pending_when_trellis_refuses_generation() {
+    let project = Project::new();
+    fs::remove_file(project.0.join("mise.toml")).unwrap();
+    Generator::seed(&project, VERSION);
+    project.sync(&both()).unwrap();
+    let contents = fs::read_to_string(project.0.join(PR)).unwrap().replace(
+        &format!("TRELLIS_VERSION: \"{VERSION}\""),
+        "TRELLIS_VERSION: \"9.0.0\"",
+    );
+    project.write(PR, &contents);
+    let error = project
+        .sync_with(&both(), false, &Generator::default())
+        .unwrap_err();
+    assert!(
+        error.contains("upgrade trellis") && !error.contains("possible manual edit"),
+        "{error}"
+    );
+    assert_eq!(project.json(RECORD)["pending"], true);
+    assert_eq!(fs::read_to_string(project.0.join(PR)).unwrap(), contents);
+    assert!(project.check(&both()).unwrap_err().contains("pending"));
+}
+
+#[test]
+#[ignore = "requires mise and released Trellis 1.11.0"]
+fn real_trellis_generates_and_protects_edits_through_the_acme_cli() {
+    use std::process::Command;
+    let project = Project::new();
+    for path in [PR, PREPARE, PUBLISH] {
+        fs::remove_file(project.0.join(path)).unwrap();
+    }
+    project.write("factory/factory.toml", &document(&both()));
+    project.write(
+        "mise.toml",
+        "[tools]\n\"github:tylerbutler/trellis\" = '1.9.0'\ngleam = '1.16.0'\nerlang = '28.2'\n",
+    );
+    assert!(
+        Command::new("git")
+            .current_dir(&project.0)
+            .args(["init", "--quiet", "--template=", "--initial-branch=main"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .current_dir(&project.0)
+            .args([
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/owner/demo.git"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let sync = |check| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_acme"));
+        command
+            .current_dir(&project.0)
+            .env("MISE_TRUSTED_CONFIG_PATHS", &project.0)
+            .arg("sync");
+        if check {
+            command.arg("--check");
+        }
+        let output = command.output().unwrap();
+        let message = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (output.status.success(), message)
+    };
+    let (success, message) = sync(false);
+    assert!(success, "{message}");
+    for path in [PR, PREPARE, PUBLISH] {
+        assert!(project.0.join(path).is_file());
+    }
+    let (success, message) = sync(false);
+    assert!(success && message.trim() == "Sync is clean.", "{message}");
+    let original = fs::read_to_string(project.0.join(PR)).unwrap();
+    let changed = original
+        .lines()
+        .map(|line| {
+            if line.contains("uses: actions/checkout@") {
+                let (before, _) = line.split_once('@').unwrap();
+                format!("{before}@0123456789012345678901234567890123456789 # updated")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    project.write(PR, &changed);
+    assert!(sync(true).0);
+    project.write("gleam.toml", "name = 'demo'\nversion = '1.0.0'\n[tools.trellis.ci]\nworkflows = ['pr', 'release']\nruns_on = 'ubuntu-24.04'\n");
+    let (success, message) = sync(false);
+    assert!(success, "{message}");
+    assert!(
+        fs::read_to_string(project.0.join(PR))
+            .unwrap()
+            .contains("0123456789012345678901234567890123456789 # updated")
+    );
+    let before = fs::read(project.0.join(RECORD)).unwrap();
+    project.write(
+        PUBLISH,
+        &(fs::read_to_string(project.0.join(PUBLISH)).unwrap() + "# manual edit\n"),
+    );
+    let (success, message) = sync(false);
+    assert!(!success && message.contains(PUBLISH), "{message}");
+    assert_eq!(fs::read(project.0.join(RECORD)).unwrap(), before);
+}
+
+#[test]
+fn generation_cannot_write_in_an_enclosing_repository() {
+    struct EnclosingRepository;
+    impl ExternalToolRunner for EnclosingRepository {
+        fn run(
+            &self,
+            root: &Path,
+            executable: &str,
+            arguments: &[&str],
+        ) -> Result<Vec<u8>, String> {
+            assert_eq!(executable, "git");
+            assert_eq!(arguments, ["rev-parse", "--show-toplevel"]);
+            Ok(root.parent().unwrap().to_str().unwrap().as_bytes().to_vec())
+        }
+    }
+    let project = Project::new();
+    let error = project
+        .sync_with(&both(), false, &EnclosingRepository)
+        .unwrap_err();
+    assert!(error.contains("Git repository root"), "{error}");
+    assert!(!project.0.join(RECORD).exists());
+    assert!(!project.0.join("factory/managed-files.json").exists());
 }

@@ -2,12 +2,14 @@
 use crate::FactoryConfig;
 use crate::config::{ReleaseImplementation, ReleaseIntentImplementation};
 use crate::external::{
-    ExternalToolRunner, PendingRecord, RECORD, Record, ToolDefinition, run_checks, snapshot_tools,
-    sync_recovery,
+    ExternalToolRunner, PendingRecord, RECORD, ToolDefinition, run_checks, sync_recovery,
 };
 use crate::render::{SyncError, read_regular};
 use std::collections::BTreeSet;
 use std::path::Path;
+
+mod sync;
+pub use sync::Generation;
 
 const INTENT: &str = "release_intent";
 const RELEASE: &str = "github-release-execution";
@@ -68,18 +70,8 @@ pub fn definitions(config: &FactoryConfig) -> Vec<ToolDefinition> {
     .collect()
 }
 
-fn snapshot(root: &Path, definitions: &[ToolDefinition]) -> Result<Record, SyncError> {
-    snapshot_tools(definitions, |path| read_regular(&root.join(path)), error)
-}
-
 pub fn verify(root: &Path, definitions: &[ToolDefinition]) -> Result<(), SyncError> {
-    let bytes = read_regular(&root.join(RECORD))?.ok_or_else(|| error("missing record"))?;
-    let record: Record = serde_json::from_slice(&bytes)
-        .map_err(|source| error(format!("invalid record: {source}")))?;
-    if record != snapshot(root, definitions)? {
-        return Err(error("the generated workflows differ from the record"));
-    }
-    Ok(())
+    sync::verify(root, definitions)
 }
 
 pub fn prepare(
@@ -87,8 +79,6 @@ pub fn prepare(
     definitions: &[ToolDefinition],
     tools: &impl ExternalToolRunner,
 ) -> Result<PendingRecord, SyncError> {
-    // Trellis installs itself in the workflows when mise has no Trellis pin.
-    // Acme can add that pin in this sync and make the workflows stale.
     if !crate::release_intent::pins_trellis(root).map_err(error)? {
         return Err(error(format!(
             "pin github:tylerbutler/trellis {} in mise.toml first",
@@ -96,13 +86,12 @@ pub fn prepare(
         )));
     }
     let before = read_regular(&root.join(RECORD))?;
-    let captured = snapshot(root, definitions)?;
+    let captured = sync::capture(root)?;
     run_checks(root, &definitions[0], tools).map_err(error)?;
-    if captured != snapshot(root, definitions)? {
+    if captured != sync::capture(root)? {
         return Err(error("the workflows changed during validation"));
     }
-    let mut after = serde_json::to_vec_pretty(&captured).map_err(error)?;
-    after.push(b'\n');
+    let after = sync::record(definitions, &captured, false)?.bytes()?;
     Ok(PendingRecord { before, after })
 }
 
