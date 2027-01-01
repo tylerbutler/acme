@@ -85,8 +85,13 @@ Steps 1 and 2 finish before any write.
 `github:tylerbutler/trellis` version, whatever the project or global mise config selects.
 This can download Trellis. If mise is missing, sync fails before any write.
 
-**Manual edits.** Sync must not discard an edit to a generated workflow. Trellis permits
-updated action pins, for example from Dependabot, and keeps them when it generates.
+**Manual edits.** Sync must not discard an edit to a generated workflow, except a changed
+`TRELLIS_VERSION`. `trellis ci generate --check` accepts two kinds of edit:
+
+- Updated action pins, for example from Dependabot. Trellis keeps them when it generates.
+- A changed `TRELLIS_VERSION`. This is a tool pin, and this sync updates tool pins. Trellis
+  replaces the value, or removes it when mise pins Trellis. Sync does not stop or warn. If
+  the value is newer than the required version, Trellis does not generate; see **Failures**.
 
 | Existing workflows | Sync |
 | --- | --- |
@@ -118,8 +123,9 @@ fails and prints the commands to run.
 5. With the toolchain module, one sync updates an older pin, generates the workflows and
    records them. A second sync is clean. A project with no Trellis pin or workflows also
    needs only one sync.
-6. An updated action pin does not stop sync, and the new pin stays. Any other edit to a
-   generated workflow stops sync before any write.
+6. An updated action pin does not stop sync, and the new pin stays. A `TRELLIS_VERSION`
+   that is not newer than the required version does not stop sync, and Trellis can replace
+   or remove it. Any other edit to a generated workflow stops sync before any write.
 7. If generation fails, the next sync completes after the cause is fixed. Until then,
    `sync --check` fails.
 8. Sync uses the required Trellis version when the mise config selects a different one.
