@@ -3,6 +3,7 @@ use crate::FactoryConfig;
 use crate::config::{ReleaseImplementation, ReleaseIntentImplementation};
 use crate::external::{
     ExternalToolRunner, PendingRecord, RECORD, Record, ToolDefinition, run_checks, snapshot_tools,
+    sync_recovery,
 };
 use crate::render::{SyncError, read_regular};
 use std::collections::BTreeSet;
@@ -28,12 +29,13 @@ pub fn selected(config: &FactoryConfig, module: &str) -> bool {
 }
 
 fn error(message: impl std::fmt::Display) -> SyncError {
-    let run = format!(
-        "mise exec github:tylerbutler/trellis@{} --",
+    let tool = format!(
+        "github:tylerbutler/trellis@{}",
         crate::manifest::builtin_version(INTENT, "trellis")
     );
     SyncError(format!(
-        "{RECORD}: {message}; set [tools.trellis.ci] workflows in gleam.toml, run `{run} trellis ci generate`, review the workflows, then run `{run} acme sync`"
+        "{RECORD}: {message}; set [tools.trellis.ci] workflows in gleam.toml, run `mise exec {tool} -- trellis ci generate`, review the workflows, then {}",
+        sync_recovery(&tool)
     ))
 }
 

@@ -76,11 +76,30 @@ pub(crate) struct PendingRecord {
     pub after: Vec<u8>,
 }
 
+pub(crate) fn sync_recovery(tool: &str) -> String {
+    let executable = std::env::current_exe()
+        .map_err(|error| error.to_string())
+        .and_then(|path| {
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| "Acme executable path is not UTF-8".to_owned())
+        });
+    match executable {
+        Ok(path) => format!(
+            "run `mise exec {tool} -- '{}' sync`",
+            path.replace('\'', "'\\''")
+        ),
+        Err(error) => format!(
+            "cannot print a recovery command: {error}; rerun the same Acme binary with {tool} installed"
+        ),
+    }
+}
+
 fn error(message: impl std::fmt::Display) -> SyncError {
     SyncError(format!(
-        "{RECORD}: {message}; review external inputs, run `{}`, then run `mise exec cargo-dist@{} -- acme sync` with the qualified tool installed",
+        "{RECORD}: {message}; review external inputs, run `{}`, then {} with the qualified tool installed",
         release::generate(),
-        release::dist_version()
+        sync_recovery(&format!("cargo-dist@{}", release::dist_version()))
     ))
 }
 
