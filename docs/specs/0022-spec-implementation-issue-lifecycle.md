@@ -8,10 +8,12 @@ Amended for [#410](https://github.com/tylerbutler/acme/issues/410) to match the
 [#335](https://github.com/tylerbutler/acme/issues/335) to replace the post-merge
 handoff with a PR check. Amended for
 [#442](https://github.com/tylerbutler/acme/issues/442) to remove a stale `needs-spec`
-label. Merging that amendment authorizes #442, as
-[Implementation tasks](#implementation-tasks) defines it.**
+label, and for [#507](https://github.com/tylerbutler/acme/issues/507) to add the
+[outside tools list](#the-outside-tools-list). Merging an amendment authorizes its task in
+[Implementation tasks](#implementation-tasks).**
 
-Implementation issues: https://github.com/tylerbutler/acme/issues/335, https://github.com/tylerbutler/acme/issues/442
+Implementation issues: https://github.com/tylerbutler/acme/issues/335, https://github.com/tylerbutler/acme/issues/442,
+https://github.com/tylerbutler/acme/issues/508
 
 ## Goal and basis
 
@@ -52,10 +54,16 @@ comment and needed a maintainer to resolve uncertain writes.
 ```toml
 [acme.modules.spec_issues]
 enabled = true
+outside_tools = ["Trellis", "gh-aw"]
 ```
 
-- The module is optional and has no other settings. If it is omitted or disabled,
-  existing configs and rendered output do not change.
+- The module is optional. If it is omitted or disabled, existing configs and rendered
+  output do not change.
+- `outside_tools` is optional, and turns on the [outside tools list](#the-outside-tools-list) check. It
+  lists the tools that the check looks for in spec text. An empty list turns on the check
+  without that search. If the setting is omitted, the check works as before.
+- Each name in `outside_tools` is unique, ignoring case. It has 1 to 64 letters, digits,
+  spaces, dots, hyphens or underscores, and starts and ends with a letter or digit.
 - It owns `.github/workflows/acme-spec-issues.yml` and
   `.github/acme/spec-issues.py`. The script holds all the logic; the workflow only
   runs it. Render, sync, removal and read-only doctor follow the existing module
@@ -159,6 +167,78 @@ spec merges, use `blocked`.
 
 Removal says that a merged spec names the issue. It is not approval or proof of readiness.
 
+## The outside tools list
+
+A spec can rely on how another tool behaves. If that belief is wrong, the implementation
+stops or does the wrong thing. For example, spec 0032 said that sync stops on every edit
+except an action pin, and also that it continues when a Trellis check passes. That check
+accepts one more kind of edit, so both rules could not hold. Nobody found this until a
+builder stopped in [#496](https://github.com/tylerbutler/acme/pull/496).
+
+A spec therefore lists each outside tool that its rules depend on, with a test that runs the
+real tool:
+
+```markdown
+## Outside tools
+
+- Trellis: pin `modules/release-intent/module.toml`, test `tests/trellis_sync_rules.rs`
+- GitHub Actions: untested, the order of queued runs needs a live repository
+```
+
+- **Pin:** the file that selects the tool's version. The spec does not repeat the version,
+  so the two cannot disagree, and a test that reads the pin also runs after an upgrade.
+- **Test:** a file that checks the spec's claims against that version. An entry can name more
+  than one, separated by commas.
+- **Untested:** for a claim that no test can check before the merge. Give the reason.
+- **No outside tools:** write `None, REASON` instead of a list.
+
+An outside tool is a program, action or service that the project does not build. Do not list
+one that the spec only mentions.
+
+**When the section is required.** The PR must add it when the spec is new, or when the edit
+names an open implementation issue that the spec did not name before. Such an edit adds work.
+A spec whose line says `none` does not need the section.
+
+| Finding | Result |
+| --- | --- |
+| The section is required, and it is missing or empty | Fail |
+| The spec has more than one `Outside tools` section | Fail |
+| An entry has the wrong format, or `None` or `untested` has no reason | Fail |
+| A pin file or test file is not a regular file in the PR's commit | Fail |
+| The pin file does not contain the tool's name, ignoring case | Fail |
+| An entry is `untested` | Warning, so that the person who merges sees the risk |
+| The spec has no section, and it is not required | Warning |
+| The spec mentions a tool from `outside_tools` that its section does not list | One warning for each tool |
+
+The search for mentions ignores case and matches whole names. It skips code blocks, HTML
+comments, URLs and the section itself. This is a warning because a mention is often not a
+claim, and a false failure would block a correct spec.
+
+- The check reads files from the PR's commit. It never runs a listed test or tool, because it
+  runs on PRs from forks. The project's own CI runs the tests.
+- Messages give the spec and the entry's position, not the entry's text. They can give a name
+  from `outside_tools`, because that comes from the config.
+- The link job does not read the section.
+
+**Where the tests go.** A listed test must be in the spec's PR or already on the default
+branch. It needs no Acme implementation: it can run the tool directly, or run a small model of
+the spec's rules against the tool. [#504](https://github.com/tylerbutler/acme/pull/504) is an
+example. In Acme's own `AGENTS.md`, permit a spec-authoring task to add the tests that its
+spec lists and the CI step that runs them. It still cannot change other code.
+
+**Limits.** The check proves that a test exists. It does not prove that the test covers each
+claim, that CI runs it, or that the list is complete. The reviewer decides that.
+
+| Alternative | Decision and tradeoff |
+| --- | --- |
+| List tools and tests in the spec | Selected: small, needs no model, and works with any test framework |
+| Ask a model to review each spec | Rejected as a gate: in five trial reviews of two specs, none found the problem that later affected the build |
+| Fail on an unlisted mention | Rejected: a mention is often not a claim |
+| Repeat the version in the spec | Rejected: it goes out of date when the pin changes |
+| Run the tests in this workflow | Rejected: it would run code from a PR, and needs each project's tools |
+
+Older specs need no change now. An edit that adds work to one adds the section.
+
 ## Trigger and permissions
 
 - The check uses the `pull_request` event with read-only permissions, so it also works
@@ -200,10 +280,29 @@ retrospective migration follows from this spec.
    A failed link leaves the label. A later edit, a missing label and a rerun write nothing.
 8. **Composition:** A config with only this module renders and works. Enabling or disabling
    another module does not change this module's files.
+9. **Outside tools, required:** A new spec without the section fails. An edit that names a new
+   open implementation issue also fails without it. Another edit gives a warning, and a spec
+   whose line says `none` passes.
+10. **Outside tools, entries:** Each failure in the table names the spec and the entry's
+    position. A path outside the repository and a symlink fail. An `untested` entry gives a
+    warning.
+11. **Outside tools, mentions:** An unlisted tool from the config gives one warning. A listed
+    tool, a code block, a URL and part of a longer word give none.
+12. **Outside tools, compatibility:** Without `outside_tools`, results do not change. The Rust
+    model and the schema reject the same invalid names. The check runs no listed test.
 
 Offline evidence does not establish real event delivery or token capabilities.
 
+## Outside tools
+
+- GitHub: untested, offline tests use a fake API, and real events need a live repository
+
 ## Implementation tasks
+
+[#508](https://github.com/tylerbutler/acme/issues/508) adds the [outside tools list](#the-outside-tools-list) check: the
+setting, schema, script, workflow argument and offline tests, with updates to `README.md`,
+`docs/adoption.md`, `AGENTS.md` and the authoring form, and a changelog entry, in one PR. It
+does not turn the setting on in Acme's own repository.
 
 [#442](https://github.com/tylerbutler/acme/issues/442) adds the `needs-spec` removal, its
 offline tests and the matching `AGENTS.md` text in one PR. It changes no config.
