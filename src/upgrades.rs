@@ -263,10 +263,11 @@ fn convert(
         std::cmp::Ordering::Less => {}
     }
     if version.cmp_precedence(&Version::new(0, 14, 0)).is_lt() {
-        FactoryConfig::from_toml(input).map_err(|error| error.to_string())?;
-        return Err(format!(
+        let guidance = format!(
             "acme.version {version} is unsupported for upgrades; use the manual guide at {MANUAL_GUIDE}"
-        ));
+        );
+        FactoryConfig::from_toml(input).map_err(|error| format!("{error}\n{guidance}"))?;
+        return Err(guidance);
     }
     let mut result = Conversion::default();
     result.lines.push(format!("from {version} to {target}"));

@@ -290,6 +290,72 @@ fn unsupported_versions_and_schemas_fail() {
     }
 }
 
+#[test]
+fn structural_operations_handle_inline_dotted_and_header_tables() {
+    let edit = |input: &str, raw| {
+        let mut document: DocumentMut = input.parse().unwrap();
+        apply_change(
+            &mut document["acme"],
+            &Change::try_from(raw).unwrap(),
+            &mut Conversion::default(),
+        )
+        .unwrap();
+        source::preserve(input, &document.to_string()).unwrap()
+    };
+    for remove in ["a", "b", "c"] {
+        let input = "[acme]\nvalues = { a = 1, b = 2, c = 3 }\n";
+        let output = edit(
+            input,
+            RawChange {
+                remove: Some(format!("values.{remove}")),
+                ..RawChange::default()
+            },
+        );
+        let parsed: toml::Value = toml::from_str(&output).unwrap();
+        assert!(parsed["acme"]["values"].get(remove).is_none());
+        assert_eq!(parsed["acme"]["values"].as_table().unwrap().len(), 2);
+    }
+    let dotted = edit(
+        "acme.parent.child = 1\n",
+        RawChange {
+            remove: Some("parent.child".into()),
+            ..RawChange::default()
+        },
+    );
+    let parsed: toml::Value = toml::from_str(&dotted).unwrap();
+    assert!(parsed.get("acme").is_none());
+    let input =
+        "[acme.old]\r\nvalue='keep'\r\n[foreign]\r\nvalue='foreign'\r\n[acme.old.child]\nvalue=3\n";
+    let output = edit(
+        input,
+        RawChange {
+            rename: Some("old".into()),
+            to: Some("new.parent".into()),
+            ..RawChange::default()
+        },
+    );
+    let parsed: toml::Value = toml::from_str(&output).unwrap();
+    assert_eq!(
+        parsed["acme"]["new"]["parent"]["child"]["value"].as_integer(),
+        Some(3)
+    );
+    assert!(
+        output.contains("[foreign]\r\nvalue='foreign'\r\n"),
+        "{output}"
+    );
+    let output = edit(
+        "[acme.old]\nvalue = 1\n",
+        RawChange {
+            replace: Some("old".into()),
+            from: Some(toml::from_str("value=1").unwrap()),
+            to: Some(toml::from_str("value=2").unwrap()),
+            ..RawChange::default()
+        },
+    );
+    let parsed: toml::Value = toml::from_str(&output).unwrap();
+    assert_eq!(parsed["acme"]["old"]["value"].as_integer(), Some(2));
+}
+
 struct Workspace(PathBuf);
 
 impl Workspace {

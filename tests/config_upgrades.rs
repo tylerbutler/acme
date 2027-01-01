@@ -151,6 +151,11 @@ fn malformed_invalid_unsupported_and_future_configs_write_nothing() {
             assert!(!workspace.run(args).status.success());
             assert_eq!(workspace.snapshot(), before);
         }
+        let workspace = Workspace::new(&historical("0.14.0").replace("\"0.14.0\"", "\"0.13.0\""));
+        let output = workspace.run(&["sync"]);
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("docs/adoption.md#manual-migration")
+        );
     }
 }
 
