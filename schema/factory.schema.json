@@ -1100,7 +1100,17 @@
       "properties": {
         "file": {
           "type": "string",
-          "pattern": "^(?![Ff][Aa][Cc][Tt][Oo][Rr][Yy]/[Ff][Aa][Cc][Tt][Oo][Rr][Yy]\\.toml$)(?!(?:[^/]+/)*(?:\\.{1,2}|\\.[Gg][Ii][Tt])/)(?:[^/:\\\\\\x00-\\x1f\\x7f-\\x9f]+/)*[^/:\\\\\\x00-\\x1f\\x7f-\\x9f]*\\.toml$"
+          "pattern": "^(?![Ff][Aa][Cc][Tt][Oo][Rr][Yy]/[Ff][Aa][Cc][Tt][Oo][Rr][Yy]\\.toml$)(?![Ff][Aa][Cc][Tt][Oo][Rr][Yy]/[Mm][Aa][Nn][Aa][Gg][Ee][Dd]-[Ff][Ii][Ll][Ee][Ss]\\.json$)(?!(?:[^/]+/)*(?:\\.{1,2}|\\.[Gg][Ii][Tt])/)(?:[^/:\\\\\\x00-\\x1f\\x7f-\\x9f]+/)*[^/:\\\\\\x00-\\x1f\\x7f-\\x9f]*\\.(?:toml|json|jsonc)$"
+        },
+        "format": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SettingFormat"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "key": {
           "type": "string",
@@ -1132,6 +1142,27 @@
         }
       },
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "format": {
+                "const": "jsonc"
+              }
+            },
+            "required": [
+              "format"
+            ]
+          },
+          "then": {
+            "properties": {
+              "file": {
+                "pattern": "\\.jsonc?$"
+              }
+            }
+          }
+        }
+      ],
       "required": [
         "file",
         "key",
@@ -1592,6 +1623,12 @@
         "enabled",
         "implementation",
         "steps"
+      ]
+    },
+    "SettingFormat": {
+      "type": "string",
+      "enum": [
+        "jsonc"
       ]
     },
     "SettingMode": {

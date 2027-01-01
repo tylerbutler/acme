@@ -1,7 +1,8 @@
 mod editor;
+mod json;
 
 use crate::FactoryConfig;
-use crate::config::SettingMode;
+use crate::config::{SettingFormat, SettingMode};
 use crate::release_intent::MISE_CONFIGS;
 use crate::render::{SyncError, read_regular};
 use crate::toolchain::{ACTIONLINT, GH_AW};
@@ -14,7 +15,7 @@ const TRELLIS: &str = "github:tylerbutler/trellis";
 const DIST: &str = "dist-workspace.toml";
 const CARGO: &str = "Cargo.toml";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Claim {
     owner: String,
@@ -23,7 +24,21 @@ pub struct Claim {
     pub path: String,
     key: Vec<String>,
     last_value: Value,
+    #[serde(skip)]
+    format: Option<SettingFormat>,
 }
+
+impl PartialEq for Claim {
+    fn eq(&self, other: &Self) -> bool {
+        self.owner == other.owner
+            && self.setting == other.setting
+            && self.path == other.path
+            && self.key == other.key
+            && self.last_value == other.last_value
+    }
+}
+
+impl Eq for Claim {}
 
 impl Claim {
     fn target(&self) -> (&str, &[String]) {
@@ -62,6 +77,15 @@ impl Claim {
         )
     }
 
+    fn marker_for(&self, format: &str) -> String {
+        let marker = self.marker();
+        if format == "jsonc" {
+            marker.strip_prefix('#').unwrap_or(&marker).to_owned()
+        } else {
+            marker
+        }
+    }
+
     fn location(&self, doc: &toml::Value) -> Vec<String> {
         let mut key = self.key.clone();
         if self.owner != "project"
@@ -75,7 +99,9 @@ impl Claim {
 
     fn validate(&self) -> Result<(), SyncError> {
         let path = self.path.as_str();
-        if !crate::config::valid_setting_path(path) {
+        if !crate::config::valid_setting_path(path)
+            || crate::config::setting_format(path, self.format).is_err()
+        {
             return Err(SyncError(format!("unsafe setting path {path:?}")));
         }
         let valid = match (self.owner.as_str(), self.setting.as_deref()) {
@@ -147,8 +173,19 @@ fn valid_value(value: &Value) -> bool {
 }
 
 pub fn validate_claims(claims: &[Claim]) -> Result<(), SyncError> {
+    let mut formats = BTreeMap::new();
     for claim in claims {
         claim.validate()?;
+        let format = crate::config::setting_format(&claim.path, claim.format).map_err(SyncError)?;
+        if formats
+            .insert(claim.path.as_str(), format)
+            .is_some_and(|existing| existing != format)
+        {
+            return Err(SyncError(format!(
+                "project setting claims for {} mix file formats",
+                claim.path
+            )));
+        }
     }
     for pair in claims.windows(2) {
         let [left, right] = pair else { unreachable!() };
@@ -162,6 +199,10 @@ pub fn validate_claims(claims: &[Claim]) -> Result<(), SyncError> {
         }
     }
     Ok(())
+}
+
+fn legacy_jsonc_claim_matches(text: &str, claim: &Claim) -> Result<bool, String> {
+    json::marked(text, &claim.key, &claim.marker_for("jsonc"))
 }
 
 fn migrate_toolchain_pin_records(
@@ -266,6 +307,7 @@ fn module_claims(
                     path: path.clone(),
                     key: vec!["tools".into(), key],
                     last_value: version.to_string().into(),
+                    format: None,
                 });
             }
         }
@@ -307,6 +349,7 @@ fn module_claims(
                 path: DIST.into(),
                 key: vec!["dist".into(), name.into()],
                 last_value: value,
+                format: None,
             });
         }
     }
@@ -334,12 +377,42 @@ impl Plan {
         old: Option<&Claim>,
         mode: &str,
     ) -> Result<(), String> {
-        let doc = document(&claim.path, text).map_err(|e| e.to_string())?;
-        let key = claim.location(&doc);
-        let current = lookup(&doc, &key)
-            .map(serde_json::to_value)
-            .transpose()
-            .map_err(|e| e.to_string())?;
+        let format = crate::config::setting_format(&claim.path, claim.format)?;
+        let key = if format == "toml" {
+            let doc = document(&claim.path, text).map_err(|e| e.to_string())?;
+            claim.location(&doc)
+        } else {
+            claim.key.clone()
+        };
+        let legacy_jsonc_marker = match (format, old) {
+            ("json", Some(old)) if old.format.is_none() => legacy_jsonc_claim_matches(text, old)?,
+            _ => false,
+        };
+        let old_jsonc = old.is_some_and(|claim| {
+            crate::config::setting_format(&claim.path, claim.format)
+                .is_ok_and(|old_format| old_format == "jsonc")
+        }) || legacy_jsonc_marker;
+        let preserve_unmarked_legacy_json = mode == "relinquish"
+            && format == "json"
+            && old.is_some_and(|claim| claim.format.is_none())
+            && !legacy_jsonc_marker;
+        let current_format = if format == "json" && old_jsonc {
+            "jsonc"
+        } else {
+            format
+        };
+        let current = if preserve_unmarked_legacy_json {
+            None
+        } else if current_format == "toml" {
+            let doc = document(&claim.path, text).map_err(|e| e.to_string())?;
+            lookup(&doc, &key)
+                .map(serde_json::to_value)
+                .transpose()
+                .map_err(|e| e.to_string())?
+        } else {
+            let (doc, _) = json::parse(text, current_format == "jsonc")?;
+            json::lookup(&doc, &key).map(|node| node.value.clone())
+        };
         let recorded = old.map(|c| &c.last_value);
         let configured = (mode != "relinquish").then_some(&claim.last_value);
         let differs = current.as_ref() != configured;
@@ -366,10 +439,40 @@ impl Plan {
         };
         let mut marker_changed = false;
         let record_changed = mode != "verify" && (mode == "relinquish" || old != Some(claim));
-        if mode != "verify" {
-            let marker = claim.marker();
-            marker_changed = editor::marked(text, &key, &marker)? != configured.is_some();
-            let next = editor::edit(text, &key, configured, &marker)?;
+        if mode != "verify" && !preserve_unmarked_legacy_json {
+            let edit_format = if mode == "relinquish" && old_jsonc {
+                "jsonc"
+            } else {
+                format
+            };
+            let marker = claim.marker_for(edit_format);
+            marker_changed = match edit_format {
+                "toml" => editor::marked(text, &key, &marker)? != configured.is_some(),
+                "jsonc" => json::marked(text, &key, &marker)? != configured.is_some(),
+                _ => false,
+            };
+            let old_marker = old.map_or_else(
+                || marker.clone(),
+                |old| {
+                    old.marker_for(if old_jsonc {
+                        "jsonc"
+                    } else {
+                        crate::config::setting_format(&old.path, old.format).unwrap_or("toml")
+                    })
+                },
+            );
+            let next = match edit_format {
+                "toml" => editor::edit(text, &key, configured, &marker)?,
+                _ => json::edit(
+                    text,
+                    &key,
+                    configured,
+                    edit_format,
+                    &marker,
+                    &old_marker,
+                    old_jsonc,
+                )?,
+            };
             marker_changed |= !differs && *text != next;
             *text = next;
             if needs_bin {
@@ -395,25 +498,69 @@ fn verify_candidate(
     let project = |c: &&Claim| c.path == path && c.owner == "project";
     let targets = records.iter().filter(project);
     if let Some(claim) = targets.clone().chain(old.iter().filter(project)).next() {
-        *text = editor::remove_orphans(text, targets.map(|c| c.key.as_slice()), &claim.marker())
-            .map_err(|e| SyncError(format!("{path}: {e}")))?;
+        let mut format = crate::config::setting_format(path, claim.format).map_err(SyncError)?;
+        if format == "json" {
+            for candidate in targets.clone().chain(old.iter().filter(project)) {
+                if legacy_jsonc_claim_matches(text, candidate).map_err(SyncError)? {
+                    format = "jsonc";
+                    break;
+                }
+            }
+            if format == "json" {
+                *text = json::remove_orphans(
+                    text,
+                    targets.clone().map(|candidate| candidate.key.as_slice()),
+                    &claim.marker_for("jsonc"),
+                )
+                .map_err(|error| SyncError(format!("{path}: {error}")))?;
+            }
+        }
+        *text = match format {
+            "toml" => {
+                editor::remove_orphans(text, targets.map(|c| c.key.as_slice()), &claim.marker())
+            }
+            "jsonc" => json::remove_orphans(
+                text,
+                targets.map(|c| c.key.as_slice()),
+                &claim.marker_for(format),
+            ),
+            _ => Ok(text.clone()),
+        }
+        .map_err(|e| SyncError(format!("{path}: {e}")))?;
     }
-    let doc = document(path, text)?;
     let mut anchors = BTreeSet::new();
     for claim in records.iter().filter(|c| c.path == path) {
-        let key = claim.location(&doc);
+        let format = crate::config::setting_format(path, claim.format).map_err(SyncError)?;
+        let key = if format == "toml" {
+            claim.location(&document(path, text)?)
+        } else {
+            claim.key.clone()
+        };
         let fail = |e: String| SyncError(format!("setting conflict at {path}:{key:?}: {e}"));
-        if lookup(&doc, &key)
-            .and_then(|v| serde_json::to_value(v).ok())
-            .as_ref()
-            != Some(&claim.last_value)
-            || !editor::marked(text, &key, &claim.marker()).map_err(fail)?
-        {
+        let current = if format == "toml" {
+            let doc = document(path, text)?;
+            lookup(&doc, &key).and_then(|v| serde_json::to_value(v).ok())
+        } else {
+            let (doc, _) = json::parse(text, format == "jsonc")
+                .map_err(|e| SyncError(format!("{path}: {e}")))?;
+            json::lookup(&doc, &key).map(|node| node.value.clone())
+        };
+        let has_marker = match format {
+            "toml" => editor::marked(text, &key, &claim.marker()).map_err(fail)?,
+            "jsonc" => json::marked(text, &key, &claim.marker_for(format)).map_err(fail)?,
+            _ => false,
+        };
+        if current.as_ref() != Some(&claim.last_value) || (format != "json" && !has_marker) {
             return Err(fail(
                 "candidate did not preserve the managed value and marker".into(),
             ));
         }
-        if !anchors.insert(editor::marker_offset(text, &key).map_err(fail)?) {
+        let anchor = match format {
+            "toml" => editor::marker_offset(text, &key).map_err(fail)?,
+            "jsonc" => json::marker_offset(text, &key).map_err(fail)?,
+            _ => None,
+        };
+        if anchor.is_some() && !anchors.insert(anchor) {
             return Err(fail("multiple claims share an inline assignment".into()));
         }
     }
@@ -442,6 +589,12 @@ fn add_project_claims(
             path: item.file.clone(),
             key,
             last_value: item.value.clone(),
+            format: if crate::config::setting_format(&item.file, None).map_err(SyncError)? == "json"
+            {
+                item.format
+            } else {
+                None
+            },
         });
     }
     claims.sort_by(|a, b| a.target().cmp(&b.target()));
@@ -649,6 +802,7 @@ mod toolchain_tests {
             path: "mise.toml".into(),
             key: vec!["tools".into(), "changie".into()],
             last_value: "1.27.0".into(),
+            format: None,
         }
     }
 
@@ -706,6 +860,7 @@ mod toolchain_tests {
             path: "dist-workspace.toml".into(),
             key: vec!["dist".into(), "dispatch-releases".into()],
             last_value: true.into(),
+            format: None,
         };
         let records = vec![publishing.clone(), pin("release_intent")];
         let migrated =

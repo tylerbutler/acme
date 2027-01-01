@@ -82,9 +82,10 @@ fn concrete_version_schema(_: &mut SchemaGenerator) -> Schema {
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = project_setting_schema)]
 pub struct ProjectSetting {
     #[schemars(regex(
-        pattern = r"^(?![Ff][Aa][Cc][Tt][Oo][Rr][Yy]/[Ff][Aa][Cc][Tt][Oo][Rr][Yy]\.toml$)(?!(?:[^/]+/)*(?:\.{1,2}|\.[Gg][Ii][Tt])/)(?:[^/:\\\x00-\x1f\x7f-\x9f]+/)*[^/:\\\x00-\x1f\x7f-\x9f]*\.toml$"
+        pattern = r"^(?![Ff][Aa][Cc][Tt][Oo][Rr][Yy]/[Ff][Aa][Cc][Tt][Oo][Rr][Yy]\.toml$)(?![Ff][Aa][Cc][Tt][Oo][Rr][Yy]/[Mm][Aa][Nn][Aa][Gg][Ee][Dd]-[Ff][Ii][Ll][Ee][Ss]\.json$)(?!(?:[^/]+/)*(?:\.{1,2}|\.[Gg][Ii][Tt])/)(?:[^/:\\\x00-\x1f\x7f-\x9f]+/)*[^/:\\\x00-\x1f\x7f-\x9f]*\.(?:toml|json|jsonc)$"
     ))]
     pub file: String,
     #[schemars(schema_with = "project_key_schema")]
@@ -92,6 +93,27 @@ pub struct ProjectSetting {
     pub mode: SettingMode,
     #[schemars(schema_with = "project_value_schema")]
     pub value: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<SettingFormat>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingFormat {
+    Jsonc,
+}
+
+fn project_setting_schema(schema: &mut Schema) {
+    schema.insert(
+        "allOf".into(),
+        serde_json::json!([{
+            "if": {
+                "required": ["format"],
+                "properties": {"format": {"const": "jsonc"}}
+            },
+            "then": {"properties": {"file": {"pattern": r"\.jsonc?$"}}}
+        }]),
+    );
 }
 
 fn project_key_schema(_: &mut SchemaGenerator) -> Schema {
@@ -113,23 +135,40 @@ fn project_value_schema(_: &mut SchemaGenerator) -> Schema {
 }
 
 pub(crate) fn valid_setting_path(path: &str) -> bool {
-    path.as_bytes().ends_with(b".toml")
+    matches!(path.rsplit('.').next(), Some("toml" | "json" | "jsonc"))
         && !path.contains(['\\', ':'])
         && !path.chars().any(char::is_control)
         && !path.eq_ignore_ascii_case("factory/factory.toml")
+        && !path.eq_ignore_ascii_case("factory/managed-files.json")
         && !path
             .split('/')
             .any(|part| matches!(part, "" | "." | "..") || part.eq_ignore_ascii_case(".git"))
+}
+
+pub(crate) fn setting_format(
+    file: &str,
+    override_format: Option<SettingFormat>,
+) -> Result<&'static str, String> {
+    match (file.rsplit('.').next(), override_format) {
+        (Some("toml"), None) => Ok("toml"),
+        (Some("json"), None) => Ok("json"),
+        (Some("json"), Some(SettingFormat::Jsonc))
+        | (Some("jsonc"), None | Some(SettingFormat::Jsonc)) => Ok("jsonc"),
+        _ => Err(format!(
+            "format is not supported for project setting file {file:?}"
+        )),
+    }
 }
 
 impl ProjectSetting {
     fn validate(&self) -> Result<(), String> {
         if !valid_setting_path(&self.file) {
             return Err(format!(
-                "unsafe setting path {:?}: acme.settings requires a normalized repository-relative TOML path outside .git and not factory/factory.toml",
+                "unsafe setting path {:?}: acme.settings requires a normalized repository-relative TOML, JSON or JSONC path outside .git and not a factory file",
                 self.file
             ));
         }
+        setting_format(&self.file, self.format)?;
         toml_edit::Key::parse(&self.key)
             .map_err(|error| format!("invalid acme.settings TOML key {:?}: {error}", self.key))?;
         if !valid_project_value(&self.value) {
@@ -280,6 +319,20 @@ impl FactoryConfig {
             setting
                 .validate()
                 .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+        }
+        let mut setting_formats = std::collections::BTreeMap::new();
+        for setting in &self.settings {
+            let format = setting_format(&setting.file, setting.format)
+                .map_err(|error| ConfigError::Parse(serde::de::Error::custom(error)))?;
+            if setting_formats
+                .insert(&setting.file, format)
+                .is_some_and(|existing| existing != format)
+            {
+                return Err(ConfigError::Parse(serde::de::Error::custom(format!(
+                    "project setting claims for {} mix file formats",
+                    setting.file
+                ))));
+            }
         }
         if let Some(module) = self.modules.issue_management.as_ref() {
             module

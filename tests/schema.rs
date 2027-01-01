@@ -65,7 +65,6 @@ value = { versions = [1, 1.0, true, { label = "stable" }] }"#;
     }
     for invalid in [
         claim.replace("managed", "unmanaged"),
-        claim.replace("mise.toml", "mise.json"),
         claim.replace("mise.toml", "../mise.toml"),
         claim.replace("mise.toml", "factory/factory.toml"),
         claim.replace("mise.toml", "foo//bar.toml"),
