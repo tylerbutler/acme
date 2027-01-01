@@ -229,7 +229,13 @@ def main(argv: list[str] | None = None) -> int:
             updates[key] = (new_sha, new_ref)
 
     if not updates:
-        print("All action pins in action-pins.toml are up to date")
+        # Module assets can be stale when action-pins.toml is current.
+        sync_errors = _SYNC.sync_repository(root, check_only=args.check_only)
+        if sync_errors:
+            for error in sync_errors:
+                print(f"  - {error}")
+            return 1
+        print("All action pins are up to date")
         return 0
 
     for key, (new_sha, new_ref) in updates.items():

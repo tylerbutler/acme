@@ -25,6 +25,8 @@ SYNC = load_script("sync-action-pins")
 UPDATE = load_script("update-action-pins")
 
 
+CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+
 SAMPLE_PINS = """# Header comment
 [pins.actions_checkout]
 action = "actions/checkout"
@@ -209,14 +211,13 @@ class ActionPinsUpdateTests(unittest.TestCase):
             )
 
     def run_main(self, root: Path, *args: str) -> tuple[int, str]:
-        old_sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
         output = io.StringIO()
         with (
             mock.patch.object(UPDATE, "__file__", str(root / "scripts/update-action-pins.py")),
             mock.patch.object(
                 UPDATE,
                 "run_ratchet_update",
-                side_effect=lambda text: text.replace(old_sha, "1" * 40),
+                side_effect=lambda text: text.replace(CHECKOUT_SHA, "1" * 40),
             ),
             contextlib.redirect_stdout(output),
         ):
@@ -230,6 +231,25 @@ class ActionPinsUpdateTests(unittest.TestCase):
             code, _ = self.run_main(root, "--check")
             self.assertEqual(code, 1)
             self.assertEqual(pins_path.read_text(encoding="utf-8"), SAMPLE_PINS)
+
+    def test_current_pins_still_sync_stale_assets(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pins_path = root / "action-pins.toml"
+            pins_path.write_text(SAMPLE_PINS.replace(CHECKOUT_SHA, "1" * 40), encoding="utf-8")
+            path = root / "modules/ci/assets/ci.yml"
+            path.parent.mkdir(parents=True)
+            stale = f"  - uses: actions/checkout@{CHECKOUT_SHA} # ratchet:actions/checkout@v7\n"
+            path.write_text(stale, encoding="utf-8")
+
+            code, output = self.run_main(root, "--check")
+            self.assertEqual(code, 1)
+            self.assertIn("modules/ci/assets/ci.yml", output)
+            self.assertEqual(path.read_text(encoding="utf-8"), stale)
+
+            code, _ = self.run_main(root)
+            self.assertEqual(code, 0)
+            self.assertIn("1" * 40, path.read_text(encoding="utf-8"))
 
     def test_update_reports_gh_aw_pins_and_stale_tests(self):
         with tempfile.TemporaryDirectory() as tmpdir:
