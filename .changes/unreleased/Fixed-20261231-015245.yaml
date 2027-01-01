@@ -1,0 +1,3 @@
+kind: Fixed
+body: Issue management no longer blocks unrelated corrections when evidence contradicts only one proposed change.
+time: 2026-12-31T01:52:45.349541741Z

@@ -1,0 +1,6 @@
+kind: Added
+body: >-
+  The optional `outside_tools` setting in `spec_issues` validates declarations
+  that map tool-dependent claims to pin files, behavioral tests and dedicated
+  required CI checks. It does not run the tests.
+time: 2027-01-01T08:47:23.162572575Z

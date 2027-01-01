@@ -2,43 +2,6 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.18.0] - 2027-01-01
-
-### Breaking
-
-- Issue management now uses a compiled `gh-aw` workflow. If `issue_management` is enabled, install `gh-aw` v1.4.8 and native `actionlint` 1.7.12 or later. Run `acme compile --output DIR`, review the output, then run `acme sync --compiled-inputs DIR`. Sync removes an unmodified `issue-management.yml`. Use `issue-management.lock.yml` for manual runs and `github.agent.*` instead of `github.issue-management.*` for `acme doctor` checks. Existing settings, secrets and journals remain valid. For new projects, enable the module after `acme init`.
-
-### Added
-
-- With toolchain management enabled, `acme sync` now manages the `gh-aw` and `actionlint` versions required by your agent modules in the root mise config.
-- Changie release PRs can link each changelog entry to the PR that added it. To show the links, add the `PR` custom value to `changeFormat` in `.changie.yaml`, as described in the adoption guide.
-- The optional `review` module supports a named Copilot code reviewer, a separate ruleset for automatic reviews and read-only `acme doctor` checks. Apply GitHub settings manually. The module adds no workflow or merge gate.
-- Cargo-dist binary releases can now publish Homebrew formulas using a GitHub App instead of a tap token. Set `homebrew_publisher = "github-app"`, specify both App secret names and select `./acme-publish-homebrew` in `publish-jobs`. `acme doctor` checks the tap and secret names.
-- The optional `next_build` module automatically assigns eligible issues authorized by merged specs to Copilot as soon as you adopt the workflow. It requires `build_cloud` and `spec_issues`. Build-cloud's AI-credit cap does not apply. The only spending control is `max_active_builds`, which defaults to 3.
-- The optional `outside_tools` setting in `spec_issues` validates declarations that map tool-dependent claims to pin files, behavioral tests and dedicated required CI checks. It does not run the tests.
-- The optional `agent_failure` module can report failed, timed-out and startup-failed runs of enabled Acme agents as comments on their source issues or pull requests. It replaces native `gh-aw` failure issues. Ambiguous source metadata produces no comment, and delivery is at most once per attempt.
-- The `spec_issues` module now opens spec-authoring issues and links them as blockers for eligible `needs-spec` issues, including the existing backlog. Adoption starts scans on label events and every six hours, but assigns no builder. Provision the labels declared by the version you adopt before enabling the workflow. Set `comment_on_skip = true` to add comments for outside labelers and issues already named by a spec.
-- `acme sync` now upgrades schema-2 factory configs pinned to Acme 0.14.0 or later. Run `acme sync --check` for a read-only preview; it exits nonzero while an upgrade is pending. Missing required settings need your decision before sync can finish.
-
-### Changed
-
-- The Changie changelog check no longer requires an entry for `refactor` commits. Breaking changes, including `refactor!`, still need one.
-- Release checks and builds now install prebuilt `cargo-dist`, `cargo-zigbuild` and Zig with mise. With toolchain management enabled and `macos_builder = "zigbuild"`, `acme sync` also manages the `cargo-zigbuild` and `zig` pins.
-- With `macos_builder = "zigbuild"`, pull requests now build every release target, not only macOS. Releases and pull requests use the same build steps, and both keep workflow artifacts for three days.
-- With toolchain management enabled, `acme sync` updates the Trellis pin and generated workflows together while preserving compatible action pins. Failed generation leaves checkout workflows unchanged. After an interrupted update, fix the cause and rerun with the same config; later manual edits block recovery. If Git history cannot verify older recorded workflows, use the printed manual handoff. Manage `gleam.toml` settings separately.
-- Issue management now keeps the original submission and skips only the affected issue when a quote is wrong or an individual assessment is invalid. Other valid repairs can still proceed.
-- Issue forms now guide authors to use `Area: specific outcome` titles, while preserving category prefixes and role labels.
-
-### Fixed
-
-- New Trellis pins use a tool name that mise can install. Existing aliases are preserved.
-- `acme sync` no longer requires unused Changie or `cargo-dist` mise pins when toolchain management is disabled.
-- Issue-management evidence quotes now allow whitespace differences while still rejecting other text changes.
-- Issue management no longer blocks unrelated corrections when evidence contradicts only one proposed change.
-- `acme sync` preserves later stable `actionlint` versions and recognizes existing `aqua:rhysd/actionlint` pins in mise.
-- Disabling toolchain management now removes the "Managed by Acme" comments from mise pins.
-- Trellis and `cargo-dist` recovery commands now use the same Acme binary that ran `acme sync`, even when mise selects another version.
-
 ## [0.17.0] - 2026-12-30
 
 ### Breaking

@@ -1,0 +1,3 @@
+kind: Changed
+body: With `macos_builder = "zigbuild"`, pull requests now build every release target, not only macOS. Releases and pull requests use the same build steps, and both keep workflow artifacts for three days.
+time: 2026-12-30T19:00:00-08:00

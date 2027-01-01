@@ -1,0 +1,3 @@
+kind: Added
+body: The optional `next_build` module automatically assigns eligible issues authorized by merged specs to Copilot as soon as you adopt the workflow. It requires `build_cloud` and `spec_issues`. Build-cloud's AI-credit cap does not apply. The only spending control is `max_active_builds`, which defaults to 3.
+time: 2027-01-01T05:58:58.74428093Z

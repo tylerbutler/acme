@@ -1,0 +1,3 @@
+kind: Fixed
+body: Disabling toolchain management now removes the "Managed by Acme" comments from mise pins.
+time: 2026-12-31T07:00:00.000000000Z
