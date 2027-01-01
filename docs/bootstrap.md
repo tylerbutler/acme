@@ -589,6 +589,49 @@ runs still need separate owner approval. Historical acceptance results and
 exceptions remain unchanged. Sample projects test installation and portability,
 not factory value.
 
+#### Stalled-builder observations
+
+Use the [stalled-builder tracker](https://github.com/tylerbutler/acme/issues/513)
+for incomplete deliveries from normal approved work. It is a linked part of
+this factory-value record, not a separate metrics system. A justified stop can
+expose a specification or tooling problem; do not classify it as a builder
+mistake without evidence.
+
+Use the incident format in the tracker. Record the source issue, PR, public
+run or session link and revision; mark unavailable evidence explicitly. Separate
+the expected delivery, observed result, stated blocker and supporting evidence.
+Mark the cause **confirmed**, **hypothesis** or **unknown**. Record recovery
+actions and their results separately from prevention claims. Keep owner effort
+separate from elapsed waits.
+
+Add one comment per attempt, after checking for an existing incident. Update
+that comment when recovery evidence arrives. Link recurring causes to bounded
+fix issues, and record whether later attempts show that the fix worked. Do not
+publish private transcripts, credentials or restricted logs.
+
+Builders that stop include a ready-to-post note in their handoff under
+[Completion](../AGENTS.md#completion). A maintainer can also record an incident
+when a builder cannot produce a handoff, such as after a crash or timeout.
+Reporting does not trigger posting, retries, assignment or workflow activation.
+
+Find empty draft candidates with this read-only query:
+
+```sh
+gh pr list --repo tylerbutler/acme --state open --search 'is:draft' --limit 100 \
+  --json number,title,changedFiles,updatedAt \
+  --jq '.[] | select(.changedFiles == 0)'
+```
+
+The query lists at most 100 drafts. Increase the limit if needed. Remove the
+`--jq` filter to review partial implementations too. Do not filter solely by
+author: hosted-builder PRs can appear under the owner's name.
+
+An empty draft or an old update time is only a candidate, not proof of a stalled
+attempt. Check the builder's execution status when available, its handoff,
+source issue and current prerequisites before recording an incident. Use age
+to prioritize review, not to infer execution time or a cause. Include observed
+incomplete attempts with no PR; this query cannot find them.
+
 #### PR review pilot: first checkpoint
 
 On 2026-12-13, the owner reviewed the first three pilot PRs. All three used the

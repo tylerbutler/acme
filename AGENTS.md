@@ -594,5 +594,14 @@ Do not add release, holdout, ops or local-orchestrator automation in M0.
 
 Run `just check` and the checks required by the changed spec.
 Report missing credentials and unverified acceptance checks explicitly.
+If you stop without completing the task, include a ready-to-post incident note
+for the [stalled-builder tracker](https://github.com/tylerbutler/acme/issues/513).
+Use the [recording guidance](docs/bootstrap.md#stalled-builder-observations).
+State the blocker, supporting evidence, work retained and what permits a retry.
+Suggest a preventive fix only when the evidence supports it; otherwise, mark
+the cause unknown. A justified stop is useful evidence, not automatically a
+builder mistake. Reporting must not delay a required stop or change build
+authorization. Include the note in the handoff; do not automatically post it,
+retry or assign work.
 Do not mark M0 complete until an owner-approved live loop test passes.
 The first released CLI must be built by hand and pinned by tag, not HEAD.
