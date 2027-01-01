@@ -3,6 +3,13 @@ description: Report one bug with a reproducible case. Use Tracking issue to coor
 title: "[bug] "
 labels: [bug, task]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Use `[bug] Area: specific outcome` for the title, for example `[bug] Sync: reject symlink targets`.
+        Keep the area short and consistent. State the specific result, not a general task.
+        Do not add `[task]`, `[tracking]` or `[build]` prefixes. Keep status and readiness out of titles.
+        Put spec and phase references in the body unless needed to distinguish the work.
   - type: textarea
     id: goal
     attributes:

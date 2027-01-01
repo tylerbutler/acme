@@ -2,6 +2,13 @@ name: Tracking issue
 description: Coordinate related work and prerequisites. Do not assign this issue to a builder.
 labels: [tracking]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Use `Area: specific outcome` for the title, for example `Presets: Rust library onboarding roadmap`.
+        Keep the area short and consistent. State the specific result, not a general task.
+        Do not add `[task]`, `[tracking]` or `[build]` prefixes. Keep status and readiness out of titles.
+        Put spec and phase references in the body unless needed to distinguish the work.
   - type: textarea
     id: goal
     attributes:
