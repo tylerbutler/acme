@@ -1,3 +1,3 @@
 kind: Changed
-body: With toolchain management enabled, sync updates the Trellis pin and generated workflows together and preserves compatible action pins. A pending record detects incomplete updates, though some interruptions require manual recovery.
+body: With toolchain management enabled, sync updates the Trellis pin and generated workflows together and preserves compatible action pins. Managed changes to gleam.toml require a separate handoff. A pending record detects incomplete updates, though some interruptions require manual recovery.
 time: 2027-01-01T09:40:55.122777053Z
