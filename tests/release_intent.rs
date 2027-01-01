@@ -1365,8 +1365,9 @@ fn changelog_comment_uses_action_output_with_failure_fallback_before_failing() {
         steps[1]["uses"]
             .as_str()
             .unwrap()
-            .ends_with("@a083de136dd121b00464e64e0ae745ed87ae9289")
+            .starts_with("tylerbutler/actions/changie-check@")
     );
+    assert_workflow_pins(&workflow);
     // The action also requires an entry for each breaking change, such as `refactor!`.
     assert_eq!(steps[1]["with"]["require-for-types"], "feat,fix,security");
     assert_eq!(
