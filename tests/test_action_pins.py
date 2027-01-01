@@ -79,12 +79,17 @@ class ActionPinsSyncTests(unittest.TestCase):
         )
         tmpl_text = f"steps:\n  - uses: {tmpl_uses}\n  - uses: ./.github/actions/setup-rust\n"
 
+        dist_pin = checkout_line.split("@", 1)[1]
+        dist_text = f'[dist.github-action-commits]\n"actions/checkout" = "{dist_pin}"\n'
+
         files = {
             ".github/workflows/ci.yml": ci_text,
             "modules/ci/assets/ci.yml": ci_text,
             ".github/actions/setup-rust/action.yml": setup_text,
             "modules/ci/assets/setup-rust-action.yml": setup_text,
             "modules/ci/assets/ci.yml.tmpl": tmpl_text,
+            "modules/github-release-execution/assets/acme-release.yml": ci_text,
+            "modules/github-release-execution/assets/dist-workspace.toml": dist_text,
         }
         for rel, content in files.items():
             path = root / rel
@@ -111,20 +116,51 @@ class ActionPinsSyncTests(unittest.TestCase):
         record_path.parent.mkdir(parents=True, exist_ok=True)
         record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
-    def test_sync_fixes_drift_and_updates_managed_record(self):
+    def test_sync_updates_all_module_assets_only(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             self.make_repo(root, stale=True)
+            installed = [root / ".github/workflows/ci.yml", root / "factory/managed-files.json"]
+            before = [path.read_bytes() for path in installed]
             self.assertTrue(SYNC.sync_repository(root, check_only=True))
-            self.assertEqual(SYNC.sync_repository(root, check_only=False), [])
+            self.assertEqual(SYNC.sync_repository(root), [])
             self.assertEqual(SYNC.sync_repository(root, check_only=True), [])
+            for rel in (
+                "ci/assets/ci.yml",
+                "github-release-execution/assets/acme-release.yml",
+                "github-release-execution/assets/dist-workspace.toml",
+            ):
+                with self.subTest(rel=rel):
+                    text = (root / "modules" / rel).read_text(encoding="utf-8")
+                    self.assertIn(
+                        "3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7",
+                        text,
+                    )
+                    self.assertNotIn("0" * 40, text)
+            self.assertEqual([path.read_bytes() for path in installed], before)
 
-            ci_bytes = (root / ".github/workflows/ci.yml").read_bytes()
-            record = json.loads((root / "factory/managed-files.json").read_text())
-            ci_entry = next(
-                entry for entry in record["entries"] if entry["path"] == ".github/workflows/ci.yml"
+    def test_unknown_module_action_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self.make_repo(root)
+            path = root / "modules/new/assets/new.yml"
+            path.parent.mkdir(parents=True)
+            path.write_text("steps:\n  - uses: other/action@v1\n", encoding="utf-8")
+            errors = SYNC.sync_repository(root, check_only=True)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("modules/new/assets/new.yml:2", errors[0])
+
+    def test_malformed_dist_pin_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self.make_repo(root)
+            path = root / "modules/github-release-execution/assets/dist-workspace.toml"
+            path.write_text(
+                '[dist.github-action-commits]\n"actions/checkout" = "v7"\n', encoding="utf-8"
             )
-            self.assertEqual(ci_entry["sha256"], hashlib.sha256(ci_bytes).hexdigest())
+            errors = SYNC.sync_repository(root, check_only=True)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("dist-workspace.toml:2", errors[0])
 
     def test_check_rejects_hardcoded_pin_in_template(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -1,5 +1,5 @@
 # Single source of truth for GitHub Actions and reusable workflow pins.
-# Update pins with `just update-action-pins` or sync fixtures with `just generate-configs`.
+# Update pins with `just update-action-pins`. Sync module assets with `just generate-configs`.
 
 [pins.actions_checkout]
 action = "actions/checkout"
