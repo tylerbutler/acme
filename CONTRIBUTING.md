@@ -242,8 +242,8 @@ the label does not authorize an agent to do it.
 When using the API, `gh` or a blank editor, select one role explicitly:
 
 ```sh
-gh issue create --repo OWNER/REPO --label tracking --title "Coordinate the rollout" --body-file tracker.txt
-gh issue create --repo OWNER/REPO --label task --title "Document the upgrade" --body-file task.txt
+gh issue create --repo OWNER/REPO --label tracking --title "Presets: Rust library onboarding roadmap" --body-file tracker.txt
+gh issue create --repo OWNER/REPO --label task --title "Factory: document the upgrade" --body-file task.txt
 ```
 
 The body files must contain the applicable goal, checks, links and non-goals.
@@ -261,6 +261,29 @@ add the new one without changing status labels or assignment. See the
 The opt-in [issue reconciler](docs/specs/0023-scheduled-issue-management.md)
 has a separate bounded correction contract. Installing the workflow does
 not authorize scheduled runs, inference or live repairs.
+
+### Issue titles
+
+Follow the [issue-title convention](AGENTS.md#issue-titles):
+`Area: specific outcome`, with `[spec]`, `[idea]` or `[bug]` where applicable.
+For example:
+
+```text
+[spec] Build approval: define the hard needs-spec gate
+Build approval: reject every needs-spec assignment
+[bug] Sync: reject symlink targets
+Presets: Rust library onboarding roadmap
+```
+
+Use a short, consistent area and a concrete outcome. Keep roles, status and
+readiness in labels, and put spec/phase references in the body unless needed
+to distinguish the work. Do not add `[task]`, `[tracking]` or `[build]` prefixes.
+Prepare an owner-reviewed rename list before changing existing open issues;
+do not automatically retitle issues or change closed history.
+
+The bundled issue forms provide title examples. This repository's installed
+forms gain the guidance only through a separate released-version factory
+upgrade; do not edit the managed copies to match bundled sources.
 
 ### Role-asset rollout
 

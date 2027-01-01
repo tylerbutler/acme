@@ -3,6 +3,13 @@ description: Define one task for a human-approved spec. Use Tracking issue to co
 title: "[spec] "
 labels: [needs-spec, task]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Use `[spec] Area: specific outcome` for the title, for example `[spec] Build approval: define the hard needs-spec gate`.
+        Keep the area short and consistent. State the specific result, not a general task.
+        Do not add `[task]`, `[tracking]` or `[build]` prefixes. Keep status and readiness out of titles.
+        Put spec and phase references in the body unless needed to distinguish the work.
   - type: textarea
     id: task-type
     attributes:

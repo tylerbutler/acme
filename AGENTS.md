@@ -487,6 +487,32 @@ The sole helper exception is marked spec-authoring eligibility: it requires
 valid labels metadata with `task` and without `tracking`. Ordinary implementation
 validation does not gain a role gate.
 
+### Issue titles
+
+Use `Area: specific outcome`, with the existing `[spec]`, `[idea]` or `[bug]`
+category prefix where applicable:
+
+```text
+[spec] Build approval: define the hard needs-spec gate
+Build approval: reject every needs-spec assignment
+[bug] Sync: reject symlink targets
+[idea] Intake: clarify implementation choices before assignment
+Build approval: authorization roadmap
+```
+
+Keep the area short and use the same name for related work. Name the concrete
+result, not a vague task such as "implement improvements". Related issues
+must be distinguishable by their outcomes, not just their phase numbers.
+Put spec and phase references in the body unless they are essential to
+distinguish the work.
+
+Keep roles in labels. Do not add `[task]`, `[tracking]` or `[build]` prefixes.
+Keep status and readiness out of titles. This is authoring guidance, not a
+mechanical title gate or permission for automated retitling.
+
+For existing open issues, prepare a finite before/after rename list for owner
+review before applying it. Leave closed history unchanged.
+
 ### Issue content
 
 Keep issues short. Standing rules in this file always apply; do not repeat them.
