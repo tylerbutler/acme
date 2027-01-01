@@ -147,6 +147,9 @@ fn render_specialized_output(
     library_inputs: Option<&LibraryInputs>,
 ) -> Result<Option<Vec<u8>>, RenderError> {
     match &output.inputs {
+        TemplateInputs::ReviewRuleset { reviewer } => {
+            Ok(Some(super::review_ruleset_bytes(reviewer)))
+        }
         TemplateInputs::Labels { labels } => {
             let value = serde_json::to_value(labels)
                 .map_err(|error| RenderError(format!("cannot render labels: {error}")))?;
@@ -620,6 +623,57 @@ fn render_release_dist(
     Ok(rendered.into_bytes())
 }
 
+fn release_intent_output_substitutions(
+    output: &PlannedOutput,
+    config: &crate::config::ReleaseIntentModuleConfig,
+    release_label: Option<&crate::config::ReleaseLabel>,
+    prepare_snapshot: bool,
+    preparation_config_path: &str,
+) -> Result<Vec<(&'static str, String)>, RenderError> {
+    let config_argument = if preparation_config_path == "factory/factory.toml" {
+        String::new()
+    } else {
+        format!(" --config {}", shell_argument(preparation_config_path))
+    };
+    let mut values = release_intent_substitutions(config, prepare_snapshot, &config_argument)?;
+    values.push(("TOOL_VERSION", tool_version(output, "changie")?));
+    values.push((
+        "SNAPSHOT_SETUP",
+        preparation_setup(prepare_snapshot, &config_argument)?,
+    ));
+    values.push((
+        "RELEASE_LABEL",
+        yaml_scalar(release_label.map_or("", crate::config::ReleaseLabel::as_str)),
+    ));
+    Ok(values)
+}
+
+fn issue_management_substitutions(
+    repository: &str,
+    config: &crate::config::IssueManagementConfig,
+) -> Vec<(&'static str, String)> {
+    let schedule = config
+        .schedule
+        .as_ref()
+        .map_or_else(String::new, |schedule| {
+            format!(
+                "  schedule:\n    - cron: '{} {} * * {}'",
+                schedule.minute, schedule.hour, schedule.day
+            )
+        });
+    let settings = serde_json::json!({
+        "repository": repository,
+        "report_issue": config.report_issue,
+        "schedule": config.schedule,
+        "instructions": ["AGENTS.md"],
+    });
+    vec![
+        ("ISSUE_SETTINGS", settings.to_string()),
+        ("ISSUE_REPOSITORY", repository.to_owned()),
+        ("ISSUE_SCHEDULE", schedule),
+    ]
+}
+
 fn output_substitutions(
     output: &PlannedOutput,
     preset: Preset,
@@ -627,6 +681,7 @@ fn output_substitutions(
 ) -> Result<Vec<(&'static str, String)>, RenderError> {
     match &output.inputs {
         TemplateInputs::Static
+        | TemplateInputs::ReviewRuleset { .. }
         | TemplateInputs::Labels { .. }
         | TemplateInputs::IssueFormPolicy { .. }
         | TemplateInputs::Release { .. }
@@ -636,6 +691,25 @@ fn output_substitutions(
             Ok(vec![("DIST_VERSION", tool_version(output, "cargo-dist")?)])
         }
         TemplateInputs::ReleaseBuild => release_build_substitutions(output),
+        TemplateInputs::HomebrewPublisher {
+            tap,
+            app_id_secret,
+            app_private_key_secret,
+        } => Ok(vec![
+            (
+                "HOMEBREW_TAP",
+                tap.clone()
+                    .ok_or_else(|| RenderError("missing validated Homebrew tap".into()))?,
+            ),
+            ("HOMEBREW_APP_ID_SECRET", app_id_secret.clone()),
+            (
+                "HOMEBREW_APP_PRIVATE_KEY_SECRET",
+                app_private_key_secret.clone(),
+            ),
+        ]),
+        TemplateInputs::IssueManagement { repository, config } => {
+            Ok(issue_management_substitutions(repository, config))
+        }
         TemplateInputs::SpecIssues { repository } => {
             Ok(vec![("SPEC_REPOSITORY", repository.clone())])
         }
@@ -680,31 +754,13 @@ fn output_substitutions(
             release_label,
             preparation_acme_version,
             preparation_config_path,
-        } => {
-            let config_argument = if preparation_config_path == "factory/factory.toml" {
-                String::new()
-            } else {
-                format!(" --config {}", shell_argument(preparation_config_path))
-            };
-            let mut values = release_intent_substitutions(
-                config,
-                preparation_acme_version.is_some(),
-                &config_argument,
-            )?;
-            values.push(("TOOL_VERSION", tool_version(output, "changie")?));
-            let snapshot_setup =
-                preparation_setup(preparation_acme_version.is_some(), &config_argument)?;
-            values.push(("SNAPSHOT_SETUP", snapshot_setup));
-            values.push((
-                "RELEASE_LABEL",
-                yaml_scalar(
-                    release_label
-                        .as_ref()
-                        .map_or("", crate::config::ReleaseLabel::as_str),
-                ),
-            ));
-            Ok(values)
-        }
+        } => release_intent_output_substitutions(
+            output,
+            config,
+            release_label.as_ref(),
+            preparation_acme_version.is_some(),
+            preparation_config_path,
+        ),
     }
 }
 

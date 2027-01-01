@@ -1,4 +1,7 @@
-use super::{BytePlan, CiManagement, build_render_plan_for_root, init, m2_byte_plan_with_inputs};
+use super::{
+    BytePlan, CiManagement, build_render_plan_for_root_with_agents, init, m2_byte_plan_with_inputs,
+    populate_homebrew_tap,
+};
 use crate::agent_catalog::{AgentModuleDefinition, agent_modules};
 use crate::presets::{self, LibraryInputs, Preset};
 use crate::settings::{self, Claim};
@@ -260,14 +263,16 @@ pub fn init_repository(root: &Path, config_path: &Path) -> Result<SyncReport, Sy
         .map_err(|error| SyncError(format!("approved config is not UTF-8: {error}")))?;
     let config = FactoryConfig::from_toml(text).map_err(|error| SyncError(error.to_string()))?;
     init::validate_config(&config)?;
-    let render_plan =
-        build_render_plan_for_root(&config, root).map_err(|error| SyncError(error.to_string()))?;
     let root = checked_root(root, "sync")?;
     reject_initialized(&root)?;
     let mut changes = BTreeMap::new();
     crate::release::ownership_handoff(&config, &root)?;
     let inventory = OwnershipInventory::builtin()?;
     let settings = plan_settings(&config, &root, &inventory, Some(&path))?;
+    let mut render_plan = build_render_plan_for_root_with_agents(&config, &root, agent_modules())
+        .map_err(|error| SyncError(error.to_string()))?;
+    populate_homebrew_tap(&config, &root, &settings.after, &mut render_plan)
+        .map_err(|error| SyncError(error.to_string()))?;
     if config.modules.release.enabled() {
         crate::release::preflight_with_settings(&config, &root, &settings.after)?;
     }
