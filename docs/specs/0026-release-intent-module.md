@@ -4,7 +4,11 @@
 Trellis requirement below. Only the Changie requirements still apply.
 
 **Changie workflows:** [spec 0036](0036-simpler-changie-release-intent.md) replaces the
-conflicting workflow, version-check and tool-provisioning requirements below.
+conflicting workflow, version-check and tool-provisioning requirements below. Its
+[fork PR comments](0036-simpler-changie-release-intent.md#fork-pr-comments) section adds owned
+files, permitted actions and a separate commenting workflow.
+
+Implementation issue: https://github.com/tylerbutler/acme/issues/480
 
 ## Schema 2 amendment
 
@@ -203,8 +207,9 @@ Both implementations generate `.github/workflows/changelog-check.yml`:
 - Post or update one stable sticky comment using the pinned
   `marocchino/sticky-pull-request-comment` action. Build the comment from
   step outputs via environment variables or a file; never interpolate
-  untrusted PR text into shell or JavaScript source. Skip the comment step for
-  fork PRs, where the token has no write permission, but still run the check.
+  untrusted PR text into shell or JavaScript source. Skip this step for fork
+  PRs, where the token has no write permission, but still run the check. Spec
+  0036 defines how fork PRs get the comment.
   Do not execute project-defined hooks, scripts or tasks in this workflow.
   Treat fragment and preview text as untrusted Markdown. Escape Markdown and
   HTML in comments and neutralize `@` mentions in configured hint text.
@@ -413,9 +418,9 @@ this contract. Its acceptance scenarios are:
    action SHAs and ratchet comments. Run actionlint on both workflows.
 3. Use fake PR events to verify Changie uses `changie-check` with base/head
    SHAs and the trusted base's exact tool version, posts or updates its sticky comment before
-   failing when a changelog entry is required, and posts comments only for
-   same-repository PRs. Verify fork PRs still check without a comment or
-   secret access. Test untrusted preview text cannot execute shell or
+   failing when a changelog entry is required, and posts comments from this
+   workflow only for same-repository PRs. Verify fork PRs still check without
+   write or secret access. Test untrusted preview text cannot execute shell or
    JavaScript and cannot inject a workflow command.
 4. Verify Trellis PR checks set `MISE_CONFIG_FILE` to the trusted base root
    mise config, resolve the absolute Trellis and Gleam binaries before checkout, then run
