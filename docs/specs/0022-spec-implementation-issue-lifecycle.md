@@ -59,10 +59,13 @@ comment and needed a maintainer to resolve uncertain writes.
 ```toml
 [acme.modules.spec_issues]
 enabled = true
+comment_on_skip = true
 ```
 
-- The module is optional and has no other settings. If it is omitted or disabled,
-  existing configs and rendered output do not change.
+- The module is optional. If it is omitted or disabled, existing configs and rendered
+  output do not change.
+- `comment_on_skip` is optional and defaults to `false`. It adds
+  [comments on skipped issues](#comments-on-skipped-issues).
 - It owns `.github/workflows/acme-spec-issues.yml` and
   `.github/acme/spec-issues.py`. The script holds all the logic; the workflow only
   runs it. Render, sync, removal and read-only doctor follow the existing module
@@ -198,6 +201,23 @@ The issue with the label is the **source issue**. For each one, use the first ro
   that `github-actions[bot]` opened.
 - List issues through the REST API, not search, because the search index can be late.
 
+### Comments on skipped issues
+
+The job summary always gives the reason for a skip. With `comment_on_skip` on, the job also
+comments on the source issue in the two cases that need a person:
+
+| Case | Comment |
+| --- | --- |
+| The person who added `needs-spec` has no write access | No spec issue was opened, because someone without write access added the label. To continue, a maintainer removes `needs-spec` and adds it again. |
+| A spec already names the issue | No spec issue was opened, because a spec names this issue. The comment links the spec, or its open PR. A maintainer removes `needs-spec` if the spec settles the issue, or opens a spec issue for an amendment. |
+
+- Use fixed text. Do not mention anyone or copy text from the issue, the label event or a spec.
+- Put a hidden marker with the reason in the comment. Write one comment for each issue and
+  reason, and find earlier comments by the marker and the author `github-actions[bot]`.
+- Write at most 10 comments in a run. The next run continues.
+- If GitHub rejects a comment, for example on a locked issue, report it and continue with the
+  other issues. The run then fails.
+
 ### The new issue
 
 - **Title:** `[spec] ` and the source title, without a leading tag such as `[idea]`. Remove
@@ -261,8 +281,8 @@ Without this module, the person who adds `needs-spec` opens the spec-authoring i
   label, or creates, edits or closes an issue.
 - The job that opens spec issues uses the `issues` event, type `labeled`, for `needs-spec` only,
   and the `schedule` event. It has `issues: write`, `contents: read` and `pull-requests: read`. It
-  checks out the default branch. It can write only new spec issues and "blocked by" links. It
-  reads specs from open PRs as data and never checks them out.
+  checks out the default branch. It can write only new spec issues, "blocked by" links and,
+  with `comment_on_skip` on, the fixed comments. It reads specs from open PRs as data and never checks them out.
 - All jobs use the repository `GITHUB_TOKEN` and SHA-pinned Actions. Treat spec text as
   untrusted data, and do not print it, because Actions reads commands from logs.
 
@@ -304,6 +324,8 @@ retrospective migration follows from this spec.
 11. **Untrusted text:** An outside author cannot make the job create an issue. A hostile title,
     body or comment cannot change the new issue's body, labels or target, or add a command to
     the log.
+12. **Comments:** With `comment_on_skip` on, each of the two cases gets one fixed comment, and a
+    rerun adds none. When the setting is off or omitted, the job writes no comment.
 
 Offline evidence does not establish real event delivery or token capabilities.
 
@@ -313,7 +335,7 @@ Offline evidence does not establish real event delivery or token capabilities.
 offline tests and the matching `AGENTS.md` text in one PR. It changes no config.
 
 [#505](https://github.com/tylerbutler/acme/issues/505) adds the job that opens spec issues, its
-labels and its offline tests in one PR. It changes no config. It updates `README.md`,
+labels, the `comment_on_skip` setting and schema, and its offline tests in one PR. It updates `README.md`,
 `docs/adoption.md` and the matching `AGENTS.md` text, and adds a changelog entry that tells users
 about the new write access and the issues that the first run opens.
 
