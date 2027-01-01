@@ -384,6 +384,83 @@ rulesets with `name`, `target_ref = "~DEFAULT_BRANCH"`,
 `bypass_actors`. Read [doctor's limits](../README.md#development); this guide
 does not invoke `doctor --fix`.
 
+## Add Copilot code review
+
+The optional `review` module adds advisory review without a workflow or merge
+gate. It works with `merge` enabled or disabled and never changes `main.json`.
+Use a supporting released Acme version or an explicitly reviewed source build.
+Add this to your complete, approved config:
+
+```toml
+[acme.modules.review]
+enabled = true
+
+[acme.modules.review.reviewers.general]
+implementation = "copilot_code_review"
+automatic = true
+review_drafts = false
+review_on_push = false
+effort = "balanced"
+min_severity = "medium"
+custom_instructions_enabled = true
+mcp_enabled = false
+cross_repo_context_enabled = false
+```
+
+Reviewer names contain 1 to 32 lowercase letters, digits or hyphens and start
+and end with a letter or digit. An enabled module requires a reviewer. This
+phase supports only one `copilot_code_review` reviewer, because its settings
+apply to the whole repository. There is no reviewer-level `enabled` setting
+or model choice; use `effort` (`lite`, `balanced`, `max` or `adaptive`) instead.
+
+Run local `sync` and `sync --check`, then review the change set. With
+`automatic = true` (the default), sync writes
+`.github/rulesets/acme-review.json`: an active `acme-review` branch ruleset
+for `~DEFAULT_BRANCH`, with no bypass actors and only the Copilot review rule.
+It does not apply that ruleset to GitHub.
+
+With separate owner approval and repository-administration access:
+
+1. Import the JSON file on **Settings → Rules → Rulesets**, or create the
+   ruleset through GitHub's repository rulesets API. Update the existing
+   `acme-review` ruleset instead of creating a duplicate.
+2. On **Settings → Copilot → Code review**, set the configured review effort,
+   severity filter, custom instructions, MCP and cross-repository context to
+   the values in your config. You can also use
+   `PATCH /repos/{owner}/{repo}/copilot/code-review/settings`. The API keys are
+   `review_effort`, `severity_filter` and the three `*_enabled` names above.
+   `min_severity = "low"`, `"medium"` and `"high"` map to filters
+   `"no_filter"`, `"low"` and `"low_and_medium"`, respectively.
+3. Turn off both **Allow Copilot to approve pull requests** and
+   **Allow Copilot approvals to count toward merge requirements** on that page.
+4. Run read-only `doctor` with authenticated `gh`. It checks the unique live
+   ruleset and each configured setting, including the configured effort rather
+   than an inherited effective value.
+
+`effort`, `min_severity` and the three `*_enabled` settings are optional.
+Omitting one leaves it outside Acme's checks; doctor reports it as
+`UNVERIFIED`. It also reports approvals, Copilot access, remaining credits,
+and other rulesets or personal settings that can request reviews as
+`UNVERIFIED`. These checks do not prove a live review ran.
+See GitHub's [settings API](https://docs.github.com/en/rest/copilot/copilot-code-review)
+and [configuration guide](https://docs.github.com/copilot/how-tos/copilot-on-github/set-up-copilot/configure-code-review).
+
+For on-demand review only, set `automatic = false` and keep `review_drafts`
+and `review_on_push` false. Sync then owns no review ruleset file, and doctor
+fails if a live `acme-review` ruleset remains. People can still request reviews
+in GitHub. Delete the reviewer table to remove it, and omit or disable the
+module when removing its last reviewer. Sync removes only its recorded,
+unmodified local file.
+A repository administrator must separately delete the live ruleset after
+removal or when switching to on-demand review.
+
+Instructions and skills remain project-owned, including `AGENTS.md` and
+`.github/instructions/`. Acme does not write them. GitHub's reviewer reads
+instructions and skills from the PR branch, so a PR can change its own review
+guidance. Reviews do not add an Acme approval or merge requirement; existing
+conversation-resolution rules can still require a person to resolve findings.
+`doctor --fix` rejects an enabled `review` module before contacting GitHub.
+
 ## Add an issue-to-PR loop
 
 Start after the disabled-agent baseline passes local sync checks. Keep your

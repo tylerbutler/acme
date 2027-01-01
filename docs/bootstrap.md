@@ -589,6 +589,55 @@ runs still need separate owner approval. Historical acceptance results and
 exceptions remain unchanged. Sample projects test installation and portability,
 not factory value.
 
+#### Stalled-builder candidates
+
+Record confirmed attempts in the
+[stalled-builder tracker](https://github.com/tylerbutler/acme/issues/513) as
+linked factory-value evidence, not a separate metrics system. Follow the
+[incomplete-builder handoff guidance](../AGENTS.md#incomplete-builder-handoff).
+The [PR #496 incident](https://github.com/tylerbutler/acme/issues/513#issuecomment-8277954143)
+separates its original spec conflict from the later recovery gap.
+
+With an authenticated GitHub CLI, this read-only query lists open draft PRs
+whose current diff has zero changed files:
+
+```sh
+gh pr list --repo tylerbutler/acme --state open --draft --limit 100 \
+  --json number,title,url,author,createdAt,updatedAt,changedFiles,headRefOid \
+  --jq '.[] | select(.changedFiles == 0)'
+```
+
+These are candidates, not confirmed stalls. A new or active builder can have
+an empty draft, and a justified stop is not automatically a builder error.
+Zero changed files describes the current diff against the base, not the work
+attempted or retained elsewhere. PR timestamps do not measure execution time
+or active effort. The query covers at most 100 open drafts; increase the limit
+or use date-bounded `--search` queries for larger sets. It misses closed PRs,
+partial implementations and attempts without a PR, including closed PR #496.
+Include those attempts when independently observed.
+
+Before recording a candidate:
+
+1. Confirm the builder attempt from the source issue, assignment and available
+   public run or session evidence; the PR author alone is not enough. Inspect
+   the current revision, diff, commits, comments and execution status. An empty
+   draft or successful workflow alone does not establish stopped execution or
+   successful delivery.
+2. Compare expected delivery with the observed result and retained work.
+   Verify the stated blocker against the applicable spec and owner decisions.
+   Separate the original stop from later recovery actions and gaps; mark
+   unsupported causes unknown and unverified recovery results explicitly.
+3. Check tracker comments for the same attempt. Add one incident using the
+   tracker format, or update its existing comment with new evidence. Record
+   owner interventions separately from waits and state the condition for a
+   retry. Do not publish private transcripts, credentials or restricted logs.
+
+Candidate review and incident reporting do not authorize assignment, retries
+or workflow activation. Follow the unchanged
+[retry procedure](#retry-an-unfinished-build) for any owner-approved retry.
+Do not change installed managed assets or restart
+[#482](https://github.com/tylerbutler/acme/issues/482) as part of this reporting.
+
 #### PR review pilot: first checkpoint
 
 On 2026-12-13, the owner reviewed the first three pilot PRs. All three used the

@@ -27,7 +27,7 @@ pub(super) fn check(
         ),
         "Review project-owned inputs and publisher handoff; doctor never repairs release inputs.",
     );
-    let plan = render::build_render_plan(config);
+    let plan = render::build_render_plan_for_root(config, root);
     match &plan {
         Ok(plan) => {
             for output in plan
@@ -250,20 +250,99 @@ fn check_config(
                 ),
                 Err(error) => api_failure(report, "github.release.homebrew-tap", error),
             }
-            match github.get(&format!("repos/{}/actions/secrets?per_page=100", config.repository)) {
-                Ok(pages) if pages.iter().all(|page| page["secrets"].is_array()) => {
-                    let present = pages.iter().filter_map(|page| page["secrets"].as_array()).flatten().any(|secret| secret["name"] == "HOMEBREW_TAP_TOKEN");
-                    push(report, "github.release.homebrew-secret", present, "HOMEBREW_TAP_TOKEN name present", if present { "name present; value not read" } else { "name absent" }, "Owner supplies HOMEBREW_TAP_TOKEN separately with tap push access.");
-                }
-                Ok(_) => report.unverified.push(UnverifiedCheck { id: "github.release.homebrew-secret".into(), detail: "Secret-name metadata is unavailable or malformed; verify HOMEBREW_TAP_TOKEN with an administrator.".into() }),
-                Err(error) => api_failure(report, "github.release.homebrew-secret", error),
-            }
-            report.unverified.push(UnverifiedCheck {
-                id: "github.release.homebrew-permissions".into(),
-                detail: "A secret name does not prove token push access or compatibility with tap branch rules. Owner must verify both; doctor never reads the value. GitHub publication can succeed while the tap fails.".into(),
-            });
+            check_homebrew_secrets(config, github, report);
         }
     }
+}
+
+fn check_homebrew_secrets(
+    config: &FactoryConfig,
+    github: &impl GitHubTransport,
+    report: &mut DoctorReport,
+) {
+    let Some(app) = config.modules.release.homebrew_app() else {
+        check_homebrew_tap_token(config, github, report);
+        return;
+    };
+    for (id, detail) in [
+        (
+            "github.release.homebrew-app-installation",
+            "Secret names do not prove that the GitHub App is installed on the tap.",
+        ),
+        (
+            "github.release.homebrew-app-permissions",
+            "Secret names do not prove that the GitHub App has contents: write access to the tap.",
+        ),
+        (
+            "github.release.homebrew-branch-rules",
+            "Static checks do not prove that tap branch rules allow the GitHub App to push.",
+        ),
+    ] {
+        report.unverified.push(UnverifiedCheck {
+            id: id.into(),
+            detail: format!("{detail} The owner must verify this separately."),
+        });
+    }
+    let metadata = github.get(&format!(
+        "repos/{}/actions/secrets?per_page=100",
+        config.repository
+    ));
+    for (id, name) in [
+        (
+            "github.release.homebrew-app-id-secret",
+            app.app_id_secret
+                .as_deref()
+                .expect("validated App ID secret"),
+        ),
+        (
+            "github.release.homebrew-app-private-key-secret",
+            app.app_private_key_secret
+                .as_deref()
+                .expect("validated App private key secret"),
+        ),
+    ] {
+        match &metadata {
+            Ok(pages) if !pages.is_empty() && pages.iter().all(|page| page["secrets"].is_array()) => {
+                let present = pages
+                    .iter()
+                    .filter_map(|page| page["secrets"].as_array())
+                    .flatten()
+                    .any(|secret| secret["name"] == name);
+                push(
+                    report,
+                    id,
+                    present,
+                    format!("{name} name present"),
+                    if present { "name present; value not read" } else { "name absent" },
+                    &format!("Owner supplies {name} separately for the Homebrew GitHub App."),
+                );
+            }
+            Ok(_) => report.unverified.push(UnverifiedCheck {
+                id: id.into(),
+                detail: format!("Secret-name metadata is unavailable or malformed; verify {name} with an administrator."),
+            }),
+            Err(error) => api_failure(report, id, *error),
+        }
+    }
+}
+
+fn check_homebrew_tap_token(
+    config: &FactoryConfig,
+    github: &impl GitHubTransport,
+    report: &mut DoctorReport,
+) {
+    match github.get(&format!("repos/{}/actions/secrets?per_page=100", config.repository)) {
+        Ok(pages) if pages.iter().all(|page| page["secrets"].is_array()) => {
+            let present = pages.iter().filter_map(|page| page["secrets"].as_array()).flatten().any(|secret| secret["name"] == "HOMEBREW_TAP_TOKEN");
+            push(report, "github.release.homebrew-secret", present, "HOMEBREW_TAP_TOKEN name present", if present { "name present; value not read" } else { "name absent" }, "Owner supplies HOMEBREW_TAP_TOKEN separately with tap push access.");
+        }
+        Ok(_) => report.unverified.push(UnverifiedCheck { id: "github.release.homebrew-secret".into(), detail: "Secret-name metadata is unavailable or malformed; verify HOMEBREW_TAP_TOKEN with an administrator.".into() }),
+        Err(error) => api_failure(report, "github.release.homebrew-secret", error),
+    }
+    report.unverified.push(UnverifiedCheck {
+        id: "github.release.homebrew-permissions".into(),
+        detail: "A secret name does not prove token push access or compatibility with tap branch rules. Owner must verify both; doctor never reads the value. GitHub publication can succeed while the tap fails.".into(),
+    });
 }
 
 fn api_failure(report: &mut DoctorReport, id: &str, error: super::GitHubError) {

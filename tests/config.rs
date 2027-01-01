@@ -118,6 +118,31 @@ fn loads_explicit_coordinator_limits_without_changing_the_fixture_default() {
 }
 
 #[test]
+fn next_build_defaults_its_limit_and_rejects_nonpositive_values() {
+    let enabled = format!("{FACTORY}\n[acme.modules.next_build]\nenabled = true\n");
+    let config = FactoryConfig::from_toml(&enabled).expect("next_build should load");
+    assert_eq!(
+        config
+            .modules
+            .next_build
+            .as_ref()
+            .unwrap()
+            .max_active_builds,
+        3
+    );
+
+    for limit in [0, -1] {
+        let invalid = format!(
+            "{FACTORY}\n[acme.modules.next_build]\nenabled = true\nmax_active_builds = {limit}\n"
+        );
+        let error = FactoryConfig::from_toml(&invalid)
+            .expect_err("next_build must reject a nonpositive limit")
+            .to_string();
+        assert!(error.contains("max_active_builds"), "{error}");
+    }
+}
+
+#[test]
 fn configurable_github_settings_are_typed_and_keep_explicit_presence() {
     let input = shared_config::with_settings(
         EXISTING,
