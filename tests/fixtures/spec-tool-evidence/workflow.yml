@@ -1,0 +1,21 @@
+name: Project behavioral evidence example
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python-preservation:
+    name: Spec tool evidence
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run the declared Python tests
+        working-directory: tests/fixtures/spec-tool-evidence
+        run: |
+          printf 'Hosted revision: %s\n' "$GITHUB_SHA"
+          python3 test_python_preservation.py

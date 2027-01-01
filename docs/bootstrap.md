@@ -347,7 +347,7 @@ separately verified direct approval. Report that limitation without claiming
 Intake verified the amendment or changing its labels on that basis.
 This exception covers no new spec, inferred approval or operational consent.
 
-### Documentation-only spec authoring
+### Spec authoring
 
 An owner-approved authoring issue can use exactly one standalone body line
 `Task type: spec-authoring` instead of existing/merged-spec evidence. The
@@ -360,13 +360,18 @@ Use an unindented line with the exact spelling and no extra spaces.
 The prospective spec URL is optional and its file need not exist. An explicit
 `Spec PR:` is rejected on this path; move implementation evidence to a separate
 implementation task. Preflight and Actions evidence identify
-`task_type: spec-authoring` and `scope: documentation-only`, without claiming a
-spec was merged. The workflow passes that evidence into builder instructions,
-so removing the live marker cannot broaden an authoring approval.
+`task_type: spec-authoring` and `scope: spec-authoring` in the bundled helper,
+without claiming a spec was merged. The installed helper still reports
+`scope: documentation-only` until a released-version upgrade. The workflow
+passes that evidence into builder instructions, so removing the live marker
+cannot broaden an authoring approval.
 
-This permits only spec documentation and directly related documentation,
-not code, tests, configuration or workflow changes. The workflow and builder
-prompts carry this restriction; no mechanical changed-path policy is added.
+This permits spec documentation, directly related documentation, the behavioral
+tests listed by the spec and their ordinary unprivileged PR CI integration.
+It does not permit other product code, automation activation or ruleset changes.
+The installed workflow retains its narrower prompt until a released-version
+upgrade. The bundled workflow and builder prompts carry the updated restriction;
+no mechanical changed-path policy is added.
 It does not grant
 implementation approval. Owner approval, the ready-label workflow route,
 actor gates, prerequisites and all other boundaries still apply.
@@ -379,7 +384,7 @@ The dispatch/builder split and exceptions above do not expand installed enforcem
 | Asset | Current limit and follow-up |
 | --- | --- |
 | `.github/workflows/build-cloud.md`, its compiled lock and `modules/build-cloud/assets/build-cloud.md` | Owner actor/rerun checks and a required ready label still gate assignment. Spec-merge dispatch or amendment validation would need a separate scoped workflow change and publication/activation approval; the amendment exception uses the direct route only. Do not remove or bypass the installed checks. |
-| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked documentation-only authoring eligibility. The bundled copy also rejects a `blocked` label, an assignee, open "blocked by" issues, blockers that GitHub reports but does not list, and open linked pull requests that close the issue. The installed copy gains these checks only through a later released-version upgrade. Neither copy checks owner approval, the human merger, implementation readiness, linked task coverage, manual evidence, unlinked pull requests or prerequisites named only in text. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
+| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked authoring eligibility. The bundled copy also rejects a `blocked` label, an assignee, open "blocked by" issues, blockers that GitHub reports but does not list, and open linked pull requests that close the issue. The installed copy gains these checks only through a later released-version upgrade. Neither copy checks owner approval, the human merger, implementation readiness, linked task coverage, manual evidence, unlinked pull requests or prerequisites named only in text. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
 | `src/render/agent_sources.rs` | Agent-source validation requires the `owner-ready-for-agent` spec gate. The renderer has no switch for automatic bug assignment. |
 | `.github/workflows/intake.md` and `modules/intake/assets/intake.md` | The prompt still describes owner-only build approval. Intake remains triage-only; aligning authored and rendered prompts requires a separate workflow change and recompilation, not new assignment authority for Intake. |
 
