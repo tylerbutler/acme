@@ -818,7 +818,7 @@ pub fn read_regular(path: &Path) -> Result<Option<Vec<u8>>, SyncError> {
     }
 }
 
-fn verify_snapshot(path: &Path, expected: Option<&[u8]>) -> Result<(), SyncError> {
+pub fn verify_snapshot(path: &Path, expected: Option<&[u8]>) -> Result<(), SyncError> {
     if read_regular(path)?.as_deref() != expected {
         return Err(SyncError(format!(
             "file changed during sync: {}",

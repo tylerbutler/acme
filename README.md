@@ -383,6 +383,14 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 
 `acme sync` records owned files in `factory/managed-files.json` (format 1 for whole files, format 2 when managed settings exist). Run `acme sync --check` to preview file and setting changes without writing; it exits nonzero on output or metadata drift.
 
+With a newer binary, sync first upgrades a schema-2 config pinned to Acme
+0.14.0 or later. It preserves unrelated bytes, reports changes and notices,
+and moves `acme.version` with the converted settings. Copy behavior notices
+into the PR description. If a required setting needs a decision, sync writes
+only the config and fails; fill it in and rerun. Check mode reports the same
+upgrade without writing or checking generated outputs. See
+[config upgrades](docs/adoption.md#upgrade-a-schema-2-config) for the full flow.
+
 `init` and `sync` restore managed TOML keys without owning the whole file.
 Module manifests require Changie 1.27.0, Trellis 1.11.0 and cargo-dist 0.34.0.
 Optional `modules.toolchain` with `implementation = "mise"` manages selected
@@ -398,7 +406,7 @@ keys in `dist-workspace.toml`; other packaging choices stay with the project.
 
 - First sync adopts existing files on exact byte match.
 - Sync verifies each owned file's recorded hash before updating or removing it, recreates missing owned files, and removes unmodified recorded outputs when you disable a module.
-- `render`, `init` and `sync` require root `acme.version` (without a `v` prefix) to match the running binary. There is no bootstrap exemption. Root-aware render validates planned native settings without editing the checkout.
+- `render` and `init` require root `acme.version` (without a `v` prefix) to match the running binary. Sync upgrades supported older pins first. There is no bootstrap exemption. Root-aware render validates planned native settings without editing the checkout.
 - Sync rejects symlinks, non-regular targets, and malformed records before writing. It stages replacements in sibling files, renames them into place, and writes `factory/managed-files.json` last. It provides no rollback on I/O failure and no concurrent-writer protection; resolve partial changes by hand before retrying.
 
 See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rules and [spec 0005](docs/specs/0005-m4-init-template-contract.md) for `acme init`.

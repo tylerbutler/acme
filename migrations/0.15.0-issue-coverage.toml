@@ -1,0 +1,5 @@
+last_version = "0.15.0"
+summary = "Issue management no longer creates trackers for specs."
+
+[[change]]
+remove = "modules.issue_management.coverage"

@@ -32,7 +32,7 @@ pub use sync::{
 };
 pub(crate) use sync::{
     check_directories, checked_root, read_regular, setting_checks, staged_replace,
-    verified_managed_files,
+    verified_managed_files, verify_snapshot,
 };
 
 #[cfg(target_os = "macos")]
@@ -936,8 +936,14 @@ fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanErro
 pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     validate_module_settings(config)?;
     if config.version != env!("CARGO_PKG_VERSION") {
+        let hint =
+            if config.schema_version == 2 && crate::upgrades::is_upgradable_pin(&config.version) {
+                "; run `acme sync` to upgrade the factory config"
+            } else {
+                ""
+            };
         return Err(RenderPlanError(format!(
-            "acme.version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
+            "acme.version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin{hint}",
             config.version,
             env!("CARGO_PKG_VERSION"),
             env!("CARGO_PKG_VERSION"),
