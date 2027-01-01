@@ -523,6 +523,16 @@ The spec PR closes only the authoring issue. The implementation PR closes only t
 implementation issue. If the owner rejects the spec, close its implementation issue as not
 planned.
 
+After a project adopts the spec issues module, its separate deterministic job opens
+and links spec-authoring issues for eligible open `needs-spec` issues. It checks the
+last labeler's write access, accepts `github-actions[bot]`, reuses existing authoring
+issues, and skips sources already named by a spec on the default branch or in an
+open PR. It scans label events and every six hours, including the existing backlog.
+It uses fixed bodies and assigns nobody. `comment_on_skip` optionally adds fixed
+comments for outside labelers and existing specs; it defaults to false.
+Without this module, open the authoring issue and add its "blocked by" link by hand.
+Installed assets gain this job only through a separate released-version upgrade.
+
 When `outside_tools` is enabled, follow the
 [outside-tool declarations and evidence](README.md#outside-tool-declarations-and-evidence)
 contract. Map each tool-dependent claim to behavioral assertions, a pin file,

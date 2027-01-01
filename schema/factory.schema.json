@@ -1644,6 +1644,10 @@
     "SpecIssuesModuleConfig": {
       "type": "object",
       "properties": {
+        "comment_on_skip": {
+          "type": "boolean",
+          "default": false
+        },
         "enabled": {
           "type": "boolean"
         },

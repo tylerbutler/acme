@@ -975,6 +975,8 @@ pub struct IssueFormsModuleConfig {
 #[serde(deny_unknown_fields)]
 pub struct SpecIssuesModuleConfig {
     pub enabled: bool,
+    #[serde(default)]
+    pub comment_on_skip: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<OutsideToolName>", extend("uniqueItems" = true))]
     pub outside_tools: Option<Vec<OutsideToolName>>,
@@ -1990,7 +1992,7 @@ impl ModuleSettings for SpecIssuesModuleConfig {
         self.enabled = enabled;
     }
     fn has_retained_settings(&self) -> bool {
-        self.outside_tools.is_some()
+        self.comment_on_skip || self.outside_tools.is_some()
     }
 }
 

@@ -1,18 +1,55 @@
 #!/usr/bin/env python3
-"""Check implementation issues, link prerequisites, and remove stale needs-spec labels."""
+"""Check specs, link prerequisites, and open spec-authoring issues."""
 
 import argparse
+import base64
 from http.client import HTTPException, HTTPSConnection
 import json
 import os
 import re
 import subprocess
 import sys
+import unicodedata
+from urllib.parse import quote
 
 RESPONSE_BYTES = 16 * 1024 * 1024
 LINK = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/([1-9]\d*)(?!\w)")
 DECLARATION = re.compile(r"\s*(?:[-*+]\s+)?[*_]*Implementation issues?[*_]*\s*:[*_]*\s*(.*)", re.IGNORECASE)
 EXAMPLE = "`Implementation issue: https://github.com/OWNER/REPO/issues/NUMBER`"
+BOT = "github-actions[bot]"
+SPEC_BODY = """Task type: spec-authoring
+
+Spec for: {url}
+
+### Goal
+
+Settle the design for #{number} in a new or amended spec.
+
+### Acceptance scenarios
+
+- The spec settles each open decision and each gap listed on #{number}.
+- It covers each acceptance scenario of #{number}, or says why one changed.
+- It defines bounded implementation work and names #{number} as an implementation issue.
+
+### Spec and prerequisites
+
+This task blocks #{number}.
+
+### Non-goals
+
+Implementation, and the exclusions in #{number}.
+
+### Risks and human gates
+
+The owner reviews and merges the spec.
+"""
+SKIP_COMMENTS = {
+    "outside-label": "No spec issue was opened, because someone without write access added the label. "
+                     "To continue, a maintainer removes `needs-spec` and adds it again.",
+    "existing-spec": "No spec issue was opened, because a spec names this issue. "
+                     "A maintainer removes `needs-spec` if the spec settles the issue, "
+                     "or opens a spec issue for an amendment.",
+}
 TOOL_NAME = r"[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,62}[A-Za-z0-9])?"
 TOOL_ENTRY = re.compile(
     rf"[-*+]\s+({TOOL_NAME}):\s+claim\s+\"([^\"\r\n]+)\";\s+"
@@ -55,8 +92,14 @@ def outline(text):
 
 
 def heading(line):
-    match = re.fullmatch(r" {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*", line)
-    return (len(match[1]), match[2]) if match else None
+    match = re.match(r" {0,3}(#{1,6})\s+", line)
+    if not match:
+        return None
+    text = line[match.end():].rstrip()
+    without_hashes = text.rstrip("#")
+    if without_hashes and without_hashes[-1].isspace():
+        text = without_hashes.rstrip()
+    return len(match[1]), text
 
 
 def declarations(text):
@@ -400,6 +443,237 @@ class GitHub:
                             "Correct the cause, then run this job again") from error
 
 
+# Spec-authoring issues.
+
+def authoring(text):
+    quoted = False
+    for line, visible in outline(text):
+        if not line.strip() or re.match(r"^ {0,3}(`{3,}|~{3,})", line):
+            quoted = False
+        if re.match(r"^ {0,3}>", line):
+            quoted = True
+        if visible and not quoted and line == "Task type: spec-authoring":
+            return True
+    return False
+
+
+def spec_payload(api, source):
+    title = "".join(char for char in source["title"] if not unicodedata.category(char).startswith("C"))
+    title = re.sub(r"^\s*\[[^]]*\]\s*", "", title)
+    return {"title": ("[spec] " + title)[:200], "labels": ["needs-spec", "task"],
+            "body": SPEC_BODY.format(url=api.url(source["number"]), number=source["number"])}
+
+
+class OpeningGitHub(GitHub):
+    """Limit writes to fixed spec issues, their links, and fixed skip comments."""
+
+    def __init__(self, repository):
+        super().__init__(repository)
+        self.creates, self.comments, self.links = {}, {}, {}
+        self.comment_count = 0
+
+    def request(self, method, endpoint, data=None):
+        root = f"repos/{self.repository}"
+        paths = (r"issues(?:/[1-9]\d*(?:/timeline|/comments|/dependencies/blocked_by)?)?",
+                 r"labels", r"collaborators/(?:[\w.-]|%5B|%5D)+/permission",
+                 r"pulls(?:/[1-9]\d*(?:/files)?)?", r"contents/docs/specs/[^?]+")
+        read = method == "GET" and data is None and re.fullmatch(
+            re.escape(root) + "/(?:" + "|".join(paths) + r")(?:\?[\w=%&.-]+)?", endpoint)
+        write = method == "POST" and (
+            endpoint == root + "/issues" and data in self.creates.values()
+            or endpoint in self.comments and data == self.comments[endpoint]
+            or endpoint in self.links and data == {"issue_id": self.links[endpoint]}
+        )
+        if not read and not write:
+            raise SpecError(f"{method} {endpoint} is outside this workflow")
+        return send(method, endpoint, data)
+
+    def rows(self, path, query=""):
+        found = []
+        page = 1
+        while True:
+            rows = self.request("GET", f"repos/{self.repository}/{path}?{query}per_page=100&page={page}")
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise SpecError("GitHub returned incomplete data")
+            found.extend(rows)
+            if len(rows) < 100:
+                return found
+            page += 1
+
+    def labeler_can_write(self, number):
+        events = self.rows(f"issues/{number}/timeline")
+        labels = [row for row in events if row["event"] == "labeled" and row["label"]["name"] == "needs-spec"]
+        if not labels:
+            raise SpecError("Cannot read who last added needs-spec")
+        actor = labels[-1]["actor"]["login"]
+        if actor == BOT:
+            return True
+        permission = self.request("GET", f"repos/{self.repository}/collaborators/{quote(actor, safe='')}/permission")
+        return permission["permission"] in ("admin", "maintain", "write")
+
+    def blockers(self, number):
+        rows = self.rows(f"issues/{number}/dependencies/blocked_by")
+        if any(type(row.get("id")) is not int or row["id"] <= 0 for row in rows):
+            raise SpecError("GitHub returned incomplete blocker data")
+        return {row["id"] for row in rows}
+
+    def named_specs(self, branch):
+        named = {}
+
+        def collect(text, url):
+            for value in declarations(text):
+                if re.match(r"none\b", value, re.IGNORECASE):
+                    continue
+                for repository, kind, number in LINK.findall(value):
+                    if repository.casefold() == self.repository.casefold() and kind == "issues":
+                        named.setdefault(int(number), []).append(url)
+
+        for path in git("ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "docs/specs").split("\0"):
+            if path.casefold().endswith(".md") and path.rsplit("/", 1)[-1].casefold() != "readme.md":
+                collect(git("show", f"HEAD:{path}"),
+                        f"https://github.com/{self.repository}/blob/{quote(branch, safe='')}/{quote(path)}")
+        for pr in self.rows("pulls", "state=open&"):
+            number = pr["number"]
+            files = self.rows(f"pulls/{number}/files")
+            if len(files) >= 3000:
+                raise SpecError("Cannot read every file in an open PR")
+            for file in files:
+                path = file["filename"]
+                if (not path.startswith("docs/specs/") or not path.casefold().endswith(".md")
+                        or path.rsplit("/", 1)[-1].casefold() == "readme.md" or file["status"] == "removed"):
+                    continue
+                content = self.request("GET", f"repos/{self.repository}/contents/{quote(path)}"
+                                             f"?ref={pr['head']['sha']}")
+                if content["encoding"] != "base64":
+                    raise SpecError("Cannot read a spec in an open PR")
+                text = base64.b64decode("".join(content["content"].split()), validate=True).decode("utf-8")
+                collect(text, f"https://github.com/{self.repository}/pull/{number}")
+        return named
+
+    def link_spec(self, number, spec):
+        endpoint = f"repos/{self.repository}/issues/{number}/dependencies/blocked_by"
+        self.links[endpoint] = spec["id"]
+        return self.block(number, spec)
+
+    def comment(self, number, reason, specs):
+        marker = f"<!-- acme-spec-issues: {reason} -->"
+        if any(row["user"]["login"] == BOT and marker in (row["body"] or "")
+               for row in self.rows(f"issues/{number}/comments")):
+            return False
+        if self.comment_count >= 10:
+            return None
+        body = SKIP_COMMENTS[reason]
+        if specs:
+            body += "\n\n" + "\n".join(dict.fromkeys(specs))
+        endpoint = f"repos/{self.repository}/issues/{number}/comments"
+        self.comments[endpoint] = {"body": body + "\n\n" + marker}
+        self.comment_count += 1
+        try:
+            self.request("POST", endpoint, self.comments[endpoint])
+        except APIError as error:
+            if error.status is not None and 400 <= error.status < 500:
+                self.comment_count -= 1
+            raise
+        return True
+
+
+def open_spec_issues(api, branch, comment_on_skip, report):
+    issues = [row for row in api.rows("issues", "state=all&sort=created&direction=asc&")
+              if "pull_request" not in row]
+    sources = []
+    for row in issues:
+        try:
+            if row["state"] == "open" and any(label["name"] == "needs-spec" for label in row["labels"]):
+                if type(row["number"]) is not int or not isinstance(row["created_at"], str):
+                    raise SpecError("GitHub returned incomplete issue data")
+                sources.append(row)
+        except (SpecError, AttributeError, KeyError, TypeError):
+            identity = api.url(row["number"]) if type(row.get("number")) is int else "An issue"
+            report.add("error", f"{identity}: unreadable issue data")
+    sources.sort(key=lambda row: (row["created_at"], row["number"]))
+    if not sources:
+        report.add("note", "No open issue needs a spec")
+        return
+    named, scan_error = {}, None
+    try:
+        named = api.named_specs(branch)
+    except (SpecError, AttributeError, KeyError, TypeError, ValueError) as error:
+        scan_error = str(error) if isinstance(error, SpecError) else "GitHub returned incomplete spec data"
+    created, labels = 0, None
+    for source in sources:
+        number, reason, specs = source["number"], None, []
+        url = api.url(number)
+        try:
+            if authoring(source["body"] or "") or any(label["name"] == "tracking" for label in source["labels"]):
+                report.add("note", f"{url}: skipped a spec-authoring or tracking issue")
+                continue
+            if not api.labeler_can_write(number):
+                reason = "outside-label"
+                report.add("note", f"{url}: skipped because someone without write access added needs-spec")
+            else:
+                blockers = api.blockers(number)
+                matches = [row for row in issues if row["number"] != number and authoring(row["body"] or "")
+                           and (row["id"] in blockers or row["user"]["login"] == BOT
+                                and f"Spec for: {url}" in (row["body"] or "").splitlines())]
+                opened = [row for row in matches if row["state"] == "open"]
+                if opened:
+                    spec = opened[0]
+                    state = "linked" if api.link_spec(number, spec) else "already linked"
+                    report.add("note", f"{url}: {state} to existing spec issue {api.url(spec['number'])}")
+                    continue
+                if matches:
+                    report.add("note", f"{url}: skipped because its spec issue is closed")
+                    continue
+                if scan_error:
+                    raise SpecError(scan_error)
+                if specs := named.get(number, []):
+                    reason = "existing-spec"
+                    report.add("note", f"{url}: skipped because a spec names it; needs-spec can be stale "
+                                      "or the spec needs an amendment. " + ", ".join(dict.fromkeys(specs)))
+                elif created >= 10:
+                    report.add("note", f"{url}: skipped because this run reached the 10-issue limit")
+                    continue
+                else:
+                    if labels is None:
+                        labels = {row["name"] for row in api.rows("labels")}
+                    if not {"needs-spec", "task"} <= labels:
+                        raise SpecError("Create the needs-spec and task repository labels before running this job")
+                    source = api.request("GET", f"repos/{api.repository}/issues/{number}")
+                    if (source["state"] != "open" or "pull_request" in source
+                            or not any(label["name"] == "needs-spec" for label in source["labels"])
+                            or any(label["name"] == "tracking" for label in source["labels"])
+                            or authoring(source["body"] or "")):
+                        report.add("note", f"{url}: skipped because the source is no longer eligible")
+                        continue
+                    if not api.labeler_can_write(number):
+                        report.add("note", f"{url}: skipped because someone without write access added needs-spec")
+                        if comment_on_skip:
+                            commented = api.comment(number, "outside-label", [])
+                            if commented is None:
+                                report.add("note", f"{url}: skipped comment because this run reached the 10-comment limit")
+                            elif commented:
+                                report.add("note", f"{url}: added fixed outside-label comment")
+                        continue
+                    payload = spec_payload(api, source)
+                    api.creates[number] = payload
+                    created += 1
+                    spec = api.request("POST", f"repos/{api.repository}/issues", payload)
+                    issues.append(spec)
+                    report.add("note", f"{url}: created spec issue {api.url(spec['number'])}")
+                    api.link_spec(number, spec)
+                    report.add("note", f"{url}: linked to {api.url(spec['number'])}")
+                    continue
+            if comment_on_skip and reason:
+                commented = api.comment(number, reason, specs)
+                if commented is None:
+                    report.add("note", f"{url}: skipped comment because this run reached the 10-comment limit")
+                elif commented:
+                    report.add("note", f"{url}: added fixed {reason} comment")
+        except (SpecError, AttributeError, KeyError, TypeError, ValueError) as error:
+            message = str(error) if isinstance(error, SpecError) else "GitHub returned incomplete data"
+            report.add("error", f"{url}: unreadable or failed operation: {message}. Run this job again")
+
+
 # Results.
 
 class Report:
@@ -498,14 +772,24 @@ def process(api, spec, text, new, write, report, outside_tools=None, previous_nu
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "link"), help="link also adds links and removes needs-spec on GitHub")
+    parser.add_argument("command", choices=("check", "link", "open"), help="link and open write bounded changes on GitHub")
     parser.add_argument("--repository", required=True, metavar="OWNER/REPO")
-    parser.add_argument("--base", required=True, help="commit to compare with HEAD")
+    parser.add_argument("--base", help="commit to compare with HEAD")
+    parser.add_argument("--default-branch", help="default branch checked out by the open job")
+    parser.add_argument("--comment-on-skip", choices=("true", "false"), default="false")
     parser.add_argument("--outside-tools", type=outside_tool_names, metavar="JSON",
                         help="check outside-tool declarations; an empty list enables the requirement")
     arguments = parser.parse_args(argv)
+    if arguments.command == "open" and not arguments.default_branch:
+        parser.error("open requires --default-branch")
+    if arguments.command != "open" and not arguments.base:
+        parser.error("check and link require --base")
     report = Report()
     try:
+        if arguments.command == "open":
+            open_spec_issues(OpeningGitHub(arguments.repository), arguments.default_branch,
+                             arguments.comment_on_skip == "true", report)
+            return report.finish()
         api, specs = GitHub(arguments.repository), changed_specs(arguments.base)
         if not specs:
             report.add("note", "No spec changed")
@@ -539,8 +823,8 @@ def main(argv=None):
                 report.add("error", str(error))
             except (AttributeError, KeyError, TypeError):
                 report.add("error", f"{api.url(number)}: GitHub returned incomplete data")
-    except SpecError as error:
-        report.add("error", str(error))
+    except (SpecError, AttributeError, KeyError, TypeError, ValueError) as error:
+        report.add("error", str(error) if isinstance(error, SpecError) else "GitHub returned incomplete data")
     return report.finish()
 
 

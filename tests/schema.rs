@@ -137,6 +137,10 @@ fn spec_issues_settings_are_optional_typed_and_reject_unknown_fields() {
     for (fields, valid) in [
         ("enabled = true", true),
         ("enabled = false", true),
+        ("enabled = true\ncomment_on_skip = true", true),
+        ("enabled = true\ncomment_on_skip = false", true),
+        ("enabled = false\ncomment_on_skip = true", true),
+        ("enabled = true\ncomment_on_skip = 'yes'", false),
         ("", false),
         ("enabled = 'yes'", false),
         ("enabled = true\nlabels = []", false),
@@ -144,6 +148,10 @@ fn spec_issues_settings_are_optional_typed_and_reject_unknown_fields() {
         ("enabled = true\noutside_tools = []", true),
         ("enabled = false\noutside_tools = []", true),
         ("enabled = true\noutside_tools = ['Trellis', 'gh-aw']", true),
+        (
+            "enabled = true\ncomment_on_skip = true\noutside_tools = ['Trellis']",
+            true,
+        ),
         ("enabled = false\noutside_tools = ['GitHub Actions']", true),
         ("enabled = true\noutside_tools = 'Trellis'", false),
         ("enabled = false\noutside_tools = [1]", false),
@@ -159,6 +167,17 @@ fn spec_issues_settings_are_optional_typed_and_reject_unknown_fields() {
         let input = format!("{FACTORY}\n[acme.modules.spec_issues]\n{fields}");
         assert_schema_and_rust_agree(&schema, &input);
         assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid, "{fields}");
+        if valid {
+            let config = FactoryConfig::from_toml(&input).unwrap();
+            assert_eq!(
+                config
+                    .modules
+                    .spec_issues
+                    .as_ref()
+                    .is_some_and(|settings| settings.comment_on_skip),
+                fields.contains("comment_on_skip = true")
+            );
+        }
     }
 }
 

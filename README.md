@@ -230,7 +230,22 @@ work. It uses no model and no stored secret.
 ```toml
 [acme.modules.spec_issues]
 enabled = true
+comment_on_skip = false
 ```
+
+The module opens a spec-authoring issue and links it as a blocker for each eligible
+open `needs-spec` issue. It scans on label events and every six hours, including issues
+labeled before adoption and labels added by Intake. It accepts the last labeler only
+with current write access, or `github-actions[bot]`. It skips tracking and authoring
+issues, reuses existing spec issues, and skips issues already named by a default-branch
+spec or an open spec PR. Closing the spec issue declines it.
+
+The opening job uses `issues: write`. Each run creates at most 10 issues, oldest first,
+with fixed bodies, `task` and `needs-spec` labels, and no assignee. Provision those labels
+before adoption. Serialized runs repair missing links and recover lost create responses
+without retrying creation in the same run. The summary reports each outcome.
+`comment_on_skip` defaults to `false`; when enabled, the job adds one fixed comment per
+reason for outside labelers and existing specs, at most 10 comments per run.
 
 Open the implementation issue when you write the spec. Then name it in the spec:
 
@@ -252,7 +267,7 @@ your ruleset; Acme does not do that.
 
 The `Prerequisites` section is optional. After the spec change merges, the workflow adds a
 "blocked by" link from the implementation issue to each open issue that the section links.
-The check shows those links before the merge. The workflow never removes a link, and never
+The check shows those links before the merge. The link job never removes a link, and never
 creates, edits or closes an issue. It does not link PRs, issues in other repositories or
 entries without a link. If the workflow fails, correct the cause and run the job again.
 

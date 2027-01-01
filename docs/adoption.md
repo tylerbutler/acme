@@ -627,6 +627,31 @@ That procedure records Acme's repository-specific setup; adapt it only within
 an approved target operation. Staging does not make inference free. Doctor checks
 secret-name presence, not token scope or serving-model identity.
 
+## Open and link spec issues
+
+Add this to an approved config to adopt the [spec issues module](../README.md#spec-issues):
+
+```toml
+[acme.modules.spec_issues]
+enabled = true
+comment_on_skip = false
+```
+
+Provision its declared `task` and `needs-spec` labels before enabling the workflow.
+Review the new `issues: write` job: adoption starts label-event and six-hour scans of
+all open `needs-spec` issues, including the existing backlog. Each run opens at most
+10 fixed spec-authoring issues, oldest first, and adds their "blocked by" links.
+It assigns nobody and starts no build. The job checks the last labeler's current
+write access, accepts `github-actions[bot]`, and reuses existing spec issues.
+Default-branch specs and open spec PRs that name the issue prevent new issues.
+
+Leave `comment_on_skip` omitted or false to write no skip comments. Enable it to add
+fixed, deduplicated comments for outside labelers and issues already named by a spec.
+The summary reports skips and failures in either mode. Later scans repair failed links
+and recover uncertain creates; fix unreadable evidence or missing permissions before
+rerunning. Offline tests do not prove live event delivery or token permissions.
+This source change does not upgrade Acme's own installed factory.
+
 ## Prepare release PRs
 
 Add release intent without replacing an existing publisher. First check that

@@ -272,6 +272,7 @@ pub enum TemplateInputs {
     },
     SpecIssues {
         repository: String,
+        comment_on_skip: bool,
         outside_tools: Option<Vec<crate::config::OutsideToolName>>,
     },
     NextBuild {
@@ -1098,6 +1099,10 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         },
         ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
+            comment_on_skip: modules
+                .spec_issues
+                .as_ref()
+                .is_some_and(|settings| settings.comment_on_skip),
             outside_tools: modules
                 .spec_issues
                 .as_ref()
@@ -1499,6 +1504,25 @@ mod tests {
             assert!(parsed["env"].get("ACME_OUTSIDE_TOOLS").is_none());
             assert!(!workflow.contains("@@"));
         }
+    }
+
+    #[test]
+    fn spec_issues_renders_both_optional_settings() {
+        let workflow = spec_issues_workflow("comment_on_skip = true\noutside_tools = ['Trellis']");
+        let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+        let check = &parsed["jobs"]["check"]["steps"][1];
+        assert_eq!(
+            check["env"]["ACME_OUTSIDE_TOOLS"].as_str(),
+            Some("[\"Trellis\"]")
+        );
+        let open = &parsed["jobs"]["open"]["steps"][1];
+        assert!(
+            open["run"]
+                .as_str()
+                .unwrap()
+                .ends_with("--comment-on-skip true")
+        );
+        assert!(!workflow.contains("@@"));
     }
 
     #[test]
