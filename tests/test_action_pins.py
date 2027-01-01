@@ -1,5 +1,7 @@
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
@@ -169,8 +171,81 @@ class ActionPinsSyncTests(unittest.TestCase):
             errors = SYNC.sync_repository(root, check_only=True)
             self.assertTrue(any("hardcoded external uses" in err for err in errors))
 
+    def test_gh_aw_notices_report_sha_and_major_differences(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self.make_repo(root)
+            path = root / "modules/agent/assets/agent.md"
+            path.parent.mkdir(parents=True)
+            current = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+            _, by_action = SYNC.load_pins(root / "action-pins.toml")
+            for sha, ref, count in (
+                (current, "v7.0.1", 0),
+                (current, "v4", 1),
+                ("0" * 40, "v7", 1),
+            ):
+                with self.subTest(sha=sha, ref=ref):
+                    text = f"  - uses: actions/checkout@{sha} # ratchet:actions/checkout@{ref}\n"
+                    path.write_text(text, encoding="utf-8")
+                    notices = SYNC.gh_aw_notices(root, by_action)
+                    self.assertEqual(len(notices), count)
+                    self.assertTrue(
+                        all("modules/agent/assets/agent.md:1" in item for item in notices)
+                    )
+                    self.assertEqual(SYNC.sync_repository(root), [])
+                    self.assertEqual(path.read_text(encoding="utf-8"), text)
+
 
 class ActionPinsUpdateTests(unittest.TestCase):
+    def test_files_with_shas_lists_only_matching_test_files(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "tests/snapshots").mkdir(parents=True)
+            (root / "tests/snapshots/old.snap").write_text("a" * 40, encoding="utf-8")
+            (root / "tests/new.rs").write_text("b" * 40, encoding="utf-8")
+            (root / "tests/binary").write_bytes(b"\xff")
+            self.assertEqual(
+                UPDATE.files_with_shas(root, {"a" * 40}), ["tests/snapshots/old.snap"]
+            )
+
+    def run_main(self, root: Path, *args: str) -> tuple[int, str]:
+        old_sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+        output = io.StringIO()
+        with (
+            mock.patch.object(UPDATE, "__file__", str(root / "scripts/update-action-pins.py")),
+            mock.patch.object(
+                UPDATE,
+                "run_ratchet_update",
+                side_effect=lambda text: text.replace(old_sha, "1" * 40),
+            ),
+            contextlib.redirect_stdout(output),
+        ):
+            return UPDATE.main(list(args)), output.getvalue()
+
+    def test_check_reports_update_without_writing(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            pins_path = root / "action-pins.toml"
+            pins_path.write_text(SAMPLE_PINS, encoding="utf-8")
+            code, _ = self.run_main(root, "--check")
+            self.assertEqual(code, 1)
+            self.assertEqual(pins_path.read_text(encoding="utf-8"), SAMPLE_PINS)
+
+    def test_update_reports_gh_aw_pins_and_stale_tests(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "action-pins.toml").write_text(SAMPLE_PINS, encoding="utf-8")
+            pin = "3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7"
+            for rel in ("modules/agent/assets/agent.md", "tests/old.snap"):
+                path = root / rel
+                path.parent.mkdir(parents=True)
+                path.write_text(f"  - uses: actions/checkout@{pin}\n", encoding="utf-8")
+            code, output = self.run_main(root)
+            self.assertEqual(code, 0)
+            self.assertIn("Updated action-pins.toml and synced module assets", output)
+            self.assertIn("gh-aw (not updated): modules/agent/assets/agent.md:1", output)
+            self.assertIn("tests/old.snap", output)
+
     def test_ephemeral_workflow_round_trip_handles_steps_and_reusable_workflows(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             pins_path = Path(tmpdir) / "action-pins.toml"

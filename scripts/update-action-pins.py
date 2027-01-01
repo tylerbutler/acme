@@ -178,6 +178,21 @@ def load_keyed_pins(pins_path: Path) -> dict[str, dict[str, str]]:
     return {pin["key"]: pin for pin in by_placeholder.values()}
 
 
+def files_with_shas(root: Path, shas: set[str]) -> list[str]:
+    """List the text files under tests/ that contain one of the SHAs."""
+    matches: list[str] = []
+    for path in sorted((root / "tests").rglob("*")):
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        if any(sha in text for sha in shas):
+            matches.append(path.relative_to(root).as_posix())
+    return matches
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Update GitHub Actions pins in action-pins.toml using ratchet."
@@ -227,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     updated_toml = rewrite_pins_toml(pins_path.read_text(encoding="utf-8"), updates)
-    # Validate rewritten TOML before syncing repository files.
+    # Validate rewritten TOML before syncing module assets.
     tomllib.loads(updated_toml)
     pins_path.write_text(updated_toml, encoding="utf-8")
 
@@ -236,7 +251,18 @@ def main(argv: list[str] | None = None) -> int:
         for error in sync_errors:
             print(f"  - {error}", file=sys.stderr)
         return 1
-    print("Updated action-pins.toml and synced repository fixtures")
+    print("Updated action-pins.toml and synced module assets")
+    _SYNC.print_gh_aw_notices(root)
+    replaced = {
+        original_pins[key]["sha"]
+        for key, (new_sha, _) in updates.items()
+        if new_sha != original_pins[key]["sha"]
+    }
+    stale_tests = files_with_shas(root, replaced)
+    if stale_tests:
+        print("Tests that contain replaced SHAs (review; gh-aw pins may be unchanged):")
+        for rel in stale_tests:
+            print(f"  - {rel}")
     return 0
 
 

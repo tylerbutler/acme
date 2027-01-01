@@ -15,6 +15,8 @@ USES_LINE_RE = re.compile(r"^(\s*(?:-\s+)?uses:\s+)(\S+)(.*)$")
 DIST_PIN_RE = re.compile(
     r'^("([^"]+)"\s*=\s*)"[0-9a-f]{40} # ratchet:[^@\s"]+@[^\s"]+"\s*$'
 )
+RATCHET_REF_RE = re.compile(r"#\s*ratchet:[^@\s]+@(\S+)")
+MAJOR_RE = re.compile(r"^v(\d+)")
 PIN_PLACEHOLDER_RE = re.compile(r"@@ACME_(PIN_[A-Z0-9_]+)@@")
 
 
@@ -159,6 +161,42 @@ def pinned_assets(root: Path) -> list[Path]:
     )
 
 
+def gh_aw_notices(root: Path, by_action: dict[str, dict[str, str]]) -> list[str]:
+    """Report gh-aw pins that differ from action-pins.toml.
+
+    These pins change only with the gh-aw compiler version.
+    """
+    notices: list[str] = []
+    for path in sorted((root / "modules").glob("*/assets/*.md")):
+        rel = path.relative_to(root).as_posix()
+        for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            match = USES_LINE_RE.match(line)
+            if not match:
+                continue
+            action, _, sha = match.group(2).partition("@")
+            pin = by_action.get(action)
+            if pin is None:
+                continue
+            ref_match = RATCHET_REF_RE.search(match.group(3))
+            ref = ref_match.group(1) if ref_match else ""
+            major = MAJOR_RE.match(ref)
+            pin_major = MAJOR_RE.match(pin["ref"])
+            majors_differ = major and pin_major and major.group(1) != pin_major.group(1)
+            if sha != pin["sha"] or majors_differ:
+                notices.append(
+                    f"{rel}:{line_no}: {action} {sha[:12]} ({ref or 'no ref'}); "
+                    f"action-pins.toml has {pin['sha'][:12]} ({pin['ref']})"
+                )
+    return notices
+
+
+def print_gh_aw_notices(root: Path) -> None:
+    """Print each gh-aw pin that differs from action-pins.toml."""
+    _, by_action = load_pins(root / "action-pins.toml")
+    for notice in gh_aw_notices(root, by_action):
+        print(f"gh-aw (not updated): {notice}")
+
+
 def sync_repository(root: Path, check_only: bool = False) -> list[str]:
     """Validate templates and sync or check the pins in all module assets.
 
@@ -194,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Action pin validation failed: {error}", file=sys.stderr)
         return 1
 
+    print_gh_aw_notices(root)
     if errors:
         print("Action pin sync check failed:\n")
         for error in errors:
