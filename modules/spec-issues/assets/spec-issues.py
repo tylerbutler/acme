@@ -118,11 +118,41 @@ def outside_tool_names(value):
 
 def outside_sections(text):
     """Separate declaration sections from text used for mention warnings."""
-    sections, mentions, level = [], [], None
-    for line, visible in outline(text):
-        if not visible or line.startswith(("    ", "\t")):
+    sections, mentions, level, fence, comment = [], [], None, None, False
+    for line in text.splitlines():
+        if fence:
+            if re.fullmatch(rf" {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}\s*", line):
+                fence = None
             continue
-        line = re.sub(r"<!--.*?(?:-->|$)", "", line, flags=re.DOTALL)
+        if not comment:
+            if match := re.match(r" {0,3}(`{3,}|~{3,})", line):
+                fence = match[1]
+                continue
+            if not level and line.startswith(("    ", "\t")):
+                continue
+        visible, position = [], 0
+        while position < len(line):
+            if comment:
+                end = line.find("-->", position)
+                if end < 0:
+                    break
+                position, comment = end + 3, False
+            elif line.startswith("<!--", position):
+                position, comment = position + 4, True
+            elif line[position] == "`":
+                ticks = re.match(r"`+", line[position:])[0]
+                end = re.search(rf"(?<!`){ticks}(?!`)", line[position + len(ticks):])
+                if end:
+                    end = position + len(ticks) + end.end()
+                    visible.append(line[position:end])
+                    position = end
+                else:
+                    visible.append(ticks)
+                    position += len(ticks)
+            else:
+                visible.append(line[position])
+                position += 1
+        line = "".join(visible)
         found = heading(line)
         if found and found[1].casefold() == "outside tools":
             sections.append([])
@@ -430,10 +460,12 @@ def process(api, spec, text, new, write, report, outside_tools=None, previous_nu
     report.add("note", f"{spec}: " + (f"tracked by {names}" if issues else "needs no implementation issue"))
     if warning:
         report.add("warning", f"{spec}: {warning}")
+    if outside_tools is not None and not write:
+        sections, _ = outside_sections(text)
+        if issues or sections:
+            check_outside_tools(spec, text, new or bool(targets - (previous_numbers or set())), outside_tools, report)
     if not issues:
         return targets, failed
-    if outside_tools is not None and not write:
-        check_outside_tools(spec, text, new or bool(targets - (previous_numbers or set())), outside_tools, report)
     items = [LINK.findall(item) for item in prerequisites(text)]
     if manual := items.count([]):
         words = "prerequisite has" if manual == 1 else "prerequisites have"

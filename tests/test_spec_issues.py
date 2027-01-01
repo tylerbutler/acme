@@ -637,6 +637,17 @@ class OutsideToolsTest(RepositoryTest):
         self.assertEqual(code, 0, output)
         self.assertNotIn("Outside tools", output)
 
+    def test_decision_record_checks_present_sections(self):
+        for section in ("## Outside tools\ninvalid\n",
+                        "## Outside tools\n" + self.ENTRY.replace("`.python-version`", "`missing`") + "\n"):
+            code, output = self.check(section, issue="none, decision only")
+            self.assertEqual(code, 1, output)
+        code, output = self.check(
+            '## Outside tools\n- GitHub: claim "Events"; untested, live-only, requires live delivery\n',
+            issue="none, decision only")
+        self.assertEqual(code, 0, output)
+        self.assertIn("entry 1 is unverified, live-only", output)
+
     def test_edits_require_section_only_for_new_open_issue_in_same_spec(self):
         github = FakeGitHub()
         github.issue(6)
@@ -719,11 +730,21 @@ class OutsideToolsTest(RepositoryTest):
         self.assertNotIn("requires live delivery", output)
 
     def test_comment_markers_inside_code_do_not_hide_the_section(self):
-        for example in ("```html\n<!--\n```\n", "~~~html\n<!--\n~~~\n"):
+        for example in ("```html\n<!--\n```\n", "~~~html\n<!--\n~~~\n",
+                        "    <!--\n", "\t<!--\n", "An inline `<!--` example.\n",
+                        "An inline `` <!-- ` --> `` example.\n"):
             code, output = self.check(example + "\n## Outside tools\n" + self.ENTRY + "\n")
             self.assertEqual(code, 0, output)
         code, output = self.check("## Outside tools <!-- example -->\n" + self.ENTRY + "\n")
         self.assertEqual(code, 0, output)
+
+    def test_indented_entries_are_checked(self):
+        for indent in ("    ", "\t"):
+            section = ("## Outside tools\n" + self.ENTRY + "\n" + indent
+                       + self.ENTRY.replace("`.python-version`", "`missing`") + "\n")
+            code, output = self.check(section)
+            self.assertEqual(code, 1, output)
+            self.assertIn("entry 2 needs safe regular pin and test", output)
 
     def test_missing_and_unsafe_pin_or_test_paths_fail(self):
         self.commit({"folder/file": "regular\n"})
@@ -765,6 +786,8 @@ class OutsideToolsTest(RepositoryTest):
             ("```\nPython\n```\n~~~\nPython\n~~~", False),
             ("<!-- Python -->", False),
             ("Text <!-- Python -->", False),
+            ("<!-- hidden --> Python", True),
+            ("<!-- hidden\n--> Python", True),
             ("https://example.com/Python and <https://example.com/PYTHON>", False),
             ("    Python\n", False),
         ):
