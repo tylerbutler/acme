@@ -44,6 +44,7 @@ check-installed-factory:
 trial:
     python3 scripts/trial-acme.py
 
+# Updates module action pins with ratchet. Use --check to preview or --upgrade-releases for new release tags.
 update-action-pins *args:
     python3 scripts/update-action-pins.py {{args}}
 

@@ -133,6 +133,22 @@ Keep issues short: a brief goal, three to five acceptance scenarios and
 issue-specific non-goals. Do not repeat the standing rules in `AGENTS.md`.
 See [Writing issues](AGENTS.md#writing-issues).
 
+## Action pins
+
+`action-pins.toml` defines the GitHub Actions pins for the bundled modules.
+Run `just update-action-pins` to resolve new SHAs with ratchet and sync the
+module assets. The command needs `ratchet` on `PATH`.
+
+- `--check` lists the available updates and writes nothing. It exits with 1 when
+  updates are available.
+- `--upgrade-releases` also moves to newer release tags, including new major
+  versions. It needs an authenticated `gh` CLI.
+
+The command does not change this repository's installed workflows. They change
+through a separate Acme upgrade. It reports gh-aw pins that differ but does not
+change them; those pins move with the gh-aw compiler version. After an update,
+review the test files that it lists and any changed render snapshots.
+
 ## Trial unreleased changes
 
 The owner can test merged but unreleased Acme changes in this repository:
