@@ -1,0 +1,3 @@
+kind: Added
+body: Changie release PRs can link each changelog entry to the PR that added it. To show the links, add the `PR` custom value to `changeFormat` in `.changie.yaml`, as described in the adoption guide.
+time: 2026-12-31T19:00:00-08:00

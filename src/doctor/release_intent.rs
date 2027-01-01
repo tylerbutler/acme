@@ -12,6 +12,8 @@ const WORKFLOWS: [&str; 2] = [
     ".github/workflows/release-intent.yml",
 ];
 
+const CHANGELOG_SCRIPT: &str = ".github/acme/link-changelog-prs.py";
+
 pub(super) fn check_local(config: &FactoryConfig, root: &Path, report: &mut DoctorReport) {
     let Some(module) = enabled(config) else {
         return;
@@ -29,9 +31,9 @@ pub(super) fn check_local(config: &FactoryConfig, root: &Path, report: &mut Doct
         "Fix the selected tool's authored inputs and exact root mise pin; doctor never runs release tools.",
     );
 
-    let expected_workflows = expected_release_intent_workflows(config, root);
+    let expected_outputs = expected_release_intent_outputs(config, root);
     for path in WORKFLOWS {
-        let expected = expected_workflows
+        let expected = expected_outputs
             .as_ref()
             .and_then(|workflows| workflows.get(path))
             .map(Vec::as_slice);
@@ -62,6 +64,26 @@ pub(super) fn check_local(config: &FactoryConfig, root: &Path, report: &mut Doct
             "Review the workflow against the approved configuration, then run acme sync.",
         );
     }
+
+    let expected_script = expected_outputs
+        .as_ref()
+        .and_then(|outputs| outputs.get(CHANGELOG_SCRIPT))
+        .map(Vec::as_slice);
+    let script_matches = expected_script.is_some()
+        && crate::render::read_regular(&root.join(CHANGELOG_SCRIPT))
+            .is_ok_and(|actual| actual.as_deref() == expected_script);
+    push(
+        report,
+        "local.release-intent.changelog-script",
+        script_matches,
+        "exact planned script bytes",
+        if script_matches {
+            "matches planned bytes"
+        } else {
+            "missing, unsafe or drifted"
+        },
+        "Review the script, then run acme sync.",
+    );
 
     report.unverified.extend([
         UnverifiedCheck {
@@ -188,7 +210,7 @@ fn enabled(config: &FactoryConfig) -> Option<&ReleaseIntentModuleConfig> {
         .filter(|module| module.implementation() == ReleaseIntentImplementation::Changie)
 }
 
-fn expected_release_intent_workflows(
+fn expected_release_intent_outputs(
     config: &FactoryConfig,
     root: &Path,
 ) -> Option<BTreeMap<&'static str, Vec<u8>>> {
