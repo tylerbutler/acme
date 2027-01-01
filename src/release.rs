@@ -995,6 +995,7 @@ fn overlapping_publishers(root: &Path, custom_jobs: &[String]) -> Result<(), Syn
                         | "acme-release-check.yml"
                         | "acme-release-build.yml"
                         | "acme-release-status.yml"
+                        | "acme-publish-homebrew.yml"
                 )
             )
         }) || !path

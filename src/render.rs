@@ -1053,23 +1053,7 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         | ".github/acme/release.py" => release_template_inputs(config, path),
         ".github/workflows/acme-release-check.yml" => TemplateInputs::ReleaseCheck,
         ".github/workflows/acme-release-build.yml" => TemplateInputs::ReleaseBuild,
-        ".github/workflows/acme-publish-homebrew.yml" => {
-            let options = modules
-                .release
-                .homebrew_app()
-                .expect("selected Homebrew publisher");
-            TemplateInputs::HomebrewPublisher {
-                tap: None,
-                app_id_secret: options
-                    .app_id_secret
-                    .clone()
-                    .expect("validated App ID secret"),
-                app_private_key_secret: options
-                    .app_private_key_secret
-                    .clone()
-                    .expect("validated App private key secret"),
-            }
-        }
+        ".github/workflows/acme-publish-homebrew.yml" => homebrew_template_inputs(config),
         "dist-workspace.toml" => {
             let coordinated = modules
                 .release
@@ -1122,6 +1106,25 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 }
             }),
         _ => TemplateInputs::Static,
+    }
+}
+
+fn homebrew_template_inputs(config: &FactoryConfig) -> TemplateInputs {
+    let options = config
+        .modules
+        .release
+        .homebrew_app()
+        .expect("selected Homebrew publisher");
+    TemplateInputs::HomebrewPublisher {
+        tap: None,
+        app_id_secret: options
+            .app_id_secret
+            .clone()
+            .expect("validated App ID secret"),
+        app_private_key_secret: options
+            .app_private_key_secret
+            .clone()
+            .expect("validated App private key secret"),
     }
 }
 
