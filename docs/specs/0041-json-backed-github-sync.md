@@ -8,6 +8,10 @@ Implementation issue: https://github.com/tylerbutler/acme/issues/520 (phase B)
 
 Implementation issue: https://github.com/tylerbutler/acme/issues/519 (phase C)
 
+Implementation issue: https://github.com/tylerbutler/acme/issues/522 (phase D)
+
+Implementation issue: https://github.com/tylerbutler/acme/issues/523 (phase E)
+
 ## Goal
 
 Maintain GitHub policy in checked-in JSON and apply it through
@@ -15,18 +19,21 @@ Maintain GitHub policy in checked-in JSON and apply it through
 Two opt-in modules describe repository settings and the complete collection
 of repository-owned rulesets. Initial setup exports existing policy for
 review; subsequent synchronization creates, updates and deletes rulesets.
+The full plan also moves enabled modules' required-label and safe
+Actions-default repairs into GitHub sync, then removes `doctor --fix`.
 
 JSON is the policy source, not a snapshot that Acme continually regenerates
 from another editable policy. Factory TOML selects modules and source paths.
 The command is deterministic, calls no LLM and executes no config commands.
 Ordinary local `acme sync` remains local.
 
-This replaces #333's proposed extension of `doctor --fix`, not that command's
-existing implementation. The owner selected this authoring task and lifted
-its earlier authoring deferral. The required-check rollout, authored-CI
+This replaces #333's proposed extension of `doctor --fix` and ultimately
+retires that command's existing implementation. The owner selected this
+authoring task and lifted its earlier authoring deferral. The required-check
+rollout, authored-CI
 boundary and failure requirements from #333 remain part of this contract.
-Label provisioning, including Shelf's missing `needs-human-review` label,
-remains deferred.
+Required-label repair, including Shelf's missing `needs-human-review` label,
+arrives in phase D, not the initial JSON-sync command in phase C.
 
 ## Prerequisites
 
@@ -36,6 +43,11 @@ remains deferred.
   https://github.com/tylerbutler/acme/issues/518 to be human-merged.
 - Phase C requires the implementation of
   https://github.com/tylerbutler/acme/issues/520 to be human-merged.
+- Phase D requires the implementation of
+  https://github.com/tylerbutler/acme/issues/519 to be human-merged.
+- Phase E requires the implementation of
+  https://github.com/tylerbutler/acme/issues/522 to be human-merged with the
+  replacement and migration evidence described below.
 
 [Issue #481](https://github.com/tylerbutler/acme/issues/481) remains separate
 local-sync warning work, not a prerequisite for this contract. Its warning
@@ -49,16 +61,18 @@ The user-facing division is diagnosis versus two synchronization domains:
 | --- | --- |
 | `doctor` | Read-only diagnosis and scoped repair guidance. |
 | `sync` | Local managed files and their ownership record; no remote policy changes. |
-| `github sync` | Selected JSON-backed remote policy; local source writes only during explicit bootstrap import. |
-| `doctor --fix` | Restricted legacy repairs, retained without expansion. |
+| `github sync` | Selected JSON-backed remote policy and, from phase D, enabled modules' required labels and safe Actions defaults; local source writes only during explicit bootstrap import. |
+| `doctor --fix` | Deprecated compatibility flag; existing repairs remain supported until removal in phase E. |
 
 New JSON-backed configurations use doctor to find problems and the appropriate
 sync command to repair them. Do not present `doctor --fix` as a general third
 repair model or forward it automatically to either sync command. Its labels
-and Actions-default repairs have no replacement in this version, and its
+and Actions-default repairs have no replacement until phase D, and its
 selected-resource authority differs from exclusive ruleset management.
-Formal deprecation or removal is separate work; this contract adds no warning
-or behavior change to the supported legacy path.
+This contract marks the flag deprecated. Phase C adds help and warning
+messaging without changing its repair coverage or exit codes. Phase D
+completes replacement coverage; phase E removes the flag. Deprecation does
+not wait for either phase.
 
 | Alternative | Decision and tradeoff |
 | --- | --- |
@@ -70,6 +84,8 @@ or behavior change to the supported legacy path.
 | One JSON array containing all rulesets | Rejected: simpler initialization, but individual policies need extraction before use with GitHub API tools. |
 | One API-compatible JSON file per ruleset | Selected: interoperates with existing policy files and needs only an initialization marker. |
 | TOML policy or multiple policy formats | Rejected for this version: JSON preserves GitHub interoperability; TOML remains module-selection input. |
+| Require switches for labels and Actions repair | Rejected: creates a second resource-selection layer and leaves required repairs out of normal synchronization. |
+| Reuse enabled modules' requirements | Selected for phase D: automatic required-label and safe Actions-default reconciliation, without custom label policy or configurable token permissions. |
 
 ## Modules and source files
 
@@ -153,8 +169,8 @@ and changes nothing. Reject nulls, duplicate keys, wrong types and unknown
 fields. Repository identity is supplied by approved factory configuration,
 not by a writable field in this file.
 
-These seven fields bound the first version. Auto-merge availability is not
-permission for an agent to merge. This module does not manage visibility,
+These seven fields bound the repository-settings module. Auto-merge
+availability is not permission for an agent to merge. This module does not manage visibility,
 repository renaming, archiving, security products, permissions or credentials.
 
 ## Ownership and initialization
@@ -203,7 +219,8 @@ source is deletion drift, even if a person created it through GitHub's UI.
 When a selected source is uninitialized, interactive sync offers import.
 Rulesets are uninitialized without their marker; repository settings are
 uninitialized without their source file. If either selected group needs
-setup, do not apply changes to the other group during that run.
+setup, do not apply changes to any other resource during that run, including
+phase D's labels and Actions defaults.
 
 `acme github sync --import-existing` explicitly selects the same import
 operation, including in unattended use. It is mutually exclusive with
@@ -288,15 +305,17 @@ existing CI do not cause blanket rejection of this command. Their actual
 policy-related requirements still apply to the affected groups. Do not use
 an aggregate clean doctor report, unrelated missing label, native build
 preflight or compiled-workflow check as a gate for an otherwise valid policy
-repair. Those findings remain doctor findings; synchronization does not claim
-to repair them. Authored CI content, execution and coverage remain unverified
-as under the existing contracts. An initialized empty collection is invalid
+repair. Native/compiled-workflow failures remain doctor findings, not repairs
+by this command. Required labels join the planner in phase D; their absence
+must not block the plan that creates them. Authored CI content, execution and
+coverage remain unverified as under the existing contracts. An initialized empty collection is invalid
 when selected modules require repository protection that the projected state
 cannot establish.
 
 Apply settings patches and ruleset creates/updates before ruleset deletions.
-Use only fixed repository/ruleset endpoints and POST, PATCH, PUT and DELETE
-as appropriate. Stop on the first failed write. Then read fresh state and run
+Use only fixed repository/ruleset endpoints and, from phase D, the label and
+Actions endpoints defined below. Use POST, PATCH, PUT and DELETE as appropriate.
+Stop on the first failed write. Then read fresh state and run
 the same comparisons, even if the failed request could have taken effect.
 Report acknowledged operations, uncertain outcomes and remaining drift.
 Partial application, unreadable verification or remaining drift fails.
@@ -306,8 +325,80 @@ automatic retry, cross-resource atomicity or protection against concurrent
 GitHub writers. Creating replacements before deletion reduces protection
 gaps but does not guarantee uninterrupted or equivalent enforcement.
 
-If neither module is enabled, report that no GitHub policy group was selected,
-not that the repository's settings were verified. Make no policy-only requests.
+Before phase D, if neither JSON module is enabled, report that no GitHub policy
+group was selected. Phase D also permits label/Actions-only synchronization
+without a JSON module or ruleset marker. If no JSON group or module-required
+resource is selected, make no resource requests and report no selected
+resources, not verified repository settings.
+
+## Module-required repairs
+
+Phase D automatically includes these resources from enabled modules in normal
+`github sync` and `github sync --check`. Do not add selection switches,
+separate policy files or selectable labels/Actions modules. Project-authored
+rulesets and repository settings remain JSON-authoritative; these required
+resources use the existing module contracts, not defaults overlaid on JSON.
+
+### Required labels
+
+Reuse the effective label inventory from
+[spec 0027](0027-module-scoped-composition.md#module-owned-labels-and-independent-forms-approved-resource-amendment)
+and the same compositor used by rendering and doctor. Include only enabled
+consumers, including their configured release-label metadata. Identical
+definitions coalesce; metadata conflicts and case-insensitive collisions
+with different spelling fail before any resource writes. Do not resurrect
+`acme.modules.labels` or use installed `.github/labels.yml` as policy input.
+
+Read every label page. Match required names case-insensitively; an ambiguous
+remote match blocks the whole plan. Create missing labels and update changed
+name spelling, color or description. Use fixed repository `/labels` endpoints,
+with the observed name safely encoded for an update. Reuse existing semantic
+color comparison and require deterministic diffs.
+
+Preserve every unrelated label. Removing a module or its last label consumer
+does not delete the remote label. This is required-resource upsert, not the
+exclusive ruleset collection policy. An empty inventory makes no label request.
+Do not require JSON import or a ruleset marker solely for label repair.
+
+### Safe Actions defaults
+
+Enabled CI, including existing CI, or an enabled consumer of Acme-authored
+GitHub Actions workflows selects the existing safe defaults:
+
+- `default_workflow_permissions = "read"`
+- `can_approve_pull_request_reviews = false`
+
+Determine workflow consumers from enabled built-in module/agent source
+contracts, not discovery of arbitrary project workflows or successful
+compilation. Include selected workflow-producing review/release/automation
+integrations. A policy-only, form-only or human-stage-only configuration does
+not select these repairs; a Copilot GitHub reviewer alone is not a workflow
+consumer. Doctor and sync use the same requirement selection.
+
+Read `/repos/{owner}/{repo}/actions/permissions/workflow` and use its fixed PUT
+endpoint to restore the two values when different. Validate required evidence
+before any writes. Do not configure other permissions, approve reviews,
+enable Actions/workflows or add configurable token-policy values. Unselected
+Actions requirements make no requests solely for this resource.
+
+### Complete replacement behavior
+
+All selected resources share the read-only snapshot, whole-plan preflight,
+repository/admin validation, deterministic diff, check-only semantics,
+stop-on-first-failure and fresh verification. Apply settings and required-label
+upserts before ruleset deletions. A repaired missing label or unsafe token
+default does not itself block repair; unrelated doctor failures remain outside
+the gate. Partial failures can affect more than one resource and still have
+no rollback or automatic retry.
+
+Required JSON setup still stops the entire run without remote changes.
+`--import-existing` exports only JSON policy and needs no labels/Actions
+snapshot. It never repairs those resources as a side effect; without a
+selected JSON source, it reports nothing to import and performs no repairs.
+The existing source handoff/import/marker path remains the migration for legacy
+ruleset and repository-setting repairs; module requirements need no second
+adoption mechanism. After phase D, doctor directs these supported failures to
+GitHub sync while retaining separate guidance for unsupported findings.
 
 ## JSON authority and legacy transition
 
@@ -342,9 +433,9 @@ Doctor remains the read-only diagnostic command. It reports JSON-backed policy
 drift and still reports failures in other selected modules. Its repair guidance
 directs supported JSON policy drift to `acme github sync --check` and
 `acme github sync`, with initial import guidance when needed. This is not a
-promise that GitHub sync repairs every doctor failure: missing labels,
-credentials, local source problems and unsupported settings retain their
-separate guidance.
+promise that GitHub sync repairs every doctor failure: credentials, local
+source problems and unsupported settings retain separate guidance. Required
+labels and Actions defaults join that repair guidance only in phase D.
 
 Doctor compares the same complete JSON collection and settings as check mode.
 Review's policy diagnostics use that collection, not a separately generated
@@ -373,11 +464,49 @@ rules must permit the new source mode without relaxing the required fields
 of legacy configurations.
 
 `doctor --fix` retains its existing repair support and rejects these new
-modules before GitHub access. This does not implement the deferred repair
-extensions in [spec 0014](0014-rust-library-preset.md),
+modules before GitHub access, with the deprecation messaging below. This does
+not implement the deferred repair extensions in
+[spec 0014](0014-rust-library-preset.md),
 [spec 0018](0018-existing-rust-cli-compatibility.md) or
 [spec 0024](0024-gleam-library-existing-ci.md). The new command is their
 explicit JSON-policy alternative, not a bypass through `--fix`.
+
+## Doctor-fix deprecation and replacement
+
+Deprecate the flag now in this contract; do not wait for every legacy repair
+to have a replacement. Phase C marks `doctor --fix` deprecated in CLI help and
+prints exactly one warning to stderr when executing that command:
+
+```text
+warning: doctor --fix is deprecated; use acme github sync for JSON-backed policy. Existing repairs remain supported.
+```
+
+Ordinary doctor and both sync commands emit no doctor-fix deprecation warning.
+The warning does not change stdout reports, exit codes, supported repairs,
+permission checks or rejection before GitHub access. Do not forward the flag
+to GitHub sync or silently import policy. Keep the existing repair tests and
+add focused CLI coverage for warning/help messaging and unchanged behavior.
+
+Removal is phase E, after phase D's replacement coverage and migration
+fixtures pass and its implementation is human-merged. Remove the CLI flag,
+repair-only exports/implementation and unused repair-only mode variants;
+retain shared transport and read-only diagnostics. Using the removed flag
+fails before GitHub access, rather than being forwarded to another command.
+Document the breaking CLI/API change and retain meaningful safety/regression
+coverage in the replacement.
+
+The migration design already exists here: generated-source handoff, full
+policy import, the repository-bound marker and the required-check rollout.
+Before removal, implement and verify that path; do not require another
+bootstrap or migration design. A CLI/transport fixture must start from a
+formerly supported legacy configuration, perform the reviewed handoff and
+import without remote writes, then demonstrate missing-rule creation,
+repository-setting correction, required-label repair and safe Actions
+defaults through GitHub sync. Preserve imported unrelated rulesets and labels,
+and prove a second apply and check are clean.
+
+No live adoption or repair is authorized by this test requirement. Live
+qualification retains separate owner approval.
 
 ## Required-check rollout
 
@@ -409,7 +538,9 @@ the availability of every authored workflow job.
 
 The warning from #481 can direct users to this sequence when supported.
 Its workflow-retirement detection remains separate from this JSON diff.
-Shelf still needs its missing label through a separate supported operation.
+Until phase D is available, Shelf still needs its missing label through a
+separate supported operation. Phase D repairs it from the enabled module's
+declared inventory.
 
 ## Acceptance and evidence
 
@@ -423,7 +554,9 @@ installed managed policy. Required cases are:
 | Initial import | Full-detail paginated export, preserved local policy, metadata-free JSON, marker-last failure/retry, explicit unattended import and zero remote writes. |
 | Complete convergence | Create/update/delete of repository-owned rulesets, untouched inherited sources, name/file rename distinction, initialized empty inventory and clean second run. |
 | Safety and failure | Invalid JSON/paths/source identity, hidden required bypass evidence, unsupported owned policy and invalid projected protection cause zero writes; unrelated doctor failures do not block valid policy repairs; write failures produce fresh partial-state evidence. |
-| Checks and handoff | Check mode never writes/prompts; doctor uses the same policy; generated ownership handoff preserves files; required-check rollout and remaining exclusions are documented. |
+| Checks and handoff | Check mode never writes/prompts; doctor uses the same policy; generated ownership handoff preserves files; doctor-fix help/warning marks deprecation without changing repairs; required-check rollout and remaining exclusions are documented. |
+| Module-required parity | Required-label create/update preserves unrelated labels; Actions defaults follow enabled workflow consumers; empty/unselected resources make no requests; label/Actions-only sync needs no marker; bootstrap and partial-failure cases remain safe. |
+| Doctor-fix removal | Current-revision legacy migration/parity fixtures pass; the removed flag fails before GitHub access; shared transport and read-only doctor remain, and local sync makes no remote requests. |
 
 Include a supported-policy round-trip fixture for branch/tag/push targets and
 documented default/order normalization. A failing unsupported fixture proves
@@ -440,12 +573,21 @@ API basis:
   paginated sources, full-detail reads, writable bodies and create/update/delete.
 - [Repository settings](https://docs.github.com/en/rest/repos/repos?apiVersion=2026-03-10#update-a-repository):
   the seven supported PATCH fields and repository identity/permission evidence.
+- [Repository labels](https://docs.github.com/en/rest/issues/labels?apiVersion=2026-03-10):
+  paginated reads and required-label create/update, without deletion.
+- [Actions workflow permissions](https://docs.github.com/en/rest/actions/permissions?apiVersion=2026-03-10#get-default-workflow-permissions-for-a-repository):
+  GET/PUT of the two safe token-default values.
 
 ## Delivery
 
 Phases A and B provide internal capabilities, not an installed remote-sync
-command. The complete CLI and doctor guidance that directs users to it ship
-with phase C; do not advertise an unavailable repair command earlier.
+command. The complete CLI, doctor guidance and legacy-flag deprecation
+messaging ship with phase C; do not advertise an unavailable repair command
+earlier.
+
+Phase D completes legacy repair replacement. Phase E removes doctor-fix only
+after that coverage and the existing migration are verified. Each phase starts
+after the preceding implementation is human-merged.
 
 ### Phase A: JSON policy and read-only planning
 
@@ -467,8 +609,27 @@ writes. Start only after phase A's implementation is human-merged.
 [Task #519](https://github.com/tylerbutler/acme/issues/519) exposes the complete
 CLI, shared preview/apply, interactive and unattended bootstrap handoff,
 create/update/delete transport, fresh verification, adoption instructions
-and the required-check rollout. Start only after phase B's implementation
-is human-merged.
+and the required-check rollout. It also adds doctor-fix deprecation help and
+warning messaging while retaining existing repair behavior. Start only after
+phase B's implementation is human-merged.
+
+### Phase D: complete legacy repair parity
+
+[Task #522](https://github.com/tylerbutler/acme/issues/522) adds automatic
+module-required label upserts and safe Actions defaults to the shared
+doctor/check/apply resource pipeline. It delivers selected-resource scoping,
+label/Actions-only sync, whole-run bootstrap safety and CLI/transport evidence
+for every legacy repair through the existing migration. Preserve the
+deprecated flag until phase E. Start only after phase C is human-merged.
+
+### Phase E: remove doctor-fix
+
+[Task #523](https://github.com/tylerbutler/acme/issues/523) removes the flag and
+repair-only implementation/API, updates active/bundled guidance and documents
+the breaking change. Preserve shared transport, read-only doctor, local-only
+sync and meaningful replacement safety tests. Start only after phase D is
+human-merged with passing parity and migration evidence for the current
+revision; refresh it after relevant changes.
 
 Human merge of this spec authorizes these bounded tasks under the repository's
 merged-spec route, subject to the stated prerequisites and phase order.
@@ -477,8 +638,9 @@ automation activation retain their separate operational approval.
 
 ## Non-goals
 
-Label provisioning; Actions-default or Copilot-settings mutation; secrets,
-permission grants, workflow enablement, budgets, assignments or issue-state
-repair; scheduled reconciliation; executable providers; TOML policy support;
-authored-CI rewrite or universal workflow-job discovery; expanding
-`doctor --fix`; remote transactions or automatic rollback.
+Custom label policy or remote label deletion; configurable Actions permissions
+or Copilot-settings mutation; secrets, permission grants, workflow enablement,
+budgets, assignments or issue-state repair; scheduled reconciliation;
+executable providers; TOML policy support;
+authored-CI rewrite or universal workflow-job discovery; expanding legacy
+`doctor --fix` repairs; remote transactions or automatic rollback.
