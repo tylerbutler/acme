@@ -150,6 +150,8 @@ enum Action {
     Edit(&'static str, Edit),
     Delete(&'static str),
     Toggle(Flag),
+    RemoveManagedOutput,
+    StaleManagedSetting,
     Sync(Interrupt),
 }
 
@@ -160,14 +162,17 @@ enum Outcome {
     ManualEdit(Vec<&'static str>),
     ToolError,
     Failed,
+    Interrupted,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Project {
     files: Files,
     flags: BTreeSet<Flag>,
     record: Option<Files>,
     pending: bool,
+    managed_output: bool,
+    managed_setting: bool,
     edits: BTreeSet<(Edit, &'static str, String)>,
 }
 
@@ -181,6 +186,8 @@ impl Project {
             flags: flags.iter().copied().collect(),
             record: None,
             pending: false,
+            managed_output: true,
+            managed_setting: true,
             edits: BTreeSet::new(),
         };
         project.configure();
@@ -250,6 +257,8 @@ impl Project {
                 }
                 next.configure();
             }
+            Action::RemoveManagedOutput => next.managed_output = false,
+            Action::StaleManagedSetting => next.managed_setting = false,
             Action::Sync(_) => unreachable!("sync is not a user edit"),
         }
         (next != *self).then_some(next)
@@ -257,6 +266,8 @@ impl Project {
 
     fn sync_check_passes(&self, trellis: &Trellis) -> bool {
         !self.pending
+            && self.managed_output
+            && self.managed_setting
             && self.files["mise.toml"].contains(&trellis.pin())
             && self.record == Some(self.baseline())
     }
@@ -294,11 +305,11 @@ fn sync(trellis: &mut Trellis, project: &Project, interrupt: Interrupt) -> (Proj
         .filter(|(path, text)| recorded.get(*path) != Some(text))
         .map(|(path, _)| *path)
         .collect();
+    let check = trellis.run(&project.files, true);
+    if !matches!(check.code, 0 | 1) {
+        return (next, Outcome::ToolError);
+    }
     if !changed.is_empty() {
-        let check = trellis.run(&project.files, true);
-        if check.code > 1 {
-            return (next, Outcome::ToolError);
-        }
         let edited: Vec<&str> = changed
             .into_iter()
             .filter(|path| check.stdout.contains(path))
@@ -307,7 +318,7 @@ fn sync(trellis: &mut Trellis, project: &Project, interrupt: Interrupt) -> (Proj
             return (next, Outcome::ManualEdit(edited));
         }
     }
-    if project.sync_check_passes(trellis) && trellis.run(&project.files, true).code == 0 {
+    if project.sync_check_passes(trellis) && check.code == 0 {
         return (next, Outcome::Done);
     }
     next.record = Some(baseline);
@@ -317,10 +328,16 @@ fn sync(trellis: &mut Trellis, project: &Project, interrupt: Interrupt) -> (Proj
     if !mise.contains(&pin) {
         mise.push_str(&pin);
     }
+    next.managed_output = true;
+    next.managed_setting = true;
     if interrupt == Interrupt::AfterPin {
-        return (next, Outcome::Failed);
+        return (next, Outcome::Interrupted);
     }
-    if trellis.run(&next.files, true).code != 0 {
+    let check = trellis.run(&next.files, true);
+    if !matches!(check.code, 0 | 1) {
+        return (next, Outcome::ToolError);
+    }
+    if check.code == 1 {
         let generated = trellis.run(&next.files, false);
         if interrupt == Interrupt::AfterFirstFile {
             let first = WORKFLOWS
@@ -332,11 +349,16 @@ fn sync(trellis: &mut Trellis, project: &Project, interrupt: Interrupt) -> (Proj
                     None => next.files.remove(path),
                 };
             }
-            return (next, Outcome::Failed);
+            return (next, Outcome::Interrupted);
         }
         next.files = generated.files;
-        if generated.code != 0 || trellis.run(&next.files, true).code != 0 {
+        if generated.code != 0 {
             return (next, Outcome::Failed);
+        }
+        match trellis.run(&next.files, true).code {
+            0 => {}
+            1 => return (next, Outcome::Failed),
+            _ => return (next, Outcome::ToolError),
         }
     }
     next.record = Some(next.baseline());
@@ -351,6 +373,13 @@ fn broken_rule(
     after: &Project,
     outcome: &Outcome,
 ) -> Option<&'static str> {
+    if (!before.flags.contains(&Flag::ReleaseModule)
+        || before.flags.contains(&Flag::PublishSelected))
+        && !matches!(trellis.run(&before.files, true).code, 0 | 1)
+        && (after != before || *outcome != Outcome::ToolError)
+    {
+        return Some("a preflight tool error must stop sync before any write");
+    }
     let edited = before.edits.iter().any(|edit| edit.0 == Edit::Other);
     if edited && after != before {
         return Some("sync must not write when a workflow has a manual edit");
@@ -373,19 +402,32 @@ fn broken_rule(
                 .any(|path| recorded.is_some_and(|record| record.contains_key(path)))
                 .then_some("sync must not report an edit that nobody made")
         }
-        Outcome::Failed => {
+        Outcome::Failed | Outcome::Interrupted => {
             if after.sync_check_passes(trellis) {
                 return Some("sync --check must fail after a failed sync");
             }
-            matches!(
-                sync(trellis, after, Interrupt::Never).1,
-                Outcome::ManualEdit(_)
-            )
-            .then_some("a rerun must not report the output of a failed sync as an edit")
+            if *outcome == Outcome::Interrupted {
+                let check = trellis.run(&after.files, true);
+                let recoverable = check.code == 0
+                    || (check.code == 1 && trellis.run(&after.files, false).code == 0);
+                if recoverable {
+                    let (recovered, result) = sync(trellis, after, Interrupt::Never);
+                    if result != Outcome::Done
+                        || recovered.pending
+                        || !recovered.sync_check_passes(trellis)
+                    {
+                        return Some("a recoverable interrupted sync must complete on retry");
+                    }
+                }
+            }
+            None
         }
         Outcome::Done => {
             let again = sync(trellis, after, Interrupt::Never);
-            (!after.sync_check_passes(trellis) || again != (after.clone(), Outcome::Done))
+            (!after.managed_output
+                || !after.managed_setting
+                || !after.sync_check_passes(trellis)
+                || again != (after.clone(), Outcome::Done))
                 .then_some("a second sync must be clean")
         }
         _ => None,
@@ -414,6 +456,7 @@ fn actions() -> Vec<Action> {
         ]
         .map(Action::Toggle),
     );
+    actions.extend([Action::RemoveManagedOutput, Action::StaleManagedSetting]);
     actions.extend(
         [
             Interrupt::Never,
@@ -434,6 +477,30 @@ fn every_short_sequence_follows_the_rules() {
     unrecorded.files = trellis.run(&unrecorded.files, false).files;
     let (synced, outcome) = sync(&mut trellis, &unrecorded, Interrupt::Never);
     assert_eq!(outcome, Outcome::Done);
+    let broken = synced.act(Action::Toggle(Flag::BrokenSetting)).unwrap();
+    assert_eq!(
+        sync(&mut trellis, &broken, Interrupt::Never),
+        (broken, Outcome::ToolError)
+    );
+    for action in [Action::RemoveManagedOutput, Action::StaleManagedSetting] {
+        let stale = synced.act(action).unwrap();
+        let (repaired, outcome) = sync(&mut trellis, &stale, Interrupt::Never);
+        assert_eq!(outcome, Outcome::Done);
+        assert!(repaired.managed_output && repaired.managed_setting);
+        assert!(repaired.sync_check_passes(&trellis));
+        assert_eq!(
+            sync(&mut trellis, &repaired, Interrupt::Never),
+            (repaired, Outcome::Done)
+        );
+    }
+    for interrupt in [Interrupt::AfterPin, Interrupt::AfterFirstFile] {
+        let (interrupted, outcome) = sync(&mut trellis, &Project::new(&both), interrupt);
+        assert_eq!(outcome, Outcome::Interrupted);
+        assert!(interrupted.pending);
+        let (recovered, outcome) = sync(&mut trellis, &interrupted, Interrupt::Never);
+        assert_eq!(outcome, Outcome::Done);
+        assert!(!recovered.pending && recovered.sync_check_passes(&trellis));
+    }
     let (extra_workflow, outcome) = sync(
         &mut trellis,
         &Project::new(&[Flag::PublishSelected]),
@@ -527,7 +594,9 @@ fn trellis_keeps_every_edit_that_its_check_accepts() {
                     let mut text: Vec<&str> = lines.clone();
                     match &edit {
                         Some(new) => text[index] = new,
-                        None => drop(text.remove(index)),
+                        None => {
+                            text.remove(index);
+                        }
                     }
                     let mut edited = files.clone();
                     edited.insert(path, text.join("\n") + "\n");
