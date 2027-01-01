@@ -276,6 +276,9 @@ fn make_record(
         if manifest.name == "spec-issues" && !config.modules.spec_issues.enabled() {
             continue;
         }
+        if manifest.name == "agent_failure" && !config.modules.agent_failure.enabled() {
+            continue;
+        }
         if manifest.name == "release_intent"
             && !config
                 .modules

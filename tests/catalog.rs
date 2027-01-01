@@ -38,6 +38,11 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             "enabled-spec-issues",
             ConfigBinding::ModuleSection("modules.spec_issues"),
         ),
+        (
+            "agent_failure",
+            "human-merge",
+            ConfigBinding::ModuleSection("modules.agent_failure"),
+        ),
     ];
 
     assert_eq!(modules.len(), expected.len());
@@ -54,6 +59,7 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
                 "modules.toolchain" => assert!(config.modules.toolchain.enabled()),
                 "modules.issue_forms" => assert!(config.modules.issue_forms_enabled()),
                 "modules.spec_issues" => assert!(!config.modules.spec_issues.enabled()),
+                "modules.agent_failure" => assert!(!config.modules.agent_failure.enabled()),
                 "modules.release" => assert!(config.modules.release.enabled()),
                 "modules.release_intent" => {
                     assert!(config.modules.release_intent.as_ref().unwrap().enabled);
@@ -161,6 +167,10 @@ fn catalog_declares_exact_fixture_inventory_and_embeds_matching_bytes() {
         (
             ".github/acme/spec-issues.py",
             include_bytes!("../modules/spec-issues/assets/spec-issues.py").as_slice(),
+        ),
+        (
+            ".github/workflows/acme-agent-failure.yml",
+            include_bytes!("../modules/agent-failure/assets/workflow.yml.tmpl").as_slice(),
         ),
     ];
     let modules = builtin_modules();

@@ -167,6 +167,11 @@ pub fn run_doctor_fix_with_compiled_inputs(
 }
 
 fn unsupported_fix_reason(config: &FactoryConfig) -> Option<&'static str> {
+    if config.modules.agent_failure.enabled() {
+        return Some(
+            "doctor --fix does not support enabled agent_failure; run read-only acme doctor.",
+        );
+    }
     if config.modules.issue_management_enabled() {
         return Some(
             "doctor --fix does not support enabled issue_management; run read-only acme doctor.",

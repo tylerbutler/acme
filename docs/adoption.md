@@ -529,6 +529,68 @@ The owner must approve live runs and check coexistence with the publisher.
 See the [release-intent contract](specs/0026-release-intent-module.md)
 for configuration and workflow permission details.
 
+## Report agent workflow failures
+
+The optional schema-2 module reports failed, timed-out and startup-failed
+attempts of enabled Acme agent workflows:
+
+```toml
+[acme.modules.agent_failure]
+enabled = true
+```
+
+It owns only `.github/workflows/acme-agent-failure.yml`. With no enabled
+agents, it emits no workflow. Otherwise its sorted watch list comes from the
+selected agent definitions, not from checkout files. It excludes CI, releases,
+external workflows and GitHub's hosted Copilot builder.
+
+Compile fresh agent inputs with the pinned gh-aw compiler, review the sources
+and locks, then use `acme sync --compiled-inputs DIR` and repeat
+`acme sync --check --compiled-inputs DIR`. Enabling reporting changes watched
+sources' native failure-report controls and adds numeric source prefixes to
+source-mapped run names. The sources and locks still belong to their agent
+modules. Do not edit compiled locks or copy changes into installed assets.
+Use a supporting released Acme version for adoption.
+Compiler-version notification issues are also disabled, including for Issue
+management. The compiler-version check and its failure signal remain active.
+
+**Agree on activation before merging to the default branch.** The reporter
+must exist there to receive `workflow_run: completed` events. It replaces
+native gh-aw failure issues, rather than adding a second channel. Disabling
+the module and recompiling restores native reporting and removes only the
+reporter's unchanged owned file.
+
+An attributable attempt produces a fixed comment on its source issue or PR,
+including closed items, with an attempt-specific Actions link. Issue management
+has no single source item; its failures produce only a fixed reporter summary.
+Legacy, ambiguous or missing source metadata also produces no comment and
+opens no issue. Attribution does not search titles, branches, logs or agent
+text.
+
+The reporter uses only `GITHUB_TOKEN`, with Actions read and Issues write.
+It runs no model, checkout, repository code or downloaded artifact, and
+publishes no source text, agent text or logs. It does not diagnose, retry or
+repair failures.
+
+Delivery is **at most once**, not guaranteed exactly once. The earliest
+reporter run reserves an attempt; only its first attempt can post once.
+Repeated deliveries and reruns cannot take over after an interrupted
+publisher, failed read or uncertain POST. Missing or inconsistent reservation
+evidence requires human inspection. Retain reporter runs for the normal Actions
+retention period; deleted evidence is outside the deduplication guarantee.
+Old source runs or busy repositories can reach GitHub's 1,000-run query cap;
+incomplete enumeration produces no comment.
+
+Read-only `acme doctor --compiled-inputs DIR` checks the owned bytes and
+reporter enablement. Event delivery, effective token access and publication
+remain `UNVERIFIED`. Offline tests do not prove GitHub's startup metadata or
+Actions-list consistency. At first approved adoption, record live failure,
+timeout and startup-failure evidence where GitHub exposes those conclusions,
+and verify comment delivery and repeated-delivery behavior. Failures without
+a run/completion event, or a reporter that cannot start, remain visible only
+in Actions. See [spec 0040](specs/0040-agent-failure-reporting.md) for the
+fallback and reservation limits.
+
 ## Manage individual TOML settings
 
 Use `[[acme.settings]]` for additional keys in existing project files:

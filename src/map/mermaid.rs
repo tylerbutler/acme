@@ -113,6 +113,9 @@ impl Diagram {
             self.link("spec_pr", "spec_issues", None);
             self.link("spec_issues", "issue", None);
         }
+        if let Some(row) = rows.get("agent_failure") {
+            self.single("agent_failure", row);
+        }
         if let Some(build) = rows.get("build_cloud") {
             self.link("issue", "build_cloud", Some(&build.input));
             self.node("builder", "Copilot builder", "agent");

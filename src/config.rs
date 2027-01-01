@@ -880,6 +880,8 @@ pub struct ModulesConfig {
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub spec_issues: Module<SpecIssuesModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
+    pub agent_failure: Module<AgentFailureModuleConfig>,
+    #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub intake: Module<IntakeModuleConfig>,
     #[serde(default, skip_serializing_if = "Module::is_absent")]
     pub build_cloud: Module<BuildCloudModuleConfig>,
@@ -899,14 +901,18 @@ impl ModulesConfig {
         self.issue_management.enabled()
     }
 
-    /// Return whether a module installs a workflow that writes to issues outside gh-aw's safe outputs.
-    pub(crate) fn issue_automation_enabled(&self) -> bool {
-        self.issue_management.enabled() || self.spec_issues.enabled()
-    }
-
     #[must_use]
     pub fn issue_forms_enabled(&self) -> bool {
         self.issue_forms.enabled()
+    }
+}
+
+impl FactoryConfig {
+    /// Return whether selected workflows write issues outside gh-aw safe outputs.
+    pub(crate) fn issue_automation_enabled(&self) -> bool {
+        self.modules.issue_management.enabled()
+            || self.modules.spec_issues.enabled()
+            || self.modules.agent_failure.enabled() && crate::agent_catalog::enabled(self)
     }
 }
 
@@ -922,6 +928,12 @@ pub struct IssueFormsModuleConfig {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpecIssuesModuleConfig {
+    pub enabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentFailureModuleConfig {
     pub enabled: bool,
 }
 
@@ -1816,6 +1828,18 @@ impl ModuleSettings for IssueFormsModuleConfig {
 }
 
 impl ModuleSettings for SpecIssuesModuleConfig {
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+    fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+    fn has_retained_settings(&self) -> bool {
+        false
+    }
+}
+
+impl ModuleSettings for AgentFailureModuleConfig {
     fn enabled(&self) -> bool {
         self.enabled
     }

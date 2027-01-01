@@ -51,7 +51,7 @@ impl BuiltinModule {
     }
 }
 
-const MODULES: [BuiltinModule; 7] = [
+const MODULES: [BuiltinModule; 8] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/toolchain/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.toolchain"),
@@ -183,6 +183,15 @@ const MODULES: [BuiltinModule; 7] = [
                 contents: include_bytes!("../modules/spec-issues/assets/spec-issues.py"),
             },
         ],
+    },
+    BuiltinModule {
+        manifest_toml: include_str!("../modules/agent-failure/module.toml"),
+        binding: ConfigBinding::ModuleSection("modules.agent_failure"),
+        retired_paths: &[],
+        assets: &[ModuleAsset {
+            output_path: ".github/workflows/acme-agent-failure.yml",
+            contents: include_bytes!("../modules/agent-failure/assets/workflow.yml.tmpl"),
+        }],
     },
 ];
 

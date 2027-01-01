@@ -57,6 +57,7 @@ pub fn check_local_with_modules(
         for output in &plan.outputs {
             compare_asset(root, output.path, &output.contents, report);
         }
+        super::agent_failure::check_local(config, root, modules, plan, report);
     }
     let validated = compiled_inputs.map(|directory| {
         crate::render::compiled::validate_compiled_inputs_with_modules(
@@ -216,6 +217,7 @@ pub fn check_remote_with_modules(
         }
     }
     check_secrets(config, github, prefix, report, modules);
+    super::agent_failure::check_remote(config, github, prefix, modules, report);
 }
 
 fn check_workflow(

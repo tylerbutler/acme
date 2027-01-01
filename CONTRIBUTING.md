@@ -12,6 +12,7 @@ Install these tools before you start:
   `clippy`, and `llvm-tools-preview` components. rustup uses this toolchain
   when you run Rust commands in the repository.
 - Python 3.
+- Node.js, for the offline Actions failure-reporter tests.
 - just, to run the recipes in `justfile`.
 
 Clone the repository and run the local checks:

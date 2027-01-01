@@ -106,6 +106,18 @@
     "acme"
   ],
   "definitions": {
+    "AgentFailureModuleConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ]
+    },
     "BuildCloudModuleConfig": {
       "type": "object",
       "properties": {
@@ -652,6 +664,25 @@
       "minLength": 1,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
     },
+    "Module_AgentFailureModuleConfig": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "const": false
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ]
+        },
+        {
+          "$ref": "#/definitions/AgentFailureModuleConfig"
+        }
+      ]
+    },
     "Module_BuildCloudModuleConfig": {
       "anyOf": [
         {
@@ -845,6 +876,9 @@
     "ModulesConfig": {
       "type": "object",
       "properties": {
+        "agent_failure": {
+          "$ref": "#/definitions/Module_AgentFailureModuleConfig"
+        },
         "build_cloud": {
           "$ref": "#/definitions/Module_BuildCloudModuleConfig"
         },
