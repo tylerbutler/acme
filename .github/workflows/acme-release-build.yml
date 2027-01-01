@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - name: Install qualified cargo-dist for a pull request plan
         if: inputs.plan == ''
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # ratchet:jdx/mise-action@v5
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # ratchet:jdx/mise-action@v5
         with:
           install_args: cargo-dist@0.34.0
       - id: split
@@ -147,7 +147,7 @@ jobs:
           name: acme-release-build-plan-${{ github.run_attempt }}
           path: ${{ runner.temp }}/plan
       - name: Install qualified cargo-zigbuild and zig
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # ratchet:jdx/mise-action@v5
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # ratchet:jdx/mise-action@v5
         with:
           install_args: cargo-zigbuild@0.25.1 zig@0.17.1
       - name: Add Rust target
