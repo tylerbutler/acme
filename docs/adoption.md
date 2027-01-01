@@ -477,16 +477,19 @@ normal separate approval.
 
 ### Prepare bundled agent workflows
 
-Author nonempty `AGENTS.md` and valid `commit-types.json` before planning.
-Selected agent manifests require `gh-aw = "=1.4.8"`; do not put a compiler
-version in project config. With toolchain management, sync manages the
-`"github:github/gh-aw"` mise pin with `bin = "gh-aw"`. Each enabled agent needs its
-complete module-local `.engine`, `provider = "copilot"` and an
-`inference_token_secret` name. Build-cloud additionally requires
-`assignment_token_secret` and `engine.builder_model`; the two credential names
-may differ. Keep L3 autonomy, review off and the explicit approved AI-credit
-budget, even when workflow flags are off. See the complete
-[Intake and Build-cloud examples](specs/0035-factory-config-v1.md#agent-inputs).
+Create a nonempty `AGENTS.md` before planning. Do not put a compiler version
+in project config. With toolchain management, sync manages the
+`"github:github/gh-aw"` mise pin with `bin = "gh-aw"`.
+
+- For Intake and Build-cloud, configure each module's `engine` table with
+  `provider = "copilot"`, `inference_token_secret` and the approved AI-credit
+  budget. Only Build-cloud also needs a valid `commit-types.json` and the
+  module-level `assignment_token_secret` and `builder_model`. The assignment
+  and inference secret names may differ. See the
+  [Intake and Build-cloud examples](specs/0035-factory-config-v1.md#agent-inputs).
+- For [issue management](../README.md#issue-management), set `report_issue`
+  and omit `engine`. To override the default `ACME_ISSUE_COPILOT_TOKEN` secret
+  name, set `inference_token_secret` directly in `[acme.modules.issue_management]`.
 
 Before compilation, install gh-aw `v1.4.8`, native actionlint `1.7.12` or later,
 and Git `2.28` or later. After sync adds the gh-aw and actionlint pins,
@@ -507,9 +510,10 @@ After review, save the same approved config as `factory/factory.toml`, then:
 "$ACME" sync --check --compiled-inputs /tmp/acme-agent-review
 ```
 
-Agent outputs add `.github/workflows/intake.md`, `intake.lock.yml`,
-`build-cloud.md`, `build-cloud.lock.yml`, `scripts/check-build-approval.py`,
-`.github/labels.yml` and the five files in
+Each selected agent adds a source and a lock file under `.github/workflows/`.
+Build-cloud also installs `scripts/check-build-approval.py`. Issue management
+adds `.github/acme/issue-management.py` and `.github/acme/issue_management/`.
+Check `.github/labels.yml` and, if you selected `issue_forms`,
 [the bundled issue-form inventory](../modules/issue-forms/assets).
 Review collisions at those paths before adoption. Acme leaves authored
 instructions, specs and commit configuration outside its ownership.
@@ -857,7 +861,7 @@ inspect individual jobs and existing release assets before choosing a rerun;
 do not assume publishing reruns are safe after partial success. Unavailable
 platform execution and installation checks remain unverified.
 
-To select Homebrew, use standard cargo-dist `installers = ["homebrew"]`,
+For the default Homebrew publisher, use cargo-dist `installers = ["homebrew"]`,
 `tap = "OWNER/homebrew-tap"` and `publish-jobs = ["homebrew"]`, preserving other
 selected entries. Use `github-release = "host"` or its automatic host phase,
 not `"announce"`, so GitHub downloads exist before tap publication. The owner
@@ -865,6 +869,25 @@ provides the existing tap and `HOMEBREW_TAP_TOKEN` with suitable push access and
 branch rules. Acme never reads its value; secret-name visibility does not prove
 access. An unselected tap adds no credential requirement. Report GitHub success
 separately if the tap fails; do not roll back GitHub publication.
+
+For binary releases with `implementation = "cargo_dist"`, you can use an
+Acme-managed GitHub App publisher instead of `HOMEBREW_TAP_TOKEN`. Install the
+App on the tap with `contents: write`. In `factory/factory.toml`, set the
+repository secret names, not their values:
+
+```toml
+[acme.modules.release.cargo_dist]
+homebrew_publisher = "github-app"
+app_id_secret = "RELEASE_APP_ID"
+app_private_key_secret = "RELEASE_APP_PRIVATE_KEY"
+```
+
+In `[dist]` in `dist-workspace.toml`, keep the `homebrew` installer and `tap`.
+Replace the built-in `homebrew` publish job with `./acme-publish-homebrew`
+exactly once, preserving other jobs. For example, if this is your only job,
+set `publish-jobs = ["./acme-publish-homebrew"]`. Regenerate `release.yml`
+with the pinned cargo-dist version, then run `acme sync` to install the
+publisher. `acme doctor` checks the tap and secret names, not App permissions.
 
 To use your own job instead, for example to authenticate to the tap with a
 GitHub App, name it in a cargo-dist custom job setting such as

@@ -182,7 +182,7 @@ Use your own issue number. If your config has an
 `[acme.modules.issue_management.coverage]` table, delete it. The module assesses open
 issues only and does not create issues for specs.
 The example schedules Tuesday at 06:15 UTC (Sunday is 0). Omit `schedule`
-for manual runs only. This module is a `gh-aw` workflow: run `acme compile` and review its
+for manual runs only. This module is a `gh-aw` workflow: run `acme compile --output DIR` and review its
 output before `acme sync --compiled-inputs DIR`, even if it is your only agent module.
 Start it by its file name, `issue-management.lock.yml`. An upgrade from version 0.17 or
 earlier removes an unmodified `issue-management.yml`.
@@ -430,7 +430,7 @@ Recorded text files require LF line endings so their hashes agree with Git's com
 
 ### Agent workflow compilation
 
-Enabling `intake` or `build_cloud` requires authored `AGENTS.md` (plus `commit-types.json` for `build_cloud`) and compiled inputs from `acme compile --output DIR` ([spec 0006](docs/specs/0006-m5-agent-modules-contract.md)).
+Enabling `intake`, `build_cloud` or `issue_management` requires a nonempty `AGENTS.md` and compiled inputs from `acme compile --output DIR`. Only `build_cloud` also requires `commit-types.json`. See the [agent setup guide](docs/adoption.md#prepare-bundled-agent-workflows) and [spec 0006](docs/specs/0006-m5-agent-modules-contract.md).
 
 ```sh
 acme compile --output /tmp/acme-agent-review

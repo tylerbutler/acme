@@ -1,3 +1,0 @@
-kind: Changed
-body: Generated workflows now pin newer versions of `jdx/mise-action` (v5.9.0) and `actions/create-github-app-token` (v3.5.0), and newer commits of the `changie-check` and `changie-release` actions.
-time: 2026-12-31T17:03:57.138551339-08:00

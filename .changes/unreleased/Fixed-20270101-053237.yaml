@@ -1,3 +1,3 @@
 kind: Fixed
-body: Keep the running Acme binary in Trellis and cargo-dist sync recovery commands, even when mise selects another Acme version.
+body: Trellis and `cargo-dist` recovery commands now use the same Acme binary that ran `acme sync`, even when mise selects another version.
 time: 2027-01-01T05:32:37.474843824Z
