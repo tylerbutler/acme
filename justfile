@@ -40,6 +40,9 @@ check-release-snapshot:
 check-installed-factory:
     python3 scripts/check-installed-factory.py
 
+check-migrations:
+    python3 scripts/check-migrations.py
+
 # Publishes a dev prerelease of origin/main and opens its adoption PR. Owner request only.
 trial:
     python3 scripts/trial-acme.py
@@ -58,7 +61,7 @@ check-schema:
 check-build-approval repository issue default_branch:
     python3 scripts/check-build-approval.py --repository {{quote(repository)}} --issue {{quote(issue)}} --default-branch {{quote(default_branch)}}
 
-check: check-release-snapshot check-installed-factory fmt-check lint check-configs check-schema test
+check: check-release-snapshot check-installed-factory check-migrations fmt-check lint check-configs check-schema test
 
 ci: check
 
@@ -87,6 +90,10 @@ prove-event-gates:
 # Requires installed gh-aw v1.4.8 and actionlint; does not run workflow jobs.
 prove-compilation:
     cargo test --locked --test compiled_compiler -- --ignored
+
+# Requires mise. Installs the Trellis version that the release-intent module pins.
+prove-trellis-sync:
+    cargo test --locked --test trellis_sync_rules -- --ignored
 
 # Requires the Copilot CLI version that the compiled workflow installs. Uses a local fake model and no token.
 prove-agent-limits copilot:

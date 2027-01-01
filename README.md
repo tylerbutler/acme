@@ -148,13 +148,15 @@ independent, and Merge consumes CI's declared checks.
 | Issue forms | Optional `issue_forms`, explicitly `enabled = true` | `.github/ISSUE_TEMPLATE/{idea,bug,spec-request,tracking}.yml`; optional module-local chooser policy. Declares its static labels. |
 | Issue management | Optional `issue_management` | `.github/workflows/issue-management.{md,lock.yml}`, `.github/acme/issue-management.py` and `.github/acme/issue_management/`. A bundled Copilot `gh-aw` workflow. See [setup](#issue-management). |
 | Spec issues | Optional `spec_issues` | `.github/workflows/acme-spec-issues.yml` and `.github/acme/spec-issues.py`. See [setup](#spec-issues). |
+| Next build | Optional `next_build` | `.github/workflows/acme-next-build.yml` and `.github/acme/next-build.py`. See [setup](#next-build). |
+| Agent failure reports | Optional `agent_failure` | `.github/workflows/acme-agent-failure.yml`, watching only enabled Acme agent workflows. See [adoption](docs/adoption.md#report-agent-workflow-failures). |
 | Implementation | `build_cloud`: bundled Copilot assignment workflow | `.github/workflows/build-cloud.{md,lock.yml}`, `scripts/check-build-approval.py`. |
 | Advisory review | Optional `review`: named `copilot_code_review` reviewer | `.github/rulesets/acme-review.json` for automatic reviews; no workflow or merge gate. See [adoption](docs/adoption.md#add-copilot-code-review). |
 | Merge | `merge`: `enabled = true`, fixed human stage | `.github/rulesets/main.json`, using CI's declared contexts. Human review and merge remain required. |
 | Release intent | Optional `release_intent`: `"changie"` or `"trellis"` | `.github/workflows/changelog-check.yml`, `.github/workflows/release-intent.yml` and `.github/acme/link-changelog-prs.py`. Prepares release PRs without publishing ([spec 0026](docs/specs/0026-release-intent-module.md)). Trellis generates its own workflows; Acme owns none ([spec 0032](docs/specs/0032-trellis-release-execution.md)). |
 | Release execution | Optional `release`: `"cargo_dist"`, `"rust_coordinated"` or `"trellis"` | Acme handoff/check/status workflows and `.github/acme/release.py`. Native publishers own their outputs. Cargo-dist uses the fixed `release` label and validated human-merged handoff; other variants retain their options and qualification boundaries. |
 
-Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. Unsupported module stubs are absent; automatic dispatch under specs 0010/0011 is retired. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
+Modules are built-ins; Acme has no plugin registry. Selecting a module does not provision secrets, authorize paid runs, activate workflows, or publish releases. Spec authoring and build authorization remain human policy, not a selectable Spec module. The optional `next_build` module starts only issues that already qualify through the merged-spec route; the automatic-dispatch designs in specs 0010/0011 remain retired. See [ADR 0002](docs/adr/0002-modular-factory-composition.md) for module contracts.
 
 Identical label definitions coalesce; conflicts fail before writes. There is no
 selectable labels module. Omitted forms are disabled. Set
@@ -228,7 +230,22 @@ work. It uses no model and no stored secret.
 ```toml
 [acme.modules.spec_issues]
 enabled = true
+comment_on_skip = false
 ```
+
+The module opens a spec-authoring issue and links it as a blocker for each eligible
+open `needs-spec` issue. It scans on label events and every six hours, including issues
+labeled before adoption and labels added by Intake. It accepts the last labeler only
+with current write access, or `github-actions[bot]`. It skips tracking and authoring
+issues, reuses existing spec issues, and skips issues already named by a default-branch
+spec or an open spec PR. Closing the spec issue declines it.
+
+The opening job uses `issues: write`. Each run creates at most 10 issues, oldest first,
+with fixed bodies, `task` and `needs-spec` labels, and no assignee. Provision those labels
+before adoption. Serialized runs repair missing links and recover lost create responses
+without retrying creation in the same run. The summary reports each outcome.
+`comment_on_skip` defaults to `false`; when enabled, the job adds one fixed comment per
+reason for outside labelers and existing specs, at most 10 comments per run.
 
 Open the implementation issue when you write the spec. Then name it in the spec:
 
@@ -250,7 +267,7 @@ your ruleset; Acme does not do that.
 
 The `Prerequisites` section is optional. After the spec change merges, the workflow adds a
 "blocked by" link from the implementation issue to each open issue that the section links.
-The check shows those links before the merge. The workflow never removes a link, and never
+The check shows those links before the merge. The link job never removes a link, and never
 creates, edits or closes an issue. It does not link PRs, issues in other repositories or
 entries without a link. If the workflow fails, correct the cause and run the job again.
 
@@ -262,6 +279,114 @@ GH_TOKEN="$(gh auth token)" python3 .github/acme/spec-issues.py check \
 ```
 
 See [spec 0022](docs/specs/0022-spec-implementation-issue-lifecycle.md).
+
+#### Outside-tool declarations and evidence
+
+Opt in to checking the outside tools that a spec relies on:
+
+```toml
+[acme.modules.spec_issues]
+enabled = true
+outside_tools = ["Trellis", "gh-aw"]
+```
+
+Omitting `outside_tools` preserves the existing check and rendered workflow bytes.
+An empty list enables declarations without searching for tool mentions. Names are
+unique ignoring case, contain 1–64 ASCII letters, digits, spaces, dots, hyphens or
+underscores, and start and end with a letter or digit.
+
+A new spec, or an edit that names a new open implementation issue in that spec,
+requires one `Outside tools` section. Other edits without a section warn. An
+implementation declaration of `none, REASON` is exempt.
+
+```markdown
+## Outside tools
+
+- Trellis: claim "Acceptance 6"; pin `modules/release-intent/module.toml`; test `tests/trellis_sync_rules.rs`; check "Spec tool evidence"
+- GitHub Actions: claim "Event delivery"; untested, live-only, needs a live repository
+```
+
+Use one single-line entry per claim, in the fixed field order above. Multiple test
+paths use inline code separated by commas. The pin selects the tested version;
+native files such as `.python-version` need not contain the tool's name. Pin and
+test paths must name safe regular files in the PR commit, not symlinks. If there
+are no tool-dependent claims, write `None, REASON` in the section. The check warns
+once for each unlisted configured tool mentioned outside code blocks, comments and URLs.
+It checks declarations only: it runs no listed tests or spec commands, prints no
+spec text, and supplies no execution evidence. The link job ignores declarations.
+For a local declaration check, add `--outside-tools '["Trellis","gh-aw"]'` to the
+command above, or `--outside-tools '[]'` without mention search.
+
+Before merge, each named, dedicated project-owned CI check must pass for the
+current revision. Make these checks required through the project's normal
+ruleset configuration. Run fixed test commands in ordinary unprivileged PR CI,
+including fork PRs, without secrets. Tests read the declared pin and run the real
+tool; report the resolved version and listed tests executed. Missing tools,
+download failures, wrong versions, failed or skipped tests, and zero executed
+tests for a tested entry must fail. Old results, skipped jobs and green aggregate
+CI are not evidence. Refresh evidence after spec, test or pin changes.
+
+Map claims to behavioral assertions, not smoke tests. Preservation claims test
+both what a tool's check accepts and what its next operation changes or deletes.
+For a known counterexample, show the command and result that reject the original
+rule, then those that accept the correction. Spec authors can add listed tests
+and their ordinary PR CI integration, without product implementation or managed
+asset hotfixes. See the focused project-owned example in
+[`tests/fixtures/spec-tool-evidence/`](tests/fixtures/spec-tool-evidence/).
+
+`untested, live-only, REASON` warns and remains an owner-reviewed, unverified gap.
+Only genuinely live-service claims qualify; runnable local-tool claims need tests.
+The helper does not judge coverage, inspect CI policy, generate test jobs or
+change rulesets. See [adoption guidance](docs/adoption.md#spec-issues-and-outside-tool-evidence).
+
+### Next build
+
+This optional module starts hosted Copilot on the next qualifying issue after a
+default-branch merge. It also runs when an issue closes, when `blocked` or
+`needs-spec` is removed, after the Spec issues workflow completes, or through a
+manual workflow run. Every run scans the full queue in ascending issue-number
+order; the event issue does not get priority.
+
+Enable `build_cloud` and `spec_issues`, then configure:
+
+```toml
+[acme.modules.next_build]
+enabled = true
+max_active_builds = 3
+```
+
+The limit must be positive and defaults to `3`. The module uses Build-cloud's
+`builder_model` and `assignment_token_secret`. Add the named assignment secret
+before enabling the workflow. That secret is available only to the assignment
+step. This module assigns hosted Copilot directly, so Build-cloud's AI-credit
+limit does not apply; `max_active_builds` is its only spending control.
+
+The queue requires an open issue with `task` and without `tracking`,
+`needs-spec` or `blocked`. The issue must pass the Build-cloud approval checks,
+must not be a spec-authoring task, and every prerequisite named by every
+authorizing spec must be a closed issue or merged pull request in this
+repository. It does not rely on "blocked by" links being present. Each prerequisite
+entry needs exactly one issue or pull request link; the script ignores other text in
+the entry. Put a manual condition in its own entry, without a link, so that it holds
+the issue.
+
+Each assignment has a start comment. Confirmed rejections are marked `not
+started` and can be retried by a later run. A `starting` or `uncertain` comment
+is never retried automatically. If an active issue has no open pull request
+that closes it, the report flags it and keeps its slot. A person must confirm
+that no build is running, then remove the Copilot assignment and start comment
+before trying again.
+
+Run a read-only preview from the repository root with a `GH_TOKEN` that can
+read the repository:
+
+```sh
+GH_TOKEN="$(gh auth token)" python3 .github/acme/next-build.py preview
+```
+
+Preview writes nothing. It reports the active queue and the issues that would
+start. Read-only `acme doctor` checks rendered-file drift; it does not contact
+GitHub on behalf of this module.
 
 ## Shared factory configuration
 
@@ -333,6 +458,14 @@ Preflight requires readable regular `gleam.toml` and `.github/workflows/ci.yml` 
 
 `acme sync` records owned files in `factory/managed-files.json` (format 1 for whole files, format 2 when managed settings exist). Run `acme sync --check` to preview file and setting changes without writing; it exits nonzero on output or metadata drift.
 
+With a newer binary, sync first upgrades a schema-2 config pinned to Acme
+0.14.0 or later. It preserves unrelated bytes, reports changes and notices,
+and moves `acme.version` with the converted settings. Copy behavior notices
+into the PR description. If a required setting needs a decision, sync writes
+only the config and fails; fill it in and rerun. Check mode reports the same
+upgrade without writing or checking generated outputs. See
+[config upgrades](docs/adoption.md#upgrade-a-schema-2-config) for the full flow.
+
 `init` and `sync` restore managed TOML keys without owning the whole file.
 Module manifests require Changie 1.27.0, Trellis 1.11.0 and cargo-dist 0.34.0.
 Optional `modules.toolchain` with `implementation = "mise"` manages selected
@@ -348,7 +481,7 @@ keys in `dist-workspace.toml`; other packaging choices stay with the project.
 
 - First sync adopts existing files on exact byte match.
 - Sync verifies each owned file's recorded hash before updating or removing it, recreates missing owned files, and removes unmodified recorded outputs when you disable a module.
-- `render`, `init` and `sync` require root `acme.version` (without a `v` prefix) to match the running binary. There is no bootstrap exemption. Root-aware render validates planned native settings without editing the checkout.
+- `render` and `init` require root `acme.version` (without a `v` prefix) to match the running binary. Sync upgrades supported older pins first. There is no bootstrap exemption. Root-aware render validates planned native settings without editing the checkout.
 - Sync rejects symlinks, non-regular targets, and malformed records before writing. It stages replacements in sibling files, renames them into place, and writes `factory/managed-files.json` last. It provides no rollback on I/O failure and no concurrent-writer protection; resolve partial changes by hand before retrying.
 
 See [spec 0004](docs/specs/0004-m3-render-sync-contract.md) for render/sync rules and [spec 0005](docs/specs/0005-m4-init-template-contract.md) for `acme init`.

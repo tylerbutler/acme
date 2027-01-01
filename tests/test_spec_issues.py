@@ -1,6 +1,7 @@
 """Test the spec issue check and the "blocked by" links."""
 
 import contextlib
+import base64
 import copy
 import importlib.util
 import io
@@ -10,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -86,7 +88,58 @@ class FakeGitHub:
         return [item for item in self.requests if item[0] != "GET"]
 
 
-class SpecIssuesTest(unittest.TestCase):
+class FakeOpeningGitHub(FakeGitHub):
+    def __init__(self):
+        self.events, self.permissions, self.comments, self.prs, self.contents = {}, {}, {}, {}, {}
+        self.labels = [{"name": "task"}, {"name": "needs-spec"}]
+        super().__init__()
+
+    def issue(self, number, state="open", repository=REPO, **fields):
+        defaults = {"title": "[idea] Demo", "body": "", "user": {"login": "maintainer"},
+                    "created_at": f"2026-01-{number % 28 + 1:02d}T00:00:00Z",
+                    "labels": [{"name": "needs-spec"}]}
+        super().issue(number, state, repository, **(defaults | fields))
+        self.events[number] = [{"event": "labeled", "label": {"name": "needs-spec"},
+                                "actor": {"login": "maintainer"}}]
+
+    def answer(self, method, endpoint, data):
+        root = f"repos/{REPO}/"
+        path, _, query = endpoint.removeprefix(root).partition("?")
+        page = int(re.search(r"(?:^|&)page=(\d+)", query)[1]) if "page=" in query else 1
+
+        def rows(items):
+            return copy.deepcopy(items[(page - 1) * 100:page * 100])
+
+        if path == "issues":
+            if method == "POST":
+                number = max(number for _, number in self.issues) + 1
+                fields = data | {"labels": [{"name": label} for label in data["labels"]]}
+                self.issue(number, user={"login": tool.BOT}, **fields)
+                return copy.deepcopy(self.issues[(REPO, number)])
+            return rows(list(self.issues.values()))
+        if path == "labels":
+            return rows(self.labels)
+        if match := re.fullmatch(r"issues/(\d+)/timeline", path):
+            return rows(self.events[int(match[1])])
+        if match := re.fullmatch(r"collaborators/((?:[\w.-]|%5B|%5D)+)/permission", path):
+            return {"permission": self.permissions.get(unquote(match[1]), "write")}
+        if match := re.fullmatch(r"issues/(\d+)/comments", path):
+            comments = self.comments.setdefault(int(match[1]), [])
+            if method == "POST":
+                comments.append({"body": data["body"], "user": {"login": tool.BOT}})
+                return {}
+            return rows(comments)
+        if path == "pulls":
+            return rows(list(self.prs.values()))
+        if match := re.fullmatch(r"pulls/(\d+)(/files)?", path):
+            pr = self.prs[int(match[1])]
+            return rows(pr["files"]) if match[2] else copy.deepcopy(pr)
+        if path.startswith("contents/"):
+            return {"encoding": "base64", "content": base64.b64encode(self.contents[endpoint].encode()).decode()}
+        return super().answer(method, endpoint, data)
+
+
+class RepositoryTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -112,7 +165,7 @@ class SpecIssuesTest(unittest.TestCase):
         self.git("commit", "-qm", "change")
         return self.git("rev-parse", "HEAD")
 
-    def command(self, name, github, base="HEAD^1"):
+    def command(self, name, github, base="HEAD^1", comments=None, outside_tools=None):
         output, summary = io.StringIO(), self.root / "summary.md"
         summary.unlink(missing_ok=True)
         previous = Path.cwd()
@@ -120,7 +173,13 @@ class SpecIssuesTest(unittest.TestCase):
         try:
             with (patch.object(tool, "send", github.send), contextlib.redirect_stdout(output),
                   patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_ACTIONS": "true"})):
-                code = tool.main([name, "--repository", REPO, "--base", base])
+                args = [name, "--repository", REPO]
+                args += ["--default-branch", "main"] if name == "open" else ["--base", base]
+                if comments is not None:
+                    args += ["--comment-on-skip", comments]
+                if outside_tools is not None:
+                    args += ["--outside-tools", tool.json.dumps(outside_tools)]
+                code = tool.main(args)
         finally:
             os.chdir(previous)
         return code, output.getvalue() + (summary.read_text() if summary.exists() else "")
@@ -129,6 +188,8 @@ class SpecIssuesTest(unittest.TestCase):
         self.commit({SPEC: text})
         return self.command("check", github or FakeGitHub())
 
+
+class SpecIssuesTest(RepositoryTest):
     # The PR check.
 
     def test_new_spec_with_an_open_issue_passes(self):
@@ -583,23 +644,422 @@ class SpecIssuesTest(unittest.TestCase):
             api.request("DELETE", f"repos/{REPO}/issues/5/labels/needs-spec")
             send.assert_called_once()
 
+    # Spec-authoring issues.
+
+    def spec_issue(self, github, number=6, state="open", bot=True, body=None):
+        github.issue(number, state, body=body if body is not None else tool.SPEC_BODY.format(
+            url=f"{URL}/issues/5", number=5), user={"login": tool.BOT if bot else "maintainer"})
+
+    def creates(self, github):
+        return [data for method, endpoint, data in github.writes
+                if method == "POST" and endpoint == f"repos/{REPO}/issues"]
+
+    def test_open_creates_fixed_issue_for_person_form_and_intake(self):
+        for actor in ("maintainer", "form-author", tool.BOT):
+            with self.subTest(actor=actor):
+                github = FakeOpeningGitHub()
+                github.events[5][-1]["actor"]["login"] = actor
+                code, output = self.command("open", github)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.creates(github), [{
+                    "title": "[spec] Demo", "labels": ["needs-spec", "task"],
+                    "body": tool.SPEC_BODY.format(url=f"{URL}/issues/5", number=5)}])
+                self.assertEqual(github.links[(REPO, 5)], [1006])
+                self.assertIn("created spec issue", output)
+                self.assertIn("linked to", output)
+                github.requests.clear()
+                self.assertEqual(self.command("open", github)[0], 0)
+                self.assertEqual(github.writes, [])
+
+    def test_open_never_copies_hostile_text_or_prints_titles(self):
+        github = FakeOpeningGitHub()
+        github.issue(5, title="[idea] \n::error::forged\x00" + "x" * 300,
+                     body="::warning::forged\nSpec for: https://github.com/other/project/issues/8")
+        code, output = self.command("open", github)
+        self.assertEqual(code, 0, output)
+        payload = self.creates(github)[0]
+        self.assertEqual(len(payload["title"]), 200)
+        self.assertNotIn("\n", payload["title"])
+        self.assertNotIn("\x00", payload["title"])
+        self.assertEqual(payload["body"], tool.SPEC_BODY.format(url=f"{URL}/issues/5", number=5))
+        self.assertNotIn("forged", output)
+        self.assertTrue(all(endpoint.startswith(f"repos/{REPO}/") for _, endpoint, _ in github.writes))
+
+    def test_open_skips_tracking_authoring_closed_and_pr_sources(self):
+        github = FakeOpeningGitHub()
+        github.issue(5, body="Task type: spec-authoring")
+        github.issue(6, labels=[{"name": "needs-spec"}, {"name": "tracking"}])
+        github.issue(7, "closed")
+        github.issue(8, pull_request={})
+        code, output = self.command("open", github)
+        self.assertEqual((code, github.writes), (0, []), output)
+        self.assertIn("skipped a spec-authoring or tracking issue", output)
+        self.assertFalse(any("/timeline" in endpoint for _, endpoint, _ in github.requests))
+
+    def test_open_uses_last_label_event_and_current_write_permission(self):
+        for permission in ("read", "triage", "none"):
+            with self.subTest(permission=permission):
+                github = FakeOpeningGitHub()
+                github.events[5] += [{"event": "labeled", "label": {"name": "needs-spec"},
+                                      "actor": {"login": "outsider"}},
+                                     {"event": "labeled", "label": {"name": "bug"},
+                                      "actor": {"login": "maintainer"}}]
+                github.permissions["outsider"] = permission
+                code, output = self.command("open", github)
+                self.assertEqual((code, github.writes), (0, []), output)
+                self.assertIn("without write access", output)
+
+    def test_open_checks_non_actions_bot_permission(self):
+        for permission in ("write", "read"):
+            with self.subTest(permission=permission):
+                github = FakeOpeningGitHub()
+                github.events[5][-1]["actor"]["login"] = "dependabot[bot]"
+                github.permissions["dependabot[bot]"] = permission
+                code, output = self.command("open", github)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(len(self.creates(github)), int(permission == "write"))
+                self.assertTrue(any("dependabot%5Bbot%5D/permission" in endpoint
+                                    for _, endpoint, _ in github.requests))
+
+    def test_authoring_ignores_lazy_quotes_and_accepts_unquoted_markers(self):
+        for text, expected in (
+            ("> Example marker:\nTask type: spec-authoring", False),
+            ("> Example marker:\n\nTask type: spec-authoring", True),
+            ("```\nTask type: spec-authoring\n```", False),
+            ("> Example\n```\nignored\n```\nTask type: spec-authoring", True),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(tool.authoring(text), expected)
+
+    def test_open_refreshes_source_and_labeler_before_creation(self):
+        for change in ("closed", "removed", "tracking", "authoring", "outside"):
+            with self.subTest(change=change):
+                github = FakeOpeningGitHub()
+                original = github.send
+
+                def send(method, endpoint, data):
+                    if method == "GET" and endpoint == f"repos/{REPO}/issues/5":
+                        issue = github.issues[(REPO, 5)]
+                        if change == "closed":
+                            issue["state"] = "closed"
+                        elif change == "removed":
+                            issue["labels"] = []
+                        elif change == "tracking":
+                            issue["labels"].append({"name": "tracking"})
+                        elif change == "authoring":
+                            issue["body"] = "Task type: spec-authoring"
+                        else:
+                            github.events[5].append({"event": "labeled", "label": {"name": "needs-spec"},
+                                                     "actor": {"login": "outside"}})
+                            github.permissions["outside"] = "read"
+                    return original(method, endpoint, data)
+
+                github.send = send
+                code, output = self.command("open", github, comments="true")
+                self.assertEqual(code, 0, output)
+                self.assertEqual(self.creates(github), [])
+                if change == "outside":
+                    self.assertIn("without write access", output)
+                    self.assertEqual(len(github.comments[5]), 1)
+
+    def test_open_unreadable_fresh_source_or_labeler_prevents_creation(self):
+        for failure in ("source", "labeler"):
+            with self.subTest(failure=failure):
+                github = FakeOpeningGitHub()
+                original = github.send
+                timeline_reads = 0
+
+                def send(method, endpoint, data):
+                    nonlocal timeline_reads
+                    if method == "GET" and endpoint == f"repos/{REPO}/issues/5" and failure == "source":
+                        raise tool.APIError("injected failure", 403)
+                    if method == "GET" and "/5/timeline?" in endpoint:
+                        timeline_reads += 1
+                        if timeline_reads == 2 and failure == "labeler":
+                            raise tool.APIError("injected failure", 403)
+                    return original(method, endpoint, data)
+
+                github.send = send
+                code, output = self.command("open", github)
+                self.assertEqual(code, 1, output)
+                self.assertEqual(self.creates(github), [])
+                self.assertIn("unreadable", output)
+
+    def test_open_paginates_beyond_ten_thousand_records(self):
+        api = tool.OpeningGitHub(REPO)
+        with patch.object(api, "request") as request:
+            request.side_effect = [[{"number": n}] * 100 for n in range(100)] + [[]]
+            self.assertEqual(len(api.rows("issues")), 10000)
+            self.assertIn("page=101", request.call_args.args[1])
+
+    def test_heading_handles_long_whitespace_and_closing_hashes(self):
+        whitespace = " " * 100000
+        self.assertEqual(tool.heading("## Prerequisites" + whitespace + "###"),
+                         (2, "Prerequisites"))
+        self.assertEqual(tool.heading("## Prerequisites" + whitespace + "x"),
+                         (2, "Prerequisites" + whitespace + "x"))
+
+    def test_open_reuses_open_issue_before_closed_issue_or_existing_spec(self):
+        github = FakeOpeningGitHub()
+        self.spec_issue(github, 6, "closed")
+        self.spec_issue(github, 7)
+        self.commit({SPEC: spec_text()})
+        code, output = self.command("open", github)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.creates(github), [])
+        self.assertEqual(github.links[(REPO, 5)], [1007])
+        self.assertIn("existing spec issue", output)
+
+    def test_open_trusts_human_spec_only_when_it_already_blocks_source(self):
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                github = FakeOpeningGitHub()
+                self.spec_issue(github, bot=False)
+                if linked:
+                    github.links[(REPO, 5)] = [1006]
+                code, output = self.command("open", github)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(len(self.creates(github)), 0 if linked else 1)
+
+    def test_open_ignores_forged_or_hidden_bot_declarations(self):
+        for body in (f"Spec for: {URL}/issues/5",
+                     f"```\nTask type: spec-authoring\n```\nSpec for: {URL}/issues/5"):
+            with self.subTest(body=body):
+                github = FakeOpeningGitHub()
+                github.issue(6, body=body, user={"login": tool.BOT}, labels=[])
+                code, output = self.command("open", github)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(len(self.creates(github)), 1)
+
+    def test_open_respects_closed_spec_issue_as_declined(self):
+        github = FakeOpeningGitHub()
+        self.spec_issue(github, state="closed")
+        code, output = self.command("open", github, comments="true")
+        self.assertEqual((code, github.writes), (0, []), output)
+        self.assertIn("spec issue is closed", output)
+
+    def test_open_lost_create_response_does_not_retry_and_rerun_links_it(self):
+        github = FakeOpeningGitHub()
+        github.fail("POST", "/issues$", None, after=True)
+        code, output = self.command("open", github)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(len(self.creates(github)), 1)
+        self.assertNotIn(1006, github.links.get((REPO, 5), []))
+        code, output = self.command("open", github)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(len(self.creates(github)), 1)
+        self.assertEqual(github.links[(REPO, 5)], [1006])
+
+    def test_open_failed_and_lost_link_responses_recover_without_duplicate_issues(self):
+        for after in (False, True):
+            with self.subTest(after=after):
+                github = FakeOpeningGitHub()
+                github.fail("POST", "blocked_by", None, after=after)
+                code, output = self.command("open", github)
+                self.assertEqual(code, 0 if after else 1, output)
+                code, output = self.command("open", github)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(len(self.creates(github)), 1)
+                self.assertEqual(github.links[(REPO, 5)], [1006])
+
+    def test_open_requires_both_labels_before_any_creation(self):
+        for missing in ("task", "needs-spec"):
+            with self.subTest(missing=missing):
+                github = FakeOpeningGitHub()
+                github.labels = [row for row in github.labels if row["name"] != missing]
+                code, output = self.command("open", github)
+                self.assertEqual((code, github.writes), (1, []), output)
+                self.assertIn("repository labels", output)
+
+    def test_open_unreadable_source_is_reported_but_other_sources_continue(self):
+        for failure in ("missing-event", "permission", "blockers", "labels", "created-at"):
+            with self.subTest(failure=failure):
+                github = FakeOpeningGitHub()
+                github.issue(6)
+                if failure == "missing-event":
+                    github.events[5] = []
+                elif failure == "labels":
+                    github.issues[(REPO, 5)]["labels"] = None
+                elif failure == "created-at":
+                    del github.issues[(REPO, 5)]["created_at"]
+                else:
+                    github.fail("GET", "collaborators" if failure == "permission" else "/5/dependencies", 403)
+                code, output = self.command("open", github)
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"{URL}/issues/5: unreadable", output)
+                self.assertEqual(len(self.creates(github)), 1)
+                self.assertIn("Spec for: " + URL + "/issues/6", self.creates(github)[0]["body"])
+
+    def test_open_reads_all_issues_events_and_blockers_without_search(self):
+        github = FakeOpeningGitHub()
+        for number in range(100, 201):
+            github.issue(number, labels=[])
+        self.spec_issue(github, 201)
+        github.events[5] = [{"event": "commented"}] * 100 + github.events[5]
+        github.links[(REPO, 5)] = list(range(1, 101)) + [1201]
+        code, output = self.command("open", github)
+        self.assertEqual((code, github.writes), (0, []), output)
+        for path in ("issues?", "/timeline?", "/blocked_by?"):
+            self.assertTrue(any(path in endpoint and "page=2" in endpoint
+                                for _, endpoint, _ in github.requests))
+        self.assertFalse(any("search" in endpoint for _, endpoint, _ in github.requests))
+
+    def test_open_malformed_blockers_cannot_create_duplicate_spec_issues(self):
+        for response in ({}, "", [{"id": None}], [{"id": True}], [{"id": "1006"}]):
+            with self.subTest(response=response):
+                github = FakeOpeningGitHub()
+                self.spec_issue(github, bot=False)
+                github.links[(REPO, 5)] = [1006]
+                original = github.send
+
+                def send(method, endpoint, data):
+                    if method == "GET" and "/5/dependencies/blocked_by?" in endpoint:
+                        return response
+                    return original(method, endpoint, data)
+
+                github.send = send
+                code, output = self.command("open", github)
+                self.assertEqual((code, github.writes), (1, []), output)
+                self.assertIn(f"{URL}/issues/5: unreadable", output)
+
+    def test_open_limits_creation_oldest_first_and_next_run_continues(self):
+        github = FakeOpeningGitHub()
+        for number in range(1, 13):
+            github.issue(number, created_at=f"2026-01-{13 - number:02d}T00:00:00Z")
+        code, output = self.command("open", github)
+        self.assertEqual(code, 0, output)
+        self.assertEqual([data["body"].split("Spec for: ")[1].splitlines()[0]
+                          for data in self.creates(github)], [f"{URL}/issues/{n}" for n in range(12, 2, -1)])
+        self.assertIn("10-issue limit", output)
+        code, output = self.command("open", github)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(len(self.creates(github)), 12)
+
+    def test_open_skips_default_branch_spec_and_ignores_other_mentions(self):
+        self.commit({SPEC: spec_text(),
+                     "docs/specs/README.md": spec_text(f"{URL}/issues/6")})
+        github = FakeOpeningGitHub()
+        github.issue(6)
+        code, output = self.command("open", github)
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"{URL}/blob/main/{SPEC}", output)
+        self.assertEqual(len(self.creates(github)), 1)
+        self.assertIn(f"Spec for: {URL}/issues/6", self.creates(github)[0]["body"])
+
+    def test_open_reads_open_pr_specs_as_data_at_exact_head(self):
+        github = FakeOpeningGitHub()
+        github.prs[9] = {"number": 9, "changed_files": 2, "head": {"sha": "a" * 40},
+                         "files": [{"filename": SPEC, "status": "added"},
+                                   {"filename": "src/main.rs", "status": "modified"}]}
+        endpoint = f"repos/{REPO}/contents/{SPEC}?ref=" + "a" * 40
+        github.contents[endpoint] = spec_text()
+        code, output = self.command("open", github, comments="true")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.creates(github), [])
+        self.assertIn(f"{URL}/pull/9", output)
+        self.assertIn(f"{URL}/pull/9", github.comments[5][0]["body"])
+        self.assertNotIn("Deliver it.", github.comments[5][0]["body"])
+        self.assertFalse(any(endpoint == f"repos/{REPO}/pulls/9"
+                             for _, endpoint, _ in github.requests))
+
+    def test_open_scans_many_prs_without_per_pr_detail_requests(self):
+        github = FakeOpeningGitHub()
+        for number in range(1, 501):
+            github.prs[number] = {"number": number, "head": {"sha": "a" * 40}, "files": []}
+        code, output = self.command("open", github)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(len(self.creates(github)), 1)
+        self.assertLess(len(github.requests), 550)
+
+    def test_open_unreadable_spec_scan_blocks_creation(self):
+        github = FakeOpeningGitHub()
+        github.fail("GET", "/pulls\\?", 403)
+        code, output = self.command("open", github)
+        self.assertEqual((code, github.writes), (1, []), output)
+        self.assertIn("unreadable", output)
+
+    def test_open_skip_comments_are_optional_fixed_and_deduplicated(self):
+        for enabled in (None, "false", "true"):
+            with self.subTest(enabled=enabled):
+                github = FakeOpeningGitHub()
+                github.permissions["maintainer"] = "read"
+                marker = "<!-- acme-spec-issues: outside-label -->"
+                github.comments[5] = [{"user": {"login": "outsider"}, "body": marker}]
+                code, output = self.command("open", github, comments=enabled)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(len(github.writes), 1 if enabled == "true" else 0)
+                if enabled == "true":
+                    self.assertEqual(github.comments[5][-1]["body"],
+                                     tool.SKIP_COMMENTS["outside-label"] + "\n\n" + marker)
+                    github.requests.clear()
+                    self.assertEqual(self.command("open", github, comments="true")[0], 0)
+                    self.assertEqual(github.writes, [])
+
+    def test_open_comments_continue_after_limit_or_rejected_comment(self):
+        github = FakeOpeningGitHub()
+        github.permissions["maintainer"] = "read"
+        for number in range(1, 13):
+            github.issue(number)
+        github.fail("POST", "/issues/1/comments$", 403)
+        code, output = self.command("open", github, comments="true")
+        self.assertEqual(code, 1, output)
+        self.assertIn("10-comment limit", output)
+        self.assertEqual(len(github.writes), 11)
+        code, output = self.command("open", github, comments="true")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(sum(len(rows) for rows in github.comments.values()), 12)
+
+    def test_open_rejected_comments_do_not_starve_later_issues(self):
+        github = FakeOpeningGitHub()
+        github.permissions["maintainer"] = "read"
+        for number in range(1, 13):
+            github.issue(number)
+            github.fail("POST", f"/issues/{number}/comments$", 403)
+        github.issue(13)
+        code, output = self.command("open", github, comments="true")
+        self.assertEqual(code, 1, output)
+        self.assertEqual(len(github.comments[13]), 1)
+
+    def test_open_comment_lost_response_is_deduplicated_next_run(self):
+        github = FakeOpeningGitHub()
+        github.permissions["maintainer"] = "read"
+        github.fail("POST", "/comments$", None, after=True)
+        self.assertEqual(self.command("open", github, comments="true")[0], 1)
+        self.assertEqual(self.command("open", github, comments="true")[0], 0)
+        self.assertEqual(len(github.comments[5]), 1)
+
+    def test_open_client_rejects_unrelated_or_nonfixed_writes(self):
+        api = tool.OpeningGitHub(REPO)
+        with patch.object(tool, "send") as send:
+            for method, endpoint, data in (
+                ("POST", f"repos/{REPO}/issues", {"title": "arbitrary"}),
+                ("POST", f"repos/{REPO}/issues/5/comments", {"body": "arbitrary"}),
+                ("DELETE", f"repos/{REPO}/issues/5/labels/needs-spec", None),
+                ("PATCH", f"repos/{REPO}/issues/5", {}),
+                ("POST", "repos/other/project/issues", {}),
+            ):
+                with self.subTest(endpoint=endpoint), self.assertRaises(tool.SpecError):
+                    api.request(method, endpoint, data)
+            send.assert_not_called()
+
     # Workflow and documentation.
 
     def test_workflow_separates_reads_from_writes(self):
         text = (ROOT / "modules/spec-issues/assets/workflow.yml.tmpl").read_text()
-        check, link = text.split("\n  link:\n")
+        check, writes = text.split("\n  link:\n")
+        link, opening = writes.split("\n  open:\n")
         self.assertIn("  pull_request:\n", check)
         self.assertNotIn("pull_request_target", text)
         self.assertNotIn("write", check)
         self.assertEqual(re.findall(r"\w[\w-]*: write", link), ["issues: write"])
         self.assertIn("github.event_name == 'push'", link)
-        self.assertEqual(text.count("persist-credentials: false"), 2)
+        self.assertEqual(text.count("persist-credentials: false"), 3)
         self.assertNotIn("secrets.", text)
         # Keep the logic in the script, not in the workflow.
         commands = re.findall(r"run: (.*)", text)
-        self.assertEqual(len(commands), 2)
+        self.assertEqual(len(commands), 3)
         for command in commands:
-            self.assertRegex(command, r"^python3 -B \.github/acme/spec-issues\.py (?:check|link) ")
+            self.assertRegex(command, r"^python3 -B \.github/acme/spec-issues\.py (?:check|link|open) ")
         # A path filter on the PR event leaves a required check pending.
         self.assertNotIn("paths:", text.split("  push:")[0])
 
@@ -611,6 +1071,209 @@ class SpecIssuesTest(unittest.TestCase):
         code, output = self.add("# Demo\n\n" + example, github)
         self.assertEqual(code, 0, output)
         self.assertIn("will be blocked by", output)
+
+
+class OutsideToolsTest(RepositoryTest):
+    ENTRY = '- Python: claim "Acceptance 1"; pin `.python-version`; test `tests/behavior.py`; check "Spec tool evidence"'
+
+    def setUp(self):
+        super().setUp()
+        self.commit({".python-version": "3.12\n", "tests/behavior.py": "raise AssertionError('must not run')\n"})
+
+    def check(self, section="", issue=f"{URL}/issues/5", github=None, names=None):
+        self.commit({SPEC: spec_text(issue) + section})
+        return self.command("check", github or FakeGitHub(), outside_tools=[] if names is None else names)
+
+    def test_new_spec_requires_section_but_none_is_exempt(self):
+        code, output = self.check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("Add an Outside tools section", output)
+        code, output = self.check(issue="none, decision only")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("Outside tools", output)
+
+    def test_decision_record_checks_present_sections(self):
+        for section in ("## Outside tools\ninvalid\n",
+                        "## Outside tools\n" + self.ENTRY.replace("`.python-version`", "`missing`") + "\n"):
+            code, output = self.check(section, issue="none, decision only")
+            self.assertEqual(code, 1, output)
+        code, output = self.check(
+            '## Outside tools\n- GitHub: claim "Events"; untested, live-only, requires live delivery\n',
+            issue="none, decision only")
+        self.assertEqual(code, 0, output)
+        self.assertIn("entry 1 is unverified, live-only", output)
+
+    def test_edits_require_section_only_for_new_open_issue_in_same_spec(self):
+        github = FakeGitHub()
+        github.issue(6)
+        github.issue(7, "closed")
+        self.commit({SPEC: spec_text(), "docs/specs/other.md": spec_text(f"{URL}/issues/6")})
+        for issue, expected in ((f"{URL}/issues/5", 0), (f"{URL}/issues/5, {URL}/issues/7", 0),
+                                (f"{URL}/issues/5, {URL}/issues/6", 1)):
+            with self.subTest(issue=issue):
+                self.commit({SPEC: spec_text(issue) + "Edit.\n"})
+                code, output = self.command("check", github, outside_tools=[])
+                self.assertEqual(code, expected, output)
+                self.assertIn("Add an Outside tools section", output)
+                self.assertEqual("::error::" in output, expected == 1)
+                self.commit({SPEC: spec_text()})
+
+    def test_renamed_spec_uses_old_declaration(self):
+        self.commit({SPEC: spec_text()})
+        renamed = "docs/specs/renamed.md"
+        self.commit({SPEC: None, renamed: spec_text() + "Correction.\n"})
+        code, output = self.command("check", FakeGitHub(), outside_tools=[])
+        self.assertEqual(code, 0, output)
+        self.assertIn("::warning::", output)
+        self.commit({renamed: spec_text(f"{URL}/issues/6")})
+        github = FakeGitHub()
+        github.issue(6)
+        self.assertEqual(self.command("check", github, outside_tools=[])[0], 1)
+
+    def test_valid_entries_and_native_pin_pass_without_execution(self):
+        self.commit({"tests/second.py": "raise RuntimeError('must not run')\n"})
+        section = ("## Outside tools\n\n" + self.ENTRY.replace(
+            "`tests/behavior.py`", "`tests/behavior.py`, `tests/second.py`") + "\n"
+            + self.ENTRY.replace("Acceptance 1", "Another claim").replace("Spec tool evidence", "Other evidence") + "\n")
+        with patch.object(tool.subprocess, "run", wraps=tool.subprocess.run) as run:
+            code, output = self.check(section, names=["Python"])
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("::warning::", output)
+        self.assertTrue(all(call.args[0][0] == "git" for call in run.call_args_list))
+        self.assertNotIn("must not run", output)
+
+    def test_invalid_sections_and_entries_fail_without_printing_text(self):
+        cases = [
+            "## Outside tools\n",
+            "## Outside tools\nNone\n",
+            "## Outside tools\nNone, ...\n",
+            "## Outside tools\nNone, reason\n## Outside tools\nNone, reason\n",
+            "## Outside tools\n```markdown\n" + self.ENTRY + "\n```\n",
+            "## Outside tools\n<!--\n" + self.ENTRY + "\n-->\n",
+            "## Outside tools\n" + self.ENTRY.replace('claim "Acceptance 1"; ', ""),
+            "## Outside tools\n" + self.ENTRY.replace('claim "Acceptance 1"', 'claim "   "'),
+            "## Outside tools\n" + self.ENTRY.replace('; check "Spec tool evidence"', ""),
+            "## Outside tools\n" + self.ENTRY.replace('check "Spec tool evidence"', 'check " "'),
+            "## Outside tools\n" + self.ENTRY.replace("; test ", "; check "),
+            "## Outside tools\n" + self.ENTRY.replace("`tests/behavior.py`", "tests/behavior.py"),
+            '## Outside tools\n- Python: claim "secret-claim"; untested, reason\n',
+            '## Outside tools\n- Python: claim "secret-claim"; untested, live-only,\n',
+            '## Outside tools\n- Python: claim "secret-claim"; untested, live-only, ...\n',
+            "## Outside tools\n::error::hostile-text\n",
+            "## Outside tools\n" + self.ENTRY + "\nwrapped hostile-text\n",
+        ]
+        for section in cases:
+            with self.subTest(section=section):
+                code, output = self.check(section)
+                self.assertEqual(code, 1, output)
+                self.assertIn(SPEC, output)
+                self.assertNotIn("hostile-text", output)
+                self.assertNotIn("secret-claim", output)
+                self.assertNotIn("Acceptance 1", output)
+
+    def test_none_and_live_only_reasons(self):
+        for section in ("## Outside tools\n\nNone, decision has no external dependency\n",
+                        "## OUTSIDE TOOLS ##\n\nNone, decision has no external dependency\n"):
+            code, output = self.check(section)
+            self.assertEqual(code, 0, output)
+            self.assertNotIn("::warning::", output)
+        code, output = self.check(
+            '## Outside tools\n- GitHub: claim "Events"; untested, live-only, requires live delivery\n')
+        self.assertEqual(code, 0, output)
+        self.assertIn("entry 1 is unverified, live-only", output)
+        self.assertIn("runnable local-tool claims need tests", output)
+        self.assertNotIn("requires live delivery", output)
+
+    def test_comment_markers_inside_code_do_not_hide_the_section(self):
+        for example in ("```html\n<!--\n```\n", "~~~html\n<!--\n~~~\n",
+                        "    <!--\n", "\t<!--\n", "An inline `<!--` example.\n",
+                        "An inline `` <!-- ` --> `` example.\n"):
+            code, output = self.check(example + "\n## Outside tools\n" + self.ENTRY + "\n")
+            self.assertEqual(code, 0, output)
+        code, output = self.check("## Outside tools <!-- example -->\n" + self.ENTRY + "\n")
+        self.assertEqual(code, 0, output)
+
+    def test_indented_entries_are_checked(self):
+        for indent in ("    ", "\t"):
+            section = ("## Outside tools\n" + self.ENTRY + "\n" + indent
+                       + self.ENTRY.replace("`.python-version`", "`missing`") + "\n")
+            code, output = self.check(section)
+            self.assertEqual(code, 1, output)
+            self.assertIn("entry 2 needs safe regular pin and test", output)
+
+    def test_missing_and_unsafe_pin_or_test_paths_fail(self):
+        self.commit({"folder/file": "regular\n"})
+        for path in ("missing", "", "/tmp/outside", "../outside", "folder/../file", "./.python-version",
+                     "folder//file", "folder/", "folder\\file", ":(glob)*", "folder", ".python-version\nbad"):
+            for field in ("`.python-version`", "`tests/behavior.py`"):
+                with self.subTest(path=path, field=field):
+                    section = "## Outside tools\n" + self.ENTRY.replace(field, f"`{path}`") + "\n"
+                    self.assertEqual(self.check(section)[0], 1)
+
+    def test_symlinks_and_untracked_files_fail_but_checkout_drift_is_not_read(self):
+        self.commit({"pin": "3.12\n"})
+        (self.root / "link").symlink_to("pin")
+        (self.root / "directory-link").symlink_to("tests", target_is_directory=True)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "links")
+        for path in ("link", "directory-link/behavior.py"):
+            section = "## Outside tools\n" + self.ENTRY.replace("`.python-version`", f"`{path}`") + "\n"
+            self.assertEqual(self.check(section)[0], 1)
+        self.commit({SPEC: spec_text() + "## Outside tools\n" + self.ENTRY + "\n"})
+        (self.root / ".python-version").unlink()
+        (self.root / ".python-version").symlink_to("/missing")
+        code, output = self.command("check", FakeGitHub(), outside_tools=[])
+        self.assertEqual(code, 0, output)
+        (self.root / SPEC).write_text(spec_text() + "## Outside tools\n"
+                                      + self.ENTRY.replace("`.python-version`", "`untracked`") + "\n")
+        self.git("add", SPEC)
+        self.git("commit", "-qm", "untracked declaration")
+        (self.root / "untracked").write_text("3.12\n")
+        code, output = self.command("check", FakeGitHub(), outside_tools=[])
+        self.assertEqual(code, 1, output)
+
+    def test_mention_search_warns_once_and_ignores_nonclaims(self):
+        for text, warning in (
+            ("Python and PYTHON.", True),
+            ("PYTHON.", True),
+            ("The tool is `Python`.", True),
+            ("Pythonic uses myPython-tool and Python.tool", False),
+            ("```\nPython\n```\n~~~\nPython\n~~~", False),
+            ("<!-- Python -->", False),
+            ("Text <!-- Python -->", False),
+            ("<!-- hidden --> Python", True),
+            ("<!-- hidden\n--> Python", True),
+            ("https://example.com/Python and <https://example.com/PYTHON>", False),
+            ("    Python\n", False),
+        ):
+            with self.subTest(text=text):
+                code, output = self.check("## Outside tools\nNone, no claims\n## Context\n" + text, names=["Python"])
+                self.assertEqual(code, 0, output)
+                self.assertEqual(output.count("does not list configured tool Python"), 2 if warning else 0)
+        code, output = self.check("## Context\nPython\n## Outside tools\n" + self.ENTRY, names=["pYtHoN"])
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("::warning::", output)
+        code, output = self.check("## Context\nPython\n## Outside tools\nNone, no claims\n")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("::warning::", output)
+
+    def test_setting_omission_and_link_ignore_declarations(self):
+        github = FakeGitHub()
+        self.commit({SPEC: spec_text() + "## Outside tools\nbad declaration\n"})
+        code, output = self.command("check", github)
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("Outside tools", output)
+        code, output = self.command("link", github, outside_tools=["Python"])
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("Outside tools", output)
+
+    def test_tool_name_argument_validation(self):
+        for names in ([], ["Python", "gh-aw", "GitHub Actions", "a"], ["a" * 64]):
+            self.assertEqual(tool.outside_tool_names(tool.json.dumps(names)), names)
+        for names in (None, {}, ["", "ok"], ["_Python"], ["Python-"], ["a" * 65],
+                      ["Pythön"], ["a/b"], ["a\nb"], ["Python", "PYTHON"], [1]):
+            with self.subTest(names=names), self.assertRaises(tool.argparse.ArgumentTypeError):
+                tool.outside_tool_names(tool.json.dumps(names))
 
 
 if __name__ == "__main__":

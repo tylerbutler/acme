@@ -1,0 +1,6 @@
+last_version = "0.17.0"
+summary = "Issue management uses a gh-aw workflow."
+
+[[change]]
+when = "modules.issue_management"
+notice = "If you use issue management, it is now a gh-aw workflow. Run acme compile and pass the result to acme sync --compiled-inputs. Start issue-management.lock.yml, not issue-management.yml."

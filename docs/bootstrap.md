@@ -347,7 +347,7 @@ separately verified direct approval. Report that limitation without claiming
 Intake verified the amendment or changing its labels on that basis.
 This exception covers no new spec, inferred approval or operational consent.
 
-### Documentation-only spec authoring
+### Spec authoring
 
 An owner-approved authoring issue can use exactly one standalone body line
 `Task type: spec-authoring` instead of existing/merged-spec evidence. The
@@ -360,13 +360,18 @@ Use an unindented line with the exact spelling and no extra spaces.
 The prospective spec URL is optional and its file need not exist. An explicit
 `Spec PR:` is rejected on this path; move implementation evidence to a separate
 implementation task. Preflight and Actions evidence identify
-`task_type: spec-authoring` and `scope: documentation-only`, without claiming a
-spec was merged. The workflow passes that evidence into builder instructions,
-so removing the live marker cannot broaden an authoring approval.
+`task_type: spec-authoring` and `scope: spec-authoring` in the bundled helper,
+without claiming a spec was merged. The installed helper still reports
+`scope: documentation-only` until a released-version upgrade. The workflow
+passes that evidence into builder instructions, so removing the live marker
+cannot broaden an authoring approval.
 
-This permits only spec documentation and directly related documentation,
-not code, tests, configuration or workflow changes. The workflow and builder
-prompts carry this restriction; no mechanical changed-path policy is added.
+This permits spec documentation, directly related documentation, the behavioral
+tests listed by the spec and their ordinary unprivileged PR CI integration.
+It does not permit other product code, automation activation or ruleset changes.
+The installed workflow retains its narrower prompt until a released-version
+upgrade. The bundled workflow and builder prompts carry the updated restriction;
+no mechanical changed-path policy is added.
 It does not grant
 implementation approval. Owner approval, the ready-label workflow route,
 actor gates, prerequisites and all other boundaries still apply.
@@ -379,7 +384,7 @@ The dispatch/builder split and exceptions above do not expand installed enforcem
 | Asset | Current limit and follow-up |
 | --- | --- |
 | `.github/workflows/build-cloud.md`, its compiled lock and `modules/build-cloud/assets/build-cloud.md` | Owner actor/rerun checks and a required ready label still gate assignment. Spec-merge dispatch or amendment validation would need a separate scoped workflow change and publication/activation approval; the amendment exception uses the direct route only. Do not remove or bypass the installed checks. |
-| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked documentation-only authoring eligibility. The bundled copy also rejects a `blocked` label, an assignee, open "blocked by" issues, blockers that GitHub reports but does not list, and open linked pull requests that close the issue. The installed copy gains these checks only through a later released-version upgrade. Neither copy checks owner approval, the human merger, implementation readiness, linked task coverage, manual evidence, unlinked pull requests or prerequisites named only in text. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
+| `scripts/check-build-approval.py` and its bundled copy under `modules/build-cloud/assets/` | The helper checks spec file presence and optional spec-PR merge/base/file metadata, or marked authoring eligibility. The bundled copy also rejects a `blocked` label, an assignee, open "blocked by" issues, blockers that GitHub reports but does not list, and open linked pull requests that close the issue. The installed copy gains these checks only through a later released-version upgrade. Neither copy checks owner approval, the human merger, implementation readiness, linked task coverage, manual evidence, unlinked pull requests or prerequisites named only in text. The assigning agent must verify those conditions; a helper pass alone is insufficient. |
 | `src/render/agent_sources.rs` | Agent-source validation requires the `owner-ready-for-agent` spec gate. The renderer has no switch for automatic bug assignment. |
 | `.github/workflows/intake.md` and `modules/intake/assets/intake.md` | The prompt still describes owner-only build approval. Intake remains triage-only; aligning authored and rendered prompts requires a separate workflow change and recompilation, not new assignment authority for Intake. |
 
@@ -588,6 +593,55 @@ approvals; new test events, repositories, activation changes and paid acceptance
 runs still need separate owner approval. Historical acceptance results and
 exceptions remain unchanged. Sample projects test installation and portability,
 not factory value.
+
+#### Stalled-builder candidates
+
+Record confirmed attempts in the
+[stalled-builder tracker](https://github.com/tylerbutler/acme/issues/513) as
+linked factory-value evidence, not a separate metrics system. Follow the
+[incomplete-builder handoff guidance](../AGENTS.md#incomplete-builder-handoff).
+The [PR #496 incident](https://github.com/tylerbutler/acme/issues/513#issuecomment-8277954143)
+separates its original spec conflict from the later recovery gap.
+
+With an authenticated GitHub CLI, this read-only query lists open draft PRs
+whose current diff has zero changed files:
+
+```sh
+gh pr list --repo tylerbutler/acme --state open --draft --limit 100 \
+  --json number,title,url,author,createdAt,updatedAt,changedFiles,headRefOid \
+  --jq '.[] | select(.changedFiles == 0)'
+```
+
+These are candidates, not confirmed stalls. A new or active builder can have
+an empty draft, and a justified stop is not automatically a builder error.
+Zero changed files describes the current diff against the base, not the work
+attempted or retained elsewhere. PR timestamps do not measure execution time
+or active effort. The query covers at most 100 open drafts; increase the limit
+or use date-bounded `--search` queries for larger sets. It misses closed PRs,
+partial implementations and attempts without a PR, including closed PR #496.
+Include those attempts when independently observed.
+
+Before recording a candidate:
+
+1. Confirm the builder attempt from the source issue, assignment and available
+   public run or session evidence; the PR author alone is not enough. Inspect
+   the current revision, diff, commits, comments and execution status. An empty
+   draft or successful workflow alone does not establish stopped execution or
+   successful delivery.
+2. Compare expected delivery with the observed result and retained work.
+   Verify the stated blocker against the applicable spec and owner decisions.
+   Separate the original stop from later recovery actions and gaps; mark
+   unsupported causes unknown and unverified recovery results explicitly.
+3. Check tracker comments for the same attempt. Add one incident using the
+   tracker format, or update its existing comment with new evidence. Record
+   owner interventions separately from waits and state the condition for a
+   retry. Do not publish private transcripts, credentials or restricted logs.
+
+Candidate review and incident reporting do not authorize assignment, retries
+or workflow activation. Follow the unchanged
+[retry procedure](#retry-an-unfinished-build) for any owner-approved retry.
+Do not change installed managed assets or restart
+[#482](https://github.com/tylerbutler/acme/issues/482) as part of this reporting.
 
 #### PR review pilot: first checkpoint
 

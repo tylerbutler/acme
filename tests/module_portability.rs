@@ -3,6 +3,7 @@ use acme::render::{
     build_agent_source_plan, build_render_plan, render_to_directory_with_compiled_inputs,
     sync_repository_with_compiled_inputs,
 };
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -212,6 +213,7 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
             paths,
             [
                 ".github/acme/spec-issues.py",
+                ".github/labels.yml",
                 ".github/workflows/acme-spec-issues.yml",
             ]
         );
@@ -222,7 +224,9 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         );
         let combined = build_render_plan(&parse(&doc)).unwrap();
         for output in &plan.outputs {
-            assert!(combined.outputs.contains(output));
+            if output.path != ".github/labels.yml" {
+                assert!(combined.outputs.contains(output));
+            }
         }
         doc["acme"]["modules"]
             .as_table_mut()
@@ -242,7 +246,18 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         assert!(yaml.contains(&format!("ACME_REPOSITORY: '{repository}'")));
         assert!(yaml.contains(&format!("github.repository == '{repository}'")));
         assert!(!yaml.contains("@@") && !yaml.contains("tylerbutler"));
-        assert!(!root.0.join(".github/labels.yml").exists());
+        let labels: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.0.join(".github/labels.yml")).unwrap()).unwrap();
+        assert_eq!(
+            labels
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|label| label["name"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["needs-spec", "task"]
+        );
+        assert!(yaml.contains("--comment-on-skip false"));
 
         let approved = fs::read(&helper).unwrap();
         fs::write(&helper, "edited").unwrap();
@@ -254,8 +269,233 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         set(&mut doc, false);
         sync_repository(&parse(&doc), &root.0, false).unwrap();
         assert!(!workflow.exists() && !helper.exists());
+        assert!(!root.0.join(".github/labels.yml").exists());
         assert!(root.0.join(".github/acme/unrelated").exists());
     }
+}
+
+#[test]
+fn spec_issues_renders_enabled_skip_comments() {
+    let input = include_str!("fixtures/factory-spec-issues-only.toml")
+        .replace("enabled = true", "enabled = true\ncomment_on_skip = true");
+    let mut config = FactoryConfig::from_toml(&input).unwrap();
+    config.version = env!("CARGO_PKG_VERSION").parse().unwrap();
+    let root = TempDir::new("spec-issues-comments");
+    acme::render::sync_repository(&config, &root.0, false).unwrap();
+    assert!(
+        fs::read_to_string(root.0.join(".github/workflows/acme-spec-issues.yml"))
+            .unwrap()
+            .contains("--comment-on-skip true")
+    );
+}
+
+#[test]
+fn next_build_is_opt_in_and_rejects_missing_dependencies() {
+    let (base, enabled_doc) = next_build_documents();
+    let parse =
+        |doc: &toml::Value| FactoryConfig::from_toml(&toml::to_string(doc).unwrap()).unwrap();
+
+    let omitted = parse(&base);
+    let mut disabled_doc = base;
+    insert_key(
+        &mut disabled_doc["acme"]["modules"],
+        "next_build",
+        toml::from_str::<toml::Value>("enabled = false").unwrap(),
+    );
+    let disabled = parse(&disabled_doc);
+    assert_eq!(
+        build_render_plan(&omitted).unwrap(),
+        build_render_plan(&disabled).unwrap()
+    );
+
+    let invalid_dependencies = {
+        let mut doc = enabled_doc.clone();
+        doc["acme"]["modules"]["spec_issues"]["enabled"] = false.into();
+        build_render_plan(&parse(&doc)).unwrap_err().to_string()
+    };
+    assert!(
+        invalid_dependencies.contains("spec-issues"),
+        "{invalid_dependencies}"
+    );
+    let invalid = parse(&{
+        let mut doc = enabled_doc;
+        doc["acme"]["modules"]["spec_issues"]["enabled"] = false.into();
+        doc
+    });
+    let root = TempDir::new("next-build-invalid-root");
+    native_project::rust_cli(&root.0);
+    fs::write(root.0.join("AGENTS.md"), "Project instructions.\n").unwrap();
+    fs::write(
+        root.0.join("commit-types.json"),
+        include_str!("../commit-types.json"),
+    )
+    .unwrap();
+    let destination = root.0.join("render-output");
+    assert!(
+        render_to_directory_with_compiled_inputs(&invalid, &root.0, &destination, None).is_err()
+    );
+    assert!(!destination.exists());
+}
+
+#[test]
+fn next_build_composes_and_owns_only_its_files() {
+    let (base, enabled_doc) = next_build_documents();
+    for repository in ["example/first", "other/second"] {
+        assert_next_build_repository(repository, &base, &enabled_doc);
+    }
+}
+
+fn next_build_documents() -> (toml::Value, toml::Value) {
+    let mut base = base_document();
+    for module in ["merge", "toolchain"] {
+        base["acme"]["modules"][module]["enabled"] = false.into();
+    }
+    base["acme"]["modules"]["build_cloud"]["enabled"] = true.into();
+    insert_key(
+        &mut base["acme"]["modules"],
+        "spec_issues",
+        toml::from_str::<toml::Value>("enabled = true").unwrap(),
+    );
+    let mut enabled_doc = base.clone();
+    insert_key(
+        &mut enabled_doc["acme"]["modules"],
+        "next_build",
+        toml::from_str::<toml::Value>("enabled = true\nmax_active_builds = 2").unwrap(),
+    );
+    (base, enabled_doc)
+}
+
+fn assert_next_build_repository(repository: &str, base: &toml::Value, enabled_doc: &toml::Value) {
+    let parse =
+        |doc: &toml::Value| FactoryConfig::from_toml(&toml::to_string(doc).unwrap()).unwrap();
+    let mut enabled_doc = enabled_doc.clone();
+    enabled_doc["acme"]["repository"] = repository.into();
+    let enabled = parse(&enabled_doc);
+    let plan = build_render_plan(&enabled).unwrap();
+    let next_outputs = plan
+        .outputs
+        .iter()
+        .filter(|output| output.module == "next_build")
+        .map(|output| output.path)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        next_outputs,
+        [
+            ".github/acme/next-build.py",
+            ".github/workflows/acme-next-build.yml"
+        ]
+    );
+
+    let root = TempDir::new("next-build-root");
+    native_project::rust_cli(&root.0);
+    fs::write(root.0.join("AGENTS.md"), "Project instructions.\n").unwrap();
+    fs::write(
+        root.0.join("commit-types.json"),
+        include_str!("../commit-types.json"),
+    )
+    .unwrap();
+    let fixture = compiled_fixture::ReviewFixture::new();
+    fs::write(
+        root.0.join("approved.toml"),
+        toml::to_string(&enabled_doc).unwrap(),
+    )
+    .unwrap();
+    let review = fixture
+        .refresh(&root.0, std::path::Path::new("approved.toml"))
+        .unwrap();
+    sync_repository_with_compiled_inputs(&enabled, &root.0, false, Some(&review)).unwrap();
+    let enabled_files = snapshot_rendered_repository(&root.0);
+    let workflow =
+        String::from_utf8(enabled_files[".github/workflows/acme-next-build.yml"].clone()).unwrap();
+    assert!(!workflow.contains("max_active_builds"));
+    assert!(workflow.contains("MAX_ACTIVE_BUILDS: 2"), "{workflow}");
+    assert!(
+        workflow.contains("BUILDER_MODEL: \"gpt-6.1-sol\""),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains("ASSIGNMENT_TOKEN: ${{ secrets.GH_PAT }}"),
+        "{workflow}"
+    );
+    assert_eq!(workflow.matches("secrets.GH_PAT").count(), 1);
+    let script_step = workflow
+        .split("      - name: Evaluate and start authorized builds")
+        .nth(1)
+        .unwrap()
+        .split("\n      - ")
+        .next()
+        .unwrap();
+    assert!(
+        script_step.contains("ASSIGNMENT_TOKEN: ${{ secrets.GH_PAT }}"),
+        "assignment secret must only reach the script step: {workflow}"
+    );
+
+    let mut disabled_doc = base.clone();
+    disabled_doc["acme"]["repository"] = repository.into();
+    insert_key(
+        &mut disabled_doc["acme"]["modules"],
+        "next_build",
+        toml::from_str::<toml::Value>("enabled = false").unwrap(),
+    );
+    let disabled = parse(&disabled_doc);
+    fs::write(
+        root.0.join("approved.toml"),
+        toml::to_string(&disabled_doc).unwrap(),
+    )
+    .unwrap();
+    let review = fixture
+        .refresh(&root.0, std::path::Path::new("approved.toml"))
+        .unwrap();
+    sync_repository_with_compiled_inputs(&disabled, &root.0, false, Some(&review)).unwrap();
+    let disabled_files = snapshot_rendered_repository(&root.0);
+    for (path, contents) in &disabled_files {
+        assert_eq!(enabled_files.get(path), Some(contents), "{path}");
+    }
+    assert_eq!(
+        enabled_files
+            .keys()
+            .filter(|path| !disabled_files.contains_key(*path))
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [
+            ".github/acme/next-build.py",
+            ".github/workflows/acme-next-build.yml"
+        ]
+    );
+}
+
+fn snapshot_rendered_repository(root: &std::path::Path) -> BTreeMap<String, Vec<u8>> {
+    let mut result = BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                if !matches!(
+                    relative.as_str(),
+                    "factory/managed-files.json"
+                        | "approved.toml"
+                        | "AGENTS.md"
+                        | "commit-types.json"
+                        | "Cargo.toml"
+                        | "Cargo.lock"
+                        | "rust-toolchain.toml"
+                        | "src/main.rs"
+                ) {
+                    result.insert(relative, fs::read(path).unwrap());
+                }
+            }
+        }
+    }
+    result
 }
 
 #[test]

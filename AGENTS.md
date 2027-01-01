@@ -142,6 +142,38 @@ sources on `main` contradict each other. An outdated description is not an open
 owner decision. These rules do not authorize a merge, a new activation or a
 change to other guardrails.
 
+### Incomplete builder handoff
+
+If you stop before completing your assigned task, leave a handoff in the issue
+or PR. Include a ready-to-post incident note for the
+[stalled-builder tracker](https://github.com/tylerbutler/acme/issues/513),
+using its incident format:
+
+- **Attempt:** source issue, PR, public run or session and revision. Mark
+  unavailable links explicitly.
+- **Delivery:** expected outcome, observed result and retained work. Name the
+  commits or artifacts that preserve partial work, or state that none remains.
+- **Blocker and evidence:** stated reason for stopping, supporting links or
+  commands and observed results. Mark the cause confirmed, hypothesis or
+  unknown; separate the original blocker from any later recovery gap.
+- **Recovery:** actions attempted, their results, remaining gaps and the
+  concrete condition for a retry, such as a resolved decision, prerequisite
+  or successful check. A requested retry is not a verified recovery.
+- **Cost:** owner interventions and known active effort, separately from elapsed
+  waits. Mark unavailable measurements explicitly.
+
+Keep unknown causes explicit. An empty draft or a justified stop does not
+prove builder error. Prepare the note even if you cannot publish it, and include
+it in your final handoff. Do not publish automatically. Before an authorized
+manual post, check for an existing incident and update it instead of duplicating
+it. Use the [existing factory-value record](docs/bootstrap.md#factory-value-evidence);
+do not create a separate metrics system.
+
+This handoff changes no build authorization, assignment or workflow enablement.
+It does not authorize a retry; follow the
+[unfinished-build procedure](docs/bootstrap.md#retry-an-unfinished-build).
+Leave installed managed assets unchanged.
+
 ### Manual PR review pilot
 
 For pilot issues only, follow [spec 0017](docs/specs/0017-pr-review-handoff.md).
@@ -171,16 +203,21 @@ is present on an implementation issue, write and merge the covering spec and
 remove `needs-spec` (or obtain explicit owner approval under the amendment
 exception) before build approval.
 
-An explicitly marked spec-authoring task is a documentation-only exception that
+An explicitly marked spec-authoring task is a bounded authoring exception that
 remains eligible even when `needs-spec` is present. Put exactly one standalone
 line `Task type: spec-authoring` in the issue body and apply the `task` role
 without `tracking`. The marker does not grant approval: the owner must still
 approve the bounded authoring task through the ready-label or direct-approval
 route. The future spec and its PR need not exist. Do not include an explicit
 `Spec PR` line on an authoring task; use a separate implementation task for
-that evidence. Authoring can change only spec documentation and directly
-related documentation, not code, tests, configuration or workflows. This
-restriction is builder guidance, not a mechanical changed-path policy. All
+that evidence. Authoring can change spec documentation, directly related
+documentation, the behavioral tests that the spec lists, and their ordinary
+unprivileged PR CI integration. Tests can run the real pinned tool directly or
+use a small model of the spec's rules; they need no product implementation.
+Authoring cannot change other product code, activate automation or change
+rulesets. Follow the bundled-source and separate released-version upgrade rules
+for managed CI assets; never hotfix installed managed files. This restriction
+is builder guidance, not a mechanical changed-path policy. All
 other gates and prerequisites still apply. Writing a spec does not authorize
 implementing it before its human merge.
 
@@ -343,7 +380,7 @@ issue.
 1. **Label (`ready-for-agent`).** The owner applies `ready-for-agent`.
    Build-cloud checks the owner identity and
    `scripts/check-build-approval.py` eligibility (no `needs-spec` label, plus
-   verification of any linked spec and optional `Spec PR`, or documentation-only
+   verification of any linked spec and optional `Spec PR`, or bounded
    `spec-authoring` eligibility) before it assigns Copilot. That dispatch
    establishes build authorization for the assigned bounded issue.
 2. **Owner direct approval.** Always a valid assignment path for a bounded
@@ -360,7 +397,8 @@ issue.
    the issue's current scope, no unresolved `needs-spec` blocker (unless
    explicitly waived by the owner or marked `spec-authoring`), any linked spec
    or approved amendment evidence, and current prerequisites. Marked authoring
-   approval covers documentation only.
+   approval covers the bounded authoring scope above, including listed
+   behavioral tests and ordinary PR CI integration.
 3. **Merged spec.** Any agent may assign Copilot to, or implement, a `task`
    issue covered by a human-merged spec under "Merged specs". The merge is the
    approval; no owner trigger is needed. Before it starts, the agent runs
@@ -382,6 +420,12 @@ and only for the bounded tasks that the spec defines.
 Agents must not apply the owner-only `ready-for-agent` label, impersonate the
 owner or bypass workflow checks to dispatch. Report an unavailable assignment
 route instead.
+Projects may opt into `next_build` to start qualifying merged-spec issues after
+a merge and related queue events. The module rechecks the existing eligibility
+rules; it adds no approval route and does not authorize code merge. It is not
+enabled in this repository. A `starting` or `uncertain` assignment is never
+retried automatically, and the configured active-build limit is its only
+spending control.
 Specs 0010/0011 are retired. The merged-spec route
 does not use that machinery. Intake keeps its
 existing triage-only authority and cannot assign work.
@@ -479,6 +523,30 @@ The spec PR closes only the authoring issue. The implementation PR closes only t
 implementation issue. If the owner rejects the spec, close its implementation issue as not
 planned.
 
+After a project adopts the spec issues module, its separate deterministic job opens
+and links spec-authoring issues for eligible open `needs-spec` issues. It checks the
+last labeler's write access, accepts `github-actions[bot]`, reuses existing authoring
+issues, and skips sources already named by a spec on the default branch or in an
+open PR. It scans label events and every six hours, including the existing backlog.
+It uses fixed bodies and assigns nobody. `comment_on_skip` optionally adds fixed
+comments for outside labelers and existing specs; it defaults to false.
+Without this module, open the authoring issue and add its "blocked by" link by hand.
+Installed assets gain this job only through a separate released-version upgrade.
+
+When `outside_tools` is enabled, follow the
+[outside-tool declarations and evidence](README.md#outside-tool-declarations-and-evidence)
+contract. Map each tool-dependent claim to behavioral assertions, a pin file,
+listed tests and a dedicated project-owned required CI check. Run fixed commands
+at the pin for the current revision. Missing tools, failed downloads, wrong
+versions, failed or skipped tests, and zero executed tests for a tested entry
+fail evidence. Old results, skipped jobs and green aggregate CI are not proof.
+Preservation claims test both accepted edits and subsequent generated changes.
+For a known counterexample, record commands and results that reject the original
+rule before accepting the correction. `untested, live-only, REASON` remains an
+owner-reviewed, unverified gap; runnable local-tool claims need tests. The
+declaration helper runs no listed commands and does not judge coverage or CI
+policy. The link and issue-opening jobs do not consume these declarations.
+
 When linking a spec, use a full GitHub file URL:
 `https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md`.
 A bare path, shorthand PR number or link in a comment is not sufficient.
@@ -504,7 +572,7 @@ Before assigning a task or requesting the owner's ready-label route, run
 This uses the Build-cloud eligibility validator with read-only requests. Report
 any failure and repair the issue labels or references before proceeding. A pass
 confirms that `needs-spec` is absent and checks any linked spec file and
-optional spec-PR evidence, or verifies explicit documentation-only authoring
+optional spec-PR evidence, or verifies explicit bounded authoring
 eligibility. Authoring evidence does not claim a spec merge.
 The bundled helper also fails for a `blocked` label, an assignee, an open
 "blocked by" issue, or an open linked pull request that closes the issue. It
@@ -564,6 +632,14 @@ Do not start unrelated paid tests or enable deferred modules.
 
 ## Engineering rules
 
+Config contract changes need a TOML upgrade record under `migrations/`, as
+[spec 0038](docs/specs/0038-config-upgrades.md) defines. Add a record when a
+change removes, renames or newly requires a setting, narrows accepted values,
+or changes existing config behavior. Use `ask` only for required settings.
+Run `just check-migrations` to check the release boundary. Do not reuse removed
+or renamed settings, or replaced values, during the same release cycle.
+Change released records only to fix a defect.
+
 Use Rust 2024 and the pinned toolchain.
 Keep errors explicit; no success-shaped placeholders.
 Add focused tests for new behavior.
@@ -573,7 +649,7 @@ then apply the fix here through a separate upgrade to a released Acme version.
 Do not hotfix installed managed assets or edit ownership hashes to match
 unreleased changes. Keep installed assets on the approved version until that
 upgrade. The only exception is a trial: `just trial` opens a PR that pins a dev
-build of `main`, such as `0.18.0-dev.g328f669`, to test it here. It publishes a
+build of `main`, such as `0.18.0-dev.42.g328f669`, to test it here. It publishes a
 GitHub prerelease and deletes older dev prereleases. An agent may run it only
 when the owner asks for that run. The owner merges the PR.
 `just check` verifies the recorded ownership of installed assets through the
@@ -594,5 +670,8 @@ Do not add release, holdout, ops or local-orchestrator automation in M0.
 
 Run `just check` and the checks required by the changed spec.
 Report missing credentials and unverified acceptance checks explicitly.
+If you stop without completing the task, follow
+[incomplete builder handoff](#incomplete-builder-handoff). Reporting must not
+delay a required stop or change build authorization.
 Do not mark M0 complete until an owner-approved live loop test passes.
 The first released CLI must be built by hand and pinned by tag, not HEAD.

@@ -51,7 +51,7 @@ impl BuiltinModule {
     }
 }
 
-const MODULES: [BuiltinModule; 8] = [
+const MODULES: [BuiltinModule; 10] = [
     BuiltinModule {
         manifest_toml: include_str!("../modules/toolchain/module.toml"),
         binding: ConfigBinding::ModuleSection("modules.toolchain"),
@@ -133,6 +133,12 @@ const MODULES: [BuiltinModule; 8] = [
                 ),
             },
             ModuleAsset {
+                output_path: ".github/workflows/acme-publish-homebrew.yml",
+                contents: include_bytes!(
+                    "../modules/github-release-execution/assets/acme-publish-homebrew.yml.tmpl"
+                ),
+            },
+            ModuleAsset {
                 output_path: ".github/workflows/acme-release-status.yml",
                 contents: include_bytes!(
                     "../modules/github-release-execution/assets/acme-release-status.yml"
@@ -183,6 +189,30 @@ const MODULES: [BuiltinModule; 8] = [
                 contents: include_bytes!("../modules/spec-issues/assets/spec-issues.py"),
             },
         ],
+    },
+    BuiltinModule {
+        manifest_toml: include_str!("../modules/next-build/module.toml"),
+        binding: ConfigBinding::ModuleSection("modules.next_build"),
+        retired_paths: &[],
+        assets: &[
+            ModuleAsset {
+                output_path: ".github/workflows/acme-next-build.yml",
+                contents: include_bytes!("../modules/next-build/assets/workflow.yml.tmpl"),
+            },
+            ModuleAsset {
+                output_path: ".github/acme/next-build.py",
+                contents: include_bytes!("../modules/next-build/assets/next-build.py"),
+            },
+        ],
+    },
+    BuiltinModule {
+        manifest_toml: include_str!("../modules/agent-failure/module.toml"),
+        binding: ConfigBinding::ModuleSection("modules.agent_failure"),
+        retired_paths: &[],
+        assets: &[ModuleAsset {
+            output_path: ".github/workflows/acme-agent-failure.yml",
+            contents: include_bytes!("../modules/agent-failure/assets/workflow.yml.tmpl"),
+        }],
     },
     BuiltinModule {
         manifest_toml: include_str!("../modules/review/module.toml"),

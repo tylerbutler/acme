@@ -1,0 +1,22 @@
+name: Publish Homebrew Formula
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  publish-homebrew-formula:
+    runs-on: ubuntu-24.04
+    if: ${{ !fromJson(inputs.plan).announcement_is_prerelease || fromJson(inputs.plan).publish_prereleases }}
+    steps:
+      - uses: @@ACME_PIN_TYLERBUTLER_ACTIONS_PUBLISH_HOMEBREW_FORMULA@@
+        with:
+          app-id: ${{ secrets.@@ACME_HOMEBREW_APP_ID_SECRET@@ }}
+          private-key: ${{ secrets.@@ACME_HOMEBREW_APP_PRIVATE_KEY_SECRET@@ }}
+          tap-repo: @@ACME_HOMEBREW_TAP@@
+          plan: ${{ inputs.plan }}

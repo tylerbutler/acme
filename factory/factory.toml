@@ -52,6 +52,7 @@ steps = [
   { name = "Clippy", command = "cargo clippy --locked --all-targets --all-features -- -D warnings" },
   { name = "Rust tests", command = "cargo test --locked --all-features" },
   { name = "Compiled workflow tests", command = "mise exec -- cargo test --locked --test compiled_compiler -- --ignored" },
+  { name = "Trellis sync rules", command = "mise exec -- cargo test --locked --test trellis_sync_rules -- --ignored" },
   { name = "Factory schema freshness", command = "cargo run --quiet --locked --bin generate-schema -- --check" },
   { name = "Commit-config consistency", command = "python3 scripts/check-configs-sync.py" },
   { name = "Bootstrap tool tests", command = "python3 -m unittest discover -s tests -p 'test_*.py'" },

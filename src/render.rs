@@ -1,8 +1,8 @@
 use crate::agent_catalog::{AgentModuleDefinition, agent_modules};
 use crate::config::{
     BypassActorConfig, CiImplementation, CiManagement, CiProjectCheck, CiReusableWorkflowCall,
-    GleamCiConfig, ReleaseImplementation, ReleaseIntentModuleConfig, RequiredStatusCheckConfig,
-    RulesetTargetRef, RustCoordinatedReleaseConfig,
+    GleamCiConfig, IssueManagementConfig, ReleaseImplementation, ReleaseIntentModuleConfig,
+    RequiredStatusCheckConfig, RulesetTargetRef, RustCoordinatedReleaseConfig,
 };
 use crate::presets::{LibraryInputs, Preset};
 use crate::{BuiltinModule, ConfigBinding, FactoryConfig, ModuleManifest, builtin_modules};
@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod agent_failure;
 pub(crate) mod agent_sources;
 pub(crate) mod compiled;
 mod init;
@@ -32,7 +33,7 @@ pub use sync::{
 };
 pub(crate) use sync::{
     check_directories, checked_root, read_regular, setting_checks, staged_replace,
-    verified_managed_files,
+    verified_managed_files, verify_snapshot,
 };
 
 #[cfg(target_os = "macos")]
@@ -164,13 +165,14 @@ fn m2_byte_plan_with_agents(
     agents: &[AgentModuleDefinition],
 ) -> Result<BytePlan, RenderPlanError> {
     validate_config(config)?;
-    let plan = build_render_plan_for_root_with_agents(config, root, agents)?;
+    let mut plan = build_render_plan_for_root_with_agents(config, root, agents)?;
     let removed_references = crate::release::ownership_handoff(config, root)
         .map_err(|error| RenderPlanError(error.to_string()))?;
     if config.modules.release.enabled() {
         crate::release::preflight_with_settings(config, root, settings)
             .map_err(|error| RenderPlanError(error.to_string()))?;
     }
+    populate_homebrew_tap(config, root, settings, &mut plan)?;
     crate::release_intent::preflight_with_settings(config, root, settings)
         .map_err(RenderPlanError)?;
     let (preset, library_inputs) =
@@ -270,6 +272,22 @@ pub enum TemplateInputs {
     },
     SpecIssues {
         repository: String,
+        comment_on_skip: bool,
+        outside_tools: Option<Vec<crate::config::OutsideToolName>>,
+    },
+    NextBuild {
+        repository: String,
+        max_active_builds: u32,
+        builder_model: String,
+        assignment_token_secret: String,
+    },
+    AgentFailure {
+        repository: String,
+        inventory: Vec<agent_failure::WatchedWorkflow>,
+    },
+    IssueManagement {
+        repository: String,
+        config: IssueManagementConfig,
     },
     Release {
         repository: String,
@@ -277,6 +295,11 @@ pub enum TemplateInputs {
     },
     ReleaseCheck,
     ReleaseBuild,
+    HomebrewPublisher {
+        tap: Option<String>,
+        app_id_secret: String,
+        app_private_key_secret: String,
+    },
     ReleaseCoordinated {
         repository: String,
         config: RustCoordinatedReleaseConfig,
@@ -319,7 +342,29 @@ pub(crate) fn build_render_plan_for_root(
     config: &FactoryConfig,
     root: &Path,
 ) -> Result<RenderPlan, RenderPlanError> {
-    build_render_plan_for_root_with_agents(config, root, agent_modules())
+    let mut plan = build_render_plan_for_root_with_agents(config, root, agent_modules())?;
+    populate_homebrew_tap(config, root, &BTreeMap::new(), &mut plan)?;
+    Ok(plan)
+}
+
+pub(crate) fn populate_homebrew_tap(
+    config: &FactoryConfig,
+    root: &Path,
+    settings: &BTreeMap<String, Vec<u8>>,
+    plan: &mut RenderPlan,
+) -> Result<(), RenderPlanError> {
+    if config.modules.release.homebrew_app().is_some() {
+        let tap = crate::release::effective_dist_with_settings(config, root, settings)
+            .map_err(|error| RenderPlanError(error.to_string()))?
+            .tap
+            .ok_or_else(|| RenderPlanError("missing Homebrew tap".into()))?;
+        for output in &mut plan.outputs {
+            if let TemplateInputs::HomebrewPublisher { tap: value, .. } = &mut output.inputs {
+                *value = Some(tap.clone());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn build_render_plan_for_root_with_agents(
@@ -679,12 +724,13 @@ fn plan_with_catalog(
     agents: &[AgentModuleDefinition],
 ) -> Result<RenderPlan, RenderPlanError> {
     crate::agent_catalog::validate(agents, catalog)?;
+    let failure_inventory = agent_failure::inventory(config, agents)?;
     let mut modules = BTreeMap::new();
     for module in catalog {
         let mut manifest = module
             .manifest()
             .map_err(|error| RenderPlanError(error.to_string()))?;
-        let enabled = module_enabled(config, module, &manifest)?;
+        let enabled = module_enabled(config, module, &manifest, agents)?;
         if enabled {
             resources::instantiate_labels(config, &mut manifest)?;
         }
@@ -730,6 +776,9 @@ fn plan_with_catalog(
                 .assets
                 .iter()
                 .filter(|asset| module_asset_selected(config, &name, asset.output_path))
+                .filter(|asset| {
+                    asset.output_path != agent_failure::WORKFLOW || !failure_inventory.is_empty()
+                })
             {
                 plan.outputs.push(PlannedOutput {
                     tool_versions: tool_versions.clone(),
@@ -744,7 +793,14 @@ fn plan_with_catalog(
     }
     plan.external_stages = external_stages;
     for output in &mut plan.outputs {
-        output.inputs = template_inputs(config, output.path);
+        output.inputs = if output.path == agent_failure::WORKFLOW {
+            TemplateInputs::AgentFailure {
+                repository: config.repository.clone(),
+                inventory: failure_inventory.clone(),
+            }
+        } else {
+            template_inputs(config, output.path)
+        };
     }
     plan.outputs.extend(resources::outputs(
         config,
@@ -787,6 +843,9 @@ fn release_asset_selected(config: &FactoryConfig, path: &str) -> bool {
                 == Some(crate::config::ReleaseDistConfig::Generated)
         }
         ".github/workflows/acme-release-build.yml" => config.modules.release.zigbuild_selected(),
+        ".github/workflows/acme-publish-homebrew.yml" => {
+            config.modules.release.homebrew_app().is_some()
+        }
         ".github/workflows/acme-release-check.yml"
         | ".github/workflows/acme-release-status.yml" => {
             config.modules.release.implementation() == Some(ReleaseImplementation::CargoDist)
@@ -799,6 +858,7 @@ fn module_enabled(
     config: &FactoryConfig,
     module: &BuiltinModule,
     manifest: &ModuleManifest,
+    agents: &[AgentModuleDefinition],
 ) -> Result<bool, RenderPlanError> {
     let (binding, gate, enabled) = match manifest.name.as_str() {
         "toolchain" => (
@@ -820,6 +880,17 @@ fn module_enabled(
             ConfigBinding::ModuleSection("modules.spec_issues"),
             "enabled-spec-issues",
             config.modules.spec_issues.enabled(),
+        ),
+        "next_build" => (
+            ConfigBinding::ModuleSection("modules.next_build"),
+            "enabled-next-build",
+            config.modules.next_build.enabled(),
+        ),
+        "agent_failure" => (
+            ConfigBinding::ModuleSection("modules.agent_failure"),
+            "human-merge",
+            config.modules.agent_failure.enabled()
+                && agents.iter().any(|module| module.enabled(config)),
         ),
         "review" => (
             ConfigBinding::ModuleSection("modules.review"),
@@ -868,7 +939,7 @@ fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanErro
     {
         module.validate().map_err(RenderPlanError)?;
     }
-    if config.modules.release.enabled() || config.modules.issue_automation_enabled() {
+    if config.modules.release.enabled() || config.issue_automation_enabled() {
         let valid_segment = |segment: &str| {
             !segment.is_empty()
                 && !matches!(segment, "." | "..")
@@ -890,8 +961,14 @@ fn validate_module_settings(config: &FactoryConfig) -> Result<(), RenderPlanErro
 pub(crate) fn validate_config(config: &FactoryConfig) -> Result<Preset, RenderPlanError> {
     validate_module_settings(config)?;
     if config.version != env!("CARGO_PKG_VERSION") {
+        let hint =
+            if config.schema_version == 2 && crate::upgrades::is_upgradable_pin(&config.version) {
+                "; run `acme sync` to upgrade the factory config"
+            } else {
+                ""
+            };
         return Err(RenderPlanError(format!(
-            "acme.version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin",
+            "acme.version {:?} must be a concrete version matching running acme {}; use {:?} (tag v{}) or install the binary matching the approved pin{hint}",
             config.version,
             env!("CARGO_PKG_VERSION"),
             env!("CARGO_PKG_VERSION"),
@@ -985,6 +1062,25 @@ fn dependency_order(
     Ok(order)
 }
 
+fn next_build_template_inputs(config: &FactoryConfig) -> TemplateInputs {
+    let next_build = config
+        .modules
+        .next_build
+        .active()
+        .expect("selected next_build");
+    let build_cloud = config
+        .modules
+        .build_cloud
+        .active()
+        .expect("next_build requires build_cloud");
+    TemplateInputs::NextBuild {
+        repository: config.repository.clone(),
+        max_active_builds: next_build.max_active_builds,
+        builder_model: build_cloud.builder_model.as_str().to_owned(),
+        assignment_token_secret: build_cloud.assignment_token_secret.clone(),
+    }
+}
+
 fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     let modules = &config.modules;
     let release_label = modules
@@ -1003,12 +1099,31 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
         },
         ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
+            comment_on_skip: modules
+                .spec_issues
+                .as_ref()
+                .is_some_and(|settings| settings.comment_on_skip),
+            outside_tools: modules
+                .spec_issues
+                .as_ref()
+                .and_then(|module| module.outside_tools.clone()),
+        },
+        ".github/workflows/acme-next-build.yml" => next_build_template_inputs(config),
+        ".github/workflows/issue-management.md" => TemplateInputs::IssueManagement {
+            repository: config.repository.clone(),
+            config: config
+                .modules
+                .issue_management
+                .as_ref()
+                .expect("issue management module is enabled")
+                .clone(),
         },
         ".github/workflows/acme-release.yml"
         | ".github/workflows/acme-release-status.yml"
         | ".github/acme/release.py" => release_template_inputs(config, path),
         ".github/workflows/acme-release-check.yml" => TemplateInputs::ReleaseCheck,
         ".github/workflows/acme-release-build.yml" => TemplateInputs::ReleaseBuild,
+        ".github/workflows/acme-publish-homebrew.yml" => homebrew_template_inputs(config),
         "dist-workspace.toml" => {
             let coordinated = modules
                 .release
@@ -1061,6 +1176,25 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
                 }
             }),
         _ => TemplateInputs::Static,
+    }
+}
+
+fn homebrew_template_inputs(config: &FactoryConfig) -> TemplateInputs {
+    let options = config
+        .modules
+        .release
+        .homebrew_app()
+        .expect("selected Homebrew publisher");
+    TemplateInputs::HomebrewPublisher {
+        tap: None,
+        app_id_secret: options
+            .app_id_secret
+            .clone()
+            .expect("validated App ID secret"),
+        app_private_key_secret: options
+            .app_private_key_secret
+            .clone()
+            .expect("validated App private key secret"),
     }
 }
 
@@ -1151,6 +1285,91 @@ pub(crate) fn validate_output_paths<'a>(
     Ok(())
 }
 
+struct InventoryValidationContext {
+    ci_management: CiManagement,
+    ci_implementation: CiImplementation,
+    release_dist_config: Option<crate::config::ReleaseDistConfig>,
+    release_implementation: Option<ReleaseImplementation>,
+}
+
+fn validate_inventory_entry(
+    path: &str,
+    owner: &str,
+    outputs: &[PlannedOutput],
+    selected_modules: &[ModuleManifest],
+    config: &FactoryConfig,
+    context: &InventoryValidationContext,
+) -> Result<(), RenderPlanError> {
+    if crate::trellis::selected(config, owner) {
+        return Ok(());
+    }
+    if owner == "ci" && context.ci_management == CiManagement::Existing {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "existing CI mode must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if owner == "ci"
+        && path == ".github/actions/setup-rust/action.yml"
+        && context.ci_implementation != CiImplementation::Rust
+    {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "non-Rust CI mode must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && context.release_implementation != Some(ReleaseImplementation::CargoDist)
+        && matches!(
+            path,
+            ".github/workflows/acme-release-check.yml"
+                | ".github/workflows/acme-release-status.yml"
+        )
+    {
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && path == ".github/workflows/acme-release-build.yml"
+        && !config.modules.release.zigbuild_selected()
+    {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "the cargo-dist macOS builder must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && path == ".github/workflows/acme-publish-homebrew.yml"
+        && config.modules.release.homebrew_app().is_none()
+    {
+        return Ok(());
+    }
+    if owner == "github-release-execution"
+        && path == "dist-workspace.toml"
+        && context.release_dist_config != Some(crate::config::ReleaseDistConfig::Generated)
+    {
+        if outputs.iter().any(|output| output.path == path) {
+            return Err(RenderPlanError(format!(
+                "existing release dist_config mode must not emit {path}"
+            )));
+        }
+        return Ok(());
+    }
+    if selected_modules.iter().any(|module| module.name == owner)
+        && !outputs.iter().any(|output| output.path == path)
+    {
+        return Err(RenderPlanError(format!(
+            "missing output {path} for module {owner}"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_paths(
     outputs: &[PlannedOutput],
     selected_modules: &[ModuleManifest],
@@ -1169,6 +1388,12 @@ fn validate_paths(
         .issue_forms
         .active()
         .is_some_and(|forms| forms.blank_issues_enabled.is_some());
+    let context = InventoryValidationContext {
+        ci_management,
+        ci_implementation,
+        release_dist_config,
+        release_implementation,
+    };
     validate_output_paths(outputs.iter().map(|output| output.path))?;
     let inventory = m2_inventory()?;
     for output in outputs {
@@ -1193,67 +1418,7 @@ fn validate_paths(
             }
             continue;
         }
-        if crate::trellis::selected(config, &owner) {
-            continue;
-        }
-        if owner == "ci" && ci_management == CiManagement::Existing {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "existing CI mode must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if owner == "ci"
-            && path == ".github/actions/setup-rust/action.yml"
-            && ci_implementation != CiImplementation::Rust
-        {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "non-Rust CI mode must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if owner == "github-release-execution"
-            && release_implementation != Some(ReleaseImplementation::CargoDist)
-            && matches!(
-                path,
-                ".github/workflows/acme-release-check.yml"
-                    | ".github/workflows/acme-release-status.yml"
-            )
-        {
-            continue;
-        }
-        if owner == "github-release-execution"
-            && path == ".github/workflows/acme-release-build.yml"
-            && !config.modules.release.zigbuild_selected()
-        {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "the cargo-dist macOS builder must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if owner == "github-release-execution"
-            && path == "dist-workspace.toml"
-            && release_dist_config != Some(crate::config::ReleaseDistConfig::Generated)
-        {
-            if outputs.iter().any(|output| output.path == path) {
-                return Err(RenderPlanError(format!(
-                    "existing release dist_config mode must not emit {path}"
-                )));
-            }
-            continue;
-        }
-        if selected_modules.iter().any(|module| module.name == owner)
-            && !outputs.iter().any(|output| output.path == path)
-        {
-            return Err(RenderPlanError(format!(
-                "missing output {path} for module {owner}"
-            )));
-        }
+        validate_inventory_entry(path, &owner, outputs, selected_modules, config, &context)?;
     }
     Ok(())
 }
@@ -1284,6 +1449,109 @@ fn m2_inventory() -> Result<BTreeMap<&'static str, String>, RenderPlanError> {
 #[cfg(test)]
 mod tests {
     use super::{ByteOutput, validate_byte_outputs};
+
+    fn spec_issues_workflow(declaration: &str) -> String {
+        let input = include_str!("../tests/fixtures/factory-spec-issues-only.toml")
+            .replace("example/spec-only", "example/first");
+        let mut config =
+            crate::FactoryConfig::from_toml(&format!("{input}\n{declaration}")).unwrap();
+        config.version = env!("CARGO_PKG_VERSION").to_owned();
+        let plan = super::build_render_plan(&config).unwrap();
+        let output = plan
+            .outputs
+            .iter()
+            .find(|output| output.path == ".github/workflows/acme-spec-issues.yml")
+            .unwrap();
+        String::from_utf8(
+            super::output::render_output(output, crate::presets::Preset::RustCli, None).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn spec_issues_omitted_outside_tools_preserves_workflow_bytes() {
+        let (_, expected) =
+            include_str!("../tests/snapshots/module_portability__spec_issues_example_first.snap")
+                .split_once("expression: yaml\n---\n")
+                .unwrap();
+        assert_eq!(spec_issues_workflow(""), expected);
+    }
+
+    #[test]
+    fn spec_issues_outside_tools_is_safe_json_for_only_the_check_job() {
+        let omitted = spec_issues_workflow("");
+        for names in [
+            serde_json::json!([]),
+            serde_json::json!(["Trellis", "gh-aw", "GitHub Actions", "v1.2_tool"]),
+        ] {
+            let workflow = spec_issues_workflow(&format!("outside_tools = {names}"));
+            let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+            let step = &parsed["jobs"]["check"]["steps"][1];
+            let json = step["env"]["ACME_OUTSIDE_TOOLS"].as_str().unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(json).unwrap(),
+                names
+            );
+            let run = step["run"].as_str().unwrap();
+            assert_eq!(
+                run,
+                "python3 -B .github/acme/spec-issues.py check --repository \"$ACME_REPOSITORY\" --base HEAD^1 --outside-tools \"$ACME_OUTSIDE_TOOLS\""
+            );
+            let (_, link) = workflow.split_once("\n  link:\n").unwrap();
+            let (_, omitted_link) = omitted.split_once("\n  link:\n").unwrap();
+            assert_eq!(link, omitted_link);
+            assert_eq!(workflow.matches("ACME_OUTSIDE_TOOLS").count(), 2);
+            assert!(parsed["env"].get("ACME_OUTSIDE_TOOLS").is_none());
+            assert!(!workflow.contains("@@"));
+        }
+    }
+
+    #[test]
+    fn spec_issues_renders_both_optional_settings() {
+        let workflow = spec_issues_workflow("comment_on_skip = true\noutside_tools = ['Trellis']");
+        let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+        let check = &parsed["jobs"]["check"]["steps"][1];
+        assert_eq!(
+            check["env"]["ACME_OUTSIDE_TOOLS"].as_str(),
+            Some("[\"Trellis\"]")
+        );
+        let open = &parsed["jobs"]["open"]["steps"][1];
+        assert!(
+            open["run"]
+                .as_str()
+                .unwrap()
+                .ends_with("--comment-on-skip true")
+        );
+        assert!(!workflow.contains("@@"));
+    }
+
+    #[test]
+    fn spec_authoring_form_matches_the_reviewed_fixtures() {
+        let input = format!(
+            "{}\n[acme.modules.issue_forms]\nenabled = true",
+            include_str!("../tests/fixtures/factory-spec-issues-only.toml")
+        );
+        let mut config = crate::FactoryConfig::from_toml(&input).unwrap();
+        config.version = env!("CARGO_PKG_VERSION").to_owned();
+        let plan = super::build_render_plan(&config).unwrap();
+        let output = plan
+            .outputs
+            .iter()
+            .find(|output| output.path == ".github/ISSUE_TEMPLATE/spec-request.yml")
+            .unwrap();
+        let bytes =
+            super::output::render_output(output, crate::presets::Preset::RustCli, None).unwrap();
+        assert_eq!(
+            bytes,
+            include_bytes!("../tests/fixtures/source-v2/.github/ISSUE_TEMPLATE/spec-request.yml")
+        );
+        assert_eq!(
+            bytes,
+            include_bytes!(
+                "../tests/snapshots/render__default__github__ISSUE_TEMPLATE__spec-request_yml.snap.txt"
+            )
+        );
+    }
 
     fn union_outputs(paths: &[&'static str]) -> Vec<ByteOutput> {
         paths

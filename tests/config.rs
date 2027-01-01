@@ -8,6 +8,60 @@ const FACTORY: &str = include_str!("fixtures/factory-cargo-dist.toml");
 const EXISTING: &str = include_str!("fixtures/factory-v2-no-agents.toml");
 
 #[test]
+fn spec_issues_preserves_outside_tools_presence_when_enabled_or_disabled() {
+    for enabled in [true, false] {
+        for declaration in [
+            "",
+            "outside_tools = []",
+            "outside_tools = ['Trellis', 'gh-aw']",
+        ] {
+            let input = format!(
+                "{FACTORY}\n[acme.modules.spec_issues]\nenabled = {enabled}\n{declaration}"
+            );
+            let mut config = FactoryConfig::from_toml(&input).unwrap();
+            let serialized = serde_json::to_value(&config).unwrap();
+            let settings = &serialized["modules"]["spec_issues"];
+            assert_eq!(settings["enabled"], enabled);
+            let expected = match declaration {
+                "" => None,
+                "outside_tools = []" => Some(serde_json::json!([])),
+                _ => Some(serde_json::json!(["Trellis", "gh-aw"])),
+            };
+            assert_eq!(settings.get("outside_tools"), expected.as_ref());
+            config.modules.spec_issues.disable();
+            let disabled = serde_json::to_value(&config).unwrap();
+            assert_eq!(disabled["modules"]["spec_issues"]["enabled"], false);
+            assert_eq!(
+                disabled["modules"]["spec_issues"].get("outside_tools"),
+                expected.as_ref()
+            );
+            assert_eq!(
+                config.modules.spec_issues.as_ref().is_some(),
+                expected.is_some()
+            );
+        }
+    }
+}
+
+#[test]
+fn spec_issues_rejects_duplicate_outside_tools_ignoring_case_even_when_disabled() {
+    for enabled in [true, false] {
+        for names in [
+            "['Trellis', 'Trellis']",
+            "['Trellis', 'trellis']",
+            "['gh-aw', 'GH-AW']",
+            "['GitHub Actions', 'GitHub actions']",
+        ] {
+            let input = format!(
+                "{FACTORY}\n[acme.modules.spec_issues]\nenabled = {enabled}\noutside_tools = {names}"
+            );
+            let error = FactoryConfig::from_toml(&input).unwrap_err().to_string();
+            assert!(error.contains("unique ignoring case"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn retired_release_intent_settings_explain_the_migration() {
     let mut document: toml::Value = toml::from_str(FACTORY).unwrap();
     document["acme"]["modules"]["release_intent"]
@@ -61,6 +115,31 @@ fn loads_explicit_coordinator_limits_without_changing_the_fixture_default() {
     assert_eq!(config.coordinator.max_active_tasks, 2);
     assert_eq!(config.coordinator.max_assignments_per_reconciliation, 1);
     assert_eq!(config.coordinator.max_attempts, 3);
+}
+
+#[test]
+fn next_build_defaults_its_limit_and_rejects_nonpositive_values() {
+    let enabled = format!("{FACTORY}\n[acme.modules.next_build]\nenabled = true\n");
+    let config = FactoryConfig::from_toml(&enabled).expect("next_build should load");
+    assert_eq!(
+        config
+            .modules
+            .next_build
+            .as_ref()
+            .unwrap()
+            .max_active_builds,
+        3
+    );
+
+    for limit in [0, -1] {
+        let invalid = format!(
+            "{FACTORY}\n[acme.modules.next_build]\nenabled = true\nmax_active_builds = {limit}\n"
+        );
+        let error = FactoryConfig::from_toml(&invalid)
+            .expect_err("next_build must reject a nonpositive limit")
+            .to_string();
+        assert!(error.contains("max_active_builds"), "{error}");
+    }
 }
 
 #[test]
