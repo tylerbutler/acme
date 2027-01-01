@@ -1041,7 +1041,7 @@ impl JsonSchema for OutsideToolName {
 pub struct NextBuildModuleConfig {
     pub enabled: bool,
     #[serde(default = "default_max_active_builds")]
-    #[schemars(range(min = 1))]
+    #[schemars(range(min = 1, max = 4_294_967_295_u32))]
     pub max_active_builds: u32,
 }
 

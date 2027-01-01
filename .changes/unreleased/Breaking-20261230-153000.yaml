@@ -1,6 +1,9 @@
 kind: Breaking
-body: |-
-  Issue management is now a `gh-aw` workflow. If you enable `issue_management`, run `acme compile` and pass its output to `acme sync --compiled-inputs DIR`, even if it is your only agent module. This needs `gh-aw` v1.4.8 and `actionlint`. `acme init` does not accept a config that enables the module. Start the workflow by its new file name, `issue-management.lock.yml`. Sync removes an unmodified `issue-management.yml`. Existing settings, secrets and journals stay valid.
-
-  A wrong quote or an invalid result now rejects only its own issue, and the run keeps the agent's raw submission. The doctor checks `github.issue-management.*` are now `github.agent.*`.
+body: >-
+  Issue management now uses a compiled `gh-aw` workflow. If `issue_management` is enabled,
+  install `gh-aw` v1.4.8 and native `actionlint` 1.7.12 or later.
+  Run `acme compile --output DIR`, review the output, then run `acme sync --compiled-inputs DIR`.
+  Sync removes an unmodified `issue-management.yml`. Use `issue-management.lock.yml` for manual runs
+  and `github.agent.*` instead of `github.issue-management.*` for `acme doctor` checks.
+  Existing settings, secrets and journals remain valid. For new projects, enable the module after `acme init`.
 time: 2026-12-30T15:30:00.000000000-08:00

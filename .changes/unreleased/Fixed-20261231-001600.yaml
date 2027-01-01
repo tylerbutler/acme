@@ -1,3 +1,3 @@
 kind: Fixed
-body: Plan new Trellis pins using the installable mise tool name while preserving existing aliases.
+body: New Trellis pins use a tool name that mise can install. Existing aliases are preserved.
 time: 2026-12-31T00:16:00Z

@@ -8,6 +8,27 @@ const FACTORY: &str = include_str!("fixtures/factory-no-release.toml");
 const EXISTING: &str = include_str!("fixtures/factory-v2-no-agents.toml");
 
 #[test]
+fn next_build_limit_matches_the_parser_range() {
+    let validator = jsonschema::validator_for(&factory_schema().to_value()).unwrap();
+    for (limit, valid) in [
+        (0, false),
+        (1, true),
+        (4_294_967_295_u64, true),
+        (4_294_967_296, false),
+    ] {
+        let input = format!(
+            "{FACTORY}\n[acme.modules.next_build]\nenabled = true\nmax_active_builds = {limit}\n"
+        );
+        assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid, "{limit}");
+        assert_eq!(
+            validator.is_valid(&toml::from_str::<Value>(&input).unwrap()),
+            valid,
+            "{limit}"
+        );
+    }
+}
+
+#[test]
 fn form_policy_and_retired_label_selection_agree_with_the_schema() {
     let validator = jsonschema::validator_for(&factory_schema().to_value()).unwrap();
     for (replacement, valid) in [
