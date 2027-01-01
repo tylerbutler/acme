@@ -1,0 +1,7 @@
+kind: Added
+body: >-
+  The optional `agent_failure` module can report failed, timed-out and startup-failed
+  runs of enabled Acme agents as comments on their source issues or pull requests.
+  It replaces native `gh-aw` failure issues. Ambiguous source metadata produces
+  no comment, and delivery is at most once per attempt.
+time: 2027-01-01T08:47:56.203575813Z

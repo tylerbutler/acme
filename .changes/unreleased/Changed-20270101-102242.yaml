@@ -1,0 +1,3 @@
+kind: Changed
+body: Issue management now keeps the original submission and skips only the affected issue when a quote is wrong or an individual assessment is invalid. Other valid repairs can still proceed.
+time: 2027-01-01T10:22:42.658667397-08:00
