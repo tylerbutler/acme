@@ -328,6 +328,8 @@ token, and requires a custom publisher. The
 against gh-aw v1.4.8 records the evidence and its limits. The amendment changes
 the contract only; the status above still applies.
 
+Implementation issue: https://github.com/tylerbutler/acme/issues/408
+
 ### Configuration and owned assets
 
 These optional built-in modules are reusable across Acme projects,
