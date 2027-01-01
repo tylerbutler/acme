@@ -357,6 +357,17 @@ from the title, `needs-spec`, quoted text, indented code or backtick/tilde
 fences. Duplicate, conflicting and noncanonical task-type fields fail closed.
 Use an unindented line with the exact spelling and no extra spaces.
 
+An active `needs-spec` label blocks assignment for both authoring and implementation;
+neither the marker nor owner approval waives it. Use `task` and `documentation` on
+authoring issues without `needs-spec`; `documentation` is not an assignment gate.
+The [spec 0006](specs/0006-m5-agent-modules-contract.md#needs-spec-hard-assignment-block)
+and [spec 0022](specs/0022-spec-implementation-issue-lifecycle.md#needs-spec-hard-assignment-block)
+amendments define this policy. The released helper and current bundled sources still
+accept marked authoring with the label, so verify its absence separately.
+#539 changes bundled sources; installed assets change only through a separate
+released-version upgrade. The source implementation issue retains `needs-spec`
+and its native blocker link under the existing lifecycle.
+
 The prospective spec URL is optional and its file need not exist. An explicit
 `Spec PR:` is rejected on this path; move implementation evidence to a separate
 implementation task. Preflight and Actions evidence identify

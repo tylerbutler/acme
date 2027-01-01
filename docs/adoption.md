@@ -637,7 +637,13 @@ enabled = true
 comment_on_skip = false
 ```
 
-Provision its declared `task` and `needs-spec` labels before enabling the workflow.
+Provision the labels declared by the version you adopt before enabling the workflow.
+The [hard-block amendment](specs/0022-spec-implementation-issue-lifecycle.md#needs-spec-hard-assignment-block)
+adds `documentation` to the retained `task` and source `needs-spec` labels.
+New authoring issues use `task` and `documentation` without `needs-spec`; the source
+keeps its label and native blocker link. `documentation` is not an assignment gate.
+Current bundled and released assets retain the old creation labels until #539 and
+a separate released-version upgrade, respectively.
 Review the new `issues: write` job: adoption starts label-event and six-hour scans of
 all open `needs-spec` issues, including the existing backlog. Each run opens at most
 10 fixed spec-authoring issues, oldest first, and adds their "blocked by" links.

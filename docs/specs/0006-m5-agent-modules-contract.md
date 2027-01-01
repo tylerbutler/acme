@@ -5,6 +5,11 @@ Implementation issue: https://github.com/tylerbutler/acme/issues/486
 That issue covers [Compilation during sync](#compilation-during-sync). The remaining review
 work moved to [spec 0039](0039-composable-review.md).
 
+Implementation issue: https://github.com/tylerbutler/acme/issues/539
+
+That issue covers the [hard assignment block](#needs-spec-hard-assignment-block) amendment
+and the matching amendment in [spec 0022](0022-spec-implementation-issue-lifecycle.md#needs-spec-hard-assignment-block).
+
 ## Schema 2 amendment
 
 The owner-approved [#374](https://github.com/tylerbutler/acme/issues/374)
@@ -373,18 +378,22 @@ golden, conflict, ownership and removal tests. Do not claim the whole `scripts/`
 directory or copy unrelated acme tooling into projects.
 
 For owner-approved spec authoring, the exact standalone issue-body line
-`Task type: spec-authoring` selects documentation-only eligibility. The helper
+`Task type: spec-authoring` selects bounded authoring eligibility. The helper
 requires valid labels metadata with `task` and without `tracking`; it does not
-infer authoring from titles or `needs-spec`. Ignore fenced and quoted examples
+infer authoring from titles or labels. `needs-spec` blocks both authoring and
+implementation, with no task-type or owner-approval exception. Authoring issues
+use `task` and `documentation`, without `needs-spec`; `documentation` is an
+authoring convention, not an assignment gate. Ignore fenced and quoted examples
 and indented code. Reject duplicate, conflicting or noncanonical task-type
 fields. Authoring does not require the prospective spec or its PR to exist;
 reject explicit `Spec PR:` evidence on that path rather than silently ignoring
-it. Emit `task_type: spec-authoring` and `scope: documentation-only` evidence,
+it. Emit `task_type: spec-authoring` and `scope: spec-authoring` evidence,
 not merged-spec verification. Unmarked implementation checks stay unchanged.
 
 Both the workflow prompt and safe-output builder instructions must restrict
-authoring to spec documentation and directly related documentation, excluding
-code, tests, configuration and workflows. Bind that restriction to the approval
+authoring to spec documentation, directly related documentation, behavioral tests
+listed by the spec and their ordinary unprivileged PR CI integration. Exclude other
+product code, automation activation and ruleset changes. Bind that restriction to the approval
 evidence, not only the mutable issue body. A live task-type conflict blocks
 assignment. Retain the owner approval, actor, ready-label, variable and other
 existing gates. This marker grants no implementation authority.
@@ -395,12 +404,67 @@ and `commit-types.json`, with clear guidance when they are missing or invalid.
 Do not generate or overwrite these files. The helper also requires its
 documented runtime tools; declare these requirements rather than assuming
 they exist. The existence of a linked project spec is checked for each
-implementation build event, not required for marked documentation-only authoring
+implementation build event, not required for marked spec authoring
 or before generating a new project's workflows.
 
 Removing either module preserves authored instructions, commit configuration,
 briefs, specs and unrelated helpers. Prompts and CODEOWNERS do not implement
 agent-author/path restrictions.
+
+## `needs-spec` hard assignment block
+
+This amendment replaces the helper's spec-authoring exception. Every task carrying
+`needs-spec` is ineligible for agent assignment, including a task with a valid
+`Task type: spec-authoring` marker. Check the label for both task types before
+returning approval evidence. A merged spec or direct owner approval does not waive
+an active label; it must be removed before dispatch.
+
+Without the label, marked authoring still needs no prospective spec or spec PR.
+Keep canonical marker parsing, valid `task` metadata without `tracking`, rejection
+of explicit `Spec PR:`, authoring evidence and the scope above. Ordinary
+implementation does not gain a role or documentation-label gate. Owner/actor,
+ready-label, read-only permission, assignee, native blocker, linked-PR and authored
+prerequisite checks remain unchanged. This amendment changes no build route.
+
+### Prerequisites
+
+Human merge of this amendment and its matching spec 0022 amendment precedes
+implementation in #539. The existing marker parser, approval evidence, native
+blocker checks and spec-issue creation contract are already available in the
+checkout; no additional implementation prerequisite is required.
+
+### Bounded implementation and evidence
+
+[#539](https://github.com/tylerbutler/acme/issues/539) changes only the bundled
+`modules/build-cloud/assets/check-build-approval.py` and
+`modules/build-cloud/assets/build-cloud.md`, the form and lifecycle sources named
+in spec 0022, their focused existing tests/rendered fixtures and directly related
+guidance. Both the workflow prompt and safe-output builder instructions must apply
+the unconditional label block while preserving the approved authoring scope.
+
+Extend `tests/test_build_approval.py` to reject the formerly accepted valid
+authoring-plus-`needs-spec` case and implementation with the label, including its
+existing case-insensitive handling. Accept authoring without it, with or without
+`documentation`, without reading a prospective spec; retain marker, role, explicit
+spec-PR, blocked, assigned, native-blocker and linked-PR rejection cases.
+Use `tests/agent_sources.rs` and `tests/render.rs` for bundled prompt/form rendering
+evidence, not a second implementation of CI policy.
+
+Run `python3 -m unittest discover -s tests -p 'test_build_approval.py'`,
+`cargo test --locked --test agent_sources --test render`, the lifecycle checks in
+spec 0022 and `just check`. Record commands and results for the implementation
+revision; this authoring PR defines the evidence but does not claim the new
+behavior is implemented.
+
+The currently released helper and bundled sources still permit marked authoring
+with `needs-spec`. Documentation alone does not change them. #539 fixes bundled
+sources first; installed managed assets, ownership hashes and the live version pin
+stay unchanged until a separate upgrade to a released Acme version. No bulk
+relabeling, activation, remote provisioning or paid test is included.
+
+## Outside tools
+
+- GitHub: claim "Assignment and live event delivery"; untested, live-only, real assignment and token capabilities need a live repository; #539 uses offline fake-GitHub evidence only
 
 ## Acceptance scenarios
 

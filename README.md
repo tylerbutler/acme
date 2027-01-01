@@ -241,8 +241,14 @@ issues, reuses existing spec issues, and skips issues already named by a default
 spec or an open spec PR. Closing the spec issue declines it.
 
 The opening job uses `issues: write`. Each run creates at most 10 issues, oldest first,
-with fixed bodies, `task` and `needs-spec` labels, and no assignee. Provision those labels
-before adoption. Serialized runs repair missing links and recover lost create responses
+with fixed bodies and no assignee. The
+[hard-block amendment](docs/specs/0022-spec-implementation-issue-lifecycle.md#needs-spec-hard-assignment-block)
+requires `task` and `documentation` on authoring issues, without `needs-spec`;
+the source keeps `needs-spec` and its native blocker link. `documentation` is not
+an assignment gate. Current bundled and released creation assets still use `task`
+and `needs-spec` until #539 and a separate released-version upgrade, respectively.
+Provision the labels declared by the version you adopt.
+Serialized runs repair missing links and recover lost create responses
 without retrying creation in the same run. The summary reports each outcome.
 `comment_on_skip` defaults to `false`; when enabled, the job adds one fixed comment per
 reason for outside labelers and existing specs, at most 10 comments per run.
