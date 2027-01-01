@@ -39,6 +39,11 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
             ConfigBinding::ModuleSection("modules.spec_issues"),
         ),
         (
+            "next_build",
+            "enabled-next-build",
+            ConfigBinding::ModuleSection("modules.next_build"),
+        ),
+        (
             "review",
             "enabled-review",
             ConfigBinding::ModuleSection("modules.review"),
@@ -59,6 +64,7 @@ fn loads_all_builtin_manifests_and_expected_mappings() {
                 "modules.toolchain" => assert!(config.modules.toolchain.enabled()),
                 "modules.issue_forms" => assert!(config.modules.issue_forms_enabled()),
                 "modules.spec_issues" => assert!(!config.modules.spec_issues.enabled()),
+                "modules.next_build" => assert!(!config.modules.next_build.enabled()),
                 "modules.review" => assert!(!config.modules.review.enabled()),
                 "modules.release" => assert!(config.modules.release.enabled()),
                 "modules.release_intent" => {
@@ -169,6 +175,14 @@ const EXPECTED_ASSETS: &[(&str, &[u8])] = &[
     (
         ".github/acme/spec-issues.py",
         include_bytes!("../modules/spec-issues/assets/spec-issues.py").as_slice(),
+    ),
+    (
+        ".github/workflows/acme-next-build.yml",
+        include_bytes!("../modules/next-build/assets/workflow.yml.tmpl").as_slice(),
+    ),
+    (
+        ".github/acme/next-build.py",
+        include_bytes!("../modules/next-build/assets/next-build.py").as_slice(),
     ),
     (
         ".github/rulesets/acme-review.json",

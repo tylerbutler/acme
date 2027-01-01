@@ -1,0 +1,29 @@
+name = "next_build"
+needs = ["draft-pr", "spec-issues"]
+provides = ["next-build"]
+gate = "enabled-next-build"
+
+[map]
+input = "Merged spec-authorized issue queue"
+output = "Copilot build assignment"
+trigger = "A merge, issue close, relevant label removal, or manual run"
+
+[[labels]]
+name = "task"
+color = "C5DEF5"
+description = "One work item; not build approval"
+
+[[labels]]
+name = "tracking"
+color = "5319E7"
+description = "Coordinates work; not an agent build task"
+
+[[labels]]
+name = "needs-spec"
+color = "D4C5F9"
+description = "Needs an explicit spec and acceptance scenarios"
+
+[[labels]]
+name = "blocked"
+color = "B60205"
+description = "A human decision or prerequisite is missing"

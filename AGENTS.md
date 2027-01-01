@@ -382,6 +382,12 @@ and only for the bounded tasks that the spec defines.
 Agents must not apply the owner-only `ready-for-agent` label, impersonate the
 owner or bypass workflow checks to dispatch. Report an unavailable assignment
 route instead.
+Projects may opt into `next_build` to start qualifying merged-spec issues after
+a merge and related queue events. The module rechecks the existing eligibility
+rules; it adds no approval route and does not authorize code merge. It is not
+enabled in this repository. A `starting` or `uncertain` assignment is never
+retried automatically, and the configured active-build limit is its only
+spending control.
 Specs 0010/0011 are retired. The merged-spec route
 does not use that machinery. Intake keeps its
 existing triage-only authority and cannot assign work.
