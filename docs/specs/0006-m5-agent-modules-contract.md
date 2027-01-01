@@ -24,8 +24,7 @@ For current document paths, use [spec 0019](0019-namespaced-factory-config.md):
 acme fields are under `[acme]`. Compiled hashes still bind normalized typed
 acme settings, not the document wrapper or foreign content.
 
-**Status: owner-selected design decisions; pending spec merge, not
-implementation or rollout approval.**
+**Status: owner-selected design decisions.** Rollout needs separate approval.
 
 ## Goal and basis
 
@@ -78,8 +77,8 @@ and `doctor`. The compilation command uses the same
 approved config, module assets, dependency checks and version checks as
 render planning.
 
-1. Require an already-installed compiler matching `toolchain.gh_aw.version`,
-   currently `v0.93.5`, and the required local validation tools. Do not install
+1. Require an already-installed compiler matching the `gh-aw` version in the
+   agent module manifests, and the required local validation tools. Do not install
    tools, check for updates, fetch imports or contact GitHub. Missing tools,
    version mismatches, unsupported inputs and compilation errors fail
    explicitly. Compilation must work without credentials or paid inference.
@@ -123,10 +122,23 @@ review directory; the owner reviews generated changes before publication.
 With `modules.toolchain` and an agent module enabled, one `acme sync` compiles the agent
 workflows and installs them. The person reviews the sources and lock files in the Git diff.
 This follows the rule that [spec 0032](0032-trellis-release-execution.md#generation-during-sync)
-sets for Trellis. For `gh-aw` and `actionlint`, it replaces the rule in
-[spec 0035](0035-factory-config-v1.md) that toolchain management does not install tools. It
-also replaces the manual compile step in
-[spec 0038](0038-config-upgrades.md) when the toolchain module is on.
+sets for Trellis.
+
+### Replaced rules
+
+This section replaces these rules for agent workflows:
+
+| Spec | Replaced rule |
+| --- | --- |
+| [0004](0004-m3-render-sync-contract.md) | Sync does not compile gh-aw |
+| [0015](0015-typescript-library-preset.md), [0035](0035-factory-config-v1.md) | Sync and `sync --check` always need compiled review inputs |
+| [0019](0019-namespaced-factory-config.md), [0021](0021-build-approvers.md) | Any typed config change makes the installed workflows stale. It still makes a review directory stale. |
+| [0023](0023-scheduled-issue-management.md) | A project needs `acme compile` before `acme sync` |
+| [0034](0034-exact-tool-dependencies.md), [0035](0035-factory-config-v1.md) | Acme does not install tools. Sync can now install `gh-aw` and `actionlint` through mise. |
+| [0038](0038-config-upgrades.md) | Sync never compiles agents, and an upgrade always stops without compiled inputs |
+
+Without the toolchain module, sync still does not compile or install tools. It then needs a
+review directory only if a workflow is not current.
 
 ### Prerequisites
 
@@ -134,33 +146,51 @@ also replaces the manual compile step in
 
 ### Compilation record
 
-`factory/managed-files.json` records what the installed workflows were compiled from, in a
+`factory/managed-files.json` records what each installed lock file was compiled from, in a
 new `compilation` object:
 
 ```json
 "compilation": {
-  "compiler_version": "v1.4.8",
-  "options_sha256": "...",
-  "action_pins_sha256": "...",
-  "sources": {
-    ".github/workflows/intake.md": "..."
+  ".github/workflows/intake.lock.yml": {
+    "compiler_version": "v1.4.8",
+    "setup_revision": 1,
+    "options_sha256": "...",
+    "action_pins_sha256": "...",
+    "sources": {
+      ".github/workflows/intake.md": "..."
+    },
+    "lock_sha256": "..."
   }
 }
 ```
 
-- `sources` has the hash of each file that Acme gives to the compiler.
+- Each lock file has its own complete entry. A Git merge can then not combine the inputs of
+  one branch with a lock file from another without a mismatch.
+- `setup_revision` is a number in Acme's code. Raise it when a change to the workspace,
+  environment or arguments of the compiler can change the lock files. A test compiles fixed
+  sources and fails if a lock file changes while all the other recorded inputs and this number
+  stay the same.
 - `options_sha256` covers the compiler options. `action_pins_sha256` covers the bundled
   action pins.
-- The existing `entries` keep the hashes of the lock files. Do not repeat them.
+- `sources` has the hash of each workflow source that Acme gives to the compiler for this lock
+  file. It does not include helper files, which do not change the lock file.
+- `lock_sha256` is the hash of the lock file that this compilation made. It must equal the
+  hash in the existing `entries`.
 - Do not record the config hash, unrelated modules, timestamps, host paths or the
   `actionlint` version. They do not change the compiled bytes.
 
 A record with this object uses format version 3, in which `settings` stays optional. Other
 records keep version 1 or 2. Sync removes the object when no agent module is enabled.
 
-The workflows are **current** if the recorded values match the values that Acme calculates
-from the config and its bundled files. A label change therefore needs no compilation. A
-change to a workflow's settings, its bundled source or the compiler does.
+A workflow is **current** if both of these are true:
+
+- Its recorded inputs match the values that Acme calculates from the config and its bundled
+  files.
+- Its lock file exists and matches `lock_sha256`.
+
+A label change therefore needs no compilation. A change to a workflow's settings, its bundled
+source or the compiler does. Only the workflows of enabled modules count. When a module is
+disabled, sync removes its files and its entry without compiling the others.
 
 The `compiled-workflows.json` record in a review directory does not change. It still covers
 the full config.
@@ -169,56 +199,87 @@ the full config.
 
 1. Check the installed agent files for manual edits, with the existing ownership rules. An
    edited file stops sync before any tool runs.
-2. If the workflows are current and no lock file is missing, skip compilation. Run no tools.
-3. Otherwise, compile and validate in the same isolated workspace as `acme compile`.
-4. Install the files with the normal sync writes, and write the record last.
-5. List each workflow that changed.
+2. Render the workflow sources and helper files from the config and the bundled files. Always
+   compare them with the installed files, so that a helper-only change is installed without
+   compilation.
+3. If every workflow is current, skip compilation and keep the installed lock files. Do not
+   run `gh-aw` or `actionlint`. Other modules can still run their own tools.
+4. Otherwise, compile and validate all enabled workflows in the same isolated workspace as
+   `acme compile`.
+5. Install the files with the normal sync writes, and write the record last.
+6. List each workflow that changed.
 
-Step 3 finishes before sync makes any write, including tool pins and Trellis files.
+Step 4 finishes before sync makes any write, including tool pins and Trellis files. The only
+exception is the config file that a [config upgrade](0038-config-upgrades.md#what-sync-does)
+writes first.
 
-**Tools.** Sync gets `gh-aw` and `actionlint` through mise, at the exact versions that it pins,
-whatever the project or global mise config selects. This can download them. Git must already
-be installed. If mise or Git is missing, sync fails before any write.
+**Tools.** Sync uses mise only to install `gh-aw` and `actionlint` and to find their paths. It
+then runs them by absolute path in the same cleared, offline environment as `acme compile`. The
+person's environment variables, such as `GH_AW_DEFAULT_MAX_TURNS`, must not reach them.
 
-**Failures.** If a download, compilation or validation fails, sync writes nothing. If a later
-write fails, the old record stays and the limits in [spec 0004](0004-m3-render-sync-contract.md)
-apply.
+The project or global mise config does not select the `gh-aw` version. Sync uses the version in
+the module manifests. For `actionlint`, it uses the version that this sync keeps or writes in the
+project's mise config. That can be a later version, as
+[spec 0034](0034-exact-tool-dependencies.md) permits. Git must already be installed. If mise or
+Git is missing, sync fails before compilation.
+
+**Failures.** If a tool is missing, or a download, compilation or validation fails, sync writes
+nothing more. Only a config upgrade can already be written. It stays, and a rerun continues from
+there. If a later write fails, the old `compilation` object stays and the limits in
+[spec 0004](0004-m3-render-sync-contract.md) apply.
 
 **Supplied review directory.** `acme compile` does not change. With `--compiled-inputs DIR`,
 sync validates and installs that directory and does not compile. It writes the same
 `compilation` object.
 
-**Without the toolchain module.** Sync never compiles. If the workflows are current, it needs
-no review directory. Otherwise, it fails and prints the `acme compile` and
+**Without the toolchain module.** Sync never compiles. If every workflow is current, it needs
+no review directory. Otherwise, such as when a lock file is missing, it fails and prints the `acme compile` and
 `acme sync --compiled-inputs` commands.
 
 ### Check mode, doctor and render
 
-`sync --check` and `doctor` run no tools and need no review directory. They compare the
-record and the installed files, and name each value that changed. If `--compiled-inputs` is
-supplied, they also validate that directory, as they do now.
+`sync --check` and `doctor` do not run `gh-aw` or `actionlint` and need no review directory. Both
+use the same test for a current workflow as sync, and compare the sources and helper files with
+the expected bytes. They name each value that changed. If `--compiled-inputs` is supplied, they
+also validate that directory, as they do now.
 
-`render` still requires `--compiled-inputs`, because it has no installed record to use.
+Without a directory, doctor's `local.agent.compiled-inputs` check passes if every workflow is
+current. Doctor then reads the runtime model selection from the installed lock files.
+
+**Limit.** These checks find drift. They do not prove that the compiler made a lock file, because
+a PR can change a lock file and its hashes together. To prove it, run `acme compile` and then
+`acme sync --check --compiled-inputs DIR`. Do this for a PR that changes lock files and that you
+do not trust. `README.md` and `docs/adoption.md` must state this limit.
+
+`render` still requires `--compiled-inputs`. It writes a complete set of files and does not take
+lock files from the checkout.
 
 ### Upgrade
 
-A record from an earlier Acme version has no `compilation` object. `sync --check` fails and
-reports a pending compilation. The next sync compiles and adds the object, or asks for a
+A record from an earlier Acme version has no `compilation` object. If an agent module is enabled,
+`sync --check` fails and reports a pending compilation. The next sync compiles and adds the object, or asks for a
 review directory if the toolchain module is off.
 
 ### Acceptance
 
 1. With the toolchain module, one sync compiles, validates, installs and lists the changed
-   workflows. A second sync is clean and runs no tools.
-2. If a tool is missing or a download, compilation or validation fails, sync writes nothing.
-   An edited agent file stops sync before any tool runs.
-3. `sync --check` runs no tools and needs no review directory. It fails if a workflow source,
-   the compiler version, the compiler options or the action pins changed. It names the change.
-   An unrelated config change does not make the workflows stale.
+   workflows. A second sync is clean and does not run `gh-aw` or `actionlint`.
+2. If a tool is missing or a download, compilation or validation fails, sync writes nothing
+   except a config upgrade that it already wrote. A rerun then completes. An edited agent file
+   stops sync before any tool runs.
+3. `sync --check` and doctor agree, do not run `gh-aw` or `actionlint`, and need no review
+   directory. Both fail and name the change if a workflow source, a helper file, the compiler
+   version, the setup revision, the compiler options or the action pins changed, or a lock file
+   is missing. An unrelated config change does not make the workflows stale.
 4. `acme compile` and `--compiled-inputs` still work. They install the same bytes and the same
-   record as compilation during sync. Without the toolchain module, a stale workflow needs
-   them.
+   record as compilation during sync. Without the toolchain module, a stale workflow or a missing
+   lock file needs them.
 5. A record with no `compilation` object upgrades in one sync.
+6. A Git merge of a branch with new action pins and a branch that enables another agent module
+   leaves the workflow with old pins stale.
+7. A helper-only change installs without compilation, with and without the toolchain module.
+   Disabling one agent module does not make the others stale.
+8. A compiler setting in the person's environment does not change the lock files.
 
 ### Delivery
 
@@ -409,8 +470,8 @@ Split implementation into bounded child issues for config/module inventory,
 explicit compilation and validated handoff, workflow rendering/safe sync,
 read-only doctor, and separately approved staged/live acceptance. Combine
 closely coupled work when a smaller split would leave an unusable interface.
-Each child must name its actual prerequisites and require separate owner
-approval. Do not assign the milestone tracker to a builder.
+Each child must name its actual prerequisites. Do not assign the milestone
+tracker to a builder.
 
 Live adoption of a new CLI version still needs a real owner-published release,
 an explicitly installed matching binary, a reviewed config pin upgrade, golden
@@ -425,8 +486,7 @@ budget or activation changes are authorized by this spec PR.
 
 Keep the milestone tracker unassigned and never ready for a builder. Until this
 spec is merged it remains `needs-spec` and blocked on spec approval, not M3.
-Each implementation child needs an approved spec and one draft PR. Only the
-owner may approve it with the ready label or direct Copilot assignment.
+Each implementation child needs an approved spec and one draft PR.
 Module/schema/renderer changes remain `human-merge`.
 
 ## Proposed optional comment-only review modules
