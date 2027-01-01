@@ -636,9 +636,13 @@ fn output_substitutions(
             Ok(vec![("DIST_VERSION", tool_version(output, "cargo-dist")?)])
         }
         TemplateInputs::ReleaseBuild => release_build_substitutions(output),
-        TemplateInputs::SpecIssues { repository } => {
-            Ok(vec![("SPEC_REPOSITORY", repository.clone())])
-        }
+        TemplateInputs::SpecIssues {
+            repository,
+            comment_on_skip,
+        } => Ok(vec![
+            ("SPEC_REPOSITORY", repository.clone()),
+            ("SPEC_COMMENT_ON_SKIP", comment_on_skip.to_string()),
+        ]),
         TemplateInputs::Ci {
             required_check,
             steps,

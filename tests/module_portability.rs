@@ -212,6 +212,7 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
             paths,
             [
                 ".github/acme/spec-issues.py",
+                ".github/labels.yml",
                 ".github/workflows/acme-spec-issues.yml",
             ]
         );
@@ -222,7 +223,9 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         );
         let combined = build_render_plan(&parse(&doc)).unwrap();
         for output in &plan.outputs {
-            assert!(combined.outputs.contains(output));
+            if output.path != ".github/labels.yml" {
+                assert!(combined.outputs.contains(output));
+            }
         }
         doc["acme"]["modules"]
             .as_table_mut()
@@ -242,7 +245,18 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         assert!(yaml.contains(&format!("ACME_REPOSITORY: '{repository}'")));
         assert!(yaml.contains(&format!("github.repository == '{repository}'")));
         assert!(!yaml.contains("@@") && !yaml.contains("tylerbutler"));
-        assert!(!root.0.join(".github/labels.yml").exists());
+        let labels: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.0.join(".github/labels.yml")).unwrap()).unwrap();
+        assert_eq!(
+            labels
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|label| label["name"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["needs-spec", "task"]
+        );
+        assert!(yaml.contains("--comment-on-skip false"));
 
         let approved = fs::read(&helper).unwrap();
         fs::write(&helper, "edited").unwrap();
@@ -254,8 +268,24 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         set(&mut doc, false);
         sync_repository(&parse(&doc), &root.0, false).unwrap();
         assert!(!workflow.exists() && !helper.exists());
+        assert!(!root.0.join(".github/labels.yml").exists());
         assert!(root.0.join(".github/acme/unrelated").exists());
     }
+}
+
+#[test]
+fn spec_issues_renders_enabled_skip_comments() {
+    let input = include_str!("fixtures/factory-spec-issues-only.toml")
+        .replace("enabled = true", "enabled = true\ncomment_on_skip = true");
+    let mut config = FactoryConfig::from_toml(&input).unwrap();
+    config.version = env!("CARGO_PKG_VERSION").parse().unwrap();
+    let root = TempDir::new("spec-issues-comments");
+    acme::render::sync_repository(&config, &root.0, false).unwrap();
+    assert!(
+        fs::read_to_string(root.0.join(".github/workflows/acme-spec-issues.yml"))
+            .unwrap()
+            .contains("--comment-on-skip true")
+    );
 }
 
 #[test]

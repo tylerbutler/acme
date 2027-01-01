@@ -132,11 +132,15 @@ fn release_intent_uses_module_pins_and_rejects_retired_settings() {
 }
 
 #[test]
-fn spec_issues_has_only_an_enabled_setting() {
+fn spec_issues_has_optional_skip_comments() {
     let schema = serde_json::to_value(factory_schema()).unwrap();
     for (fields, valid) in [
         ("enabled = true", true),
         ("enabled = false", true),
+        ("enabled = true\ncomment_on_skip = true", true),
+        ("enabled = true\ncomment_on_skip = false", true),
+        ("enabled = false\ncomment_on_skip = true", true),
+        ("enabled = true\ncomment_on_skip = 'yes'", false),
         ("", false),
         ("enabled = 'yes'", false),
         ("enabled = true\nlabels = []", false),
@@ -145,6 +149,17 @@ fn spec_issues_has_only_an_enabled_setting() {
         let input = format!("{FACTORY}\n[acme.modules.spec_issues]\n{fields}");
         assert_schema_and_rust_agree(&schema, &input);
         assert_eq!(FactoryConfig::from_toml(&input).is_ok(), valid, "{fields}");
+        if valid {
+            let config = FactoryConfig::from_toml(&input).unwrap();
+            assert_eq!(
+                config
+                    .modules
+                    .spec_issues
+                    .as_ref()
+                    .is_some_and(|settings| settings.comment_on_skip),
+                fields.contains("comment_on_skip = true")
+            );
+        }
     }
 }
 

@@ -923,6 +923,8 @@ pub struct IssueFormsModuleConfig {
 #[serde(deny_unknown_fields)]
 pub struct SpecIssuesModuleConfig {
     pub enabled: bool,
+    #[serde(default)]
+    pub comment_on_skip: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -1823,7 +1825,7 @@ impl ModuleSettings for SpecIssuesModuleConfig {
         self.enabled = enabled;
     }
     fn has_retained_settings(&self) -> bool {
-        false
+        self.comment_on_skip
     }
 }
 

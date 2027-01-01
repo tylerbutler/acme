@@ -265,6 +265,7 @@ pub enum TemplateInputs {
     },
     SpecIssues {
         repository: String,
+        comment_on_skip: bool,
     },
     Release {
         repository: String,
@@ -980,6 +981,10 @@ fn template_inputs(config: &FactoryConfig, path: &str) -> TemplateInputs {
     match path {
         ".github/workflows/acme-spec-issues.yml" => TemplateInputs::SpecIssues {
             repository: config.repository.clone(),
+            comment_on_skip: modules
+                .spec_issues
+                .as_ref()
+                .is_some_and(|settings| settings.comment_on_skip),
         },
         ".github/workflows/acme-release.yml"
         | ".github/workflows/acme-release-status.yml"

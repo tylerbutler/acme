@@ -7,3 +7,13 @@ gate = "enabled-spec-issues"
 input = "Spec PR"
 output = "Implementation issue links"
 trigger = "PR changes a spec, or a spec change merges"
+
+[[labels]]
+name = "task"
+color = "C5DEF5"
+description = "One work item; not build approval"
+
+[[labels]]
+name = "needs-spec"
+color = "D4C5F9"
+description = "Needs an explicit spec and acceptance scenarios"

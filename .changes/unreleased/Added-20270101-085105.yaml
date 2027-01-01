@@ -1,0 +1,3 @@
+kind: Added
+body: Spec issues now uses a separate issues-write job to open and link fixed spec-authoring issues for eligible needs-spec issues, including the existing backlog on its first run. Optional comment_on_skip adds fixed skip comments; adoption requires the task and needs-spec labels.
+time: 2027-01-01T08:51:05.048603407Z
