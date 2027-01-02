@@ -1,6 +1,8 @@
 ---
 name: Build cloud
+run-name: "${{ github.event_name == 'issues' && format('[acme-source:issue:{0}] {1}', github.event.issue.number, 'Build cloud') || 'Build cloud' }}"
 on:
+  report-blocked-version: false
   issues:
     types: [labeled]
   roles: [admin]
@@ -55,6 +57,9 @@ tools:
   github:
     toolsets: [issues, labels]
 safe-outputs:
+  report-incomplete:
+    create-issue: false
+  report-issues: false
   threat-detection:
     engine:
       id: copilot

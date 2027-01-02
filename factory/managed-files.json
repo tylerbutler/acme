@@ -78,6 +78,11 @@
       "sha256": "b740f9483d54f0491af4143ba3236be828bdc30656396bf61f35506a881938a6"
     },
     {
+      "module": "next_build",
+      "path": ".github/acme/next-build.py",
+      "sha256": "67a60a28cce202d7b41c514e6f690a19f8d0e465547924389a10410cd440a62f"
+    },
+    {
       "module": "github-release-execution",
       "path": ".github/acme/release.py",
       "sha256": "39eeacfb7ef211d16a2010cfa6ca058c2d967ac0ad0817ff6a945d6fbdb8bc25"
@@ -98,9 +103,24 @@
       "sha256": "0a90987009431303dac4fde00aa8e3e4b8aced7d5f4599adc64a5873403df3db"
     },
     {
+      "module": "review",
+      "path": ".github/rulesets/acme-review.json",
+      "sha256": "a2ad909ff918d53416b2b6b69680e94d99fd09997a6ebfb0b1111f916082ec58"
+    },
+    {
       "module": "ruleset",
       "path": ".github/rulesets/main.json",
       "sha256": "9632ead9609e04753b81ab41063833e9c0b8827f50f1045530436b4935cbacc8"
+    },
+    {
+      "module": "agent_failure",
+      "path": ".github/workflows/acme-agent-failure.yml",
+      "sha256": "cbd13fa52d6dd8c8981478d34380d4c02d27e765ac63b8c3cfd81f523fea26ef"
+    },
+    {
+      "module": "next_build",
+      "path": ".github/workflows/acme-next-build.yml",
+      "sha256": "4a99b564a98b77d7e2b5e6ea34f49cb845106f517e7f0d298ed7638eb25ec787"
     },
     {
       "module": "github-release-execution",
@@ -130,12 +150,12 @@
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.lock.yml",
-      "sha256": "34cdceab00af4796e1b45c764266ea558759db933cc8679da6ce5e285f618488"
+      "sha256": "e5828b11fc064f51340ba544fb4dfd21b273af54c5e232d15cc7663fff1c1e8e"
     },
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.md",
-      "sha256": "d673be0123f7af408fd6f2a3c23af5639b136ac238f7479e74fd8a3450049c36"
+      "sha256": "b169b8b50596f50f29e14c602726cb06702952bfc81d8235eee2df6de18c6b33"
     },
     {
       "module": "release_intent",
@@ -150,22 +170,22 @@
     {
       "module": "intake",
       "path": ".github/workflows/intake.lock.yml",
-      "sha256": "ddd403fea172b3bcebb7cf9f46dbe471783e7688f66750908549f57f9f8c053f"
+      "sha256": "718bc70d4239c34cd370bbd25171d5fc040a43c15805003d4ac3ed5a1f6fa49f"
     },
     {
       "module": "intake",
       "path": ".github/workflows/intake.md",
-      "sha256": "da5796fc670a6b310ccf5ca60edf9c2c1983dbf29017441a6332761c97152dc7"
+      "sha256": "719ea24c0e84b254d7be44589a75e59c56d4a99879c0c49edb3f09df3e6e8383"
     },
     {
       "module": "issue-management",
       "path": ".github/workflows/issue-management.lock.yml",
-      "sha256": "7e8bb0c2aef1c878d534862b1b3dedcbb18629d1e5d67527abf46a7cfdecad2b"
+      "sha256": "8ed2d416c98e322babe79b3ccb9f1a32eef6bb2eca4c203f3ceec89d4312eec9"
     },
     {
       "module": "issue-management",
       "path": ".github/workflows/issue-management.md",
-      "sha256": "daf2bb0645fc0f1778c1313d6bf4b3e2ac83b91756a787fc416f7b528e55e10d"
+      "sha256": "6dbcb7553906fe6695b9eaa553a26e1bf6dab8eb5c73abe07949b69e8f45e56a"
     },
     {
       "module": "release_intent",
