@@ -1,6 +1,6 @@
 [package]
 name = "acme"
-version = "0.17.0"
+version = "0.18.0-dev.53.g924eb29"
 edition = "2024"
 rust-version = "1.88"
 authors = ["tylerbutler"]
