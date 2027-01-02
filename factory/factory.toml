@@ -1,7 +1,7 @@
 # Approved acme settings in the shared factory document.
 [acme]
 schema_version = 2
-version = "0.18.0-dev.53.g924eb29"
+version = "0.19.0-dev.1.gd35685d"
 repository = "tylerbutler/acme"
 
 [acme.modules.toolchain]

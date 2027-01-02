@@ -460,7 +460,7 @@ def authoring(text):
 def spec_payload(api, source):
     title = "".join(char for char in source["title"] if not unicodedata.category(char).startswith("C"))
     title = re.sub(r"^\s*\[[^]]*\]\s*", "", title)
-    return {"title": ("[spec] " + title)[:200], "labels": ["needs-spec", "task"],
+    return {"title": ("[spec] " + title)[:200], "labels": ["task", "documentation"],
             "body": SPEC_BODY.format(url=api.url(source["number"]), number=source["number"])}
 
 
@@ -636,8 +636,8 @@ def open_spec_issues(api, branch, comment_on_skip, report):
                 else:
                     if labels is None:
                         labels = {row["name"] for row in api.rows("labels")}
-                    if not {"needs-spec", "task"} <= labels:
-                        raise SpecError("Create the needs-spec and task repository labels before running this job")
+                    if not {"task", "documentation"} <= labels:
+                        raise SpecError("Create the task and documentation repository labels before running this job")
                     source = api.request("GET", f"repos/{api.repository}/issues/{number}")
                     if (source["state"] != "open" or "pull_request" in source
                             or not any(label["name"] == "needs-spec" for label in source["labels"])

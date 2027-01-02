@@ -1,6 +1,6 @@
 {
   "format_version": 2,
-  "acme_version": "0.18.0-dev.53.g924eb29",
+  "acme_version": "0.19.0-dev.1.gd35685d",
   "entries": [
     {
       "module": "issue-forms",
@@ -20,7 +20,7 @@
     {
       "module": "issue-forms",
       "path": ".github/ISSUE_TEMPLATE/spec-request.yml",
-      "sha256": "b4a7b54b10243e1022016e7d2892a640d035c8032cab68eed7e6fc377b5ea107"
+      "sha256": "72a992239237bb6b9a6305e031ea2fa6228c8e2ed0bfe47742ae19426f788518"
     },
     {
       "module": "issue-forms",
@@ -90,7 +90,7 @@
     {
       "module": "spec-issues",
       "path": ".github/acme/spec-issues.py",
-      "sha256": "bcb7b8676ad77187b9e9cf6981cb98103e75f62e2a1b4bf7e21e20652e2a049a"
+      "sha256": "0eeb9563432b4319c13de9b6fa99f790982de7d0df2535d040a70d547abe70bf"
     },
     {
       "module": "ci",
@@ -100,7 +100,7 @@
     {
       "module": "factory",
       "path": ".github/labels.yml",
-      "sha256": "0a90987009431303dac4fde00aa8e3e4b8aced7d5f4599adc64a5873403df3db"
+      "sha256": "bd8cc8786d5777d92fa599c8cc4ebaa11ced3d47c25489f4a891d247a5fc38ff"
     },
     {
       "module": "review",
@@ -150,12 +150,12 @@
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.lock.yml",
-      "sha256": "e5828b11fc064f51340ba544fb4dfd21b273af54c5e232d15cc7663fff1c1e8e"
+      "sha256": "a926da1cbd56f0358a1bf0eb7555034ef13506bfbf5e13ee450a4b455c2e4d8e"
     },
     {
       "module": "build_cloud",
       "path": ".github/workflows/build-cloud.md",
-      "sha256": "b169b8b50596f50f29e14c602726cb06702952bfc81d8235eee2df6de18c6b33"
+      "sha256": "0fccc1d4c93afa9b0f0355ca6951ba044c6908f94221ffd5edcf82d857c072c4"
     },
     {
       "module": "release_intent",
@@ -195,7 +195,7 @@
     {
       "module": "build_cloud",
       "path": "scripts/check-build-approval.py",
-      "sha256": "d33063a38b5d8f04ab452df2a51e61b8c6b58156f6995920589b909078a60537"
+      "sha256": "ae3b7bbf9cc7bda97d444ccaa194267a7f08684577585c1465311c09529b287e"
     }
   ],
   "settings": [
@@ -299,7 +299,7 @@
         "tools",
         "github:tylerbutler/acme"
       ],
-      "last_value": "0.18.0-dev.53.g924eb29"
+      "last_value": "0.19.0-dev.1.gd35685d"
     },
     {
       "owner": "toolchain",

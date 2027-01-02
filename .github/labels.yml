@@ -10,6 +10,11 @@
     "name": "bug"
   },
   {
+    "color": "0075CA",
+    "description": "Documentation changes",
+    "name": "documentation"
+  },
+  {
     "color": "A2EEEF",
     "description": "A proposed change that needs a spec",
     "name": "idea"
