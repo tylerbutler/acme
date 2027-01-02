@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.19.0] - 2027-01-02
+
+### Changed
+
+- Build-cloud rejects every task with `needs-spec`, including spec-authoring tasks. New spec-authoring issues use `task` and `documentation` labels without `needs-spec`; their source issues keep the design gate and prerequisite link. ([#552](https://github.com/tylerbutler/acme/pull/552))
+
 ## [0.18.0] - 2027-01-02
 
 ### Breaking
