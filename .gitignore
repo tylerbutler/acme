@@ -29,6 +29,7 @@ Thumbs.db
 
 # Python tools
 __pycache__/
+/tests/.release-execution-*
 
 # APM dependencies
 apm_modules/

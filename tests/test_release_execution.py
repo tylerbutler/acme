@@ -1390,9 +1390,14 @@ class ZigbuildTests(HandoffFixture):
 
     def test_build_matrix_moves_macos_targets_to_zigbuild(self):
         plan = zigbuild_plan()
+        native = plan["ci"]["github"]["artifacts_matrix"]["include"][1]
+        native["install_dist"] = {"shell": "sh", "run": "curl https://example.com/dist.sh | sh"}
+        windows = {"runner": "windows-2022", "targets": ["x86_64-pc-windows-msvc"],
+                   "install_dist": {"shell": "pwsh", "run": "irm https://example.com/dist.ps1 | iex"}}
+        plan["ci"]["github"]["artifacts_matrix"]["include"].append(windows)
         split = release.build_matrix(plan)
         self.assertEqual(split["macos"], ["aarch64-apple-darwin", "x86_64-apple-darwin"])
-        self.assertEqual([e["runner"] for e in split["native"]["include"]], ["ubuntu-22.04"])
+        self.assertEqual(split["native"]["include"], [native, windows])
         self.assertEqual(split["tag"], "v1.1.0")
         for tag in (None, "", "v1 $(id)"):
             with self.subTest(tag=tag), self.assertRaisesRegex(release.ReleaseError, "announcement tag"):
@@ -1469,6 +1474,28 @@ class ZigbuildTests(HandoffFixture):
             for target, version in release.MACOS_MINIMUM.items():
                 self.assertIn(f"matrix.target == '{target}' && '{version[0]}.{version[1]}'", text)
             self.assertIn("MACOSX_DEPLOYMENT_TARGET: ", text)
+
+    def test_build_workflow_selects_one_installer_for_each_plan_shell(self):
+        assets = Path(release.__file__).parent
+        for name in ("acme-release-build.yml", "acme-release-build.yml.tmpl"):
+            text = (assets / name).read_text()
+            default = re.search(r"defaults:\n  run:\n    shell: (\w+)\n", text).group(1)
+            self.assertEqual(default, "bash")
+            steps = re.findall(r"      - name: Install dist[^\n]*\n((?:        [^\n]*\n)+)", text)
+            self.assertEqual(len(steps), 2)
+            for planned, expected in (("pwsh", "pwsh"), ("sh", "bash"), ("bash", "bash")):
+                with self.subTest(name=name, planned=planned):
+                    selected = []
+                    for step in steps:
+                        condition = re.search(r"if: matrix\.install_dist\.shell (==|!=) '([^']+)'", step)
+                        self.assertIsNotNone(condition)
+                        operator, value = condition.groups()
+                        matches = planned == value if operator == "==" else planned != value
+                        shell = re.search(r"shell: (\w+)\n", step)
+                        self.assertIn("run: ${{ matrix.install_dist.run }}\n", step)
+                        if matches:
+                            selected.append(shell.group(1) if shell else default)
+                    self.assertEqual(selected, [expected])
 
     def test_workflows_install_prebuilt_release_tools(self):
         assets = Path(release.__file__).parent

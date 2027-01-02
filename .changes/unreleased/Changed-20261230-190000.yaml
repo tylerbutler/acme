@@ -1,3 +1,7 @@
 kind: Changed
-body: With `macos_builder = "zigbuild"`, pull requests now build every release target, not only macOS. Releases and pull requests use the same build steps, and both keep workflow artifacts for three days.
+body: >-
+  With `macos_builder = "zigbuild"`, pull requests now build every release target,
+  not only macOS. Native targets install `cargo-dist` with PowerShell when its
+  build plan selects `pwsh`, and with Bash on POSIX. Releases and pull requests use
+  the same build steps, and both keep workflow artifacts for three days.
 time: 2026-12-30T19:00:00-08:00
