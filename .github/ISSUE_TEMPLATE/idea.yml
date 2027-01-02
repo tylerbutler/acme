@@ -3,6 +3,13 @@ description: Propose one change before writing a spec. Use Tracking issue to coo
 title: "[idea] "
 labels: [idea, needs-spec, task]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Use `[idea] Area: specific outcome` for the title, for example `[idea] Intake: clarify implementation choices before assignment`.
+        Keep the area short and consistent. State the specific result, not a general task.
+        Do not add `[task]`, `[tracking]` or `[build]` prefixes. Keep status and readiness out of titles.
+        Put spec and phase references in the body unless needed to distinguish the work.
   - type: textarea
     id: goal
     attributes:

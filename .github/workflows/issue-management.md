@@ -232,8 +232,9 @@ an issue. Do not propose new issues.
 
 Compare each issue's goal, checks, exclusions and discussion with the task/tracking and
 bug/idea meanings. Do not infer roles from titles or links alone. Preserve explicit
-current human decisions. Conflicting or insufficient evidence requires a human-review
-finding, not a correction.
+current human decisions. Conflicting or insufficient evidence for a judgment requires
+a human-review finding. Do not propose a correction that relies on that judgment.
+Conflicting human decisions block all corrections for the issue.
 
 Report an issue whose stated status, prerequisite or reference no longer agrees with the
 evidence. A stale proposed heading is not merge metadata. Closed authoring tasks,
@@ -259,7 +260,12 @@ Every entry of `issues` has exactly `number`, `role`, `category`, `specification
 - `category`: `bug`, `idea`, `none` or `unverified`
 - `specification`: `covered`, `missing`, `not-required` or `unverified`
 - `human_decision`: `preserved`, `none` or `conflicting`
-- `counterevidence`: a string array
+- `counterevidence`: an array of objects, each with exactly `statement` (a nonempty
+  string) and `contradicts`. Use `role` for evidence against the role judgment,
+  `category` for evidence against the category judgment, and `specification` for
+  evidence against the specification judgment. Use `none` only when the evidence
+  contradicts none of these judgments. If unsure, name the affected judgment instead
+  of `none`.
 
 Every `evidence` entry has exactly `url`, `revision`, `quote`, `kind` (`fact`, `inference`
 or `unknown`) and `explanation`. For an issue or a comment, quote its body and use the url
@@ -267,9 +273,10 @@ and revision from its metadata. For a spec, PR or instruction file, quote its fi
 its url and revision from the index or `assess.md`. A PR url is
 `https://github.com/`, the repository, `/pull/` and the number.
 
-Copy each quote exactly from one place in the file, with its Markdown, punctuation and
-line breaks. Prefer a short quote. A quote that differs by one character rejects the
-complete result for its issue.
+Copy each quote from one place in the file. When you compare a quote with its source,
+treat each run of whitespace as one space. Make no other allowance. Prefer a short quote
+from one line where possible. Keep backticks, capitals and punctuation. Do not join or
+reword sentences.
 
 State counterevidence and unknowns honestly. Explain why plausible alternatives do not
 apply before you propose a correction. Bind each correction to a captured fact about its
