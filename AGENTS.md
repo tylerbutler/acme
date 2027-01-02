@@ -429,10 +429,10 @@ owner or bypass workflow checks to dispatch. Report an unavailable assignment
 route instead.
 Projects may opt into `next_build` to start qualifying merged-spec issues after
 a merge and related queue events. The module rechecks the existing eligibility
-rules; it adds no approval route and does not authorize code merge. It is not
-enabled in this repository. A `starting` or `uncertain` assignment is never
-retried automatically, and the configured active-build limit is its only
-spending control.
+rules; it adds no approval route and does not authorize code merge. This
+repository configures it with a limit of three active builds. A `starting` or
+`uncertain` assignment is never retried automatically, and the configured
+active-build limit is its only spending control.
 Specs 0010/0011 are retired. The merged-spec route
 does not use that machinery. Intake keeps its
 existing triage-only authority and cannot assign work.
@@ -652,7 +652,9 @@ Do not claim those checks exist yet.
 ## Agent safety
 
 Copilot is the configured engine for every stage.
-Review is deferred; its model must differ from the builder's model.
+GitHub Copilot code review is configured for advisory review, not approval or
+merge. Its model is not selectable. The separate gh-aw review stage stays
+deferred; its model must differ from the builder's model.
 The owner approved continuous operation of Intake and Build-cloud.
 Both workflows are enabled. Safe outputs are live;
 the agent jobs stay read-only.

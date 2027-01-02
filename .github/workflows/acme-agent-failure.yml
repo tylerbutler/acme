@@ -1,0 +1,295 @@
+name: Acme agent failure
+run-name: '[acme-agent-failure:${{ github.event.repository.id }}:${{ github.event.workflow_run.id }}:${{ github.event.workflow_run.run_attempt }}]'
+
+on:
+  workflow_run:
+    workflows: ["Build cloud","Intake","Issue management"]
+    types: [completed]
+
+permissions:
+  actions: read
+  issues: write
+
+concurrency:
+  group: acme-agent-failure-${{ github.event.repository.id }}-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report the captured attempt
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # ratchet:actions/github-script@v8
+        with:
+          debug: false
+          retries: 0
+          script: |
+            const configuredRepository = "tylerbutler/acme";
+            let repository = '';
+            const inventory = [{"display_name":"Build cloud","lock_path":".github/workflows/build-cloud.lock.yml","source_events":["issues"],"source_path":".github/workflows/build-cloud.md"},{"display_name":"Intake","lock_path":".github/workflows/intake.lock.yml","source_events":["issues"],"source_path":".github/workflows/intake.md"},{"display_name":"Issue management","lock_path":".github/workflows/issue-management.lock.yml","source_events":[],"source_path":".github/workflows/issue-management.md"}];
+            const reporterName = 'Acme agent failure';
+            const reporterPath = '.github/workflows/acme-agent-failure.yml';
+            const failures = new Set(['failure', 'timed_out', 'startup_failure']);
+            const positive = value => Number.isSafeInteger(value) && value > 0;
+            const equalCoordinates = (value, expected) => typeof value === 'string' &&
+              typeof expected === 'string' && value.toLowerCase() === expected.toLowerCase();
+            const sameRepository = value => value && positive(value.id) &&
+              value.id === context.payload.repository.id &&
+              equalCoordinates(value.full_name, configuredRepository);
+            const sameRunPath = (value, expected) => {
+              if (typeof value !== 'string') return false;
+              const separator = value.indexOf('@');
+              if (separator === -1) return value === expected;
+              return value.slice(0, separator) === expected && separator + 1 < value.length &&
+                !/[\u0000-\u001f\u007f]/.test(value.slice(separator + 1));
+            };
+            const timestamp = value => typeof value === 'string' &&
+              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) &&
+              Number.isFinite(Date.parse(value));
+            const markdown = value => value.replace(/[\\`*_{}\[\]()<>!|~]/g, '\\$&')
+              .replace(/&/g, '&amp;').replace(/[\r\n]/g, ' ');
+            let attemptLink = '';
+            let phase = 'invalid_event';
+            async function finish(outcome, reason, failed = false) {
+              if (failed) core.setFailed(`Acme agent failure: ${reason}`);
+              try {
+                core.summary.addRaw(`Outcome: ${outcome}\n\nReason: ${reason}\n`);
+                if (attemptLink) core.summary.addRaw(`\nRun attempt: ${attemptLink}\n`);
+                await core.summary.write();
+              } catch {
+                core.setFailed('Acme agent failure: summary_write_failed');
+              }
+            }
+            function requireValue(condition) {
+              if (!condition) throw new Error('invalid_metadata');
+            }
+            try {
+              requireValue(typeof configuredRepository === 'string' &&
+                /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(configuredRepository));
+              requireValue(context.eventName === 'workflow_run' &&
+                context.payload.action === 'completed' &&
+                sameRepository(context.payload.repository) &&
+                equalCoordinates(`${context.repo.owner}/${context.repo.repo}`, configuredRepository));
+              repository = context.payload.repository.full_name;
+              requireValue(/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repository));
+              const captured = context.payload.workflow_run;
+              requireValue(captured && positive(captured.id) &&
+                positive(captured.run_attempt) && positive(captured.workflow_id) &&
+                sameRepository(captured.repository) && captured.status === 'completed');
+              attemptLink = `https://github.com/${repository}/actions/runs/${captured.id}/attempts/${captured.run_attempt}`;
+              if (!failures.has(captured.conclusion)) {
+                return await finish('ignored', 'excluded_conclusion');
+              }
+              requireValue(Array.isArray(inventory) && inventory.length > 0);
+              const names = new Set();
+              const paths = new Set();
+              for (const entry of inventory) {
+                requireValue(entry && typeof entry.display_name === 'string' &&
+                  entry.display_name.length > 0 && !/[\r\n]/.test(entry.display_name) &&
+                  typeof entry.source_path === 'string' &&
+                  /^\.github\/workflows\/[A-Za-z0-9_-]+\.md$/.test(entry.source_path) &&
+                  typeof entry.lock_path === 'string' &&
+                  /^\.github\/workflows\/[A-Za-z0-9_-]+\.lock\.yml$/.test(entry.lock_path) &&
+                  Array.isArray(entry.source_events) &&
+                  entry.source_events.every(event => ['issues', 'issue_comment',
+                    'pull_request', 'pull_request_target'].includes(event)) &&
+                  new Set(entry.source_events).size === entry.source_events.length &&
+                  entry.display_name !== reporterName && !names.has(entry.display_name) &&
+                  !paths.has(entry.source_path) && !paths.has(entry.lock_path));
+                names.add(entry.display_name);
+                paths.add(entry.source_path);
+                paths.add(entry.lock_path);
+              }
+              const definition = inventory.find(entry => entry.display_name === captured.name);
+              requireValue(definition);
+              const [owner, repo] = repository.split('/');
+              const coordinates = {owner, repo};
+              const sameAssociation = candidate => candidate && positive(candidate.number) &&
+                equalCoordinates(candidate.url,
+                  `https://api.github.com/repos/${repository}/pulls/${candidate.number}`) &&
+                candidate.base && candidate.base.repo &&
+                candidate.base.repo.id === context.payload.repository.id &&
+                equalCoordinates(candidate.base.repo.name, repo) &&
+                equalCoordinates(candidate.base.repo.url, `https://api.github.com/repos/${repository}`);
+              phase = 'attempt_verification_failed';
+              const {data: source} = await github.rest.actions.getWorkflowRunAttempt({
+                ...coordinates, run_id: captured.id, attempt_number: captured.run_attempt
+              });
+              requireValue(source && source.id === captured.id &&
+                source.run_attempt === captured.run_attempt &&
+                source.workflow_id === captured.workflow_id &&
+                sameRepository(source.repository) && source.status === 'completed' &&
+                source.conclusion === captured.conclusion && source.event === captured.event &&
+                source.name === definition.display_name &&
+                source.display_title === captured.display_title &&
+                timestamp(source.created_at) && source.created_at === captured.created_at);
+              phase = 'workflow_verification_failed';
+              const {data: workflow} = await github.rest.actions.getWorkflow({
+                ...coordinates, workflow_id: captured.workflow_id
+              });
+              requireValue(workflow && workflow.id === captured.workflow_id &&
+                workflow.path === definition.lock_path && workflow.name === definition.display_name);
+              requireValue(sameRunPath(captured.path, definition.lock_path) &&
+                sameRunPath(source.path, definition.lock_path));
+              if (!definition.source_events.includes(source.event)) {
+                return await finish('unknown', 'unsupported_source_event');
+              }
+              if (source.pull_requests !== undefined && source.pull_requests !== null &&
+                  !Array.isArray(source.pull_requests)) {
+                return await finish('unknown', 'invalid_pr_association');
+              }
+              let target;
+              const title = source.display_title;
+              if (typeof title === 'string' && title.startsWith('[acme-source:')) {
+                const match = /^\[acme-source:(issue|pr):([1-9][0-9]*)\] (.*)$/.exec(title);
+                if (!match || match[0] !== title || !positive(Number(match[2]))) {
+                  return await finish('unknown', 'malformed_source_prefix');
+                }
+                target = {kind: match[1], number: Number(match[2])};
+                if ((source.event === 'issues' && target.kind !== 'issue') ||
+                    (['pull_request', 'pull_request_target'].includes(source.event) &&
+                      target.kind !== 'pr')) {
+                  return await finish('unknown', 'source_kind_mismatch');
+                }
+              } else if (typeof title !== 'string' || title.includes('[acme-source')) {
+                return await finish('unknown', 'malformed_source_prefix');
+              } else if (['pull_request', 'pull_request_target'].includes(source.event)) {
+                const associated = source.pull_requests;
+                if (!Array.isArray(associated) || associated.length !== 1) {
+                  return await finish('unknown', 'ambiguous_pr_association');
+                }
+                const candidate = associated[0];
+                if (!sameAssociation(candidate)) {
+                  return await finish('unknown', 'invalid_pr_association');
+                }
+                target = {kind: 'pr', number: candidate.number};
+              } else {
+                return await finish('unknown', 'missing_source_prefix');
+              }
+              if (Array.isArray(source.pull_requests) && source.pull_requests.length > 0) {
+                if (source.pull_requests.length !== 1 || target.kind !== 'pr' ||
+                    source.pull_requests[0].number !== target.number ||
+                    !sameAssociation(source.pull_requests[0])) {
+                  return await finish('unknown', 'conflicting_pr_association');
+                }
+              }
+              phase = 'target_verification_failed';
+              const {data: item} = await github.rest.issues.get({
+                ...coordinates, issue_number: target.number
+              });
+              requireValue(item && item.number === target.number &&
+                equalCoordinates(item.url,
+                  `https://api.github.com/repos/${repository}/issues/${target.number}`));
+              if (Boolean(item.pull_request) !== (target.kind === 'pr')) {
+                return await finish('unknown', 'source_kind_mismatch');
+              }
+              phase = 'reservation_verification_failed';
+              const reporterId = context.runId;
+              const reporterAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+              requireValue(positive(reporterId) && positive(reporterAttempt));
+              if (reporterAttempt !== 1) {
+                return await finish('not_published', 'reporter_rerun_no_takeover');
+              }
+              const key = `[acme-agent-failure:${context.payload.repository.id}:${source.id}:${source.run_attempt}]`;
+              const {data: own} = await github.rest.actions.getWorkflowRun({
+                ...coordinates, run_id: reporterId
+              });
+              requireValue(own && own.id === reporterId && own.run_attempt === 1 &&
+                positive(own.workflow_id) && own.name === reporterName &&
+                sameRunPath(own.path, reporterPath) && own.display_title === key &&
+                own.event === 'workflow_run' && sameRepository(own.repository) &&
+                timestamp(own.created_at) && Date.parse(source.created_at) <= Date.parse(own.created_at));
+              const {data: reporterWorkflow} = await github.rest.actions.getWorkflow({
+                ...coordinates, workflow_id: own.workflow_id
+              });
+              requireValue(reporterWorkflow && reporterWorkflow.id === own.workflow_id &&
+                reporterWorkflow.name === reporterName && reporterWorkflow.path === reporterPath);
+              const wholeSecond = value => new Date(value).toISOString().replace(/\.\d{3}Z$/, 'Z');
+              const created = `${wholeSecond(source.created_at)}..${wholeSecond(own.created_at)}`;
+              let total;
+              const reservations = [];
+              const seen = new Set();
+              for (let page = 1; ; page++) {
+                const response = await github.rest.actions.listWorkflowRuns({
+                  ...coordinates, workflow_id: own.workflow_id, event: 'workflow_run',
+                  created, per_page: 100, page
+                });
+                const data = response.data;
+                requireValue(data && Number.isSafeInteger(data.total_count) && data.total_count >= 0 &&
+                  data.total_count < 1000 && Array.isArray(data.workflow_runs));
+                if (total === undefined) total = data.total_count;
+                requireValue(data.total_count === total);
+                const expected = Math.min(100, total - ((page - 1) * 100));
+                requireValue(expected >= 0 && data.workflow_runs.length === expected);
+                const more = page * 100 < total;
+                const links = response.headers && response.headers.link;
+                const nextLinks = typeof links === 'string' ?
+                  [...links.matchAll(/<([^>]+)>;\s*rel="next"/g)] : [];
+                requireValue(nextLinks.length === (more ? 1 : 0));
+                if (more) {
+                  const next = new URL(nextLinks[0][1]);
+                  requireValue(next.origin === 'https://api.github.com' &&
+                    equalCoordinates(next.pathname,
+                      `/repos/${repository}/actions/workflows/${own.workflow_id}/runs`) &&
+                    next.searchParams.get('page') === String(page + 1) &&
+                    next.searchParams.get('per_page') === '100' &&
+                    next.searchParams.get('event') === 'workflow_run' &&
+                    next.searchParams.get('created') === created);
+                }
+                for (const run of data.workflow_runs) {
+                  requireValue(run && positive(run.id) && !seen.has(run.id) &&
+                    run.workflow_id === own.workflow_id && run.name === reporterName &&
+                    sameRunPath(run.path, reporterPath) && run.event === 'workflow_run' &&
+                    sameRepository(run.repository) && timestamp(run.created_at) &&
+                    Date.parse(run.created_at) >= Date.parse(source.created_at) &&
+                    Date.parse(run.created_at) <= Date.parse(own.created_at));
+                  seen.add(run.id);
+                  if (run.display_title === key) reservations.push(run.id);
+                }
+                if (!more) break;
+              }
+              requireValue(seen.size === total && reservations.includes(reporterId));
+              if (Math.min(...reservations) !== reporterId) {
+                return await finish('not_published', 'earlier_reporter_reserved');
+              }
+              phase = 'marker_lookup_failed';
+              const marker = `<!-- acme-agent-failure:${context.payload.repository.id}:${source.id}:${source.run_attempt} -->`;
+              for (let page = 1; ; page++) {
+                const response = await github.rest.issues.listComments({
+                  ...coordinates, issue_number: target.number, per_page: 100, page
+                });
+                requireValue(Array.isArray(response.data) && response.data.length <= 100);
+                for (const comment of response.data) {
+                  requireValue(comment && typeof comment.body === 'string' && comment.user &&
+                    typeof comment.user.login === 'string');
+                  if (comment.user.login === 'github-actions[bot]' && comment.user.type === 'Bot' &&
+                      comment.body.includes(marker)) {
+                    return await finish('not_published', 'bot_marker_exists');
+                  }
+                }
+                const links = response.headers && response.headers.link;
+                const nextLinks = typeof links === 'string' ?
+                  [...links.matchAll(/<([^>]+)>;\s*rel="next"/g)] : [];
+                requireValue(nextLinks.length <= 1);
+                if (nextLinks.length === 0) {
+                  break;
+                }
+                const next = new URL(nextLinks[0][1]);
+                requireValue(response.data.length === 100 && next.origin === 'https://api.github.com' &&
+                  equalCoordinates(next.pathname,
+                    `/repos/${repository}/issues/${target.number}/comments`) &&
+                  next.searchParams.get('page') === String(page + 1) &&
+                  next.searchParams.get('per_page') === '100');
+              }
+              const wording = {failure: 'failed', timed_out: 'timed out', startup_failure: 'failed to start'};
+              const body = `Acme agent workflow **${markdown(definition.display_name)}** ${wording[source.conclusion]} (attempt ${source.run_attempt}).\n\nRun attempt: ${attemptLink}\n\n${marker}`;
+              phase = 'publication_uncertain';
+              const response = await github.rest.issues.createComment({
+                ...coordinates, issue_number: target.number, body,
+                request: {retries: 0}
+              });
+              requireValue(response && response.status === 201 && response.data && positive(response.data.id));
+              return await finish('published', 'comment_created');
+            } catch {
+              return await finish('failed', phase, true);
+            }

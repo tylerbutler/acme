@@ -1,6 +1,8 @@
 ---
 name: Intake
+run-name: "${{ github.event_name == 'issues' && format('[acme-source:issue:{0}] {1}', github.event.issue.number, 'Intake') || 'Intake' }}"
 on:
+  report-blocked-version: false
   issues:
     types: [opened]
   roles: [admin]
@@ -32,6 +34,9 @@ tools:
       - get_file_contents
       - pull_request_read
 safe-outputs:
+  report-incomplete:
+    create-issue: false
+  report-issues: false
   threat-detection:
     engine:
       id: copilot

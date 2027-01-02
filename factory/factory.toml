@@ -37,6 +37,13 @@ inference_token_secret = "GH_PAT"
 # The owner approved 5000 AI credits for each main agent run.
 max_ai_credits_per_run = 5000
 
+[acme.modules.next_build]
+enabled = true
+max_active_builds = 3
+
+[acme.modules.agent_failure]
+enabled = true
+
 [acme.modules.issue_management]
 enabled = true
 # Manual runs only. Add a schedule after the first reviewed runs.
@@ -62,6 +69,20 @@ steps = [
 enabled = true
 required_approvals = 0
 require_extra_approval_for_unattributed_changes = false
+
+[acme.modules.review]
+enabled = true
+
+[acme.modules.review.reviewers.general]
+implementation = "copilot_code_review"
+automatic = true
+review_drafts = false
+review_on_push = false
+effort = "balanced"
+min_severity = "medium"
+custom_instructions_enabled = true
+mcp_enabled = false
+cross_repo_context_enabled = false
 
 [acme.modules.release_intent]
 enabled = true

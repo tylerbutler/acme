@@ -2,6 +2,7 @@
 name: Issue management
 run-name: ${{ (inputs.apply || github.event_name == 'schedule') && 'Issue management (apply)' || 'Issue management (preview)' }}
 on:
+  report-blocked-version: false
   workflow_dispatch:
     inputs:
       apply:
