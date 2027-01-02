@@ -223,10 +223,9 @@ is builder guidance, not a mechanical changed-path policy. All
 other gates and prerequisites still apply. Writing a spec does not authorize
 implementing it before its human merge.
 
-The released helper and current bundled sources still allow marked authoring
-with `needs-spec`. The amendments to specs 0006 and 0022 define the hard block;
-#539 implements it in bundled sources. Until a released-version upgrade installs
-the fix, check the label separately and do not rely on an authoring helper pass
+The bundled helper rejects `needs-spec` for every task type. The released helper
+still allows marked authoring with the label. Until a released-version upgrade
+installs the fix, check the label separately and do not rely on an authoring helper pass
 to establish its absence. Keep installed managed assets unchanged.
 
 Owner-triggered routes authorize implementation builds: the owner applies
@@ -565,10 +564,10 @@ issues, and skips sources already named by a spec on the default branch or in an
 open PR. It scans label events and every six hours, including the existing backlog.
 It uses fixed bodies and assigns nobody. `comment_on_skip` optionally adds fixed
 comments for outside labelers and existing specs; it defaults to false.
-The amended creation contract uses `task` and `documentation` on the authoring
+The bundled creation contract uses `task` and `documentation` on the authoring
 issue, not `needs-spec`. The source keeps `needs-spec` and its native prerequisite
-link until the existing lifecycle settles its design. Current bundled and installed
-creation assets retain the old labels until implementation and upgrade, respectively.
+link until the existing lifecycle settles its design. Installed creation assets
+retain the old labels until a separate released-version upgrade.
 Without this module, open the authoring issue and add its "blocked by" link by hand.
 Installed assets gain this job only through a separate released-version upgrade.
 
@@ -613,7 +612,7 @@ any failure and repair the issue labels or references before proceeding. Under t
 amended contract, a pass confirms that `needs-spec` is absent for every task type.
 It checks linked spec files and optional spec-PR evidence, or verifies explicit
 bounded authoring eligibility. Authoring evidence does not claim a spec merge.
-The current authoring exception means a helper pass alone does not yet confirm
+The installed authoring exception means a helper pass alone does not yet confirm
 the label's absence; apply the separate check above until the fix is installed.
 The bundled helper also fails for a `blocked` label, an assignee, an open
 "blocked by" issue, or an open linked pull request that closes the issue. It

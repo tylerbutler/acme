@@ -273,6 +273,11 @@ def check_approval(repository, issue_number, default_branch, api):
         raise ValueError("Missing issue body")
     label_names = issue_labels(issue, "Build approval")
     check_existing_work(repository, issue_number, label_names, issue, api)
+    if any(name.casefold() == "needs-spec" for name in label_names):
+        raise ValueError(
+            "Issue has label needs-spec. Write and merge a spec and remove "
+            "needs-spec before build approval."
+        )
     if is_spec_authoring(issue["body"]):
         roles = label_names & {"task", "tracking"}
         if roles != {"task"}:
@@ -287,11 +292,6 @@ def check_approval(repository, issue_number, default_branch, api):
             "task_type": "spec-authoring",
             "scope": "spec-authoring",
         }
-    if any(name.casefold() == "needs-spec" for name in label_names):
-        raise ValueError(
-            "Issue has label needs-spec. Write and merge a spec and remove "
-            "needs-spec before build approval."
-        )
     specs, pulls = spec_links(issue["body"], repository, required=False)
     if pulls and not specs:
         raise ValueError(

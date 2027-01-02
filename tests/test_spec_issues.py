@@ -91,7 +91,7 @@ class FakeGitHub:
 class FakeOpeningGitHub(FakeGitHub):
     def __init__(self):
         self.events, self.permissions, self.comments, self.prs, self.contents = {}, {}, {}, {}, {}
-        self.labels = [{"name": "task"}, {"name": "needs-spec"}]
+        self.labels = [{"name": "task"}, {"name": "documentation"}]
         super().__init__()
 
     def issue(self, number, state="open", repository=REPO, **fields):
@@ -662,9 +662,10 @@ class SpecIssuesTest(RepositoryTest):
                 code, output = self.command("open", github)
                 self.assertEqual(code, 0, output)
                 self.assertEqual(self.creates(github), [{
-                    "title": "[spec] Demo", "labels": ["needs-spec", "task"],
+                    "title": "[spec] Demo", "labels": ["task", "documentation"],
                     "body": tool.SPEC_BODY.format(url=f"{URL}/issues/5", number=5)}])
                 self.assertEqual(github.links[(REPO, 5)], [1006])
+                self.assertEqual(github.issues[(REPO, 5)]["labels"], [{"name": "needs-spec"}])
                 self.assertIn("created spec issue", output)
                 self.assertIn("linked to", output)
                 github.requests.clear()
@@ -863,7 +864,7 @@ class SpecIssuesTest(RepositoryTest):
                 self.assertEqual(github.links[(REPO, 5)], [1006])
 
     def test_open_requires_both_labels_before_any_creation(self):
-        for missing in ("task", "needs-spec"):
+        for missing in ("task", "documentation"):
             with self.subTest(missing=missing):
                 github = FakeOpeningGitHub()
                 github.labels = [row for row in github.labels if row["name"] != missing]

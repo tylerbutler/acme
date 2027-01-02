@@ -92,6 +92,9 @@ fn forms_render_without_intake_or_implicit_chooser_policy() {
     render_to_directory_with_compiled_inputs(&config, &root.0, &dest.0, None).unwrap();
     assert!(dest.0.join(".github/ISSUE_TEMPLATE/tracking.yml").is_file());
     assert!(!dest.0.join(".github/ISSUE_TEMPLATE/config.yml").exists());
+    let form = fs::read_to_string(dest.0.join(".github/ISSUE_TEMPLATE/spec-request.yml")).unwrap();
+    assert!(form.contains("labels: [task, documentation]\n"));
+    assert!(form.contains("value: \"Task type: spec-authoring\"\n"));
     let labels: serde_json::Value =
         serde_json::from_slice(&fs::read(dest.0.join(".github/labels.yml")).unwrap()).unwrap();
     assert_eq!(
@@ -101,7 +104,14 @@ fn forms_render_without_intake_or_implicit_chooser_policy() {
             .iter()
             .map(|label| label["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["bug", "idea", "needs-spec", "task", "tracking"]
+        [
+            "bug",
+            "documentation",
+            "idea",
+            "needs-spec",
+            "task",
+            "tracking"
+        ]
     );
 }
 
@@ -223,6 +233,26 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
             toml::from_str::<toml::Value>("enabled = true").unwrap(),
         );
         let combined = build_render_plan(&parse(&doc)).unwrap();
+        let combined_root = TempDir::new("combined-root");
+        let combined_dest = TempDir::new("combined-output");
+        render_to_directory_with_compiled_inputs(
+            &parse(&doc),
+            &combined_root.0,
+            &combined_dest.0,
+            None,
+        )
+        .unwrap();
+        let combined_labels: serde_json::Value =
+            serde_json::from_slice(&fs::read(combined_dest.0.join(".github/labels.yml")).unwrap())
+                .unwrap();
+        let form = fs::read_to_string(
+            combined_dest
+                .0
+                .join(".github/ISSUE_TEMPLATE/spec-request.yml"),
+        )
+        .unwrap();
+        assert!(form.contains("labels: [task, documentation]\n"));
+        assert!(form.contains("value: \"Task type: spec-authoring\"\n"));
         for output in &plan.outputs {
             if output.path != ".github/labels.yml" {
                 assert!(combined.outputs.contains(output));
@@ -248,6 +278,21 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         assert!(!yaml.contains("@@") && !yaml.contains("tylerbutler"));
         let labels: serde_json::Value =
             serde_json::from_slice(&fs::read(root.0.join(".github/labels.yml")).unwrap()).unwrap();
+        let documentation = labels
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|label| label["name"] == "documentation")
+            .unwrap();
+        assert_eq!(
+            combined_labels
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|label| label["name"] == "documentation")
+                .collect::<Vec<_>>(),
+            [documentation]
+        );
         assert_eq!(
             labels
                 .as_array()
@@ -255,7 +300,7 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
                 .iter()
                 .map(|label| label["name"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            ["needs-spec", "task"]
+            ["documentation", "needs-spec", "task"]
         );
         assert!(yaml.contains("--comment-on-skip false"));
 
