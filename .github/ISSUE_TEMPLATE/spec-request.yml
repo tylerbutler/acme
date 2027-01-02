@@ -3,11 +3,18 @@ description: Define one task for a human-approved spec. Use Tracking issue to co
 title: "[spec] "
 labels: [needs-spec, task]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Use `[spec] Area: specific outcome` for the title, for example `[spec] Build approval: define the hard needs-spec gate`.
+        Keep the area short and consistent. State the specific result, not a general task.
+        Do not add `[task]`, `[tracking]` or `[build]` prefixes. Keep status and readiness out of titles.
+        Put spec and phase references in the body unless needed to distinguish the work.
   - type: textarea
     id: task-type
     attributes:
       label: Task type
-      description: Keep this exact standalone line for documentation-only spec authoring. It does not approve implementation.
+      description: Keep this exact standalone line for spec authoring, including listed behavioral tests and ordinary unprivileged PR CI integration. It does not approve product implementation.
       value: "Task type: spec-authoring"
     validations:
       required: true
@@ -22,7 +29,11 @@ body:
     id: acceptance
     attributes:
       label: Acceptance scenarios
-      description: List checks for the finished spec. Put the checks for the implementation in the spec, not here.
+      description: List checks for the finished spec. Map outside-tool claims to behavioral assertions, pin files, test files and dedicated required project CI checks. Show a known counterexample rejecting the original rule before the correction passes. Put product implementation checks in the spec.
+      placeholder: |
+        Listed tests run the real tool at the declared pin for this revision.
+        Missing tools, download failures, wrong versions, failed or skipped tests, and zero executed tests fail evidence.
+        Old results, skipped jobs and green aggregate CI are not evidence.
     validations:
       required: true
   - type: textarea
@@ -33,19 +44,23 @@ body:
       placeholder: |
         Spec: https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md
         Prerequisites:
+        Outside tools:
+        - TOOL: claim "Acceptance 1"; pin `PIN_FILE`; test `TEST_FILE`; check "Spec tool evidence"
+        - SERVICE: claim "Live behavior"; untested, live-only, REASON
+        Use None, REASON if there are no outside-tool claims. Runnable local-tool claims need tests.
     validations:
       required: false
   - type: textarea
     id: non-goals
     attributes:
       label: Non-goals
-      description: State the scope boundary and deferred work. AGENTS.md rules always apply; do not repeat them.
+      description: State the scope boundary and deferred work. Listed tests and ordinary PR CI integration are allowed; other product implementation, activation, ruleset changes and installed managed-file hotfixes are excluded. AGENTS.md rules always apply.
     validations:
       required: true
   - type: textarea
     id: risks
     attributes:
       label: Risks and human gates
-      description: Identify affected risk tiers and decisions that require the owner.
+      description: Identify affected risk tiers and decisions that require the owner. Live-only exceptions remain unverified gaps for owner review. The declaration check does not run tests or judge coverage; projects own their evidence jobs and required-check configuration.
     validations:
       required: true

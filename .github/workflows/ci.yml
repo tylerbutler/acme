@@ -30,7 +30,7 @@ jobs:
           toolchain: "1.88"
           components: rustfmt,clippy,llvm-tools-preview
       - name: Set up project tools
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # ratchet:jdx/mise-action@v5
+        uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # ratchet:jdx/mise-action@v5
       - name: Installed release compatibility
         run: acme prepare-release --check --config 'factory/factory.toml'
       - name: Release snapshot freshness
