@@ -1,3 +1,0 @@
-kind: Changed
-body: Release checks and builds now install prebuilt `cargo-dist`, `cargo-zigbuild` and Zig with mise. With toolchain management enabled and `macos_builder = "zigbuild"`, `acme sync` also manages the `cargo-zigbuild` and `zig` pins.
-time: 2026-12-30T15:30:00-08:00

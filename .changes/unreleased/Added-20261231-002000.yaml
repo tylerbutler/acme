@@ -1,3 +1,0 @@
-kind: Added
-body: With toolchain management enabled, `acme sync` now manages the `gh-aw` and `actionlint` versions required by your agent modules in the root mise config.
-time: 2026-12-31T00:20:00Z

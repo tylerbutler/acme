@@ -1,3 +1,0 @@
-kind: Fixed
-body: Issue-management evidence quotes now allow whitespace differences while still rejecting other text changes.
-time: 2026-12-31T01:48:00Z
