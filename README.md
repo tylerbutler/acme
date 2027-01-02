@@ -140,6 +140,9 @@ Configure modules under `[acme.modules]`. Each module declares its labels;
 Acme combines them into one factory-owned `.github/labels.yml`. Forms are
 independent, and Merge consumes CI's declared checks.
 
+See the [module naming recommendation](docs/module-naming.md) for the proposed
+subject/operation names and LLM suffix. The keys below remain the accepted names.
+
 | Responsibility | Selection | Owned files or boundary |
 | --- | --- | --- |
 | CI | `ci`: `management = "generated"` (Rust) or `"existing"` (Rust, Gleam) | Generated: `.github/workflows/ci.yml`, `.github/actions/setup-rust/action.yml`. Existing: no CI files. |
