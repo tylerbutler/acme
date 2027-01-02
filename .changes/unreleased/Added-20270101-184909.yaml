@@ -1,7 +1,0 @@
-kind: Added
-body: >-
-  `acme sync` now upgrades schema-2 factory configs pinned to Acme 0.14.0 or later.
-  Run `acme sync --check` for a read-only preview; it exits nonzero while an
-  upgrade is pending. Missing required settings need your decision before sync
-  can finish.
-time: 2027-01-01T18:49:09.282648859Z

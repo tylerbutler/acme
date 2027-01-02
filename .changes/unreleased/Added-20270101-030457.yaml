@@ -1,3 +1,0 @@
-kind: Added
-body: The optional `review` module supports a named Copilot code reviewer, a separate ruleset for automatic reviews and read-only `acme doctor` checks. Apply GitHub settings manually. The module adds no workflow or merge gate.
-time: 2027-01-01T03:04:57Z

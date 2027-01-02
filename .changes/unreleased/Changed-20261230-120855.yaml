@@ -1,3 +1,0 @@
-kind: Changed
-body: The Changie changelog check no longer requires an entry for `refactor` commits. Breaking changes, including `refactor!`, still need one.
-time: 2026-12-30T12:08:55.319139336-08:00
