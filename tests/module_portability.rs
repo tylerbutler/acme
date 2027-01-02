@@ -233,26 +233,6 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
             toml::from_str::<toml::Value>("enabled = true").unwrap(),
         );
         let combined = build_render_plan(&parse(&doc)).unwrap();
-        let combined_root = TempDir::new("combined-root");
-        let combined_dest = TempDir::new("combined-output");
-        render_to_directory_with_compiled_inputs(
-            &parse(&doc),
-            &combined_root.0,
-            &combined_dest.0,
-            None,
-        )
-        .unwrap();
-        let combined_labels: serde_json::Value =
-            serde_json::from_slice(&fs::read(combined_dest.0.join(".github/labels.yml")).unwrap())
-                .unwrap();
-        let form = fs::read_to_string(
-            combined_dest
-                .0
-                .join(".github/ISSUE_TEMPLATE/spec-request.yml"),
-        )
-        .unwrap();
-        assert!(form.contains("labels: [task, documentation]\n"));
-        assert!(form.contains("value: \"Task type: spec-authoring\"\n"));
         for output in &plan.outputs {
             if output.path != ".github/labels.yml" {
                 assert!(combined.outputs.contains(output));
@@ -278,21 +258,6 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         assert!(!yaml.contains("@@") && !yaml.contains("tylerbutler"));
         let labels: serde_json::Value =
             serde_json::from_slice(&fs::read(root.0.join(".github/labels.yml")).unwrap()).unwrap();
-        let documentation = labels
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|label| label["name"] == "documentation")
-            .unwrap();
-        assert_eq!(
-            combined_labels
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|label| label["name"] == "documentation")
-                .collect::<Vec<_>>(),
-            [documentation]
-        );
         assert_eq!(
             labels
                 .as_array()
@@ -316,6 +281,46 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         assert!(!workflow.exists() && !helper.exists());
         assert!(!root.0.join(".github/labels.yml").exists());
         assert!(root.0.join(".github/acme/unrelated").exists());
+    }
+}
+
+#[test]
+fn authoring_modules_render_matching_documentation_labels_alone_and_together() {
+    let mut documentation = None;
+    for (forms, specs) in [(true, false), (false, true), (true, true)] {
+        let mut doc = base_document();
+        for module in ["ci", "merge"] {
+            doc["acme"]["modules"][module]["enabled"] = false.into();
+        }
+        for (module, enabled) in [("issue_forms", forms), ("spec_issues", specs)] {
+            insert_key(
+                &mut doc["acme"]["modules"],
+                module,
+                toml::from_str::<toml::Value>(&format!("enabled = {enabled}")).unwrap(),
+            );
+        }
+        let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+        let root = TempDir::new("authoring-root");
+        let dest = TempDir::new("authoring-output");
+        render_to_directory_with_compiled_inputs(&config, &root.0, &dest.0, None).unwrap();
+        let labels: Vec<serde_json::Value> =
+            serde_json::from_slice(&fs::read(dest.0.join(".github/labels.yml")).unwrap()).unwrap();
+        let matches = labels
+            .iter()
+            .filter(|label| label["name"] == "documentation")
+            .collect::<Vec<_>>();
+        assert_eq!(matches.len(), 1);
+        if let Some(expected) = &documentation {
+            assert_eq!(matches[0], expected);
+        } else {
+            documentation = Some(matches[0].clone());
+        }
+        if forms {
+            let form =
+                fs::read_to_string(dest.0.join(".github/ISSUE_TEMPLATE/spec-request.yml")).unwrap();
+            assert!(form.contains("labels: [task, documentation]\n"));
+            assert!(form.contains("value: \"Task type: spec-authoring\"\n"));
+        }
     }
 }
 
