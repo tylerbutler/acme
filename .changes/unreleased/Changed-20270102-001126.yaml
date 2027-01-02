@@ -1,0 +1,3 @@
+kind: Changed
+body: Build-cloud rejects every task with `needs-spec`, including spec-authoring tasks. New spec-authoring issues use `task` and `documentation` labels without `needs-spec`; their source issues keep the design gate and prerequisite link.
+time: 2027-01-02T00:11:26.737981129Z

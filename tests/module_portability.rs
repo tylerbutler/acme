@@ -92,6 +92,9 @@ fn forms_render_without_intake_or_implicit_chooser_policy() {
     render_to_directory_with_compiled_inputs(&config, &root.0, &dest.0, None).unwrap();
     assert!(dest.0.join(".github/ISSUE_TEMPLATE/tracking.yml").is_file());
     assert!(!dest.0.join(".github/ISSUE_TEMPLATE/config.yml").exists());
+    let form = fs::read_to_string(dest.0.join(".github/ISSUE_TEMPLATE/spec-request.yml")).unwrap();
+    assert!(form.contains("labels: [task, documentation]\n"));
+    assert!(form.contains("value: \"Task type: spec-authoring\"\n"));
     let labels: serde_json::Value =
         serde_json::from_slice(&fs::read(dest.0.join(".github/labels.yml")).unwrap()).unwrap();
     assert_eq!(
@@ -101,7 +104,14 @@ fn forms_render_without_intake_or_implicit_chooser_policy() {
             .iter()
             .map(|label| label["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["bug", "idea", "needs-spec", "task", "tracking"]
+        [
+            "bug",
+            "documentation",
+            "idea",
+            "needs-spec",
+            "task",
+            "tracking"
+        ]
     );
 }
 
@@ -255,7 +265,7 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
                 .iter()
                 .map(|label| label["name"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            ["needs-spec", "task"]
+            ["documentation", "needs-spec", "task"]
         );
         assert!(yaml.contains("--comment-on-skip false"));
 
@@ -271,6 +281,46 @@ fn spec_issues_is_opt_in_and_owns_only_its_files() {
         assert!(!workflow.exists() && !helper.exists());
         assert!(!root.0.join(".github/labels.yml").exists());
         assert!(root.0.join(".github/acme/unrelated").exists());
+    }
+}
+
+#[test]
+fn authoring_modules_render_matching_documentation_labels_alone_and_together() {
+    let mut documentation = None;
+    for (forms, specs) in [(true, false), (false, true), (true, true)] {
+        let mut doc = base_document();
+        for module in ["ci", "merge"] {
+            doc["acme"]["modules"][module]["enabled"] = false.into();
+        }
+        for (module, enabled) in [("issue_forms", forms), ("spec_issues", specs)] {
+            insert_key(
+                &mut doc["acme"]["modules"],
+                module,
+                toml::from_str::<toml::Value>(&format!("enabled = {enabled}")).unwrap(),
+            );
+        }
+        let config = FactoryConfig::from_toml(&toml::to_string(&doc).unwrap()).unwrap();
+        let root = TempDir::new("authoring-root");
+        let dest = TempDir::new("authoring-output");
+        render_to_directory_with_compiled_inputs(&config, &root.0, &dest.0, None).unwrap();
+        let labels: Vec<serde_json::Value> =
+            serde_json::from_slice(&fs::read(dest.0.join(".github/labels.yml")).unwrap()).unwrap();
+        let matches = labels
+            .iter()
+            .filter(|label| label["name"] == "documentation")
+            .collect::<Vec<_>>();
+        assert_eq!(matches.len(), 1);
+        if let Some(expected) = &documentation {
+            assert_eq!(matches[0], expected);
+        } else {
+            documentation = Some(matches[0].clone());
+        }
+        if forms {
+            let form =
+                fs::read_to_string(dest.0.join(".github/ISSUE_TEMPLATE/spec-request.yml")).unwrap();
+            assert!(form.contains("labels: [task, documentation]\n"));
+            assert!(form.contains("value: \"Task type: spec-authoring\"\n"));
+        }
     }
 }
 

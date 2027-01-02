@@ -286,18 +286,30 @@ class ApprovalTests(unittest.TestCase):
         self.responses["repos/owner/acme/issues/42"]["labels"] = []
         self.assertEqual(self.check()["specs"], [])
 
-    def test_rejects_non_authoring_task_with_needs_spec_label(self):
+    def test_rejects_every_task_type_with_needs_spec_label(self):
         issue = self.responses["repos/owner/acme/issues/42"]
         for labels in (
             [{"name": "task"}, {"name": "needs-spec"}],
-            [{"name": "Needs-Spec"}],
+            [{"name": "task"}, {"name": "Needs-Spec"}],
         ):
-            for body in ("## Goal\nFix bug.\n", BODY):
+            for body in (
+                "## Goal\nFix bug.\n", BODY, "Task type: spec-authoring",
+                "Task type: spec-authoring\nSpec: https://github.com/owner/acme/"
+                "blob/main/docs/specs/not-written.md",
+            ):
                 with self.subTest(labels=labels, body=body):
                     issue["labels"] = labels
                     issue["body"] = body
-                    with self.assertRaisesRegex(ValueError, "needs-spec"):
+                    with self.assertRaises(ValueError) as error:
                         self.check()
+                    self.assertEqual(
+                        str(error.exception),
+                        "Issue has label needs-spec. Settle the design gate and "
+                        "remove needs-spec before build approval. For a correctly "
+                        "classified spec-authoring issue, remove needs-spec from "
+                        "the authoring issue; keep it on the source issue until "
+                        "its design is settled.",
+                    )
 
     def test_rejects_invalid_or_missing_labels_for_implementation_issue(self):
         issue = self.responses["repos/owner/acme/issues/42"]
@@ -334,16 +346,23 @@ class ApprovalTests(unittest.TestCase):
                     "Spec: https://github.com/owner/acme/blob/main/"
                     "docs/specs/not-written.md"
                 ),
-                "labels": [{"name": "task"}, {"name": "needs-spec"}],
+                "labels": [{"name": "task"}],
                 "assignees": [],
                 "issue_dependencies_summary": {"total_blocked_by": 0},
             }
         }
-        result = self.check()
-        self.assertEqual(result["task_type"], "spec-authoring")
-        self.assertEqual(result["scope"], "spec-authoring")
-        self.assertNotIn("specs", result)
-        self.assertNotIn("spec_pull_requests", result)
+        for labels in (
+            [{"name": "task"}],
+            [{"name": "task"}, {"name": "documentation"}],
+        ):
+            with self.subTest(labels=labels):
+                self.responses["repos/owner/acme/issues/42"]["labels"] = labels
+                result = self.check()
+                self.assertEqual(result["task_type"], "spec-authoring")
+                self.assertEqual(result["scope"], "spec-authoring")
+                self.assertNotIn("specs", result)
+                self.assertNotIn("spec_pull_requests", result)
+        self.assertFalse(any("/contents/" in call for call in self.api_calls))
         self.responses["repos/owner/acme/issues/42"]["body"] = (
             "Task type: spec-authoring"
         )
@@ -384,6 +403,22 @@ class ApprovalTests(unittest.TestCase):
         issue.pop("labels")
         with self.assertRaisesRegex(ValueError, "labels"):
             self.check()
+
+    def test_authoring_preserves_native_blocker_and_linked_pr_checks(self):
+        self.responses["repos/owner/acme/issues/42"].update(
+            body="Task type: spec-authoring", labels=[{"name": "task"}]
+        )
+        self.set_blockers([blocked_issue(17, "open")], 1)
+        with self.assertRaisesRegex(ValueError, "blocked by open issue owner/acme#17"):
+            self.check()
+
+        self.set_blockers([blocked_issue(17, "closed")], 1)
+        self.graphql_responses = [closing_pulls(linked_pull(48, "OPEN"))]
+        with self.assertRaisesRegex(ValueError, "owner/acme#48 closes this issue"):
+            self.check()
+
+        self.graphql_responses = [closing_pulls(linked_pull(48, "MERGED"))]
+        self.assertEqual(self.check()["task_type"], "spec-authoring")
 
     def test_authoring_rejects_explicit_spec_pr_even_if_merged(self):
         issue = self.responses["repos/owner/acme/issues/42"]

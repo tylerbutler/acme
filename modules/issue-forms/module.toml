@@ -24,6 +24,11 @@ color = "D4C5F9"
 description = "Needs an explicit spec and acceptance scenarios"
 
 [[labels]]
+name = "documentation"
+color = "0075CA"
+description = "Documentation changes"
+
+[[labels]]
 name = "bug"
 color = "D73A4A"
 description = "An existing behavior is incorrect"

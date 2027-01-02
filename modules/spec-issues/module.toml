@@ -14,6 +14,11 @@ color = "C5DEF5"
 description = "One work item; not build approval"
 
 [[labels]]
+name = "documentation"
+color = "0075CA"
+description = "Documentation changes"
+
+[[labels]]
 name = "needs-spec"
 color = "D4C5F9"
 description = "Needs an explicit spec and acceptance scenarios"
