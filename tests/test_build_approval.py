@@ -300,8 +300,16 @@ class ApprovalTests(unittest.TestCase):
                 with self.subTest(labels=labels, body=body):
                     issue["labels"] = labels
                     issue["body"] = body
-                    with self.assertRaisesRegex(ValueError, "needs-spec"):
+                    with self.assertRaises(ValueError) as error:
                         self.check()
+                    self.assertEqual(
+                        str(error.exception),
+                        "Issue has label needs-spec. Settle the design gate and "
+                        "remove needs-spec before build approval. For a correctly "
+                        "classified spec-authoring issue, remove needs-spec from "
+                        "the authoring issue; keep it on the source issue until "
+                        "its design is settled.",
+                    )
 
     def test_rejects_invalid_or_missing_labels_for_implementation_issue(self):
         issue = self.responses["repos/owner/acme/issues/42"]
