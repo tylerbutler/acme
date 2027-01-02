@@ -1,0 +1,3 @@
+kind: Fixed
+body: Native release builds install cargo-dist with the shell selected by its build plan, so Windows PowerShell installers no longer run in Bash.
+time: 2027-01-01T16:01:28.179468205-08:00
